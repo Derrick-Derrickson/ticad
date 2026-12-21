@@ -157,6 +157,20 @@ impl MultiRoute {
         let conflict_mode = self.routes[0].settings.conflict_mode;
         let (starts, targets, prev_ends) = self.compute_step_geometry(to, d2, n2);
 
+        if let Some((member_idx, blocker)) =
+            self.check_permitted_layer_step(eb, &starts, &targets, &prev_ends)
+        {
+            let furthest = self.furthest_legal_centre(eb, eidx, to, d2, n2);
+            let net_name = eb.net_name(self.routes[member_idx].net);
+            return Outcome::Rejected {
+                blocker: Blocker {
+                    what: format!("member {member_idx} [{net_name}]: {}", blocker.what),
+                    ..blocker
+                },
+                furthest,
+            };
+        }
+
         if conflict_mode != ConflictMode::Ignore
             && let Some((member_idx, blocker)) =
                 self.check_step(eb, eidx, &starts, &targets, &prev_ends)
@@ -164,19 +178,39 @@ impl MultiRoute {
             if conflict_mode == ConflictMode::Shove {
                 match self.try_shove_step(eb, &starts, &targets, &prev_ends) {
                     Ok(pushed) => {
-                        let step_idx = self.history.len();
-                        if !pushed.removed.is_empty()
-                            || !pushed.removed_vias.is_empty()
-                            || !pushed.added.is_empty()
-                            || !pushed.added_vias.is_empty()
-                        {
-                            self.shoves.push((step_idx, pushed));
+                        match self.commit_step_to_routes(
+                            eb, eidx, to, d2, &starts, &targets, &prev_ends,
+                        ) {
+                            Ok(()) => {
+                                let step_idx = self.history.len() - 1;
+                                if !pushed.removed.is_empty()
+                                    || !pushed.removed_vias.is_empty()
+                                    || !pushed.added.is_empty()
+                                    || !pushed.added_vias.is_empty()
+                                {
+                                    self.shoves.push((step_idx, pushed));
+                                }
+                                return Outcome::Accepted {
+                                    head: to,
+                                    reached_pad: None,
+                                };
+                            }
+                            Err((rej_idx, rej_blocker)) => {
+                                let furthest =
+                                    self.furthest_legal_centre(eb, eidx, to, d2, n2);
+                                let net_name = eb.net_name(self.routes[rej_idx].net);
+                                return Outcome::Rejected {
+                                    blocker: Blocker {
+                                        what: format!(
+                                            "member {rej_idx} [{net_name}]: {}",
+                                            rej_blocker.what
+                                        ),
+                                        ..rej_blocker
+                                    },
+                                    furthest,
+                                };
+                            }
                         }
-                        self.commit_step_to_routes(eb, eidx, to, d2, &starts, &targets, &prev_ends);
-                        return Outcome::Accepted {
-                            head: to,
-                            reached_pad: None,
-                        };
                     }
                     Err(why) => {
                         let furthest = self.furthest_legal_centre(eb, eidx, to, d2, n2);
@@ -202,10 +236,22 @@ impl MultiRoute {
             };
         }
 
-        self.commit_step_to_routes(eb, eidx, to, d2, &starts, &targets, &prev_ends);
-        Outcome::Accepted {
-            head: to,
-            reached_pad: None,
+        match self.commit_step_to_routes(eb, eidx, to, d2, &starts, &targets, &prev_ends) {
+            Ok(()) => Outcome::Accepted {
+                head: to,
+                reached_pad: None,
+            },
+            Err((member_idx, blocker)) => {
+                let furthest = self.furthest_legal_centre(eb, eidx, to, d2, n2);
+                let net_name = eb.net_name(self.routes[member_idx].net);
+                Outcome::Rejected {
+                    blocker: Blocker {
+                        what: format!("member {member_idx} [{net_name}]: {}", blocker.what),
+                        ..blocker
+                    },
+                    furthest,
+                }
+            }
         }
     }
 
@@ -429,6 +475,50 @@ impl MultiRoute {
         (starts, targets, prev_ends)
     }
 
+    fn check_permitted_layer_step(
+        &self,
+        b: &Board,
+        starts: &[Point],
+        targets: &[Point],
+        prev_ends: &[Option<Point>],
+    ) -> Option<(usize, Blocker)> {
+        let res = ticad_rules::Resolver::new(b);
+        if !res.has_routing_layer_rules() {
+            return None;
+        }
+        for (i, r) in self.routes.iter().enumerate() {
+            let rad = (r.width / 2).max(1);
+            if prev_ends[i].is_some()
+                && let Some(last) = r.tracks.last()
+                && let TrackGeom::Segment { a, .. } = last.geom
+            {
+                let p_prev = Prim::cap(a, starts[i], rad);
+                if let Some(blk) = crate::limits_region::check_permitted_layer(
+                    b,
+                    &res,
+                    r.net,
+                    self.layer,
+                    a,
+                    &p_prev,
+                ) {
+                    return Some((i, blk));
+                }
+            }
+            let prim = Prim::cap(starts[i], targets[i], rad);
+            if let Some(blk) = crate::limits_region::check_permitted_layer(
+                b,
+                &res,
+                r.net,
+                self.layer,
+                starts[i],
+                &prim,
+            ) {
+                return Some((i, blk));
+            }
+        }
+        None
+    }
+
     fn check_step(
         &self,
         b: &Board,
@@ -451,11 +541,6 @@ impl MultiRoute {
                 }
             }
             let prim = Prim::cap(starts[i], targets[i], rad);
-            if let Some(blk) =
-                crate::limits_region::check_permitted_layer(b, &res, r.net, self.layer, starts[i], &prim)
-            {
-                return Some((i, blk));
-            }
             if let Some(blk) = r.check(b, idx, &prim, &[self.layer]) {
                 return Some((i, blk));
             }
@@ -560,7 +645,14 @@ impl MultiRoute {
                 continue;
             }
             let (starts, targets, prev_ends) = self.compute_step_geometry(cand, d2, n2);
-            if self.check_step(b, idx, &starts, &targets, &prev_ends).is_none() {
+            let layer_ok = self
+                .check_permitted_layer_step(b, &starts, &targets, &prev_ends)
+                .is_none();
+            let step_ok = self.routes[0].settings.conflict_mode == ConflictMode::Ignore
+                || self
+                    .check_step(b, idx, &starts, &targets, &prev_ends)
+                    .is_none();
+            if layer_ok && step_ok {
                 best = cand;
                 lo = mid;
             } else {
@@ -580,14 +672,8 @@ impl MultiRoute {
         starts: &[Point],
         targets: &[Point],
         prev_ends: &[Option<Point>],
-    ) {
-        self.history.push(MultiStepRecord {
-            prev_centre: self.centre,
-            prev_layer: self.layer,
-            prev_dir: self.prev_dir,
-            prev_member_ends: prev_ends.to_vec(),
-            prev_offsets: self.offsets.clone(),
-        });
+    ) -> Result<(), (usize, Blocker)> {
+        let backup = self.routes.clone();
         for (i, r) in self.routes.iter_mut().enumerate() {
             if prev_ends[i].is_some()
                 && let Some(last) = r.tracks.last_mut()
@@ -598,11 +684,23 @@ impl MultiRoute {
             }
             let saved_mode = r.settings.conflict_mode;
             r.settings.conflict_mode = ConflictMode::Ignore;
-            let _ = r.to(b, idx, targets[i]);
+            let outcome = r.to(b, idx, targets[i]);
             r.settings.conflict_mode = saved_mode;
+            if let Outcome::Rejected { blocker, .. } = outcome {
+                self.routes = backup;
+                return Err((i, blocker));
+            }
         }
+        self.history.push(MultiStepRecord {
+            prev_centre: self.centre,
+            prev_layer: self.layer,
+            prev_dir: self.prev_dir,
+            prev_member_ends: prev_ends.to_vec(),
+            prev_offsets: self.offsets.clone(),
+        });
         self.centre = to;
         self.prev_dir = Some(d2);
+        Ok(())
     }
 }
 

@@ -6,7 +6,7 @@ use ticad_geom::CopperIndex;
 use ticad_model::stack::LayerStack;
 use ticad_model::{
     Board, Footprint, LayerDef, LayerId, LayerSet, NetId, Pad, PadKind, PadShape, Point, Track,
-    TrackGeom,
+    TrackGeom, Zone, ZoneConnection,
 };
 use ticad_route::drag::{DragItem, DragMode};
 use ticad_route::multi::{drag_set, MultiRoute};
@@ -489,4 +489,101 @@ fn multi_route_shove_and_commit_ops_are_drc_clean() {
         },
     );
     assert!(viols.is_empty(), "expected clean DRC after MultiRoute shove, got: {viols:?}");
+}
+
+#[test]
+fn multi_route_permitted_layer_reject_in_ignore_and_shove_keeps_members_in_step() {
+    let mut b = make_board();
+    // Rule area across member 1's path (y in [-1.5, -0.1], x in [8, 14]) forbidding F.Cu for DN.
+    b.zones.push(Zone {
+        net: NetId::NONE,
+        layers: LayerSet::single(LayerId::F_CU),
+        name: "NO_FCU_DN".into(),
+        priority: 0,
+        outline: vec![vec![
+            pt(8.0, -1.5),
+            pt(14.0, -1.5),
+            pt(14.0, -0.1),
+            pt(8.0, -0.1),
+        ]],
+        fills: Default::default(),
+        clearance: 0,
+        min_thickness: 0,
+        thermal_gap: 0,
+        thermal_bridge_width: 0,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: false,
+        teardrop: false,
+        smoothing: None,
+        uuid: "zone-no-fcu-dn".into(),
+    });
+    b.custom_rules = r#"(version 1)
+(rule "dn_no_fcu_in_area"
+    (layer F.Cu)
+    (condition "A.NetName == 'DN' && A.insideArea('NO_FCU_DN')")
+    (constraint disallow track))
+"#
+    .into();
+    let idx = CopperIndex::build(&b);
+    let offset = 500_000;
+
+    for mode in [ConflictMode::Ignore, ConflictMode::Shove] {
+        let r0 = Route::begin(
+            &b,
+            &idx,
+            Start::Point { at: pt(0.0, 0.5), layer: LayerId::F_CU, net: Some("DP") },
+            Some(LayerId::F_CU),
+            Some(200_000),
+        )
+        .unwrap();
+        let r1 = Route::begin(
+            &b,
+            &idx,
+            Start::Point { at: pt(0.0, -0.5), layer: LayerId::F_CU, net: Some("DN") },
+            Some(LayerId::F_CU),
+            Some(200_000),
+        )
+        .unwrap();
+
+        let mut mr = MultiRoute::new(vec![r0, r1], vec![offset, -offset], pt(0.0, 0.0)).unwrap();
+        mr.set_conflict_mode(mode);
+
+        // First step is outside the rule area: both members extend.
+        assert!(matches!(mr.to(&b, &idx, pt(5.0, 0.0)), Outcome::Accepted { .. }));
+        assert_eq!(mr.pending_len(), 1);
+        assert_eq!(mr.routes()[0].tracks.len(), 1);
+        assert_eq!(mr.routes()[1].tracks.len(), 1);
+
+        // Second step crosses NO_FCU_DN on member 1 (DN): must reject in both Ignore and Shove,
+        // without extending member 0 or pushing a history record.
+        let out = mr.to(&b, &idx, pt(12.0, 0.0));
+        match &out {
+            Outcome::Rejected { blocker, .. } => {
+                assert!(
+                    blocker.what.contains("member 1") && blocker.what.contains("DN"),
+                    "expected member 1 [DN] in blocker, got: {}",
+                    blocker.what
+                );
+            }
+            Outcome::Accepted { .. } => {
+                panic!("expected rejection when member 1 crosses NO_FCU_DN in mode {mode:?}");
+            }
+        }
+        assert_eq!(mr.pending_len(), 1);
+        assert_eq!(mr.head(), pt(5.0, 0.0));
+        assert_eq!(mr.routes()[0].tracks.len(), 1);
+        assert_eq!(mr.routes()[1].tracks.len(), 1);
+        assert_eq!(mr.routes()[0].head, pt(5.0, 0.5));
+        assert_eq!(mr.routes()[1].head, pt(5.0, -0.5));
+
+        // Undo must cleanly remove step 1 from both members.
+        assert_eq!(mr.undo(1), 1);
+        assert_eq!(mr.pending_len(), 0);
+        assert_eq!(mr.head(), pt(0.0, 0.0));
+        assert!(mr.routes()[0].tracks.is_empty());
+        assert!(mr.routes()[1].tracks.is_empty());
+    }
 }
