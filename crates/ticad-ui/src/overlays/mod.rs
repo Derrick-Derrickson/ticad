@@ -126,6 +126,18 @@ impl<K: PartialEq + Clone + Send + 'static> OverlayWorker<K> {
         key: K,
         build: impl FnOnce() -> OverlayList + Send + 'static,
     ) -> Option<OverlayList> {
+        self.get_or_request_matching(key, |_| true, build)
+    }
+
+    /// Return the cached [`OverlayList`] for `key` if ready; otherwise enqueue `build` on the
+    /// background worker and return the most recent completed list only if `accept_prev`
+    /// returns `true` for that previous list's key.
+    pub(crate) fn get_or_request_matching(
+        &self,
+        key: K,
+        accept_prev: impl FnOnce(&K) -> bool,
+        build: impl FnOnce() -> OverlayList + Send + 'static,
+    ) -> Option<OverlayList> {
         let (hit, need_send, prev) = {
             let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             if cache.latest_key.as_ref() == Some(&key) {
@@ -135,7 +147,11 @@ impl<K: PartialEq + Clone + Send + 'static> OverlayWorker<K> {
                 if need_send {
                     cache.in_flight_key = Some(key.clone());
                 }
-                let prev = cache.latest_key.as_ref().map(|_| cache.latest_list.clone());
+                let prev = cache
+                    .latest_key
+                    .as_ref()
+                    .filter(|prev_key| accept_prev(prev_key))
+                    .map(|_| cache.latest_list.clone());
                 (None, need_send, prev)
             }
         };

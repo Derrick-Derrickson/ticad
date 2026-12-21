@@ -612,14 +612,17 @@ fn large_board_zoomed_query_labels_items_after_1024() {
         });
     }
 
-    // Place target items after index 1024 in a zoomed-in region around (500, 500).
-    board.tracks.push(make_track(
+    // Place target items after index 1024 in a zoomed-in region around (500, 500),
+    // marked locked so StateMarksProvider also finds them after index 1024.
+    let mut target_trk = make_track(
         Point::mm(495.0, 500.0),
         Point::mm(505.0, 500.0),
         2_000_000,
         target_net,
         "target-trk",
-    ));
+    );
+    target_trk.locked = true;
+    board.tracks.push(target_trk);
     let target_pad = make_pad(
         "P99",
         Point::mm(500.0, 496.0),
@@ -627,11 +630,13 @@ fn large_board_zoomed_query_labels_items_after_1024() {
         0.0,
         target_net,
     );
-    board.footprints.push(make_footprint(
+    let mut target_fp = make_footprint(
         "UTARGET",
         Point::mm(500.0, 496.0),
         vec![target_pad],
-    ));
+    );
+    target_fp.locked = true;
+    board.footprints.push(target_fp);
     board.vias.push(Via {
         pos: Point::mm(500.0, 504.0),
         size: 3_000_000,
@@ -640,7 +645,7 @@ fn large_board_zoomed_query_labels_items_after_1024() {
         net: target_net,
         unused: UnusedLayers::default(),
         padstack: Padstack::default(),
-        locked: false,
+        locked: true,
         drill_info: DrillInfo::default(),
         uuid: "target-via".to_owned(),
     });
@@ -677,6 +682,132 @@ fn large_board_zoomed_query_labels_items_after_1024() {
     assert!(texts.contains(&"TARGET"), "missing TARGET net label: {texts:?}");
     assert!(texts.contains(&"P99"), "missing P99 pad number label: {texts:?}");
     assert!(texts.contains(&"F.Cu-B.Cu"), "missing via span label: {texts:?}");
+
+    // StateMarksProvider must also emit lock marks for the locked items after index 1024.
+    let marks_provider = ticad_ui::overlays::state_marks::StateMarksProvider::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    marks_provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    let mut marks_initial = OverlayList::new();
+    marks_provider.build(&snapshot, &editor, &view, &mut marks_initial);
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("state marks worker must wake after building lock marks");
+    let mut marks_after = OverlayList::new();
+    marks_provider.build(&snapshot, &editor, &view, &mut marks_after);
+    let lock_glyphs = marks_after
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::GlyphMarker {
+                    kind: ticad_render::overlay::GlyphKind::Lock,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        lock_glyphs, 3,
+        "expected 3 lock marks (footprint, track, via) after index 1024, got {lock_glyphs}"
+    );
+}
+
+#[test]
+fn net_hover_cache_miss_with_different_net_falls_back_to_item_outline() {
+    use ticad_ui::overlays::hover::{HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle};
+
+    let mut board = Board::new();
+    let net_a = board.intern_net("NET_A");
+    let net_b = board.intern_net("NET_B");
+    let filler = board.intern_net("FILL");
+
+    for i in 0..1050i64 {
+        let x = (i % 50) as f64 * 5.0;
+        let y = (i / 50) as f64 * 5.0;
+        board.tracks.push(make_track(
+            Point::mm(x, y),
+            Point::mm(x + 1.0, y),
+            300_000,
+            filler,
+            &format!("nh-fill-{i}"),
+        ));
+    }
+
+    // Net A has two tracks: one at (500, 500) and a far-away one at (510, 500).
+    board.tracks.push(make_track(
+        Point::mm(498.0, 500.0),
+        Point::mm(502.0, 500.0),
+        1_000_000,
+        net_a,
+        "net-a-1",
+    ));
+    board.tracks.push(make_track(
+        Point::mm(508.0, 500.0),
+        Point::mm(512.0, 500.0),
+        1_000_000,
+        net_a,
+        "net-a-2",
+    ));
+    // Net B has one track at (500, 505).
+    board.tracks.push(make_track(
+        Point::mm(498.0, 505.0),
+        Point::mm(502.0, 505.0),
+        1_000_000,
+        net_b,
+        "net-b-1",
+    ));
+
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let settings = HoverSettingsHandle::default();
+    settings.set(HoverSettings {
+        enabled: true,
+        mode: HoverHighlightMode::Net,
+        card_enabled: false,
+        max_net_items: 64,
+    });
+    let provider = HoverProvider::with_handle(settings);
+    let (tx, rx) = std::sync::mpsc::channel();
+    provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+
+    let mut editor = EditorState::new();
+    let mut view = test_view((504.0, 502.0), (20.0, 20.0), (1600, 1600));
+    view.layers = vec![(ticad_render::SceneLayer::Board(LayerId::F_CU), [1.0; 4])];
+
+    let cursor_at = |pt: Point| ticad_edit::state::CursorState {
+        raw: pt,
+        snapped: pt,
+        snap_kind: ticad_edit::snap::SnapKind::ObjectHotspot,
+        snap_target: None,
+    };
+
+    // 1. Hover Net A and wait for the worker to cache Net A's outlines.
+    editor.set_cursor(cursor_at(Point::mm(500.0, 500.0)));
+    let mut out_a1 = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut out_a1);
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker must finish Net A outlines");
+
+    // 2. Move hover to Net B; before the worker finishes Net B, must emit Net B's item outline
+    //    (around y=505), NOT Net A's cached outlines (around y=500).
+    editor.set_cursor(cursor_at(Point::mm(500.0, 505.0)));
+    let mut out_b_pending = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut out_b_pending);
+    assert!(
+        !out_b_pending.primitives.is_empty(),
+        "must emit fallback item outline for Net B on cache miss"
+    );
+    for prim in &out_b_pending.primitives {
+        if let OverlayPrimitive::Line { a_mm, b_mm, .. } = prim {
+            assert!(
+                a_mm.1 > 503.0 && b_mm.1 > 503.0,
+                "stale Net A outline leaked while hovering Net B: {a_mm:?} -> {b_mm:?}"
+            );
+        }
+    }
 }
 
 #[test]

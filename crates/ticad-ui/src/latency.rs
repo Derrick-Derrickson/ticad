@@ -1201,6 +1201,18 @@ mod tests {
             let presented =
                 shell.step_input(ev, std::time::Duration::from_millis(100 + idx as u64 * 16));
             assert!(presented);
+            if idx == 0 {
+                let hovered = shell
+                    .shell
+                    .state
+                    .hover_tracker
+                    .with_lock(|tr| tr.target.as_ref().map(|c| c.kind));
+                assert_eq!(
+                    hovered,
+                    Some(ticad_model::item::ItemKind::Track),
+                    "pointer at (512, 360) must hover a track so HoverProvider::Net runs"
+                );
+            }
             let visited = ui_item_visits();
             assert!(
                 visited <= 16_384,

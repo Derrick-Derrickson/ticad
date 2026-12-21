@@ -747,20 +747,24 @@ impl OverlayProvider for HoverProvider {
                         let snap_clone = snapshot.clone();
                         let cursor_raw = cursor.raw;
                         let max_items = settings.max_net_items;
-                        if let Some(cached) = self.worker.get_or_request(key, move || {
-                            let mut list = OverlayList::new();
-                            emit_net_outlines(
-                                &snap_clone.board,
-                                net,
-                                cursor_raw,
-                                visible,
-                                max_items,
-                                color,
-                                &mut list,
-                                false,
-                            );
-                            list
-                        }) {
+                        if let Some(cached) = self.worker.get_or_request_matching(
+                            key,
+                            |prev_key| prev_key.net == net,
+                            move || {
+                                let mut list = OverlayList::new();
+                                emit_net_outlines(
+                                    &snap_clone.board,
+                                    net,
+                                    cursor_raw,
+                                    visible,
+                                    max_items,
+                                    color,
+                                    &mut list,
+                                    false,
+                                );
+                                list
+                            },
+                        ) {
                             out.primitives.extend(cached.primitives);
                         } else {
                             emit_item_outline(board, candidate.id, color, out);
