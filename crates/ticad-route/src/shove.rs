@@ -85,6 +85,32 @@ pub fn push_movers(
     mover_vias: &[Via],
     options: ShoveOptions,
 ) -> Result<Pushed, String> {
+    push_movers_inner(b, fixed_tracks, fixed_vias, mover_tracks, mover_vias, options, false)
+}
+
+/// Push other nets' tracks (and optionally vias) out of the way of a coupled set of
+/// `mover_tracks` and `mover_vias` treated as one, so members are never pushed apart and a
+/// shared obstacle is reshaped once for the entire set.
+pub fn push_set(
+    b: &Board,
+    fixed_tracks: &[Track],
+    fixed_vias: &[Via],
+    mover_tracks: &[Track],
+    mover_vias: &[Via],
+    options: ShoveOptions,
+) -> Result<Pushed, String> {
+    push_movers_inner(b, fixed_tracks, fixed_vias, mover_tracks, mover_vias, options, true)
+}
+
+fn push_movers_inner(
+    b: &Board,
+    fixed_tracks: &[Track],
+    fixed_vias: &[Via],
+    mover_tracks: &[Track],
+    mover_vias: &[Via],
+    options: ShoveOptions,
+    couple_set: bool,
+) -> Result<Pushed, String> {
     if mover_tracks.is_empty() && mover_vias.is_empty() {
         return Ok(Pushed::default());
     }
@@ -230,7 +256,20 @@ pub fn push_movers(
             let v = &work.vias[vi as usize];
             let r = if kind == "hole_clearance" { v.drill / 2 } else { v.size / 2 };
             let net = v.net;
-            push_via(&mut work, vi as usize, &pusher, req as f64 + (pusher.width / 2 + r) as f64 + 20_000.0, &mut st)?;
+            if couple_set && mover_depth == 0 {
+                push_via_from_set(
+                    &mut work,
+                    vi as usize,
+                    mover_tracks,
+                    mover_vias,
+                    &pusher,
+                    req,
+                    r,
+                    &mut st,
+                )?;
+            } else {
+                push_via(&mut work, vi as usize, &pusher, req as f64 + (pusher.width / 2 + r) as f64 + 20_000.0, &mut st)?;
+            }
             if !nets.contains(&net) {
                 nets.push(net);
             }
@@ -249,7 +288,12 @@ pub fn push_movers(
             return Err(format!("would need to push more than {max_lines} lines"));
         }
         let line = Line::assemble_segments(&work, oi as usize);
-        let new_pts = match line::reshape(&line, &pusher, req) {
+        let reshape_res = if couple_set && mover_depth == 0 {
+            reshape_around_set(&line, mover_tracks, mover_vias, &work.copper_stack(), req)
+        } else {
+            line::reshape(&line, &pusher, req)
+        };
+        let new_pts = match reshape_res {
             Ok(p) => p,
             Err(ReshapeError::EndHeld(end)) => {
                 // The line's end sits too close to the pusher. If a via of its own net holds it
@@ -263,8 +307,21 @@ pub fn push_movers(
                 }
                 let r = work.vias[vi].size / 2;
                 // Far enough for both the via and the track leaving it.
-                let d = req as f64 + (pusher.width / 2 + r.max(w / 2)) as f64 + 20_000.0;
-                push_via(&mut work, vi, &pusher, d, &mut st)?;
+                if couple_set && mover_depth == 0 {
+                    push_via_from_set(
+                        &mut work,
+                        vi,
+                        mover_tracks,
+                        mover_vias,
+                        &pusher,
+                        req,
+                        r.max(w / 2),
+                        &mut st,
+                    )?;
+                } else {
+                    let d = req as f64 + (pusher.width / 2 + r.max(w / 2)) as f64 + 20_000.0;
+                    push_via(&mut work, vi, &pusher, d, &mut st)?;
+                }
                 if !nets.contains(&net) {
                     nets.push(net);
                 }
@@ -337,6 +394,103 @@ fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State)
         n = (n.0 / len, n.1 / len);
     }
     let new_pos = pt((q.0 + n.0 * d, q.1 + n.1 * d));
+    move_via_to(work, vi, new_pos, st)
+}
+
+/// Move via `vi` away from the entire coupled mover set so it clears all members in one step.
+#[allow(clippy::too_many_arguments)]
+fn push_via_from_set(
+    work: &mut Board,
+    vi: usize,
+    mover_tracks: &[Track],
+    mover_vias: &[Via],
+    fallback_pusher: &Track,
+    req: Nm,
+    via_radius: Nm,
+    st: &mut State,
+) -> Result<(), String> {
+    let v = work.vias[vi].clone();
+    if st.fixed.contains(&v.uuid) || st.initial_movers.contains(&v.uuid) || v.locked {
+        let why = if v.locked { "locked " } else if st.initial_movers.contains(&v.uuid) { "the dragged via itself: " } else { "the route's own " };
+        return Err(format!("blocked by {why}{}", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
+    }
+    let stack = work.copper_stack();
+    let v_span = ticad_geom::index::via_layers(&stack, &v);
+    let c = f(v.pos);
+
+    let active_tracks: Vec<&Track> = mover_tracks
+        .iter()
+        .filter(|t| v_span.contains(t.layer))
+        .collect();
+    let active_vias: Vec<&Via> = mover_vias
+        .iter()
+        .filter(|mv| !ticad_geom::index::via_layers(&stack, mv).intersect(v_span).is_empty())
+        .collect();
+
+    let (axis_a, axis_b) = set_axis(&active_tracks)
+        .unwrap_or_else(|| {
+            let (pa, pb) = fallback_pusher.endpoints();
+            (f(pa), f(pb))
+        });
+    let ab = (axis_b.0 - axis_a.0, axis_b.1 - axis_a.1);
+    let l2 = ab.0 * ab.0 + ab.1 * ab.1;
+    let t = if l2 > 0.0 {
+        (((c.0 - axis_a.0) * ab.0 + (c.1 - axis_a.1) * ab.1) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let q = (axis_a.0 + t * ab.0, axis_a.1 + t * ab.1);
+    let mut n = (c.0 - q.0, c.1 - q.1);
+    let len = (n.0 * n.0 + n.1 * n.1).sqrt();
+    if len < 1.0 {
+        let al = l2.sqrt();
+        if al < 1.0 {
+            return Err("the via sits exactly on the pushing via".into());
+        }
+        n = (-ab.1 / al, ab.0 / al);
+    } else {
+        n = (n.0 / len, n.1 / len);
+    }
+
+    // Find the largest shift along `n` needed to clear every active member in the set.
+    let mut best_shift = 0.0_f64;
+    for mt in &active_tracks {
+        let (ma, mb) = mt.endpoints();
+        let (fa, fb) = (f(ma), f(mb));
+        let mab = (fb.0 - fa.0, fb.1 - fa.1);
+        let ml2 = mab.0 * mab.0 + mab.1 * mab.1;
+        let mt_t = if ml2 > 0.0 {
+            (((c.0 - fa.0) * mab.0 + (c.1 - fa.1) * mab.1) / ml2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mq = (fa.0 + mt_t * mab.0, fa.1 + mt_t * mab.1);
+        let d = req as f64 + (mt.width / 2 + via_radius) as f64 + 20_000.0;
+        let proj = (c.0 - mq.0) * n.0 + (c.1 - mq.1) * n.1;
+        let needed = d - proj;
+        if needed > best_shift {
+            best_shift = needed;
+        }
+    }
+    for mv in &active_vias {
+        let mc = f(mv.pos);
+        let d = req as f64 + (mv.size / 2 + via_radius) as f64 + 20_000.0;
+        let proj = (c.0 - mc.0) * n.0 + (c.1 - mc.1) * n.1;
+        let needed = d - proj;
+        if needed > best_shift {
+            best_shift = needed;
+        }
+    }
+    if best_shift <= 0.0 {
+        best_shift = req as f64 + (fallback_pusher.width / 2 + via_radius) as f64 + 20_000.0;
+    }
+
+    let new_pos = pt((c.0 + n.0 * best_shift, c.1 + n.1 * best_shift));
+    move_via_to(work, vi, new_pos, st)
+}
+
+fn move_via_to(work: &mut Board, vi: usize, new_pos: Point, st: &mut State) -> Result<(), String> {
+    let v = work.vias[vi].clone();
     let delta = new_pos - v.pos;
     // Tracks of the via's net ending on it follow it.
     let stack = work.copper_stack();
@@ -385,4 +539,212 @@ fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State)
     let id = work.vias.id_at(vi).expect("via index in range");
     work.vias.replace(id, nv);
     Ok(())
+}
+
+/// Compute an average directed axis `(a, b)` for a set of tracks on the same layer.
+fn set_axis(tracks: &[&Track]) -> Option<(line::F, line::F)> {
+    let first = tracks.first()?;
+    let (fa, fb) = first.endpoints();
+    let (p0, p1) = (f(fa), f(fb));
+    let ref_dir = (p1.0 - p0.0, p1.1 - p0.1);
+    let (mut sx0, mut sy0, mut sx1, mut sy1) = (0.0, 0.0, 0.0, 0.0);
+    let mut count = 0.0;
+    for t in tracks {
+        let (ta, tb) = t.endpoints();
+        let (mut a, mut b) = (f(ta), f(tb));
+        let d = (b.0 - a.0, b.1 - a.1);
+        if d.0 * ref_dir.0 + d.1 * ref_dir.1 < 0.0 {
+            std::mem::swap(&mut a, &mut b);
+        }
+        sx0 += a.0;
+        sy0 += a.1;
+        sx1 += b.0;
+        sy1 += b.1;
+        count += 1.0;
+    }
+    if count > 0.0 {
+        Some(((sx0 / count, sy0 / count), (sx1 / count, sy1 / count)))
+    } else {
+        None
+    }
+}
+
+/// Counter-clockwise convex hull of 2D points.
+fn convex_hull(mut v: Vec<line::F>) -> Vec<line::F> {
+    v.sort_by(|p, q| p.partial_cmp(q).unwrap());
+    v.dedup();
+    let mut lower: Vec<line::F> = Vec::new();
+    for &p in &v {
+        while lower.len() >= 2 && line::cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(p);
+    }
+    let mut upper: Vec<line::F> = Vec::new();
+    for &p in v.iter().rev() {
+        while upper.len() >= 2 && line::cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+/// Reshape `line` around the combined convex hull of all coupled mover tracks and vias on `line.layer`.
+fn reshape_around_set(
+    line: &Line,
+    mover_tracks: &[Track],
+    mover_vias: &[Via],
+    stack: &[LayerId],
+    req: Nm,
+) -> Result<Vec<Point>, ReshapeError> {
+    if line.pts.len() < 2 {
+        return Err(ReshapeError::Failed("empty line".into()));
+    }
+    let active_tracks: Vec<&Track> = mover_tracks
+        .iter()
+        .filter(|t| t.layer == line.layer)
+        .collect();
+    let active_vias: Vec<&Via> = mover_vias
+        .iter()
+        .filter(|v| ticad_geom::index::via_layers(stack, v).contains(line.layer))
+        .collect();
+
+    if active_tracks.len() == 1 && active_vias.is_empty() {
+        return line::reshape(line, active_tracks[0], req);
+    }
+
+    let mut hull_pts: Vec<line::F> = Vec::new();
+    for t in &active_tracks {
+        let (pa, pb) = t.endpoints();
+        let d = req as f64 + (line.width as f64 + t.width as f64) / 2.0 + 20_000.0;
+        hull_pts.extend(line::hull(f(pa), f(pb), d));
+    }
+    for v in &active_vias {
+        let c = f(v.pos);
+        let d = req as f64 + (line.width as f64 + v.size as f64) / 2.0 + 20_000.0;
+        hull_pts.extend(line::hull(c, c, d));
+    }
+    if hull_pts.is_empty() {
+        return Err(ReshapeError::Failed("no active mover geometry on layer".into()));
+    }
+
+    let h = convex_hull(hull_pts);
+    let pts: Vec<line::F> = line.pts.iter().map(|&p| f(p)).collect();
+    if line::inside(&h, pts[0]) {
+        return Err(ReshapeError::EndHeld(line.pts[0]));
+    }
+    if line::inside(&h, *pts.last().unwrap()) {
+        return Err(ReshapeError::EndHeld(*line.pts.last().unwrap()));
+    }
+
+    let mut xs: Vec<(usize, f64, usize, line::F)> = Vec::new();
+    for i in 0..pts.len() - 1 {
+        for e in 0..h.len() {
+            if let Some((t, _)) = line::seg_x(pts[i], pts[i + 1], h[e], h[(e + 1) % h.len()]) {
+                let p = (
+                    pts[i].0 + t * (pts[i + 1].0 - pts[i].0),
+                    pts[i].1 + t * (pts[i + 1].1 - pts[i].1),
+                );
+                xs.push((i, t, e, p));
+            }
+        }
+    }
+    xs.sort_by(|a, c| (a.0, a.1).partial_cmp(&(c.0, c.1)).unwrap());
+    if xs.len() < 2 {
+        return Err(ReshapeError::Failed(
+            "could not find where the track meets the push hull".into(),
+        ));
+    }
+
+    let (ein, eout) = (xs[0], *xs.last().unwrap());
+    let n = h.len();
+    let ccw: Vec<line::F> = {
+        let mut v = vec![ein.3];
+        let mut e = ein.2;
+        while e != eout.2 {
+            e = (e + 1) % n;
+            v.push(h[e]);
+        }
+        v.push(eout.3);
+        v
+    };
+    let cw: Vec<line::F> = {
+        let mut v = vec![ein.3];
+        let mut e = ein.2;
+        while e != eout.2 {
+            v.push(h[e]);
+            e = (e + n - 1) % n;
+        }
+        v.push(eout.3);
+        v
+    };
+
+    let removed: Vec<line::F> = pts[ein.0 + 1..=eout.0].to_vec();
+    let len = |v: &[line::F]| {
+        v.windows(2)
+            .map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt())
+            .sum::<f64>()
+    };
+    let around = if let Some((axis_a, axis_b)) = set_axis(&active_tracks)
+        && axis_a != axis_b
+        && !removed.is_empty()
+    {
+        let side = |v: &[line::F]| {
+            let m = v.iter().fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
+            let m = (m.0 / v.len() as f64, m.1 / v.len() as f64);
+            line::cross(axis_a, axis_b, m)
+        };
+        let line_side = side(&removed);
+        let path_side = |v: &[line::F]| {
+            if v.len() > 2 {
+                side(&v[1..v.len() - 1])
+            } else {
+                side(v)
+            }
+        };
+        if line_side.abs() > 1.0 {
+            if path_side(&ccw).signum() == line_side.signum() {
+                ccw
+            } else {
+                cw
+            }
+        } else if len(&ccw) <= len(&cw) {
+            ccw
+        } else {
+            cw
+        }
+    } else if len(&ccw) <= len(&cw) {
+        ccw
+    } else {
+        cw
+    };
+
+    let mut out: Vec<line::F> = pts[..=ein.0].to_vec();
+    out.extend(around);
+    out.extend_from_slice(&pts[eout.0 + 1..]);
+
+    let mut ip: Vec<Point> = Vec::new();
+    for p in out {
+        let q = pt(p);
+        if ip.last() != Some(&q) {
+            ip.push(q);
+        }
+    }
+    let mut k = 1;
+    while k + 1 < ip.len() {
+        let (a, m, c) = (f(ip[k - 1]), f(ip[k]), f(ip[k + 1]));
+        let l = ((c.0 - a.0).powi(2) + (c.1 - a.1).powi(2)).sqrt().max(1.0);
+        if (line::cross(a, m, c) / l).abs() < 5.0 {
+            ip.remove(k);
+        } else {
+            k += 1;
+        }
+    }
+    *ip.first_mut().unwrap() = line.pts[0];
+    *ip.last_mut().unwrap() = *line.pts.last().unwrap();
+    Ok(ip)
 }
