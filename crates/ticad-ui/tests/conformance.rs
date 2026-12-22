@@ -1550,22 +1550,44 @@ fn check_status_bar_for_captured_screen(
                 context: "Online DRC mode indicator in the status bar when violations are ignored"
             ),
         };
-        let first_hint_shown_whole = shell
+        let middle_msg: Option<(bool, &str)> = shell
             .shell
             .state
             .status
-            .tool_hint
-            .as_deref()
-            .filter(|h| !h.is_empty())
-            .is_some_and(|hint| {
-                let parts = ticad_ui::status_fields::split_hint_parts(hint);
-                let first_part = parts[0];
-                cells.iter().any(|(text, rect, clip, elided)| {
-                    !*elided
-                        && rect.right() <= clip.right() + 0.5
-                        && (text == first_part || text.starts_with(&format!("{first_part} · ")))
-                })
+            .transient
+            .as_ref()
+            .map(|m| m.text.as_str())
+            .filter(|t| !t.is_empty())
+            .map(|t| (false, t))
+            .or_else(|| {
+                shell
+                    .shell
+                    .state
+                    .status
+                    .tool_hint
+                    .as_deref()
+                    .filter(|h| !h.is_empty())
+                    .map(|h| (true, h))
+            })
+            .or_else(|| {
+                shell
+                    .shell
+                    .state
+                    .status
+                    .hover_info
+                    .as_deref()
+                    .filter(|h| !h.is_empty())
+                    .map(|h| (false, h))
             });
+        let first_hint_shown_whole = middle_msg.is_some_and(|(_, msg)| {
+            let parts = ticad_ui::status_fields::split_hint_parts(msg);
+            let first_part = parts[0];
+            cells.iter().any(|(text, rect, clip, elided)| {
+                !*elided
+                    && rect.right() <= clip.right() + 0.5
+                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+            })
+        });
         if let Some((_, drc_rect, _, _)) = cells.iter().find(|(t, _, _, _)| t == &expected_drc) {
             let expected_x = *drc_x_by_lang
                 .entry(lang.to_owned())
@@ -1584,38 +1606,61 @@ fn check_status_bar_for_captured_screen(
                 entry.id
             ));
         }
+    }
 
-        if let Some(hint) = shell
-            .shell
-            .state
-            .status
-            .tool_hint
-            .as_deref()
-            .filter(|h| !h.is_empty())
-        {
-            let parts = ticad_ui::status_fields::split_hint_parts(hint);
-            let first_part = parts[0];
-            let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
-                !*elided
-                    && rect.right() <= clip.right() + 0.5
-                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+    let middle_msg: Option<(bool, &str)> = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|m| m.text.as_str())
+        .filter(|t| !t.is_empty())
+        .map(|t| (false, t))
+        .or_else(|| {
+            shell
+                .shell
+                .state
+                .status
+                .tool_hint
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .map(|h| (true, h))
+        })
+        .or_else(|| {
+            shell
+                .shell
+                .state
+                .status
+                .hover_info
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .map(|h| (false, h))
+        });
+    if let Some((is_tool_hint, msg)) = middle_msg {
+        let parts = ticad_ui::status_fields::split_hint_parts(msg);
+        let first_part = parts[0];
+        let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+            !*elided
+                && rect.right() <= clip.right() + 0.5
+                && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+        });
+        let single_part_elided = is_tool_hint
+            && parts.len() == 1
+            && cells.iter().any(|(text, _, _, elided)| {
+                *elided
+                    && text.ends_with('…')
+                    && first_part.starts_with(text.trim_end_matches('…'))
             });
-            let single_part_elided = parts.len() == 1
-                && cells.iter().any(|(text, _, _, elided)| {
-                    *elided
-                        && text.ends_with('…')
-                        && first_part.starts_with(text.trim_end_matches('…'))
-                });
-            if !shown_whole && !single_part_elided {
-                findings.push(format!(
-                    "first hint part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
-                    entry.id,
-                    cells
-                        .iter()
-                        .map(|(t, _, _, elided)| (t.as_str(), *elided))
-                        .collect::<Vec<_>>()
-                ));
-            }
+        if !shown_whole && !single_part_elided {
+            findings.push(format!(
+                "first status message part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
+                entry.id,
+                cells
+                    .iter()
+                    .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                    .collect::<Vec<_>>()
+            ));
         }
     }
 }
@@ -1759,15 +1804,13 @@ fn layouts_follow_ui_guide() {
             (entry.activate)(&mut shell);
             step_and_sync(&mut shell, &mut ak);
             check_live_tree(entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
-            if mode == ThemeMode::Dark {
-                check_status_bar_for_captured_screen(
-                    &shell,
-                    entry,
-                    "en",
-                    &mut drc_x_by_lang,
-                    &mut findings,
-                );
-            }
+            check_status_bar_for_captured_screen(
+                &shell,
+                entry,
+                "en",
+                &mut drc_x_by_lang,
+                &mut findings,
+            );
             let png = capture_entry_png(&shell, entry);
             screenshot_has_non_uniform_pixels(&png);
             if mode == ThemeMode::Dark {
@@ -2826,6 +2869,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         return true;
     }
     match screen_id {
+        // Fixture board pad ref + net in select status readout.
+        "select" => t == "U1.1 (SIG_A)",
         // Fixture board default netclass name on screens that display netclasses.
         "nets" | "board_setup" | "main_window" => t == "Default",
         // Fixture board DRC shorting/dangling violation rows produced by ticad-drc.
@@ -2911,14 +2956,14 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     if t.is_empty() {
         return true;
     }
-    for sep in [" · ", " — "] {
+    for sep in [" · ", " — ", ": "] {
         let parts = split_separator_outside_brackets(t, sep);
         if parts.len() > 1 {
             return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
         }
     }
-    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)"
-    // or a numeric group count like " (1)".
+    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)",
+    // a numeric group count like " (1)", or fixture net names like " (SIG_A, SIG_B)".
     if t.starts_with('[') && t.ends_with(']') {
         return true;
     }
@@ -2927,7 +2972,10 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
         && prefix.ends_with(']')
         && let Some(inner) = suffix.strip_suffix(')')
         && (matches!(inner, "mm" | "mil" | "in" | "B")
-            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit())))
+            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()))
+            || inner
+                .split(", ")
+                .all(|part| is_fixture_board_data(screen_id, part)))
     {
         return true;
     }
@@ -4773,6 +4821,168 @@ fn netlist_changes_empty_state_whole_in_qps() {
             empty_rect.max.y <= btn_rect.min.y + 0.5,
             "empty-state text {empty_rect:?} extends below button {label:?} top {btn_rect:?} (panel_rect={panel_rect:?})"
         );
+    }
+
+    set_language(&mut shell, "en");
+}
+
+// Infrastructure test, no requirement (T3.198: indicators give way so transient/hover messages show their first part whole).
+#[test]
+fn transient_message_first_part_whole() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3198_transient");
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+    {
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+    }
+
+    for screen_id in ["select", "violation_marker"] {
+        let entry = catalogue
+            .entries()
+            .iter()
+            .find(|e| e.id == screen_id)
+            .unwrap_or_else(|| panic!("missing catalogue entry {screen_id}"));
+        for lang in ["en", "qps"] {
+            set_language(&mut shell, lang);
+            let mut ak = AccessKitSnapshot::default();
+            (entry.activate)(&mut shell);
+            step_and_sync(&mut shell, &mut ak);
+
+            let status_bar = shell
+                .regions()
+                .status_bar
+                .expect("status bar region present");
+            let msg = match screen_id {
+                "select" => shell
+                    .shell
+                    .state
+                    .status
+                    .hover_info
+                    .clone()
+                    .expect("select screen sets hover_info"),
+                "violation_marker" => shell
+                    .shell
+                    .state
+                    .status
+                    .transient
+                    .as_ref()
+                    .map(|m| m.text.clone())
+                    .expect("violation_marker screen sets transient message"),
+                _ => unreachable!(),
+            };
+            let first_part = ticad_ui::status_fields::split_hint_parts(&msg)[0];
+            let cells: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+                .last_frame_rendered_texts()
+                .iter()
+                .filter(|(text, rect, _, _)| !text.is_empty() && status_bar.intersects(*rect))
+                .collect();
+            let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+                !*elided
+                    && rect.right() <= clip.right() + 0.5
+                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+            });
+            assert!(
+                shown_whole,
+                "first part '{first_part}' of {screen_id} ({lang}) was elided or missing; cells={:?}",
+                cells
+                    .iter()
+                    .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                    .collect::<Vec<_>>()
+            );
+            (entry.deactivate)(&mut shell);
+        }
+    }
+
+    set_language(&mut shell, "en");
+}
+
+// Infrastructure test, no requirement (T3.198: Measure hint puts translated next input first in ·-separated parts).
+#[test]
+fn measure_hint_next_input_shown() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let catalogue = ScreenCatalogue::stage2a();
+    let entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "measure")
+        .expect("missing measure entry");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3198_measure");
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+    {
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+    }
+
+    for lang in ["en", "qps"] {
+        set_language(&mut shell, lang);
+        let mut ak = AccessKitSnapshot::default();
+        (entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        let hint = shell
+            .shell
+            .state
+            .status
+            .tool_hint
+            .as_deref()
+            .expect("measure tool sets tool_hint");
+        let parts = ticad_ui::status_fields::split_hint_parts(hint);
+        assert!(
+            parts.len() >= 2,
+            "measure hint ({lang}) must be split into · parts, got: {hint:?}"
+        );
+        let expected_next = ticad_ui::i18n::tool_hint("Click second point");
+        assert_eq!(
+            parts[0], expected_next,
+            "measure hint ({lang}) must put next expected input first, got: {hint:?}"
+        );
+        if lang == "qps" {
+            assert_ne!(
+                expected_next, "Click second point",
+                "measure next-input hint must be translated in qps"
+            );
+        }
+
+        let status_bar = shell
+            .regions()
+            .status_bar
+            .expect("status bar region present");
+        let cells: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+            .last_frame_rendered_texts()
+            .iter()
+            .filter(|(text, rect, _, _)| !text.is_empty() && status_bar.intersects(*rect))
+            .collect();
+        let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+            !*elided
+                && rect.right() <= clip.right() + 0.5
+                && (text == parts[0] || text.starts_with(&format!("{} · ", parts[0])))
+        });
+        assert!(
+            shown_whole,
+            "measure next input '{}' not shown whole in {lang}; cells={:?}",
+            parts[0],
+            cells
+                .iter()
+                .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                .collect::<Vec<_>>()
+        );
+
+        (entry.deactivate)(&mut shell);
     }
 
     set_language(&mut shell, "en");
