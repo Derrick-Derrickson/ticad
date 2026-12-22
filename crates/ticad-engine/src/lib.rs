@@ -1533,7 +1533,14 @@ impl Engine {
         }
     }
 
-    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
+    fn clear_never_moved_for_ops(&self, ops: &mut Vec<Op>) {
+        if let Some(s) = &self.session {
+            crate::place_auto::unplaced::clear_never_moved_for_placed_ops(&s.board, ops);
+        }
+    }
+
+    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
+        self.clear_never_moved_for_ops(&mut ops);
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
@@ -1567,7 +1574,8 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn apply_ops_with_thieving_regen(&mut self, ops: Vec<Op>) -> R<()> {
+    pub(crate) fn apply_ops_with_thieving_regen(&mut self, mut ops: Vec<Op>) -> R<()> {
+        self.clear_never_moved_for_ops(&mut ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_thiev.is_empty() {
             self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
@@ -2163,7 +2171,8 @@ impl Engine {
 
     /// Apply operations with an explicit lock override (for authorized system commands such as
     /// netlist updates).
-    pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
+    pub fn apply_with_lock_override(&mut self, mut ops: Vec<Op>) -> R<()> {
+        self.clear_never_moved_for_ops(&mut ops);
         self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))?;
         self.sync_route_sizes();
         Ok(())

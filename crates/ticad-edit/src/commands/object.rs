@@ -662,20 +662,11 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
             Ok(vec![Op::SetBoardPart(BoardPart::Stack(Box::new(stack)))])
         }
         Target::Object(r) => {
-            let orig = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
-            let mut item = orig.clone();
+            let mut item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             for (name, text) in list {
                 set_item_prop(e, &mut item, "object.set", name, text)?;
             }
-            let mut ops = vec![Op::Replace(item.clone())];
-            if let (Item::Footprint(old_fp), Item::Footprint(new_fp)) = (&orig, &item)
-                && old_fp.pos != new_fp.pos
-                && let Some(op) =
-                    ticad_engine::place_auto::unplaced::mark_placed_op(b, &[new_fp.uuid.as_str()])
-            {
-                ops.push(op);
-            }
-            Ok(ops)
+            Ok(vec![Op::Replace(item)])
         }
         Target::Rule(r) => rule_ops(e, &r, list),
     }

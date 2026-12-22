@@ -108,6 +108,7 @@ impl ScreenCatalogue {
             ("search", "Search"),
             ("select_filter", "Selection Filter"),
             ("netlist_changes", "Netlist Changes"),
+            ("unplaced", "Unplaced Components"),
             ("violations", "Violations"),
         ];
         for &(id, title) in panel_specs {
@@ -148,6 +149,7 @@ impl ScreenCatalogue {
                     "search" => |s| { s.shell.workspace.show_panel("search"); },
                     "select_filter" => |s| { s.shell.workspace.show_panel("select_filter"); },
                     "netlist_changes" => |s| { s.shell.workspace.show_panel("netlist_changes"); },
+                    "unplaced" => |s| { s.shell.workspace.show_panel("unplaced"); },
                     "violations" => |s| { s.shell.workspace.show_panel("violations"); },
                     _ => unreachable!(),
                 },

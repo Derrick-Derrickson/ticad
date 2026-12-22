@@ -112,24 +112,19 @@ pub(crate) fn region_place_op(board: &Board, reference: &str, pos: Point, angle:
     let src_stack = board.stack_at(f.pos);
     let dst_stack = board.stack_at(pos);
 
-    let place_op = if src_stack == dst_stack || f.embed_orientation().is_some() {
-        Op::PlaceFootprint {
+    if src_stack == dst_stack || f.embed_orientation().is_some() {
+        return Ok(Op::PlaceFootprint {
             reference: reference.to_owned(),
             pos,
             angle,
-        }
-    } else {
-        let mut updated = f.clone();
-        place_footprint_in_place(&mut updated, pos, angle);
-        remap_footprint_to_region_stack(board, &mut updated, f.pos);
-
-        Op::Replace(Item::Footprint(updated))
-    };
-
-    if let Some(mark_op) = crate::place_auto::unplaced::mark_placed_op(board, &[f.uuid.as_str()]) {
-        return Ok(Op::Group(vec![place_op, mark_op]));
+        });
     }
-    Ok(place_op)
+
+    let mut updated = f.clone();
+    place_footprint_in_place(&mut updated, pos, angle);
+    remap_footprint_to_region_stack(board, &mut updated, f.pos);
+
+    Ok(Op::Replace(Item::Footprint(updated)))
 }
 
 /// Place a component on an internal copper layer inside a cavity of sufficient height with `up` or

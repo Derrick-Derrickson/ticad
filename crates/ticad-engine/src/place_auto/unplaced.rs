@@ -138,3 +138,70 @@ pub fn mark_never_moved_op(board: &Board, uuids: &[&str]) -> Option<Op> {
     }
     Some(Op::SetBoardPart(BoardPart::NeverMoved(next)))
 }
+
+fn collect_moved_footprint_uuids(board: &Board, ops: &[Op], out: &mut Vec<String>) {
+    for op in ops {
+        match op {
+            Op::PlaceFootprint { reference, .. } => {
+                if let Some(fp) = board.footprint(reference)
+                    && board.never_moved.contains(&fp.uuid)
+                {
+                    out.push(fp.uuid.clone());
+                }
+            }
+            Op::Replace(ticad_model::Item::Footprint(new_fp)) => {
+                if board.never_moved.contains(&new_fp.uuid)
+                    && board
+                        .footprints
+                        .iter()
+                        .find(|f| f.uuid == new_fp.uuid)
+                        .is_some_and(|old| old.pos != new_fp.pos)
+                {
+                    out.push(new_fp.uuid.clone());
+                }
+            }
+            Op::Group(inner) => collect_moved_footprint_uuids(board, inner, out),
+            _ => {}
+        }
+    }
+}
+
+fn strip_from_never_moved_ops(ops: &mut [Op], moved: &[String]) -> bool {
+    let mut found = false;
+    for op in ops {
+        match op {
+            Op::SetBoardPart(BoardPart::NeverMoved(set)) => {
+                for uuid in moved {
+                    set.remove(uuid);
+                }
+                found = true;
+            }
+            Op::Group(inner) => {
+                if strip_from_never_moved_ops(inner, moved) {
+                    found = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Append (or update) a `NeverMoved` op so any footprint positioned by `ops` is marked placed.
+pub(crate) fn clear_never_moved_for_placed_ops(board: &Board, ops: &mut Vec<Op>) {
+    if board.never_moved.is_empty() {
+        return;
+    }
+    let mut moved = Vec::new();
+    collect_moved_footprint_uuids(board, ops, &mut moved);
+    if moved.is_empty() {
+        return;
+    }
+    if strip_from_never_moved_ops(ops, &moved) {
+        return;
+    }
+    let refs: Vec<&str> = moved.iter().map(String::as_str).collect();
+    if let Some(op) = mark_placed_op(board, &refs) {
+        ops.push(op);
+    }
+}

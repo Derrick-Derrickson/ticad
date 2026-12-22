@@ -706,14 +706,6 @@ pub fn move_items_with_report(
         }
         ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
     }
-    let moved_fps: Vec<&str> = expanded
-        .iter()
-        .filter(|(k, _)| *k == ItemKind::Footprint)
-        .map(|(_, u)| u.as_str())
-        .collect();
-    if let Some(op) = crate::place_auto::unplaced::mark_placed_op(b, &moved_fps) {
-        ops.push(op);
-    }
     Ok((ops, partly_outside))
 }
 
