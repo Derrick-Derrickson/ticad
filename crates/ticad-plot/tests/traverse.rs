@@ -4,10 +4,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ticad_edit::appearance::Appearance;
+use ticad_edit::appearance::{Appearance, ZoneDisplayMode};
 use ticad_fab::framework::{run_outputs, OutputDef, Registry, Settings, Snapshot};
+use ticad_model::annot::anchor::Anchor;
+use ticad_model::annot::table::{Cell, Table};
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
-use ticad_model::{Board, Graphic, GraphicGeom, LayerId, PadShape, Shape, TrackGeom};
+use ticad_model::annot::{Barcode, DimKind, Dimension, Leader, TextItem};
+use ticad_model::{Board, Graphic, GraphicGeom, LayerId, PadShape, Point, Shape, TrackGeom};
 use ticad_plot::{
     plot, Call, Formats, FormatPlotter, PlotFiles, PlotFormat, PlotGenerator, PlotOptions, Plotter,
     Primitive, RecordingPlotter,
@@ -32,8 +35,13 @@ fn corpus() -> Vec<PathBuf> {
     out
 }
 
+/// The corpus board `name`. None only when the corpus is switched off.
 fn load(name: &str) -> Option<Snapshot> {
-    let path = corpus().into_iter().find(|p| p.file_stem().is_some_and(|s| s == name))?;
+    let boards = corpus();
+    if boards.is_empty() {
+        return None;
+    }
+    let path = boards.into_iter().find(|p| p.file_stem().is_some_and(|s| s == name)).expect(name);
     let (board, _) = ticad_model::load(&path).unwrap();
     Some(Snapshot::new(Arc::new(board), name))
 }
@@ -238,6 +246,82 @@ fn plot_is_deterministic_across_thread_counts() {
     }
 }
 
+/// The corpus has few or none of these objects, so a made board holds one of each.
+#[test]
+fn plot_carries_annotations_as_lines_polygons_and_text() {
+    let layer = LayerId::CMTS_USER;
+    let mut board = Board::new();
+    board.texts.push(TextItem { text: "hello".into(), layer, ..TextItem::default() });
+    let table = Table {
+        layer,
+        column_widths: vec![5_000_000, 5_000_000],
+        row_heights: vec![2_000_000],
+        cells: vec![Cell::new("left"), Cell::new("right")],
+        ..Table::default()
+    };
+    let rules = table.layout(&board).lines.len();
+    assert!(rules > 0);
+    board.tables.push(table);
+    let anchor = |name: &str| Anchor::RefPoint { name: name.into() };
+    let mut dimension = Dimension::new("d", DimKind::Aligned, anchor("a"), anchor("b"), 2_000_000);
+    dimension.layer = layer;
+    dimension.last = [Point::new(0, 0), Point::new(0, 10_000_000)];
+    let drawn = dimension.layout(&board);
+    board.dimensions.push(dimension);
+    let callout = TextItem { text: "note".into(), layer, frame: Some((4_000_000, 2_000_000)), ..TextItem::default() };
+    let leader = Leader { uuid: "l".into(), target: None, callout, last: Point::new(9_000_000, 9_000_000) };
+    let arrow = leader.layout(&board).lines.len();
+    assert!(arrow > 0);
+    board.leaders.push(leader);
+    // A barcode sits on silkscreen or copper only.
+    board.barcodes.push(Barcode { content: "TICAD".into(), layer: LayerId::F_SILKS, ..Barcode::default() });
+
+    let snapshot = Snapshot::new(Arc::new(board), "made");
+    let calls = record(&snapshot, &Appearance::default(), &options(&[layer]));
+    let texts: Vec<&TextItem> = calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::Draw(Primitive::Text(t)) => Some(&**t),
+            _ => None,
+        })
+        .collect();
+    let words: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(words, ["hello", "left", "right", drawn.texts[0].1.as_str(), "note"]);
+    // The text of an aligned dimension runs along it, here straight down the board.
+    assert_eq!(texts[3].angle, -90.0);
+    let [lines, arcs, polygons, _] = counted(&calls)[&layer];
+    // The leader's frame has four sides.
+    assert_eq!((lines, arcs), (rules + drawn.lines.len() + arrow + 4, 0));
+    assert_eq!(polygons, 0);
+    let barcode = counted(&record(&snapshot, &Appearance::default(), &options(&[LayerId::F_SILKS])));
+    let [lines, arcs, polygons, texts] = barcode[&LayerId::F_SILKS];
+    assert_eq!((lines, arcs, texts), (0, 0, 0));
+    assert!(polygons > 0, "the barcode");
+}
+
+#[test]
+fn plot_follows_the_zone_display_mode() {
+    let Some(snapshot) = load("pic_programmer") else { return };
+    let zones: Vec<_> = snapshot.board.zones.iter().filter(|z| z.keepout.is_none()).collect();
+    let layer = zones.iter().find_map(|z| z.fills.first()).expect("a filled zone").0;
+    let fills = zones.iter().flat_map(|z| z.fills.iter()).filter(|f| f.0 == layer).count();
+    let outlines = zones.iter().filter(|z| z.layers.contains(layer)).count();
+    let mut appearance = Appearance::default();
+    // Polygons as (filled, not filled).
+    let polygons = |appearance: &Appearance| {
+        let calls = record(&snapshot, appearance, &options(&[layer]));
+        let count = |want: bool| {
+            calls.iter().filter(|c| matches!(c, Call::Draw(Primitive::Polygon { filled, .. }) if *filled == want)).count()
+        };
+        (count(true), count(false))
+    };
+    let (filled, open) = polygons(&appearance);
+    appearance.set_zone_display(ZoneDisplayMode::Outline);
+    assert_eq!(polygons(&appearance), (filled - fills, open + outlines));
+    appearance.set_zone_display(ZoneDisplayMode::Hidden);
+    assert_eq!(polygons(&appearance), (filled - fills, open));
+}
+
 /// A format that writes the number of drawing calls of each finished document.
 struct CountFormat;
 
@@ -251,16 +335,16 @@ impl Plotter for CountPlotter {
     fn begin_layer(&mut self, layer: &ticad_plot::PlotLayer) {
         self.0.begin_layer(layer);
     }
-    fn line(&mut self, a: ticad_model::Point, b: ticad_model::Point, width: ticad_model::Nm) {
+    fn line(&mut self, a: Point, b: Point, width: ticad_model::Nm) {
         self.0.line(a, b, width);
     }
-    fn arc(&mut self, start: ticad_model::Point, mid: ticad_model::Point, end: ticad_model::Point, width: ticad_model::Nm) {
+    fn arc(&mut self, start: Point, mid: Point, end: Point, width: ticad_model::Nm) {
         self.0.arc(start, mid, end, width);
     }
-    fn polygon(&mut self, rings: &[Vec<ticad_model::Point>], filled: bool, width: ticad_model::Nm) {
+    fn polygon(&mut self, rings: &[Vec<Point>], filled: bool, width: ticad_model::Nm) {
         self.0.polygon(rings, filled, width);
     }
-    fn text(&mut self, text: &ticad_model::annot::TextItem) {
+    fn text(&mut self, text: &TextItem) {
         self.0.text(text);
     }
     fn end(&mut self) {

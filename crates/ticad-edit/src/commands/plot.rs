@@ -53,7 +53,7 @@ pub fn register_with(reg: &mut Registry, formats: Formats) -> Result<(), String>
     s.params = vec![
         ParamSpec::optional("format", ParamType::Text, Value::Text(String::new()))
             .doc("Vector file format; empty lists what would be plotted."),
-        ParamSpec::optional("layers", ParamType::TextList, Value::Text(String::new()))
+        ParamSpec::optional_keep("layers", ParamType::TextList)
             .doc("Layers to plot, e.g. F.Cu,Edge.Cuts (default: the layers shown)."),
         ParamSpec::optional("dir", ParamType::Text, Value::Text(String::new()))
             .doc("Output folder (default: the board's folder)."),
