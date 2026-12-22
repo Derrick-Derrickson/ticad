@@ -11,6 +11,3 @@ ticad-engine = { path = "../ticad-engine" }
 base64 = "0.22"
 getrandom = "0.3"
 serde_json = "1"
-
-[dev-dependencies]
-ticad-testkit = { path = "../ticad-testkit" }
