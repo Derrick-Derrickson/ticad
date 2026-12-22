@@ -651,30 +651,55 @@ fn check_footprint_children(b: &Board, f: &Footprint) -> Result<(), OpError> {
 }
 
 fn validate_wire_bond(b: &Board, w: &mut ticad_model::wire_bond::WireBond) -> Result<(), OpError> {
-    let (fi_a, pi_a) = ticad_model::wire_bond::locate_pad(b, &w.die_pad)
-        .ok_or_else(|| OpError(format!("wire bond {}: unknown die pad '{}'", w.uuid, w.die_pad)))?;
-    let (fi_b, pi_b) = ticad_model::wire_bond::locate_pad(b, &w.finger_pad)
-        .ok_or_else(|| OpError(format!("wire bond {}: unknown finger pad '{}'", w.uuid, w.finger_pad)))?;
-    if w.die_pad == w.finger_pad {
-        return Err(OpError("wire bond cannot join a pad to itself".into()));
-    }
-    let net_a = b.footprints[fi_a].pads[pi_a].net;
-    let net_b = b.footprints[fi_b].pads[pi_b].net;
-    if net_a != net_b {
-        return Err(OpError(format!(
-            "wire bond cannot join pads of different nets ('{}' and '{}')",
-            b.net_name(net_a),
-            b.net_name(net_b)
-        )));
-    }
-    if w.net == NetId::NONE {
-        w.net = net_a;
-    } else if w.net != net_a {
-        return Err(OpError(format!(
-            "wire bond net '{}' does not match its pads' net '{}'",
-            b.net_name(w.net),
-            b.net_name(net_a)
-        )));
+    let pad_a = if w.die_pad.is_empty() {
+        None
+    } else {
+        Some(
+            ticad_model::wire_bond::locate_pad(b, &w.die_pad)
+                .ok_or_else(|| OpError(format!("wire bond {}: unknown die pad '{}'", w.uuid, w.die_pad)))?,
+        )
+    };
+    let pad_b = if w.finger_pad.is_empty() {
+        None
+    } else {
+        Some(
+            ticad_model::wire_bond::locate_pad(b, &w.finger_pad)
+                .ok_or_else(|| OpError(format!("wire bond {}: unknown finger pad '{}'", w.uuid, w.finger_pad)))?,
+        )
+    };
+    if let (Some((fi_a, pi_a)), Some((fi_b, pi_b))) = (pad_a, pad_b) {
+        if w.die_pad == w.finger_pad {
+            return Err(OpError("wire bond cannot join a pad to itself".into()));
+        }
+        let net_a = b.footprints[fi_a].pads[pi_a].net;
+        let net_b = b.footprints[fi_b].pads[pi_b].net;
+        if net_a != net_b {
+            return Err(OpError(format!(
+                "wire bond cannot join pads of different nets ('{}' and '{}')",
+                b.net_name(net_a),
+                b.net_name(net_b)
+            )));
+        }
+        if w.net == NetId::NONE {
+            w.net = net_a;
+        } else if w.net != net_a {
+            return Err(OpError(format!(
+                "wire bond net '{}' does not match its pads' net '{}'",
+                b.net_name(w.net),
+                b.net_name(net_a)
+            )));
+        }
+    } else if let Some((fi, pi)) = pad_a.or(pad_b) {
+        let net = b.footprints[fi].pads[pi].net;
+        if w.net == NetId::NONE {
+            w.net = net;
+        } else if w.net != net {
+            return Err(OpError(format!(
+                "wire bond net '{}' does not match its pad's net '{}'",
+                b.net_name(w.net),
+                b.net_name(net)
+            )));
+        }
     }
     Ok(())
 }
