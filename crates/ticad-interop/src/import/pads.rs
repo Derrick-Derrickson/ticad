@@ -7,8 +7,9 @@
 //!
 //! Sections read: `*PCB*`, `*MISC*` (layers, net classes, rule sets), `*PARTDECAL*`,
 //! `*PARTTYPE*`, `*PARTS*`, `*VIA*`, `*LINES*`, `*TEXT*`, `*NET*` and `*ROUTE*` (`*SIGNAL*`
-//! records) and `*POUR*`. Everything else, and every record that is not understood, is listed in
-//! the [`ImportReport`] with its section and line.
+//! records) and `*POUR*`. Other sections, and records of these sections that are not understood,
+//! are listed in the [`ImportReport`] with their section and line. Of `*MISC*`, the blocks other
+//! than layers, net classes and rule sets (settings and dictionaries) are passed over.
 //!
 //! Records as read, beyond the decals:
 //!
@@ -77,6 +78,8 @@ impl Importer for PadsImporter {
 const UNROUTED: i64 = 65;
 /// The most copper layers a board may claim.
 const MAX_COPPER: i64 = 32;
+/// The deepest `{ }` nesting of `*MISC*` that is read.
+const MAX_DEPTH: usize = 64;
 
 type Line<'a> = (usize, &'a str);
 
@@ -150,12 +153,16 @@ impl<'a> Node<'a> {
 }
 
 /// The blocks of `*MISC*`. A line followed by `{` heads a block; `:` tokens are ignored.
-fn tree<'a>(lines: &[Line<'a>]) -> Node<'a> {
+fn tree<'a>(lines: &[Line<'a>]) -> Result<Node<'a>, String> {
     let mut stack = vec![Node::default()];
     let mut pending: Option<(usize, Vec<&'a str>)> = None;
     for &(ln, text) in lines {
         let tok: Vec<&str> = text.split_whitespace().filter(|t| *t != ":").collect();
         if text == "{" {
+            // `walk` and the drop of the tree recurse once per level.
+            if stack.len() > MAX_DEPTH {
+                return Err(format!("line {ln}: blocks are nested more than {MAX_DEPTH} deep"));
+            }
             let (line, head) = pending.take().unwrap_or((ln, Vec::new()));
             stack.push(Node { head, line, ..Node::default() });
             continue;
@@ -183,7 +190,7 @@ fn tree<'a>(lines: &[Line<'a>]) -> Node<'a> {
     }
     let mut root = stack.pop().unwrap_or_default();
     root.leaves.extend(pending);
-    root
+    Ok(root)
 }
 
 fn walk<'n, 'a>(n: &'n Node<'a>, out: &mut Vec<&'n Node<'a>>) {
@@ -596,6 +603,24 @@ fn layers(cx: &mut Ctx<'_>, misc: &Node<'_>, sections: &[Section<'_>], options: 
     Ok(())
 }
 
+/// A net class that sets nothing.
+fn empty_class(name: &str) -> NetClass {
+    NetClass {
+        name: name.to_owned(),
+        clearance: None,
+        track_width: None,
+        via_diameter: None,
+        via_drill: None,
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: None,
+        patterns: Vec::new(),
+    }
+}
+
 /// Net classes and rule sets of `*MISC*`.
 fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
     let mut nodes = Vec::new();
@@ -606,20 +631,7 @@ fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
             ["NET_CLASS", name, ..] if n.leaves.iter().any(|(_, t)| t.first() == Some(&"NET")) => {
                 let rules = Arc::make_mut(&mut cx.board.rules);
                 let idx = rules.netclasses().len();
-                rules.netclasses_mut().push(NetClass {
-                    name: (*name).to_owned(),
-                    clearance: None,
-                    track_width: None,
-                    via_diameter: None,
-                    via_drill: None,
-                    diff_pair_gap: None,
-                    microvia_diameter: None,
-                    microvia_drill: None,
-                    diff_pair_width: None,
-                    diff_pair_via_gap: None,
-                    priority: None,
-                    patterns: Vec::new(),
-                });
+                rules.netclasses_mut().push(empty_class(name));
                 for (_, t) in &n.leaves {
                     if let ["NET", net, ..] = t.as_slice() {
                         rules.net_to_class_mut().entry((*net).to_owned()).or_default().push(idx);
@@ -634,12 +646,21 @@ fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
     }
 
     let mut defaults: Vec<Rule> = Vec::new();
-    let mut scoped: Vec<Rule> = Vec::new();
+    let mut by_class: Vec<Rule> = Vec::new();
+    let mut by_net: Vec<Rule> = Vec::new();
+    // The smallest values of any translated rule set: the board minimums may not be above them.
+    let (mut low_clearance, mut low_width) = (None::<Nm>, None::<Nm>);
     for set in nodes.iter().filter(|n| n.head.first() == Some(&"RULE_SET")) {
-        let target: Vec<&str> = set
-            .child("FOR")
-            .map(|f| f.leaves.iter().flat_map(|(_, t)| t.iter().copied()).collect())
-            .unwrap_or_default();
+        // `FOR` heads a block, or names its target on its own line.
+        let target: Vec<&str> = match set.child("FOR") {
+            Some(f) => f.leaves.iter().flat_map(|(_, t)| t.iter().copied()).collect(),
+            None => set
+                .leaves
+                .iter()
+                .filter(|(_, t)| t.first() == Some(&"FOR"))
+                .flat_map(|(_, t)| t.iter().skip(1).copied())
+                .collect(),
+        };
         let (label, scope) = match target.as_slice() {
             [] | ["DEFAULT"] => ("default".to_owned(), None),
             ["NET_CLASS", name] if classes.contains_key(*name) => ((*name).to_owned(), Some(("NetClass", *name))),
@@ -682,7 +703,13 @@ fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
         };
         let clearance = get("TRACK_TO_TRACK");
         let (min, opt, max) = (get("MIN_TRACK_WIDTH"), get("REC_TRACK_WIDTH"), get("MAX_TRACK_WIDTH"));
-        let out = if scope.is_none() { &mut defaults } else { &mut scoped };
+        let out = match scope {
+            None => &mut defaults,
+            Some(("NetClass", _)) => &mut by_class,
+            Some(_) => &mut by_net,
+        };
+        low_clearance = low_clearance.into_iter().chain(clearance).min();
+        low_width = low_width.into_iter().chain(min).min();
         if min.is_some() || opt.is_some() || max.is_some() {
             out.push(rule(RuleKind::TrackWidth, "width", MinOptMax { min, opt, max }));
             cx.report.imported_rules += 1;
@@ -696,13 +723,9 @@ fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
             None => {
                 if let Some(c) = clearance {
                     rules.clearance = c;
-                    rules.min_clearance = c;
                 }
                 if let Some(w) = opt.or(min) {
                     rules.track_width = w;
-                }
-                if let Some(w) = min {
-                    rules.min_track_width = w;
                 }
                 if let Some(c) = get("TRACK_TO_BOARD") {
                     rules.min_copper_edge_clearance = c;
@@ -737,8 +760,28 @@ fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
             }
         }
     }
-    // Later rules win, so the narrower scopes follow the defaults.
-    defaults.append(&mut scoped);
+    let has_default = |kind: RuleKind| defaults.iter().any(|r| r.kind == kind && r.values.0.iter().any(|(_, v)| v.min.is_some()));
+    let (clearance_floor, width_floor) = (has_default(RuleKind::Clearance), has_default(RuleKind::TrackWidth));
+    let rules = Arc::make_mut(&mut cx.board.rules);
+    if let Some(c) = low_clearance.filter(|_| clearance_floor) {
+        rules.min_clearance = c;
+    }
+    if let Some(w) = low_width.filter(|_| width_floor) {
+        rules.min_track_width = w;
+    }
+    // A class that sets no value of its own takes it from the Default class; without one a net
+    // of the class would get zero.
+    if !classes.is_empty() && !classes.contains_key("Default") {
+        let default = NetClass {
+            clearance: Some(rules.clearance),
+            track_width: Some(rules.track_width),
+            ..empty_class("Default")
+        };
+        rules.netclasses_mut().push(default);
+    }
+    // Later rules win: the defaults, then net classes, then nets, as PADS ranks them.
+    defaults.append(&mut by_class);
+    defaults.append(&mut by_net);
     if !defaults.is_empty() {
         for (i, r) in defaults.iter_mut().enumerate() {
             r.priority = i;
@@ -972,6 +1015,10 @@ fn parts(cx: &mut Ctx<'_>, sections: &[Section<'_>], decals: &HashMap<String, Pa
             let t: Vec<&str> = text.split_whitespace().collect();
             // Everything else in the section is a label or an attribute of the part before.
             if t.len() < 7 || !t[2..5].iter().all(|v| is_number(v)) || !matches!(t[5], "U" | "G") {
+                // A label line has a number where a part has its mirror flag.
+                if t.len() >= 7 && t[2..5].iter().all(|v| is_number(v)) && matches!(t[6], "N" | "M") {
+                    cx.drop_object("PARTS", line, format!("part {}: glue flag \"{}\" is not understood", t[0], t[5]));
+                }
                 continue;
             }
             let reference = t[0];
@@ -1323,12 +1370,13 @@ fn import_text(src: &str, file: &str, options: &ImportOptions) -> Result<(Board,
         cx.approx_object("HEADER", 1, format!("format version of \"{header}\" is not a known one; read as version 9"));
     }
     let misc_lines: Vec<Line<'_>> = sections.iter().filter(|s| s.name == "MISC").flat_map(|s| s.lines.clone()).collect();
-    let misc = tree(&misc_lines);
-    layers(&mut cx, &misc, &sections, options)?;
-    rules(&mut cx, &misc)?;
+    let misc = tree(&misc_lines).map_err(|e| format!("*MISC*: {e}"))?;
+    let in_section = |name: &str, e: String| format!("*{name}*: {e}");
+    layers(&mut cx, &misc, &sections, options).map_err(|e| in_section("MISC", e))?;
+    rules(&mut cx, &misc).map_err(|e| in_section("MISC", e))?;
     for s in &sections {
         match s.name.as_str() {
-            "VIA" => via_defs(&mut cx, s)?,
+            "VIA" => via_defs(&mut cx, s).map_err(|e| in_section("VIA", e))?,
             "PCB" | "MISC" | "PARTDECAL" | "PARTTYPE" | "PARTS" | "NET" | "ROUTE" | "LINES" | "TEXT" | "POUR" | "END" => {}
             name => {
                 if !s.lines.is_empty() {
@@ -1339,18 +1387,19 @@ fn import_text(src: &str, file: &str, options: &ImportOptions) -> Result<(Board,
     }
     // Vias and the netlist come before the parts that use them.
     for s in sections.iter().filter(|s| s.name == "NET" || s.name == "ROUTE") {
-        signals(&mut cx, s)?;
+        signals(&mut cx, s).map_err(|e| in_section(&s.name, e))?;
     }
     let basic = header.contains("BASIC");
     let decals = decals(&sections, basic, version.unwrap_or(9))?;
-    parts(&mut cx, &sections, &decals)?;
+    parts(&mut cx, &sections, &decals).map_err(|e| in_section("PARTS", e))?;
     for s in &sections {
         match s.name.as_str() {
-            "LINES" => drawings(&mut cx, s)?,
-            "TEXT" => texts(&mut cx, s)?,
-            "POUR" => pours(&mut cx, s)?,
-            _ => {}
+            "LINES" => drawings(&mut cx, s),
+            "TEXT" => texts(&mut cx, s),
+            "POUR" => pours(&mut cx, s),
+            _ => Ok(()),
         }
+        .map_err(|e| in_section(&s.name, e))?;
     }
     Ok((cx.board, cx.report))
 }

@@ -9,6 +9,8 @@ use ticad_interop::loss::LossKind;
 use ticad_model::integrity::check_integrity;
 use ticad_model::{Board, GraphicGeom, LayerId, PadKind, Point, TrackGeom};
 use ticad_rules::model::{RuleKind, RuleSet};
+use ticad_geom::ItemRef;
+use ticad_rules::{Resolver, Subject};
 
 fn sample(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pads/boards").join(name)
@@ -155,6 +157,38 @@ fn req_lib_172_pads_rules_and_net_classes_translated() {
     assert!(has(LossKind::DroppedRule, "GROUP DDR"), "{}", report.to_text());
 }
 
+// req: REQ_LIB_172
+#[test]
+fn pads_scoped_rules_resolve_as_the_source_ranks_them() {
+    // The net rule set comes first and the class `Bare` has no rule set.
+    let set = |target: &str, values: &str| format!("RULE_SET (1)\n{{\n{target}\nCLEARANCE_RULE\n{{\n{values}\n}}\n}}\n");
+    let text = [
+        "!PADS-POWERPCB-V9.4-MILS!\n*MISC*\nNET_CLASS DATA\n{\nNET_CLASS Fine\n{\nNET A\n}\nNET_CLASS Bare\n{\nNET C\n}\n}\n",
+        &set("FOR : NET A", "TRACK_TO_TRACK 4\nMIN_TRACK_WIDTH 3"),
+        &set("FOR :\n{\nDEFAULT\n}", "TRACK_TO_TRACK 8\nMIN_TRACK_WIDTH 6\nREC_TRACK_WIDTH 8"),
+        &set("FOR :\n{\nNET_CLASS Fine\n}", "TRACK_TO_TRACK 5\nMIN_TRACK_WIDTH 4"),
+        "*ROUTE*\n*SIGNAL* A\n0 0 1 8 0\n100 0 1 8 0\n*SIGNAL* B\n0 50 1 8 0\n100 50 1 8 0\n*SIGNAL* C\n0 90 1 8 0\n100 90 1 8 0\n*END*\n",
+    ]
+    .concat();
+    let (board, report) = import_str("scopes", &text, &ImportOptions::default()).expect("import");
+    let mils = |v: i64| v * 25_400;
+    let resolver = Resolver::new(&board);
+    let track = |net: &str| {
+        let i = board.tracks.iter().position(|t| board.net_name(t.net) == net).expect(net);
+        Subject { item: ItemRef::Track(i as u32), net: board.tracks.iter().nth(i).unwrap().net, prims: &[] }
+    };
+    let clearance = |a: &str, b: &str| resolver.clearance(&board, track(a), track(b), Some(LayerId::F_CU));
+    // The net rule set (4) wins over the class rule set (5) and the default (8).
+    assert_eq!(clearance("A", "B"), mils(4), "{}\n{}", board.custom_rules, report.to_text());
+    assert_eq!(clearance("B", "A"), mils(4));
+    assert_eq!(clearance("B", "C"), mils(8));
+    // The board minimums do not clamp the narrower rules.
+    assert_eq!((board.rules.min_clearance, board.rules.min_track_width), (mils(4), mils(3)));
+    // A class without a rule set keeps the board defaults.
+    let c = board.net("C").expect("C");
+    assert_eq!((board.net_clearance(c), board.net_track_width(c)), (mils(8), mils(8)));
+}
+
 #[test]
 fn pads_units_are_exact_and_bad_files_are_refused() {
     let board = |units: &str, x: &str| {
@@ -172,7 +206,9 @@ fn pads_units_are_exact_and_bad_files_are_refused() {
     let cut = board("MILS", "1").replace("*END*\n", "");
     assert!(import_str("cut", &cut, &opts).unwrap_err().contains("*END*"));
     let short = "!PADS-POWERPCB-V9.4-MILS!\n*LINES*\nB BOARD 0 0 1\nOPEN 9 1 0\n0 0\n*END*\n";
-    assert!(import_str("short", short, &opts).unwrap_err().contains("line 4"));
+    assert!(import_str("short", short, &opts).unwrap_err().contains("*LINES*: line 4"));
+    let deep = format!("!PADS-POWERPCB-V9.4-MILS!\n*MISC*\n{}*END*\n", "{\n".repeat(200_000));
+    assert!(import_str("deep", &deep, &opts).unwrap_err().contains("nested"));
     assert!(import_str("nounit", "!PADS-POWERPCB-V9.4!\n*END*\n", &opts).unwrap_err().contains("units"));
 }
 
