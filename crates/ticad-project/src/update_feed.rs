@@ -5,7 +5,9 @@
 use std::fmt;
 
 pub use semver::Version;
-use serde::Deserialize;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 /// The largest reply read. A full page of 100 releases with long notes stays well below it.
 pub const MAX_RELEASE_LIST_BYTES: usize = 16 * 1024 * 1024;
@@ -56,6 +58,28 @@ struct Entry {
     html_url: String,
 }
 
+/// An element that has to be a JSON object: a derived struct alone would also take an array of
+/// its fields in order.
+struct Object(Entry);
+
+impl<'de> Deserialize<'de> for Object {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor;
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = Object;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a release object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object, A::Error> {
+                Entry::deserialize(MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
 /// The releases of one reply.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReleaseList {
@@ -70,10 +94,11 @@ impl ReleaseList {
         if reply.len() > MAX_RELEASE_LIST_BYTES {
             return Err(ReleaseListError::TooLarge);
         }
-        let entries: Vec<Entry> =
+        let entries: Vec<Object> =
             serde_json::from_slice(reply).map_err(|e| ReleaseListError::Malformed(e.to_string()))?;
         let releases = entries
             .into_iter()
+            .map(|Object(entry)| entry)
             .filter(|e| is_web_page(&e.html_url))
             .filter_map(|e| {
                 let version = parse_tag(&e.tag_name)?;

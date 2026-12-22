@@ -106,13 +106,14 @@ fn release_list_ignores_drafts_and_prereleases_by_default() {
 fn release_list_rejects_malformed_document_without_panic() {
     let deep_array = "[".repeat(100_000);
     let deep_object = r#"[{"tag_name":"#.to_string() + &r#"{"a":"#.repeat(100_000);
-    let bad: [&[u8]; 14] = [
+    let bad: [&[u8]; 15] = [
         b"",
         b"not json",
         b"<html>rate limited</html>",
         br#"{"message":"Not Found"}"#,
         b"null",
         b"[1,2,3]",
+        br#"[["v9.0.0",false,false,null,"https://a"]]"#,
         b"[{}]",
         b"[{\"tag_name\":\"v1.0.0\"}]",
         br#"[{"tag_name":1,"draft":false,"prerelease":false,"html_url":"https://a"}]"#,

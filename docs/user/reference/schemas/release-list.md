@@ -38,4 +38,4 @@ A release whose tag has a pre-release part (`-rc.1`, `-beta`) counts as a pre-re
 
 ## What is rejected
 
-A reply that is not a JSON array, that has an element without `tag_name`, `draft`, `prerelease` or `html_url`, that has a field of the wrong type, or that is larger than 16 MiB is rejected as a whole. An element whose tag is not a semantic version, or whose `html_url` is not such an `https://` address, is left out and the rest of the list is read.
+A reply that is not a JSON array, that has an element which is not an object or is without `tag_name`, `draft`, `prerelease` or `html_url`, that has a field of the wrong type, or that is larger than 16 MiB is rejected as a whole. An element whose tag is not a semantic version, or whose `html_url` is not such an `https://` address, is left out and the rest of the list is read.
