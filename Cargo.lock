@@ -4030,6 +4030,7 @@ dependencies = [
  "ticad-core",
  "ticad-geom",
  "ticad-model",
+ "ticad-rules",
  "ticad-sexpr",
 ]
 
