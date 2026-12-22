@@ -19,13 +19,15 @@ PATTERNS = [re.compile(p) for p in (
     r"\bextern\s+crate\s+libc\b",
     r"\buse\s+libc\b",
     r"\bnix::",
+    r"\bconsts::(OS|FAMILY)\b",
 )]
 # Hard-coded directories and separators. Not applied to test code (tests/, benches/ and
 # #[cfg(test)] items), where made-up paths are data.
 PATH_PATTERNS = [re.compile(p) for p in (
     # A string literal that starts with a system directory or a Windows drive.
     r'"/(usr|etc|tmp|var|home|opt|proc|sys|dev|run|bin|sbin|mnt|Library|System|Applications|Users|Volumes)(/|")',
-    r'"[A-Za-z]:\\\\',
+    r'"[A-Za-z]:(\\\\|/)',
+    r'\br#*"[A-Za-z]:[\\\\/]',
     # Per-user directories and the variables that name them.
     r'"\.(config|cache|local/share)(/|")',
     r'"(XDG_[A-Z_]+|APPDATA|LOCALAPPDATA|USERPROFILE)"',
@@ -35,6 +37,8 @@ PATH_PATTERNS = [re.compile(p) for p in (
     r"""^(?!.*'\\\\').*\}/.*\.display\(\)""",
 )]
 TEST_DIRS = {"tests", "benches"}
+STATEMENT = re.compile(r"(pub(\([^)]*\))?\s+)?(const(?!\s+fn\b)|static|use|type|let)\b")
+CLOSER = re.compile(r"[}\])]+[;,]?")
 # Cargo.toml: target-specific tables or OS-specific crates outside the platform crate.
 TOML_PATTERNS = [re.compile(p) for p in (
     r"^\s*\[\s*(\w[\w-]*\.)?target\b",
@@ -54,8 +58,9 @@ def skipped(rel: Path) -> bool:
 
 def without_test_items(lines):
     """Blanks every #[cfg(test)] item, keeping line numbers. An item ends on its first line
-    (`;` or `}`) or at the closing brace with the same indentation."""
-    out, indent, started = [], None, False
+    (`;`, `}` or a field's `,`), at a closing bracket with the same indentation, or, for a
+    declaration without a body (`const`, `static`, ...), on the first line ending in `;`."""
+    out, indent, started, statement = [], None, False, False
     for line in lines:
         text = line.strip()
         if indent is None:
@@ -70,9 +75,13 @@ def without_test_items(lines):
             if text.startswith("#["):
                 continue
             started = True
-            if text.endswith((";", "}")):
+            statement = bool(STATEMENT.match(text))
+            balanced = all(text.count(a) == text.count(b) for a, b in ("()", "[]", "{}"))
+            if balanced and text.endswith((";", "}", ",")):
                 indent = None
-        elif line.rstrip() == indent + "}":
+        elif (statement and text.endswith(";")) or (
+            line.startswith(indent) and CLOSER.fullmatch(line[len(indent):].rstrip())
+        ):
             indent = None
     return out
 

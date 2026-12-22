@@ -69,6 +69,13 @@ fn platform_lint_finds_fixture_violation() {
         "fn f(d: &std::path::Path) -> String { format!(\"{}/x\", d.display()) }\n",
         "fn f(d: &std::path::Path) { d.to_string_lossy().split('/').count(); }\n",
         "#[cfg(test)]\nmod tests {\n}\nconst D: &str = \"/tmp/x\";\n",
+        // Code after a test-only item that does not end in a brace is still scanned.
+        "#[cfg(test)]\nconst A: &[u8] = &[\n    1,\n];\nconst D: &str = \"/tmp/x\";\n",
+        "#[cfg(test)]\nstatic A: u8 =\n    1;\nconst D: &str = \"/tmp/x\";\n",
+        "struct S {\n    #[cfg(test)]\n    a: u8,\n}\nconst D: &str = \"/tmp/x\";\n",
+        "const D: &str = r\"C:\\Tools\";\n",
+        "const D: &str = \"C:/Tools\";\n",
+        "fn f() -> bool { std::env::consts::OS == \"linux\" }\n",
     ] {
         let out = lint_of(code);
         assert_eq!(out.status.code(), Some(1), "fixture {code:?} must fail the lint");
