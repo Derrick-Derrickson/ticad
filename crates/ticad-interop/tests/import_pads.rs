@@ -1,0 +1,188 @@
+//! PADS ASCII board importer (T4.080). The sample boards in `fixtures/pads/boards` are written
+//! by hand for these tests; each has its reference counts beside it.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use ticad_interop::import::{ImportOptions, ImportReport, ImporterRegistry, LayerMap};
+use ticad_interop::loss::LossKind;
+use ticad_model::integrity::check_integrity;
+use ticad_model::{Board, GraphicGeom, LayerId, PadKind, Point, TrackGeom};
+use ticad_rules::model::{RuleKind, RuleSet};
+
+fn sample(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pads/boards").join(name)
+}
+
+fn import(path: &Path, options: &ImportOptions) -> Result<(Board, ImportReport), String> {
+    ImporterRegistry::with_builtins().import_file(path, None, options).map_err(|e| e.0)
+}
+
+fn load(name: &str) -> (Board, ImportReport) {
+    import(&sample(name), &ImportOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+/// Import `text` from a temporary file that is removed again.
+fn import_str(tag: &str, text: &str, options: &ImportOptions) -> Result<(Board, ImportReport), String> {
+    let path = std::env::temp_dir().join(format!("ticad-pads-{tag}-{}.asc", std::process::id()));
+    std::fs::write(&path, text).expect("write temp board");
+    let out = import(&path, options);
+    std::fs::remove_file(&path).expect("remove temp board");
+    out
+}
+
+/// Board coordinates of a PADS point in mils.
+fn mil(x: f64, y: f64) -> Point {
+    Point::new((x * 25_400.0).round() as i64, (-y * 25_400.0).round() as i64)
+}
+
+fn close(a: Point, b: Point) -> bool {
+    (a.x - b.x).abs() <= 2 && (a.y - b.y).abs() <= 2
+}
+
+fn pad(b: &Board, reference: &str, number: &str) -> (Point, String, PadKind) {
+    let f = b.footprints.iter().find(|f| f.reference == reference).expect(reference);
+    let p = f.pads.iter().find(|p| p.number == number).expect(number);
+    (p.pos, b.net_name(p.net).to_owned(), p.kind)
+}
+
+// req: REQ_LIB_169
+#[test]
+fn req_lib_169_pads_ascii_board_import() {
+    for name in ["two_layer_mils", "four_layer_metric"] {
+        let (board, report) = load(&format!("{name}.asc"));
+        let text = std::fs::read_to_string(sample(&format!("{name}.json"))).expect("reference figures");
+        let expected: BTreeMap<String, usize> = serde_json::from_str(&text).expect("reference figures");
+        let actual: BTreeMap<String, usize> = [
+            ("copper_layers", board.layers.iter().filter(|l| l.id.is_copper()).count()),
+            ("footprints", board.footprints.len()),
+            ("pads", board.footprints.iter().map(|f| f.pads.len()).sum()),
+            ("tracks", board.tracks.len()),
+            ("vias", board.vias.len()),
+            ("zones", board.zones.len()),
+            ("nets", board.nets.len() - 1),
+            ("outline_items", board.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).count()),
+            ("texts", board.texts.len()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        assert_eq!(actual, expected, "{name}\n{}", report.to_text());
+        assert_eq!(check_integrity(&board), Vec::new(), "{name}");
+        assert_eq!(report.format, "pads");
+    }
+
+    let (board, report) = load("two_layer_mils.asc");
+    // Placement, the bottom side and the nets of the pads.
+    for (reference, number, x, y, net) in [
+        ("R1", "1", 970.0, 1000.0, "VCC"),
+        ("R1", "2", 1030.0, 1000.0, "SIG"),
+        ("R2", "1", 2000.0, 1030.0, "SIG"),
+        ("R2", "2", 2000.0, 970.0, "GND"),
+        ("J1", "2", 300.0, 500.0, "GND"),
+    ] {
+        let (pos, actual, _) = pad(&board, reference, number);
+        assert!(close(pos, mil(x, y)), "{reference}.{number} at {pos:?}");
+        assert_eq!(actual, net, "{reference}.{number}");
+    }
+    assert_eq!(pad(&board, "J1", "1").2, PadKind::ThruHole);
+    let r2 = board.footprints.iter().find(|f| f.reference == "R2").unwrap();
+    assert_eq!((r2.layer, r2.value.as_str()), (LayerId::B_CU, "RES10K"));
+    // Tracks, the arc (its corner in the file is the centre) and the via.
+    let arc = board.tracks.iter().find_map(|t| match t.geom {
+        TrackGeom::Arc { start, mid, end } => Some((start, mid, end, t.width)),
+        TrackGeom::Segment { .. } => None,
+    });
+    let (start, mid, end, width) = arc.expect("arc track");
+    let d = 100.0 * std::f64::consts::FRAC_1_SQRT_2;
+    assert!(close(start, mil(200.0, 900.0)) && close(end, mil(300.0, 1000.0)));
+    assert!(close(mid, mil(300.0 - d, 900.0 + d)), "{mid:?}");
+    assert_eq!(width, 254_000);
+    let via = board.vias.iter().next().unwrap();
+    assert_eq!((via.pos, via.size, via.drill, via.layers), (mil(1500.0, 1000.0), 914_400, 457_200, (LayerId::F_CU, LayerId::B_CU)));
+    // The pour outline is a zone of its net; the keep-out keeps its restrictions.
+    let pour = board.zones.iter().find(|z| z.keepout.is_none()).unwrap();
+    assert_eq!(board.net_name(pour.net), "GND");
+    assert_eq!(pour.layers.iter().collect::<Vec<_>>(), [LayerId::B_CU]);
+    let k = board.zones.iter().find_map(|z| z.keepout.as_ref()).unwrap();
+    assert!(k.tracks && k.vias && !k.copperpour);
+    assert!(report.to_text().contains("poured copper is not read"));
+    // Stack thicknesses in mils.
+    assert_eq!(board.stack.layers[1].thickness(), 1_524_000);
+
+    // Metric file without font lines: a partial via, and an unknown section with its line.
+    let (board, report) = load("four_layer_metric.asc");
+    assert!(board.vias.iter().any(|v| v.layers == (LayerId::F_CU, LayerId::inner(1))));
+    assert_eq!(pad(&board, "TP1", "1").0, Point::new(10_000_000, -2_000_000));
+    assert_eq!(pad(&board, "U1", "3").1, "C");
+    // U2 is on the bottom at 180 degrees: mirrored left to right, then turned.
+    assert_eq!(pad(&board, "U2", "1").0, Point::new(13_050_000, -6_000_000));
+    assert!(board.graphics.iter().any(|g| g.layer == LayerId::inner(1)
+        && matches!(g.geom, GraphicGeom::Poly(_))
+        && board.net_name(g.net) == "B"));
+    let cluster = report.entries().iter().find(|e| e.reason.contains("*CLUSTER*")).expect("cluster entry");
+    assert_eq!(cluster.location.line, Some(7));
+}
+
+// req: REQ_LIB_172
+#[test]
+fn req_lib_172_pads_rules_and_net_classes_translated() {
+    let (board, report) = load("two_layer_mils.asc");
+    let mils = |v: i64| v * 25_400;
+    let r = &board.rules;
+    assert_eq!((r.clearance, r.track_width, r.min_track_width), (mils(8), mils(8), mils(6)));
+    assert_eq!((r.min_copper_edge_clearance, r.min_hole_to_hole), (mils(20), mils(15)));
+    let class = &r.netclasses()[r.netclasses().iter().position(|c| c.name == "Power").expect("Power")];
+    assert_eq!((class.clearance, class.track_width), (Some(mils(12)), Some(mils(20))));
+    for net in ["VCC", "GND"] {
+        assert_eq!(r.net_to_class().get(net).map(Vec::len), Some(1), "{net}");
+    }
+
+    let set = RuleSet::parse(&board.custom_rules);
+    let find = |name: &str| set.0.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}: {}", board.custom_rules));
+    let width = find("width Power");
+    let v = width.constraint(&RuleKind::TrackWidth).unwrap();
+    assert_eq!((v.min, v.opt, v.max), (Some(mils(10)), Some(mils(20)), Some(mils(200))));
+    assert!(width.condition.is_some());
+    assert!(find("width default").condition.is_none());
+    assert_eq!(find("clearance SIG").constraint(&RuleKind::Clearance).unwrap().min, Some(mils(9)));
+
+    let has = |kind: LossKind, text: &str| {
+        report.entries().iter().any(|e| e.kind == kind && format!("{} {}", e.item, e.reason).contains(text) && e.location.line.is_some())
+    };
+    assert!(has(LossKind::ApproximatedRule, "PAD_TO_TRACK"), "{}", report.to_text());
+    assert!(has(LossKind::DroppedRule, "HIGH_SPEED_RULE"), "{}", report.to_text());
+    assert!(has(LossKind::DroppedRule, "GROUP DDR"), "{}", report.to_text());
+}
+
+#[test]
+fn pads_units_are_exact_and_bad_files_are_refused() {
+    let board = |units: &str, x: &str| {
+        format!("!PADS-POWERPCB-V9.4-{units}! DESIGN DATABASE ASCII FILE 1.0\n*LINES*\nB BOARD 0 0 1\nOPEN 2 1 0\n0 0\n{x} 0\n*END*\n")
+    };
+    for (units, x, nm) in [("BASIC", "38100000", 25_400_000), ("MILS", "1000", 25_400_000), ("METRIC", "25.4", 25_400_000), ("INCHES", "1", 25_400_000)] {
+        let (b, _) = import_str(units, &board(units, x), &ImportOptions::default()).expect(units);
+        let max = b.graphics.iter().map(|g| match g.geom {
+            GraphicGeom::Simple(ticad_model::Shape::Segment { b, .. }) => b.x,
+            _ => 0,
+        });
+        assert_eq!(max.max(), Some(nm), "{units}");
+    }
+    let opts = ImportOptions::default();
+    let cut = board("MILS", "1").replace("*END*\n", "");
+    assert!(import_str("cut", &cut, &opts).unwrap_err().contains("*END*"));
+    let short = "!PADS-POWERPCB-V9.4-MILS!\n*LINES*\nB BOARD 0 0 1\nOPEN 9 1 0\n0 0\n*END*\n";
+    assert!(import_str("short", short, &opts).unwrap_err().contains("line 4"));
+    assert!(import_str("nounit", "!PADS-POWERPCB-V9.4!\n*END*\n", &opts).unwrap_err().contains("units"));
+}
+
+#[test]
+fn pads_layer_map_overrides_apply() {
+    let mut map = LayerMap::new();
+    map.drop_layer("Bottom");
+    let options = ImportOptions { layer_map: map, ..ImportOptions::default() };
+    let (board, report) = import(&sample("two_layer_mils.asc"), &options).expect("import");
+    assert!(board.tracks.iter().all(|t| t.layer == LayerId::F_CU));
+    assert!(report.to_text().contains("not mapped to copper"));
+    assert_eq!(check_integrity(&board), Vec::new());
+}
