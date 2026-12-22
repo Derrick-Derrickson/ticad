@@ -456,3 +456,6 @@ lib.table_list
 lib.table_remove
 place.reannotate
 lib.search
+# Stage 5 sample designs (T5.007).
+samples.list
+samples.open

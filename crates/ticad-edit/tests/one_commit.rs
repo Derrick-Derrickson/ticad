@@ -1020,12 +1020,12 @@ const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "rou
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_each_operation_is_one_undo_step() {
-    // Commands that write output files are not board edits checked here.
+    // Commands that write output files or open a board (samples.open) are not board edits checked here.
     let mut edited = Vec::new();
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" {
             continue;
         }
         let (dir, mut e) = engine_with(ticad_edit::commands::registry(), &id.replace('.', "_"));
