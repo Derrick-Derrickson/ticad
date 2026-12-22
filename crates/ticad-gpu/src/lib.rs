@@ -5,12 +5,18 @@
 //! a local origin; callers confirm candidates exactly on the CPU.
 
 pub mod device;
+pub mod dispatch;
+pub mod pool;
 pub mod queue;
+pub mod stage;
 
 pub use device::{
     BASELINE_FEATURES, DeviceError, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
 };
-pub use queue::{ComputeQueue, Flight, GpuPool, PassError, PassResult};
+pub use dispatch::{ComputeMode, Dispatch, DispatchOutput, DispatchStats, Path};
+pub use pool::{AdapterEntry, GpuPool};
+pub use queue::{ComputeQueue, Flight, PassError, PassResult};
+pub use stage::{Candidates, SizeClass, Stage, StageError, StageId};
 
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
