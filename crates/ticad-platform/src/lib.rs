@@ -344,6 +344,21 @@ fn sync_parent(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Creates `link` as a symbolic link to the file `target`, for tests. Returns `Ok(false)` where
+/// that needs privileges (Windows), so the caller can skip the check.
+pub fn symlink_file(target: &Path, link: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        Ok(false)
+    }
+}
+
 /// Makes a directory refuse (`true`) or accept (`false`) new files, for tests that need a write
 /// to fail. Returns `Ok(false)` where the platform has no such permission (Windows), so the
 /// caller can skip the check.

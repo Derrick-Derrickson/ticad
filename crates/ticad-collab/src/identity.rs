@@ -139,26 +139,33 @@ impl Identity {
     /// The identity kept in `dir` ([`default_dir`] outside tests), created on first use.
     pub fn load_or_create(dir: &Path) -> Result<Self, Error> {
         let path = dir.join("identity.key");
-        let io = |e| Error::Io(path.clone(), e);
         ticad_platform::create_private_dir(dir).map_err(|e| Error::Io(dir.to_path_buf(), e))?;
-        match std::fs::File::open(&path) {
-            Ok(file) => {
-                // A key that was copied or restored may have lost its permissions.
-                ticad_platform::restrict_to_owner(&path).map_err(io)?;
-                let mut key = Vec::new();
-                file.take(MAX_KEY_FILE).read_to_end(&mut key).map_err(io)?;
-                return Self::from_key(key).map_err(|_| Error::Corrupt(path));
-            }
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io(e)),
-            Err(_) => {}
+        if let Some(identity) = Self::load(&path)? {
+            return Ok(identity);
         }
         let key = KeyPair::generate_for(&PKCS_ED25519).map_err(|_| Error::Crypto)?.serialize_der();
         match ticad_platform::create_private_file(&path, &key) {
             Ok(()) => Self::from_key(key),
-            // Another process created it first: use that one.
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Self::load_or_create(dir),
-            Err(e) => Err(io(e)),
+            // Another process created it first: use that one. A link to nowhere also takes the
+            // name, and is an error.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Self::load(&path)?.ok_or(Error::Io(path, e)),
+            Err(e) => Err(Error::Io(path, e)),
         }
+    }
+
+    /// The identity in the key file at `path`, or `None` if there is no such file.
+    fn load(path: &Path) -> Result<Option<Self>, Error> {
+        let io = |e| Error::Io(path.to_path_buf(), e);
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io(e)),
+        };
+        // A key that was copied or restored may have lost its permissions.
+        ticad_platform::restrict_to_owner(path).map_err(io)?;
+        let mut key = Vec::new();
+        file.take(MAX_KEY_FILE).read_to_end(&mut key).map_err(io)?;
+        Self::from_key(key).map(Some).map_err(|_| Error::Corrupt(path.to_path_buf()))
     }
 
     /// Derives the certificate. Ed25519 signatures and fixed validity dates make it the same
@@ -219,6 +226,13 @@ pub(crate) mod tests {
         assert!(ticad_platform::is_owner_only(&dir).unwrap());
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names, ["identity.key"], "no temporary file is left behind");
+
+        // A copy made with the default permissions is narrowed when it is loaded.
+        let bytes = std::fs::read(&key).unwrap();
+        std::fs::remove_file(&key).unwrap();
+        std::fs::write(&key, bytes).unwrap();
+        Identity::load_or_create(&dir).unwrap();
+        assert!(ticad_platform::is_owner_only(&key).unwrap());
     }
 
     #[test]
@@ -252,6 +266,32 @@ pub(crate) mod tests {
         std::fs::write(tmp.0.join("identity.key"), b"not a key").unwrap();
         assert!(matches!(Identity::load_or_create(&tmp.0), Err(Error::Corrupt(_))));
         assert_eq!(std::fs::read(tmp.0.join("identity.key")).unwrap(), b"not a key");
+    }
+
+    #[test]
+    fn key_file_link_to_nowhere_is_an_error() {
+        let tmp = TempDir::new("key-link");
+        let path = tmp.0.join("identity.key");
+        if !ticad_platform::symlink_file(&tmp.0.join("gone"), &path).unwrap() {
+            return;
+        }
+        assert!(matches!(Identity::load_or_create(&tmp.0), Err(Error::Io(..))));
+        assert!(!tmp.0.join("gone").exists());
+    }
+
+    /// The certificate comes from the peer, so no damage to it may panic the parser.
+    #[test]
+    fn fingerprint_of_damaged_certificate_does_not_panic() {
+        let tmp = TempDir::new("key-fuzz");
+        let der = Identity::load_or_create(&tmp.0).unwrap().certificate_der().to_vec();
+        for i in 0..der.len() {
+            assert_eq!(Fingerprint::of_certificate(&der[..i]), None, "truncated to {i}");
+            for byte in [0x00, 0x7f, 0x80, 0x83, 0xff] {
+                let mut bad = der.clone();
+                bad[i] = byte;
+                let _ = Fingerprint::of_certificate(&bad);
+            }
+        }
     }
 
     #[test]
