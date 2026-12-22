@@ -195,7 +195,7 @@ pub fn parse_xml(src: &str) -> Result<XmlNode, LibError> {
 }
 
 /// File bytes as text: UTF-8, else Latin-1 (older Eagle files).
-fn decode_text(bytes: &[u8]) -> String {
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.trim_start_matches('\u{feff}').to_owned(),
         Err(_) => bytes.iter().map(|&b| b as char).collect(),
@@ -493,6 +493,24 @@ fn decode_html_entities(s: &str) -> String {
     out
 }
 
+/// The packages of a `<library>` element, of a `.lbr` file or embedded in a `.brd`. Of two
+/// packages with one name only the first is kept.
+pub fn decode_packages(lib: &XmlNode) -> Result<Vec<EaglePackage>, LibError> {
+    let mut packages = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(pk) = lib.child("packages") {
+        for p in pk.children_named("package") {
+            let name = p.attr("name").ok_or_else(|| parse_err(format!("line {}: <package> has no name", p.line)))?;
+            if !seen.insert(name.to_owned()) {
+                continue;
+            }
+            let description = p.child("description").map(|d| strip_markup(&d.text)).unwrap_or_default();
+            packages.push(EaglePackage { name: name.to_owned(), description, items: decode_package_items(p)? });
+        }
+    }
+    Ok(packages)
+}
+
 /// Parse the text of an Eagle `.lbr` file.
 pub fn parse_lbr(src: &str) -> Result<EagleLbr, LibError> {
     let root = parse_xml(src)?;
@@ -510,18 +528,7 @@ pub fn parse_lbr(src: &str) -> Result<EagleLbr, LibError> {
             }
         }
     }
-    let mut packages = Vec::new();
-    let mut seen = HashSet::new();
-    if let Some(pk) = lib.child("packages") {
-        for p in pk.children_named("package") {
-            let name = p.attr("name").ok_or_else(|| parse_err(format!("line {}: <package> has no name", p.line)))?;
-            if !seen.insert(name.to_owned()) {
-                continue;
-            }
-            let description = p.child("description").map(|d| strip_markup(&d.text)).unwrap_or_default();
-            packages.push(EaglePackage { name: name.to_owned(), description, items: decode_package_items(p)? });
-        }
-    }
+    let packages = decode_packages(lib)?;
     Ok(EagleLbr { layers, packages })
 }
 
@@ -589,7 +596,7 @@ pub(crate) fn at(x: f64, y: f64) -> String {
 }
 
 /// The circle through the ends of a chord that sweeps `curve` degrees (CCW positive, Y up).
-fn arc_centre(p1: (f64, f64), p2: (f64, f64), curve: f64) -> Option<(f64, f64)> {
+pub(crate) fn arc_centre(p1: (f64, f64), p2: (f64, f64), curve: f64) -> Option<(f64, f64)> {
     let (dx, dy) = (p2.0 - p1.0, p2.1 - p1.1);
     let l = dx.hypot(dy);
     let half = (curve / 2.0).to_radians();
