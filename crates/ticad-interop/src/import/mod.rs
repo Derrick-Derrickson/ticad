@@ -3,6 +3,7 @@
 //! Importers read local files only, never a network, and return both a native [`Board`] and
 //! an [`ImportReport`] listing every dropped or approximated object and design rule.
 
+pub mod allegro;
 pub mod altium;
 pub mod layermap;
 pub mod netlist;
