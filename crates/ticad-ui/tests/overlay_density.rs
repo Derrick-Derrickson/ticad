@@ -194,6 +194,16 @@ fn req_brd_137_overlay_screenshot_has_legend() {
         rendered.rgba, base.rgba,
         "overlay screenshot must draw density cells and legend"
     );
+    let legend_changed = (14..96).any(|y| {
+        (14..210).any(|x| {
+            let idx = ((y * 640 + x) * 4) as usize;
+            rendered.rgba[idx..idx + 4] != base.rgba[idx..idx + 4]
+        })
+    });
+    assert!(
+        legend_changed,
+        "overlay screenshot must draw pixels inside the legend box (14..210, 14..96)"
+    );
 
     // Verify view.density_map and place.density_map commands via registry.
     let cmd_reg = registry();
