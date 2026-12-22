@@ -214,3 +214,38 @@ fn rules_match_the_written_text_and_report_errors() {
         assert!(Rule::parse(bad).is_err(), "{bad}");
     }
 }
+
+// req: REQ_BRD_192
+#[test]
+fn listing_says_whether_each_path_resolves_and_changes_nothing() {
+    let dir = TempDir::new("list");
+    std::fs::write(dir.0.join("here.step"), "x").unwrap();
+    let board = dir.0.join("b.kicad_pcb");
+    let models = ["${KIPRJMOD}/here.step", "gone.step", "${TICAD_UNSET_3D}/a.step", "kicad-embed://e.step"];
+    let fp = footprint(0, &models.map(str::to_owned));
+    std::fs::write(&board, board_text(&[fp])).unwrap();
+    let mut e = open(&board);
+    let entries = e.s().unwrap().entries().len();
+    let r = run(&mut e, "", false, None);
+    assert!(r.text.starts_with("4 3D model path(s), 2 not resolved"), "{}", r.text);
+    let lines = listing(&r);
+    assert_eq!(lines.len(), 4, "{}", r.text);
+    for (line, (path, status)) in lines.iter().zip(models.iter().zip(["found", "missing: ", "TICAD_UNSET_3D", "embedded"])) {
+        assert!(line.starts_with(&format!("R0\t{path}\t")) && line.contains(status), "{line}");
+    }
+    assert_eq!(e.s().unwrap().entries().len(), entries);
+}
+
+#[test]
+fn remap_never_rewrites_an_embedded_reference_or_empties_a_path() {
+    let dir = TempDir::new("embedded");
+    let board = dir.0.join("b.kicad_pcb");
+    let fp = footprint(0, &["kicad-embed://e.wrl".to_owned(), "a.wrl".to_owned()]);
+    std::fs::write(&board, board_text(&[fp])).unwrap();
+    let mut e = open(&board);
+    run(&mut e, "pattern:\\.wrl$=.step", false, None);
+    assert_eq!(paths(&e), ["kicad-embed://e.wrl", "a.step"]);
+    let r = run(&mut e, "prefix:a.step=", false, None);
+    assert!(listing(&r).is_empty(), "{}", r.text);
+    assert_eq!(paths(&e), ["kicad-embed://e.wrl", "a.step"]);
+}

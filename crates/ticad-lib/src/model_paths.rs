@@ -65,7 +65,8 @@ impl Rule {
         }
     }
 
-    /// The rewritten path, or `None` when the rule does not match or would change nothing.
+    /// The rewritten path, or `None` when the rule does not match, would change nothing or would
+    /// leave no path at all.
     pub fn apply(&self, path: &str) -> Option<String> {
         let new = match self {
             Rule::Prefix { from, to } => format!("{to}{}", path.strip_prefix(from.as_str())?),
@@ -80,7 +81,7 @@ impl Rule {
                 path.replace(&format!("${{{from}}}"), &new).replace(&format!("$({from})"), &new)
             }
         };
-        (new != path).then_some(new)
+        (new != path && !new.is_empty()).then_some(new)
     }
 }
 
@@ -223,10 +224,11 @@ pub fn board_refs(board: &Board, resolver: &ModelPathResolver) -> Vec<ModelRef> 
 }
 
 /// The changes `rules` make to `refs`. The first rule that changes a path is the only one applied
-/// to it. With `missing_only`, paths that resolve are left alone.
+/// to it. With `missing_only`, paths that resolve are left alone. An embedded model is named by
+/// the file that holds it, so its reference is never rewritten.
 pub fn plan(refs: &[ModelRef], rules: &[Rule], missing_only: bool, resolver: &ModelPathResolver) -> Vec<Change> {
     refs.iter()
-        .filter(|r| !(missing_only && r.status.resolves()))
+        .filter(|r| r.status != Status::Embedded && !(missing_only && r.status.resolves()))
         .filter_map(|r| {
             let new = rules.iter().find_map(|rule| rule.apply(&r.path))?;
             Some(Change { owner: r.owner.clone(), key: r.key.clone(), index: r.index, old: r.path.clone(), status: resolver.status(&new), new })
