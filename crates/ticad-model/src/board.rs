@@ -581,6 +581,8 @@ pub struct Board {
     pub zone_cutouts: std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>,
     /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
+    /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
+    pub never_moved: std::collections::BTreeSet<String>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,
@@ -609,6 +611,8 @@ pub struct Board {
     pub zone_degassing: std::collections::BTreeMap<String, crate::defaults::ZoneDegassing>,
     /// Leaders: an arrow to a board object with callout text (REQ_BRD_226, REQ_OUT_111).
     pub leaders: Store<crate::annot::Leader>,
+    /// Wire bonds: chip-on-board connections from die pads to bond fingers (REQ_RUL_220).
+    pub wire_bonds: Store<crate::wire_bond::WireBond>,
     pub tables: Store<crate::annot::Table>,
     pub barcodes: Store<crate::annot::Barcode>,
     /// Title, revision, date and user project variables for text (REQ_BRD_080).

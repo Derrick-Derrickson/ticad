@@ -103,6 +103,7 @@ reflected! {
     Region => BoardRegion,
     Barcode => Barcode,
     Leader => Leader,
+    WireBond => ticad_model::wire_bond::WireBond,
 }
 
 /// Every property of a kind, the read-only UUID first.
@@ -585,6 +586,7 @@ fn new_item(kind: ItemKind, uuid: String, dim_defaults: &DimStyle) -> Option<Ite
         ItemKind::Table => Item::Table(Table { uuid, ..Default::default() }),
         ItemKind::Barcode => Item::Barcode(Barcode { uuid, ..Default::default() }),
         ItemKind::Leader => Item::Leader(Leader { uuid, target: None, callout: TextItem::default(), last: Point::ZERO }),
+        ItemKind::WireBond => Item::WireBond(ticad_model::wire_bond::WireBond { uuid, ..Default::default() }),
     })
 }
 

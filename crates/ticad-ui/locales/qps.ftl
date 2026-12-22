@@ -517,8 +517,8 @@ query-builder-bool-false = [fåŀşē ··]
 
 ## Hover pre-highlight & hover card (T2.110)
 
-hover-status-short = [{ $kind } · { $layer } · { $dim } ·····]
-hover-status-full = [{ $kind }: { $refnet } · { $layer } · { $dim } ·····]
+hover-status-short = { $kind } · { $layer } · { $dim }
+hover-status-full = { $kind }: { $refnet } · { $layer } · { $dim }
 hover-card-layer = [Ŀåŷēř: { $layer } ····]
 hover-card-dim = [Şīžē: { $dim } ···]
 hover-rule-clearance = [Čŀēåřåñċē: { $clearance } ·····]
@@ -1118,6 +1118,12 @@ drc-check-track-segment-length = [Ŧřåčķ Şēğmēñŧ Ŀēñğŧħ ····
 drc-check-track-not-centered-on-via = [Ŧřåčķ Ñøŧ Čēñŧēřēđ øñ Vīå ·······]
 drc-check-smd-entry = [ŞMĎ Ēñŧřŷ ···]
 drc-check-smd-fanout = [ŞMĎ Fåñøŭŧ ···]
+drc-check-assembly-spacing = [Åşşēmþłŷ Şþåčīñğ ·····]
+drc-check-component-outside-board = [Çømþøñēñŧ Øŭŧşīđē Bøåřđ ······]
+drc-check-component-over-cutout = [Çømþøñēñŧ Øvēř Çŭŧ-øŭŧ ·····]
+drc-check-component-in-keepout = [Çømþøñēñŧ īñ Ķēēþ-øŭŧ ·····]
+drc-check-component-outside-keepin = [Çømþøñēñŧ Øŭŧşīđē Þłåčēmēñŧ Åřēå ········]
+drc-check-component-outside-room = [Çømþøñēñŧ Øŭŧşīđē Řøøm ·····]
 drc-check-text-height = [Ŧēxŧ Ħēīğŧħ ···]
 drc-check-text-thickness = [Ŧēxŧ Ŧħīčķñēşş ····]
 drc-check-text-on-edge-cuts = [Ŧēxŧ øñ Ēđğē.Čŭŧş ·····]
@@ -1260,6 +1266,11 @@ tool-hint-click-start = [Čŀīčķ şŧåřŧ ······]
 tool-hint-click-corner = [Čŀīčķ čøřñēř ·······]
 tool-hint-backspace-back = [Þåčķşpåčē þåčķ ·······]
 tool-hint-enter-confirm = [Ēñŧēř čøñfīřm ·······]
+tool-hint-esc-clear = [Ēşč čŀēåř ····]
+tool-hint-click-second-point = [Čŀīčķ şēčøñđ pøīñŧ ·······]
+tool-hint-measure-click-first-point = [Mēåşŭřē: čŀīčķ fīřşŧ pøīñŧ ···········]
+tool-hint-measure-click-second-object = [Mēåşŭřē: čŀīčķ şēčøñđ øþĵēčŧ ·············]
+tool-hint-measure-click-first-object = [Mēåşŭřē: čŀīčķ fīřşŧ øþĵēčŧ ············]
 
 # Preferences pages and Display settings (T2.601)
 prefs-page-selection = [Şēŀēčŧīøñ ····]
@@ -1284,8 +1295,8 @@ pref-display-antialiasing-opt-high = [Ħīğħ ···]
 pref-display-cursor-readout-title = [Ćŭřśøř řēåđøŭŧ øvēřŀåŷ: ···········]
 
 # Violation marker status (T2.601)
-violation-marker-status = [{ $label } ···]
-violation-marker-status-detail = [{ $label } — { $detail } ···]
+violation-marker-status = { $label }
+violation-marker-status-detail = { $label } · { $detail }
 pref-display-clearance-outlines-title = [Čŀēåřåñčē øŭŧŀīñēş: ·········]
 pref-display-clearance-outlines-opt-never = [Ñēvēř ···]
 pref-display-clearance-outlines-opt-while-routing = [Ŵħīŀē Řøŭŧīñğ ······]
@@ -1402,6 +1413,12 @@ pref-editor-snap-intersections-title = [Şñåp ŧø īñŧēřşēčŧīøñş:
 pref-select-modifier-add-title = [Åđđ ŧø şēŀēčŧīøñ møđīfīēř: ·············]
 pref-select-modifier-remove-title = [Řēmøvē fřøm şēŀēčŧīøñ møđīfīēř: ···············]
 pref-select-modifier-toggle-title = [Ŧøğğŀē şēŀēčŧīøñ møđīfīēř: ·············]
+pref-gpu-compute-title = [ĞPŬ čømpŭŧē: ·····]
+pref-gpu-compute-opt-auto = [Åŭŧø ···]
+pref-gpu-compute-opt-on = [Øñ ···]
+pref-gpu-compute-opt-off = [Øff ···]
+pref-gpu-render-adapter-title = [Řēñđēř åđåpŧēř: ·····]
+pref-gpu-compute-adapters-title = [Čømpŭŧē åđåpŧēřş: ·····]
 
 # Object list fallback item label (T2.603)
 object-list-item-label = [{ $kind } { $id }]
@@ -1409,3 +1426,43 @@ object-list-item-label = [{ $kind } { $id }]
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = [vīå īş ñøŧ čøññēčŧēđ øř čøññēčŧēđ øñ øñŀŷ øñē ŀåŷēř ·························]
 drc-rule-track-dangling = [ŧřåčķ ħåş ŭñčøññēčŧēđ ēñđ ·············]
+
+# Constraints panel (T3.038)
+panel-constraints-title = [Čøñşŧřåīñŧş ··]
+panel-constraints-no-board = [Øpēñ å þøåřđ ŧø ēđīŧ čøñşŧřåīñŧş. ·········]
+constraints-panel-loading = [Čømpŭŧīñğ čøñşŧřåīñŧş… ······]
+constraints-tab-nets = [Ñēŧş ·]
+constraints-tab-classes = [Ñēŧ Čŀåşşēş ··]
+constraints-tab-pairs = [Đīffēřēñŧīåŀ Pāīřş ···]
+constraints-tab-groups = [Ğřøŭpş ·]
+constraints-col-net = [Ñēŧ ·]
+constraints-col-class = [Čŀåşş ·]
+constraints-col-patterns = [Påŧŧēřñş ·]
+constraints-col-pair = [Påīř ·]
+constraints-col-pair-nets = [Ñēŧş ·]
+constraints-col-group = [Ğřøŭp ·]
+constraints-col-members = [Mēmbēřş ·]
+constraints-col-width = [Ŵīđŧħ ·]
+constraints-col-clearance = [Čŀēåřåñčē ·]
+constraints-col-via = [Vīå ·]
+constraints-col-length-min = [Łēñğŧħ Mīñ ··]
+constraints-col-length-max = [Łēñğŧħ Måx ··]
+constraints-col-pair-gap = [Påīř Ğåp ·]
+constraints-col-impedance = [Īmpēđåñčē ·]
+constraints-empty-nets = [Ñø ñēŧş øñ ŧħīş þøåřđ. ·······]
+constraints-empty-classes = [Ñø ñēŧ čŀåşşēş đēfīñēđ. ·······]
+constraints-empty-pairs = [Ñø đīffēřēñŧīåŀ pāīřş đēfīñēđ. ········]
+constraints-empty-groups = [Ñø ñēŧ ğřøŭpş đēfīñēđ. ·······]
+constraints-commit-set = [Şēŧ čøñşŧřåīñŧ ··]
+constraints-commit-clear = [Čŀēåř čøñşŧřåīñŧ ···]
+constraints-batch-disconnected = [Fåīŀēđ ŧø åppŀŷ čøñşŧřåīñŧ ŭpđåŧē. ·······]
+
+# Unplaced Components panel (T3.026)
+panel-unplaced-title = [Ŭñpŀåčēđ Čømpøñēñŧş ···]
+panel-unplaced-no-board = [Øpēñ å þøåřđ ŧø vīēŵ ŭñpŀåčēđ čømpøñēñŧş. ········]
+unplaced-loading = [Şčåññīñğ ŭñpŀåčēđ čømpøñēñŧş… ······]
+unplaced-empty = [Åŀŀ čømpøñēñŧş åřē pŀåčēđ. ·····]
+unplaced-col-reference = [Řēfēřēñčē ·]
+unplaced-col-value = [Våŀŭē ·]
+unplaced-col-footprint = [Føøŧpřīñŧ ·]
+unplaced-col-sheet = [Şħēēŧ ·]

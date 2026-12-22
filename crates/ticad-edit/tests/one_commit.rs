@@ -134,6 +134,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
+        "lib.table_edit" | "lib.table_remove" => {
+            let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
+            assert!(!r.is_error, "setup lib.table_add: {}", r.text);
+            let p = Params::new().text("nickname", "Mine");
+            if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
+        }
         "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.pick" => {
             let r = e.invoke(
@@ -475,6 +482,50 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
         "via.place" => Params::new().text("at", "120,100"),
+        "place.wire_bond" => {
+            let b = e.board().unwrap();
+            let mut same_net_pads: Option<(String, String)> = None;
+            'outer: for (fi, fp) in b.footprints.iter().enumerate() {
+                for p1 in &fp.pads {
+                    if p1.uuid.is_empty() || p1.net.is_none() {
+                        continue;
+                    }
+                    for fp2 in b.footprints.iter().skip(fi + 1) {
+                        if let Some(p2) = fp2.pads.iter().find(|p| !p.uuid.is_empty() && p.net == p1.net) {
+                            same_net_pads = Some((p1.uuid.clone(), p2.uuid.clone()));
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            let (dp, fp) = same_net_pads.unwrap_or_default();
+            Params::new().text("die_pad", &dp).text("finger_pad", &fp)
+        }
+        "edit.wire_bond" => {
+            let b = e.board().unwrap();
+            let mut same_net_pads: Option<(String, String)> = None;
+            'outer2: for (fi, fp) in b.footprints.iter().enumerate() {
+                for p1 in &fp.pads {
+                    if p1.uuid.is_empty() || p1.net.is_none() {
+                        continue;
+                    }
+                    for fp2 in b.footprints.iter().skip(fi + 1) {
+                        if let Some(p2) = fp2.pads.iter().find(|p| !p.uuid.is_empty() && p.net == p1.net) {
+                            same_net_pads = Some((p1.uuid.clone(), p2.uuid.clone()));
+                            break 'outer2;
+                        }
+                    }
+                }
+            }
+            let (dp, fp) = same_net_pads.unwrap_or_default();
+            let _ = e.invoke("place.wire_bond", Params::new().text("die_pad", &dp).text("finger_pad", &fp));
+            let wb_uuid = e.board().unwrap().wire_bonds.iter().last().map(|w| w.uuid.clone()).unwrap_or_default();
+            Params::new().text("uuid", &wb_uuid).text("diameter", "0.03mm")
+        }
+        "place.wire_bonds_auto" => {
+            let die_ref = e.board().unwrap().footprints.iter().find(|f| f.pads.iter().any(|p| !p.net.is_none())).map(|f| f.reference.clone()).unwrap_or_default();
+            Params::new().text("die_ref", &die_ref)
+        }
         "via.array" => Params::new()
             .text("kind", "rect")
             .with("rows", EValue::Int(2))
@@ -508,6 +559,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("mode", "centres").text("items", "U1 R3 C9")
         }
         "component.swap" => Params::new().text("items", "U1 U3"),
+        "place.arrange" => Params::new().text("target", "outside").text("items", "U1 U3"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -755,6 +807,36 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "route.drag" => {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
+        }
+        "route.fillet" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r1.is_error, "setup track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r2.is_error, "setup track 2: {}", r2.text);
+            let r3 = e.invoke("select.all_on_layer", Params::new().text("layer", "F.Cu"));
+            assert!(!r3.is_error, "setup select: {}", r3.text);
+            Params::new().with("radius", EValue::Length(1_000_000))
+        }
+        "route.unfillet" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r1.is_error, "setup track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r2.is_error, "setup track 2: {}", r2.text);
+            let r3 = e.invoke("select.all_on_layer", Params::new().text("layer", "F.Cu"));
+            assert!(!r3.is_error, "setup select: {}", r3.text);
+            let r4 = e.invoke("route.fillet", Params::new().with("radius", EValue::Length(1_000_000)));
+            assert!(!r4.is_error, "setup route.fillet: {}", r4.text);
+            let r5 = e.invoke("select.all_on_layer", Params::new().text("layer", "F.Cu"));
+            assert!(!r5.is_error, "setup select 2: {}", r5.text);
+            Params::new()
+        }
+        "route.unroute" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r1.is_error, "setup track: {}", r1.text);
+            Params::new().text("scope", "board")
         }
         "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),
         "via.fence" => {

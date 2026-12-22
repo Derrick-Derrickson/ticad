@@ -13,8 +13,13 @@ use ticad_sexpr::Sexpr;
 pub const HEIGHTS_KEY: &str = "heights";
 /// Extension property (footprint node) holding the embedded component orientation (`up` or `down`).
 pub const EMBED_KEY: &str = "embed";
+/// The hidden property that holds the revision of the library item a footprint came from. Unlike
+/// other `ticad:` properties it is read as a field (see `Footprint::revision`), not an extension value.
+pub const REVISION_PROP: &str = "ticad:revision";
 /// Extension property (board node) holding recorded library text poses per footprint UUID.
 pub const LIB_TEXTS_KEY: &str = "lib_texts";
+/// Extension property (board node) holding UUIDs of footprints never moved since being added.
+pub const NEVER_MOVED_KEY: &str = "never_moved";
 /// Sampling error for arcs in an outline, in nm (1 um).
 const OUTLINE_ERR: f64 = 1_000.0;
 
@@ -272,6 +277,19 @@ impl Footprint {
         }
         self.prop("Sheetname").filter(|n| !n.is_empty()).map(|n| format!("/{n}/"))
     }
+    /// The revision of the library item this footprint was placed from, when the library supplied
+    /// one (T3.087). Kept in the hidden `ticad:revision` property so that it survives a save.
+    pub fn revision(&self) -> Option<&str> {
+        self.field(REVISION_PROP).map(|f| f.text.as_str()).filter(|t| !t.is_empty())
+    }
+    /// Record (or, with None, remove) the library revision. Only `stamp_identity` should call this.
+    pub fn set_revision(&mut self, revision: Option<&str>) {
+        match (revision, self.field_mut(REVISION_PROP)) {
+            (Some(r), Some(f)) => f.text = r.to_owned(),
+            (Some(r), None) => self.fields.push(Field::user(REVISION_PROP, r)),
+            (None, _) => self.fields.retain(|f| f.name != REVISION_PROP),
+        }
+    }
     /// A user property by name (case-insensitive); Reference and Value are not user properties.
     pub fn prop(&self, name: &str) -> Option<&str> {
         self.user_fields().find(|f| f.name.eq_ignore_ascii_case(name)).map(|f| f.text.as_str())
@@ -280,10 +298,14 @@ impl Footprint {
     /// and the alternate parts, see `component`) are saved separately and are not user fields, so
     /// outputs and `prop()` never list them.
     pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
-        self.fields.iter().filter(|f| !f.is_fixed() && !crate::component::is_record_name(&f.name))
+        self.fields.iter().filter(|f| !f.is_fixed() && f.name != REVISION_PROP && !crate::component::is_record_name(&f.name))
     }
-    /// Set a user property's text, adding a hidden field if it does not exist.
+    /// Set a user property's text, adding a hidden field if it does not exist. The library
+    /// revision is not a user property: only `set_revision` changes it, so this is a no-op for it.
     pub fn set_prop(&mut self, name: &str, text: &str) {
+        if name.eq_ignore_ascii_case(REVISION_PROP) {
+            return;
+        }
         match self.fields.iter_mut().find(|f| !f.is_fixed() && f.name.eq_ignore_ascii_case(name)) {
             Some(f) => f.text = text.to_owned(),
             None => self.fields.push(Field::user(name, text)),
@@ -294,6 +316,7 @@ impl Footprint {
         let len = self.fields.len();
         self.fields.retain(|f| {
             f.is_fixed()
+                || f.name == REVISION_PROP
                 || crate::component::is_record_name(&f.name)
                 || !f.name.eq_ignore_ascii_case(name)
         });
@@ -734,4 +757,38 @@ pub fn write_lib_texts(b: &crate::board::Board, root: &mut Sexpr) -> Result<(), 
 /// True if `b.lib_texts` differs from `a.lib_texts`.
 pub fn lib_texts_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
     a.lib_texts != b.lib_texts
+}
+
+/// Read `ticad:never_moved` from `root` into `b.never_moved`.
+pub fn read_never_moved(b: &mut crate::board::Board, root: &Sexpr) {
+    b.never_moved.clear();
+    let Some(Value::List(items)) = ext::get_value(root, NEVER_MOVED_KEY) else {
+        return;
+    };
+    for v in items {
+        if let Value::Str(uuid) = v {
+            b.never_moved.insert(uuid);
+        }
+    }
+}
+
+/// Write `b.never_moved` to `root` as `ticad:never_moved` (or remove it when empty).
+pub fn write_never_moved(b: &crate::board::Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let list: Vec<Value> = b
+        .never_moved
+        .iter()
+        .filter(|uuid| b.footprints.iter().any(|f| f.uuid == **uuid))
+        .cloned()
+        .map(Value::Str)
+        .collect();
+    if list.is_empty() {
+        ext::remove(root, NEVER_MOVED_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, NEVER_MOVED_KEY, &Value::List(list))
+}
+
+/// True if `b.never_moved` differs from `a.never_moved`.
+pub fn never_moved_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
+    a.never_moved != b.never_moved
 }

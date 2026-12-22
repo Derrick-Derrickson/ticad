@@ -12,6 +12,9 @@ use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::par::{par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_model::{Board, ItemKind, LayerId, NetId, Nm, Point, Track, TrackGeom};
 
+use crate::delay::{self, Fs, Velocity};
+use crate::package::{self, Package};
+
 /// Identifies a pad on a board by its footprint index and pad index within that footprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PinId {
@@ -153,6 +156,21 @@ pub struct NetMetrics {
     pub pad_count: usize,
     pub via_count: usize,
     pub unrouted_count: usize,
+    /// Via barrel (z-axis) length: for each via, the stack distance between the outermost two
+    /// layers this net's copper uses at that via (REQ_RTE_071). Separate from `total_length`.
+    pub via_length: Nm,
+    /// Delay of the routed copper, summed per segment in integer femtoseconds.
+    pub routed_delay_fs: Fs,
+    /// Delay of the via barrels, summed per via in integer femtoseconds.
+    pub via_delay_fs: Fs,
+    /// The board setting that includes the via terms in [`NetMetrics::total`] and
+    /// [`NetMetrics::total_delay_fs`] (on by default).
+    pub include_via_length: bool,
+    /// Pad package (pad-to-die) length and delay summed over the pads of the net (REQ_RTE_072).
+    /// Separate from `total_length` and the via terms; zero when no pad has the properties.
+    pub package: Package,
+    /// The package term of each pad that has one, for pin-to-pin paths.
+    pad_package: BTreeMap<PinId, Package>,
     graph: NetGraph,
 }
 
@@ -179,6 +197,45 @@ impl NetMetrics {
             count_unrouted(&conn, net)
         };
         compute_net_metrics(&snapshot.board, net, unrouted_count)
+    }
+
+    /// Net length for totals: the routed length (`total_length`), plus the via barrel length when
+    /// the board setting includes it, plus the pad package length.
+    pub fn total(&self) -> Nm {
+        self.total_length + if self.include_via_length { self.via_length } else { 0 } + self.package.length
+    }
+
+    /// Net delay for totals in femtoseconds: routed, plus via delay when the board setting
+    /// includes it, plus the pad package delay.
+    pub fn total_delay_fs(&self) -> Fs {
+        self.routed_delay_fs + if self.include_via_length { self.via_delay_fs } else { 0 } + self.package.delay_fs
+    }
+
+    /// Package term of one pad of this net; zero if the pad has none or is not on the net.
+    pub fn pad_package(&self, pin: PinId) -> Package {
+        self.pad_package.get(&pin).copied().unwrap_or_default()
+    }
+
+    /// Package term of a path between two pins: the two pads' own terms (one pad's, if they are
+    /// the same pad), and nothing from the other pads of the net. `None` where [`NetMetrics::path`]
+    /// finds no copper path.
+    pub fn path_package(&self, pin_a: PinId, pin_b: PinId) -> Option<Package> {
+        self.path(pin_a, pin_b)?;
+        let a = self.pad_package(pin_a);
+        Some(if pin_a == pin_b { a } else { a + self.pad_package(pin_b) })
+    }
+
+    /// Length of a path between two pins for totals: the copper path plus the package length of
+    /// its two pads. `None` where there is no copper path.
+    pub fn path_total(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
+        Some(self.path(pin_a, pin_b)? + self.path_package(pin_a, pin_b)?.length)
+    }
+
+    /// Package part only of the delay of a path between two pins, in femtoseconds: the package
+    /// delay of its two pads. This is not the full path delay; the routed (copper) delay is not
+    /// tracked per path yet.
+    pub fn path_package_delay_fs(&self, pin_a: PinId, pin_b: PinId) -> Option<Fs> {
+        Some(self.path_package(pin_a, pin_b)?.delay_fs)
     }
 
     /// Returns the shortest copper path length in nanometres between `pin_a` and `pin_b` on this
@@ -235,6 +292,8 @@ fn interior_projection(a: Point, b: Point, p: Point) -> Option<i128> {
 fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetMetrics {
     let mut length_by_layer: BTreeMap<LayerId, Nm> = BTreeMap::new();
     let mut total_length: Nm = 0;
+    let mut routed_delay_fs: Fs = 0;
+    let mut velocities: BTreeMap<LayerId, Velocity> = BTreeMap::new();
 
     let copper_layers = board.copper_layers();
     let stack = board.copper_stack();
@@ -246,6 +305,10 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
             let len = track_length(t);
             *length_by_layer.entry(t.layer).or_insert(0) += len;
             total_length += len;
+            let vel = velocities
+                .entry(t.layer)
+                .or_insert_with(|| delay::velocity(&board.stack, t.layer));
+            routed_delay_fs += vel.delay_fs(len);
             net_tracks.push(t);
         }
     }
@@ -263,6 +326,16 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
             if pad.net == net && !pad.kind.is_aperture_only() {
                 net_pads.push((PinId::new(fi, pi), pad));
             }
+        }
+    }
+
+    let mut net_package = Package::default();
+    let mut pad_package: BTreeMap<PinId, Package> = BTreeMap::new();
+    for &(pin, pad) in &net_pads {
+        let pk = package::pad_package(&board.stack, pad);
+        if pk != Package::default() {
+            net_package = net_package + pk;
+            pad_package.insert(pin, pk);
         }
     }
 
@@ -420,6 +493,43 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
         }
     }
 
+    // Via barrels: each via counts from the first to the last layer this net's copper uses at it.
+    let mut via_length: Nm = 0;
+    let mut via_delay_fs: Fs = 0;
+    // Limitation: a via that joins a track to a zone on another layer counts only the track side,
+    // because zones are not considered here, so its barrel length is 0.
+    for (vi, v) in net_vias.iter().enumerate() {
+        let span = via_layers(&stack, v);
+        let mut used: Vec<LayerId> = Vec::new();
+        for l in span.iter() {
+            let r = v.size_on(l) / 2;
+            let track_hit = track_ends_by_layer
+                .get(&l)
+                .is_some_and(|pts| pts.iter().any(|&pt| dist_sq(pt, v.pos) <= (r as u128) * (r as u128)));
+            let pad_hit = net_pads.iter().any(|&(_, pad)| {
+                let pr = pad.size.0.max(pad.size.1) / 2;
+                pad.layers.contains(l) && dist_sq(pad.pos, v.pos) <= (pr as u128) * (pr as u128)
+            });
+            // A same-net via at the same position that also spans this layer continues the barrel
+            // (stacked microvias), so it counts as a use of the layer.
+            let via_hit = net_vias.iter().enumerate().any(|(oi, o)| {
+                oi != vi && o.pos == v.pos && via_layers(&stack, o).contains(l)
+            });
+            if track_hit || pad_hit || via_hit {
+                used.push(l);
+            }
+        }
+        let pos_of = |l: &LayerId| stack.iter().position(|x| x == l).unwrap_or(0);
+        let (Some(&top), Some(&bot)) = (
+            used.iter().min_by_key(|l| pos_of(l)),
+            used.iter().max_by_key(|l| pos_of(l)),
+        ) else {
+            continue;
+        };
+        via_length += delay::barrel_length(&board.stack, top, bot);
+        via_delay_fs += delay::barrel_delay_fs(&board.stack, top, bot);
+    }
+
     NetMetrics {
         net,
         length_by_layer,
@@ -427,6 +537,12 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
         pad_count,
         via_count,
         unrouted_count,
+        via_length,
+        routed_delay_fs,
+        via_delay_fs,
+        include_via_length: board.stack.via_length_in_totals,
+        package: net_package,
+        pad_package,
         graph,
     }
 }

@@ -39,6 +39,33 @@ pub struct ScreenEntry {
     pub deactivate: fn(&mut HeadlessShell),
 }
 
+fn panel_id_for_screen(screen_id: &str) -> &str {
+    match screen_id {
+        "history.rows" => "history",
+        other => other,
+    }
+}
+
+impl ScreenEntry {
+    /// Underlying registered panel ID for `ScreenKind::Panel` entries.
+    pub fn panel_id(&self) -> &str {
+        panel_id_for_screen(self.id)
+    }
+}
+
+fn send_command_and_wait_rev(shell: &mut HeadlessShell, cmd: &str, params: Params) {
+    let prev_rev = shell.shell.state.snapshot.as_ref().map(|sn| sn.rev);
+    shell.shell.state.send_command(cmd, params);
+    for _ in 0..200 {
+        let _ = shell.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        if shell.shell.state.snapshot.as_ref().map(|sn| sn.rev) != prev_rev {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("command {cmd:?} did not advance snapshot revision (rev={prev_rev:?})");
+}
+
 /// Extensible catalogue of all application screens checked by the conformance harness.
 pub struct ScreenCatalogue {
     entries: Vec<ScreenEntry>,
@@ -64,9 +91,10 @@ impl ScreenCatalogue {
             deactivate: |_| {},
         });
 
-        // Registered dockable panels (stage 2a)
+        // Registered dockable panels (stage 2a + stage 3)
         let panel_specs: &[(&str, &str)] = &[
             ("console", "Console"),
+            ("constraints", "Constraints"),
             ("design_status", "Design Status"),
             ("history", "History"),
             ("versions", "Versions"),
@@ -80,6 +108,7 @@ impl ScreenCatalogue {
             ("search", "Search"),
             ("select_filter", "Selection Filter"),
             ("netlist_changes", "Netlist Changes"),
+            ("unplaced", "Unplaced Components"),
             ("violations", "Violations"),
         ];
         for &(id, title) in panel_specs {
@@ -89,6 +118,7 @@ impl ScreenCatalogue {
                 title,
                 activate: match id {
                     "console" => |s| { s.shell.workspace.show_panel("console"); },
+                    "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
@@ -119,6 +149,7 @@ impl ScreenCatalogue {
                     "search" => |s| { s.shell.workspace.show_panel("search"); },
                     "select_filter" => |s| { s.shell.workspace.show_panel("select_filter"); },
                     "netlist_changes" => |s| { s.shell.workspace.show_panel("netlist_changes"); },
+                    "unplaced" => |s| { s.shell.workspace.show_panel("unplaced"); },
                     "violations" => |s| { s.shell.workspace.show_panel("violations"); },
                     _ => unreachable!(),
                 },
@@ -127,6 +158,56 @@ impl ScreenCatalogue {
                 },
             });
         }
+        entries.push(ScreenEntry {
+            id: "history.rows",
+            kind: ScreenKind::Panel,
+            title: "History (with rows)",
+            activate: |s| {
+                let orig_x = s
+                    .shell
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|sn| sn.board.footprints.iter().find(|fp| fp.reference == "U1"))
+                    .map(|fp| ticad_model::to_mm(fp.pos.x))
+                    .unwrap_or(15.0);
+                send_command_and_wait_rev(
+                    s,
+                    "place.move",
+                    Params::new()
+                        .text("reference", "U1")
+                        .text("x", &format!("{:.3}mm", orig_x + 1.0)),
+                );
+                send_command_and_wait_rev(
+                    s,
+                    "place.move",
+                    Params::new()
+                        .text("reference", "U1")
+                        .text("x", &format!("{:.3}mm", orig_x + 2.0)),
+                );
+                send_command_and_wait_rev(s, "edit.undo", Params::new());
+                s.shell.workspace.show_panel("history");
+                for _ in 0..200 {
+                    let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+                    let ready = s
+                        .shell
+                        .workspace
+                        .panel::<ticad_ui::panels::history::HistoryPanel>(
+                            ticad_ui::panels::history::PANEL_ID,
+                        )
+                        .is_some_and(|hp| hp.has_entries());
+                    if ready {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            },
+            deactivate: |s| {
+                send_command_and_wait_rev(s, "edit.undo", Params::new());
+                s.shell.state.status.transient = None;
+                s.shell.workspace.reset();
+            },
+        });
 
         // Registered dialogs (stage 2a)
         entries.push(ScreenEntry {
@@ -1550,22 +1631,44 @@ fn check_status_bar_for_captured_screen(
                 context: "Online DRC mode indicator in the status bar when violations are ignored"
             ),
         };
-        let first_hint_shown_whole = shell
+        let middle_msg: Option<(bool, &str)> = shell
             .shell
             .state
             .status
-            .tool_hint
-            .as_deref()
-            .filter(|h| !h.is_empty())
-            .is_some_and(|hint| {
-                let parts = ticad_ui::status_fields::split_hint_parts(hint);
-                let first_part = parts[0];
-                cells.iter().any(|(text, rect, clip, elided)| {
-                    !*elided
-                        && rect.right() <= clip.right() + 0.5
-                        && (text == first_part || text.starts_with(&format!("{first_part} · ")))
-                })
+            .transient
+            .as_ref()
+            .map(|m| m.text.as_str())
+            .filter(|t| !t.is_empty())
+            .map(|t| (false, t))
+            .or_else(|| {
+                shell
+                    .shell
+                    .state
+                    .status
+                    .tool_hint
+                    .as_deref()
+                    .filter(|h| !h.is_empty())
+                    .map(|h| (true, h))
+            })
+            .or_else(|| {
+                shell
+                    .shell
+                    .state
+                    .status
+                    .hover_info
+                    .as_deref()
+                    .filter(|h| !h.is_empty())
+                    .map(|h| (false, h))
             });
+        let first_hint_shown_whole = middle_msg.is_some_and(|(_, msg)| {
+            let parts = ticad_ui::status_fields::split_hint_parts(msg);
+            let first_part = parts[0];
+            cells.iter().any(|(text, rect, clip, elided)| {
+                !*elided
+                    && rect.right() <= clip.right() + 0.5
+                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+            })
+        });
         if let Some((_, drc_rect, _, _)) = cells.iter().find(|(t, _, _, _)| t == &expected_drc) {
             let expected_x = *drc_x_by_lang
                 .entry(lang.to_owned())
@@ -1584,38 +1687,61 @@ fn check_status_bar_for_captured_screen(
                 entry.id
             ));
         }
+    }
 
-        if let Some(hint) = shell
-            .shell
-            .state
-            .status
-            .tool_hint
-            .as_deref()
-            .filter(|h| !h.is_empty())
-        {
-            let parts = ticad_ui::status_fields::split_hint_parts(hint);
-            let first_part = parts[0];
-            let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
-                !*elided
-                    && rect.right() <= clip.right() + 0.5
-                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+    let middle_msg: Option<(bool, &str)> = shell
+        .shell
+        .state
+        .status
+        .transient
+        .as_ref()
+        .map(|m| m.text.as_str())
+        .filter(|t| !t.is_empty())
+        .map(|t| (false, t))
+        .or_else(|| {
+            shell
+                .shell
+                .state
+                .status
+                .tool_hint
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .map(|h| (true, h))
+        })
+        .or_else(|| {
+            shell
+                .shell
+                .state
+                .status
+                .hover_info
+                .as_deref()
+                .filter(|h| !h.is_empty())
+                .map(|h| (false, h))
+        });
+    if let Some((is_tool_hint, msg)) = middle_msg {
+        let parts = ticad_ui::status_fields::split_hint_parts(msg);
+        let first_part = parts[0];
+        let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+            !*elided
+                && rect.right() <= clip.right() + 0.5
+                && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+        });
+        let single_part_elided = is_tool_hint
+            && parts.len() == 1
+            && cells.iter().any(|(text, _, _, elided)| {
+                *elided
+                    && text.ends_with('…')
+                    && first_part.starts_with(text.trim_end_matches('…'))
             });
-            let single_part_elided = parts.len() == 1
-                && cells.iter().any(|(text, _, _, elided)| {
-                    *elided
-                        && text.ends_with('…')
-                        && first_part.starts_with(text.trim_end_matches('…'))
-                });
-            if !shown_whole && !single_part_elided {
-                findings.push(format!(
-                    "first hint part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
-                    entry.id,
-                    cells
-                        .iter()
-                        .map(|(t, _, _, elided)| (t.as_str(), *elided))
-                        .collect::<Vec<_>>()
-                ));
-            }
+        if !shown_whole && !single_part_elided {
+            findings.push(format!(
+                "first status message part '{first_part}' is elided or missing on {} ({lang}); cells={:?}",
+                entry.id,
+                cells
+                    .iter()
+                    .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                    .collect::<Vec<_>>()
+            ));
         }
     }
 }
@@ -1759,15 +1885,13 @@ fn layouts_follow_ui_guide() {
             (entry.activate)(&mut shell);
             step_and_sync(&mut shell, &mut ak);
             check_live_tree(entry.id, suffix, &ak, [1280.0, 800.0], &mut findings);
-            if mode == ThemeMode::Dark {
-                check_status_bar_for_captured_screen(
-                    &shell,
-                    entry,
-                    "en",
-                    &mut drc_x_by_lang,
-                    &mut findings,
-                );
-            }
+            check_status_bar_for_captured_screen(
+                &shell,
+                entry,
+                "en",
+                &mut drc_x_by_lang,
+                &mut findings,
+            );
             let png = capture_entry_png(&shell, entry);
             screenshot_has_non_uniform_pixels(&png);
             if mode == ThemeMode::Dark {
@@ -2013,7 +2137,7 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
             }
             shell.render_frame(Duration::from_millis(next_time_ms()));
 
-            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
+            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.panel_id()) else {
                 violations.push(format!(
                     "[{}:{}%] missing panel_rect",
                     entry.id,
@@ -2217,7 +2341,7 @@ fn light_theme_panels_use_light_fill() {
             }
             shell.render_frame(Duration::from_millis(next_time_ms()));
 
-            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
+            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.panel_id()) else {
                 violations.push(format!("[{}:{mode_name}] missing panel_rect", entry.id));
                 (entry.deactivate)(&mut shell);
                 continue;
@@ -2555,16 +2679,19 @@ fn panel_titles_match_catalogue() {
         if entry.kind != ScreenKind::Panel {
             continue;
         }
+        let pid = entry.panel_id();
         let toggle = toggles
             .iter()
-            .find(|t| t.id == entry.id)
-            .unwrap_or_else(|| panic!("panel {:?} must be registered", entry.id));
-        assert_eq!(
-            toggle.title,
-            entry.title,
-            "panel {:?} title must match catalogue",
-            entry.id
-        );
+            .find(|t| t.id == pid)
+            .unwrap_or_else(|| panic!("panel {:?} must be registered", pid));
+        if entry.id == pid {
+            assert_eq!(
+                toggle.title,
+                entry.title,
+                "panel {:?} title must match catalogue",
+                entry.id
+            );
+        }
     }
 
     // Also verify Object List kinds are title-cased.
@@ -2826,6 +2953,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         return true;
     }
     match screen_id {
+        // Fixture board pad ref + net in select status readout.
+        "select" => t == "U1.1 (SIG_A)",
         // Fixture board default netclass name on screens that display netclasses.
         "nets" | "board_setup" | "main_window" => t == "Default",
         // Fixture board DRC shorting/dangling violation rows produced by ticad-drc.
@@ -2871,6 +3000,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
                 && matches!(t.len(), 7 | 9)
                 && t[1..].chars().all(|c| c.is_ascii_hexdigit()))
         }
+        // Fixture netclass name in Constraints panel.
+        "constraints" => t == "Default",
         _ => false,
     }
 }
@@ -2911,14 +3042,14 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     if t.is_empty() {
         return true;
     }
-    for sep in [" · ", " — "] {
+    for sep in [" · ", " — ", ": "] {
         let parts = split_separator_outside_brackets(t, sep);
         if parts.len() > 1 {
             return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
         }
     }
-    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)"
-    // or a numeric group count like " (1)".
+    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)",
+    // a numeric group count like " (1)", or fixture net names like " (SIG_A, SIG_B)".
     if t.starts_with('[') && t.ends_with(']') {
         return true;
     }
@@ -2926,8 +3057,11 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
         && prefix.starts_with('[')
         && prefix.ends_with(']')
         && let Some(inner) = suffix.strip_suffix(')')
-        && (matches!(inner, "mm" | "mil" | "in" | "B")
-            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit())))
+        && (matches!(inner, "mm" | "mil" | "in" | "um" | "Ω" | "B")
+            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()))
+            || inner
+                .split(", ")
+                .all(|part| is_fixture_board_data(screen_id, part)))
     {
         return true;
     }
@@ -3255,7 +3389,7 @@ fn find_container_for_widget(
         }
     }
     if screen_kind == ScreenKind::Panel
-        && let Some(&panel_rect) = regions.panel_rects.get(screen_id)
+        && let Some(&panel_rect) = regions.panel_rects.get(panel_id_for_screen(screen_id))
         && panel_rect.x_range().contains(center.x)
         && center.y >= panel_rect.min.y - 28.0
     {
@@ -3356,6 +3490,7 @@ fn no_control_outside_its_container_in_qps() {
                     | "board_setup"
                     | "nets"
                     | "search"
+                    | "unplaced"
             );
 
             if let Some((cname, crect)) =
@@ -4777,3 +4912,600 @@ fn netlist_changes_empty_state_whole_in_qps() {
 
     set_language(&mut shell, "en");
 }
+
+// Infrastructure test, no requirement (T3.198: indicators give way so transient/hover messages show their first part whole).
+#[test]
+fn transient_message_first_part_whole() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let catalogue = ScreenCatalogue::stage2a();
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3198_transient");
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+    {
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+    }
+
+    for screen_id in ["select", "violation_marker"] {
+        let entry = catalogue
+            .entries()
+            .iter()
+            .find(|e| e.id == screen_id)
+            .unwrap_or_else(|| panic!("missing catalogue entry {screen_id}"));
+        for lang in ["en", "qps"] {
+            set_language(&mut shell, lang);
+            let mut ak = AccessKitSnapshot::default();
+            (entry.activate)(&mut shell);
+            step_and_sync(&mut shell, &mut ak);
+
+            let status_bar = shell
+                .regions()
+                .status_bar
+                .expect("status bar region present");
+            let msg = match screen_id {
+                "select" => shell
+                    .shell
+                    .state
+                    .status
+                    .hover_info
+                    .clone()
+                    .expect("select screen sets hover_info"),
+                "violation_marker" => shell
+                    .shell
+                    .state
+                    .status
+                    .transient
+                    .as_ref()
+                    .map(|m| m.text.clone())
+                    .expect("violation_marker screen sets transient message"),
+                _ => unreachable!(),
+            };
+            let first_part = ticad_ui::status_fields::split_hint_parts(&msg)[0];
+            let cells: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+                .last_frame_rendered_texts()
+                .iter()
+                .filter(|(text, rect, _, _)| !text.is_empty() && status_bar.intersects(*rect))
+                .collect();
+            let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+                !*elided
+                    && rect.right() <= clip.right() + 0.5
+                    && (text == first_part || text.starts_with(&format!("{first_part} · ")))
+            });
+            assert!(
+                shown_whole,
+                "first part '{first_part}' of {screen_id} ({lang}) was elided or missing; cells={:?}",
+                cells
+                    .iter()
+                    .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                    .collect::<Vec<_>>()
+            );
+            (entry.deactivate)(&mut shell);
+        }
+    }
+
+    set_language(&mut shell, "en");
+}
+
+// Infrastructure test, no requirement (T3.198: Measure hint puts translated next input first in ·-separated parts).
+#[test]
+fn measure_hint_next_input_shown() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let catalogue = ScreenCatalogue::stage2a();
+    let entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "measure")
+        .expect("missing measure entry");
+
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3198_measure");
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+    {
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+    }
+
+    for lang in ["en", "qps"] {
+        set_language(&mut shell, lang);
+        let mut ak = AccessKitSnapshot::default();
+        (entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        let hint = shell
+            .shell
+            .state
+            .status
+            .tool_hint
+            .as_deref()
+            .expect("measure tool sets tool_hint");
+        let parts = ticad_ui::status_fields::split_hint_parts(hint);
+        assert!(
+            parts.len() >= 2,
+            "measure hint ({lang}) must be split into · parts, got: {hint:?}"
+        );
+        let expected_next = ticad_ui::i18n::tool_hint("Click second point");
+        assert_eq!(
+            parts[0], expected_next,
+            "measure hint ({lang}) must put next expected input first, got: {hint:?}"
+        );
+        if lang == "qps" {
+            assert_ne!(
+                expected_next, "Click second point",
+                "measure next-input hint must be translated in qps"
+            );
+        }
+
+        let status_bar = shell
+            .regions()
+            .status_bar
+            .expect("status bar region present");
+        let cells: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+            .last_frame_rendered_texts()
+            .iter()
+            .filter(|(text, rect, _, _)| !text.is_empty() && status_bar.intersects(*rect))
+            .collect();
+        let shown_whole = cells.iter().any(|(text, rect, clip, elided)| {
+            !*elided
+                && rect.right() <= clip.right() + 0.5
+                && (text == parts[0] || text.starts_with(&format!("{} · ", parts[0])))
+        });
+        assert!(
+            shown_whole,
+            "measure next input '{}' not shown whole in {lang}; cells={:?}",
+            parts[0],
+            cells
+                .iter()
+                .map(|(t, _, _, elided)| (t.as_str(), *elided))
+                .collect::<Vec<_>>()
+        );
+
+        (entry.deactivate)(&mut shell);
+    }
+
+    set_language(&mut shell, "en");
+}
+
+// ---------------------------------------------------------------------------
+// T3.199 Stage 2 UI polish: remaining review findings
+// ---------------------------------------------------------------------------
+
+#[test]
+fn canvas_labels_clear_at_every_scale() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let catalogue = ScreenCatalogue::stage2a();
+    let vm_entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "violation_marker")
+        .expect("violation_marker in catalogue");
+    let move_entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "move")
+        .expect("move in catalogue");
+
+    for (scale, phys) in [
+        (1.0_f32, [1280_u32, 800]),
+        (1.5_f32, [1920_u32, 1200]),
+        (2.0_f32, [2560_u32, 1600]),
+    ] {
+        let mut shell = HeadlessShell::new_with_adapter(None, phys, Some("software"))
+            .expect("headless shell starts on lavapipe");
+        shell.shell.register_default_panels();
+        shell.egui_ctx().enable_accesskit();
+        set_theme(&mut shell, ThemeMode::Dark);
+        set_language(&mut shell, "en");
+        shell.set_scale_factor(scale);
+
+        let _board = common::TempBoard::open_with_tracks_and_violation(
+            &mut shell,
+            &format!("t3199_canvas_{scale}"),
+        );
+        shell.render_initial();
+
+        // 1. violation_marker: net labels and marker label must not overlap, and marker label
+        //    must stay clear of the marker glyph.
+        let mut ak = AccessKitSnapshot::default();
+        (vm_entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        let canvas = shell.regions().canvas.expect("canvas region present");
+        let labels: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+            .last_frame_rendered_texts()
+            .iter()
+            .filter(|(text, rect, _, _)| !text.is_empty() && canvas.intersects(*rect))
+            .collect();
+
+        assert!(
+            labels.iter().any(|(t, _, _, _)| t == "SIG_A"),
+            "SIG_A net label missing at scale {scale}"
+        );
+        assert!(
+            labels.iter().any(|(t, _, _, _)| t == "SIG_B"),
+            "SIG_B net label missing at scale {scale}"
+        );
+        assert!(
+            labels.iter().any(|(t, _, _, _)| t.contains("mm")),
+            "marker measured value label missing at scale {scale}; labels={:?}",
+            labels.iter().map(|(t, r, _, _)| (t.as_str(), *r)).collect::<Vec<_>>()
+        );
+
+        for i in 0..labels.len() {
+            for j in (i + 1)..labels.len() {
+                assert!(
+                    !labels[i].1.intersects(labels[j].1),
+                    "canvas labels overlap at scale {scale}: {:?} ({:?}) vs {:?} ({:?})",
+                    labels[i].0,
+                    labels[i].1,
+                    labels[j].0,
+                    labels[j].1
+                );
+            }
+        }
+
+        let snapshot = shell.shell.state.snapshot.as_ref().expect("snapshot");
+        let markers = ticad_edit::overlays::markers::collect_markers(snapshot);
+        assert!(!markers.is_empty(), "expected at least one marker");
+        let m = &markers[0];
+        let glyph_pt = board_to_egui_pos(
+            &shell,
+            ticad_model::to_mm(m.pos.x),
+            ticad_model::to_mm(m.pos.y),
+        );
+        let glyph_half = 14.0_f32 * 0.5;
+        let glyph_rect = egui::Rect::from_center_size(
+            glyph_pt,
+            egui::vec2(glyph_half * 2.0, glyph_half * 2.0),
+        );
+        let value_label = labels
+            .iter()
+            .find(|(t, _, _, _)| t.contains("mm"))
+            .expect("marker value label");
+        assert!(
+            !value_label.1.intersects(glyph_rect),
+            "marker label {:?} ({:?}) touches glyph {:?} at scale {scale}",
+            value_label.0,
+            value_label.1,
+            glyph_rect
+        );
+
+        (vm_entry.deactivate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        // 2. move: Grid snap label must not overlap offset readout or other canvas labels.
+        (move_entry.activate)(&mut shell);
+        step_and_sync(&mut shell, &mut ak);
+
+        let canvas = shell.regions().canvas.expect("canvas region present");
+        let labels: Vec<&(String, egui::Rect, egui::Rect, bool)> = shell
+            .last_frame_rendered_texts()
+            .iter()
+            .filter(|(text, rect, _, _)| !text.is_empty() && canvas.intersects(*rect))
+            .collect();
+
+        let grid_lbl = labels
+            .iter()
+            .find(|(t, _, _, _)| t == "Grid")
+            .unwrap_or_else(|| {
+                panic!(
+                    "move Grid snap label missing at scale {scale}; labels={:?}",
+                    labels
+                        .iter()
+                        .map(|(t, r, _, _)| (t.as_str(), *r))
+                        .collect::<Vec<_>>()
+                )
+            });
+        for other in &labels {
+            if std::ptr::eq(*other, *grid_lbl) {
+                continue;
+            }
+            assert!(
+                !grid_lbl.1.intersects(other.1),
+                "move Grid label {:?} overlaps {:?} ({:?}) at scale {scale}",
+                grid_lbl.1,
+                other.0,
+                other.1
+            );
+        }
+        let tool = shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .expect("move tool active");
+        let outline_rects: Vec<egui::Rect> = tool
+            .preview()
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                ticad_edit::tool::OverlayPrimitive::Rect {
+                    a, b, filled: false, ..
+                } => {
+                    let p0 = board_to_egui_pos(
+                        &shell,
+                        ticad_model::to_mm(a.x),
+                        ticad_model::to_mm(a.y),
+                    );
+                    let p1 = board_to_egui_pos(
+                        &shell,
+                        ticad_model::to_mm(b.x),
+                        ticad_model::to_mm(b.y),
+                    );
+                    Some(egui::Rect::from_two_pos(p0, p1))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !outline_rects.is_empty(),
+            "move tool preview must include footprint outline rect at scale {scale}"
+        );
+        for outline_rect in &outline_rects {
+            assert!(
+                !grid_lbl.1.intersects(*outline_rect),
+                "move Grid label {:?} overlaps footprint outline {:?} at scale {scale}",
+                grid_lbl.1,
+                outline_rect
+            );
+        }
+
+        (move_entry.deactivate)(&mut shell);
+    }
+}
+
+#[test]
+fn status_cells_stable_without_board() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+    set_theme(&mut shell, ThemeMode::Dark);
+    shell.set_scale_factor(1.0);
+
+    let mut empty_positions = Vec::new();
+    for lang in ["en", "qps"] {
+        set_language(&mut shell, lang);
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+        let sb_empty = shell.regions().status_bar.expect("status bar");
+        let empty_cells: Vec<(String, egui::Rect)> = shell
+            .last_frame_rendered_texts()
+            .iter()
+            .filter(|(t, r, _, _)| !t.is_empty() && sb_empty.intersects(*r))
+            .map(|(t, r, _, _)| (t.clone(), *r))
+            .collect();
+
+        assert!(
+            empty_cells.iter().any(|(t, _)| t == "--"),
+            "zoom/layer placeholder '--' missing in empty_window ({lang}): {empty_cells:?}"
+        );
+
+        let unit_label = "mm";
+        let mode_select = ticad_ui::tr!(
+            "status-mode-select",
+            context: "Default active tool or mode label in the status bar when no tool is active"
+        );
+        let empty_units_x = empty_cells
+            .iter()
+            .find(|(t, _)| t == unit_label)
+            .map(|(_, r)| r.min.x)
+            .expect("units cell in empty_window");
+        let mode_prefix = mode_select.trim_end_matches(['·', ']', ' ']);
+        let empty_mode_x = empty_cells
+            .iter()
+            .find(|(t, _)| t == &mode_select || t.starts_with(mode_prefix))
+            .map(|(_, r)| r.min.x)
+            .unwrap_or_else(|| {
+                panic!("mode cell {mode_select:?} missing in empty_window ({lang}): {empty_cells:?}")
+            });
+        empty_positions.push((lang, empty_units_x, empty_mode_x));
+    }
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3199_status");
+    for (lang, empty_units_x, empty_mode_x) in empty_positions {
+        set_language(&mut shell, lang);
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+        let sb_board = shell.regions().status_bar.expect("status bar");
+        let board_cells: Vec<(String, egui::Rect)> = shell
+            .last_frame_rendered_texts()
+            .iter()
+            .filter(|(t, r, _, _)| !t.is_empty() && sb_board.intersects(*r))
+            .map(|(t, r, _, _)| (t.clone(), *r))
+            .collect();
+
+        let unit_label = "mm";
+        let mode_select = ticad_ui::tr!(
+            "status-mode-select",
+            context: "Default active tool or mode label in the status bar when no tool is active"
+        );
+        let board_units_x = board_cells
+            .iter()
+            .find(|(t, _)| t == unit_label)
+            .map(|(_, r)| r.min.x)
+            .expect("units cell with board");
+        let mode_prefix = mode_select.trim_end_matches(['·', ']', ' ']);
+        let board_mode_x = board_cells
+            .iter()
+            .find(|(t, _)| t == &mode_select || t.starts_with(mode_prefix))
+            .map(|(_, r)| r.min.x)
+            .expect("mode cell with board");
+
+        assert!(
+            (empty_units_x - board_units_x).abs() <= 0.5,
+            "units cell shifted without board ({lang}): empty={empty_units_x} board={board_units_x}"
+        );
+        assert!(
+            (empty_mode_x - board_mode_x).abs() <= 0.5,
+            "mode cell shifted without board ({lang}): empty={empty_mode_x} board={board_mode_x}"
+        );
+    }
+
+    set_language(&mut shell, "en");
+}
+
+#[test]
+fn layer_swatch_matches_canvas_colour() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+    set_language(&mut shell, "en");
+    shell.set_scale_factor(1.0);
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3199_swatch");
+    shell.shell.workspace.show_panel("layers");
+
+    let fmask_a11y = ticad_ui::tr!(
+        "layers-a11y-color",
+        context: "Accessible label for layer colour swatch",
+        layer = "F.Mask"
+    );
+
+    let mut sample_rgb = |theme: ThemeMode| -> [u8; 3] {
+        set_theme(&mut shell, theme);
+        let mut ak = AccessKitSnapshot::default();
+        step_and_sync(&mut shell, &mut ak);
+        let (_, node, _) = ak
+            .live_nodes()
+            .into_iter()
+            .find(|(_, n, _)| n.label() == Some(fmask_a11y.as_str()))
+            .expect("F.Mask swatch a11y node");
+        let bounds = node.bounds().expect("F.Mask swatch bounds");
+        let cx = ((bounds.x0 + bounds.x1) * 0.5).round() as u32;
+        let cy = ((bounds.y0 + bounds.y1) * 0.5).round() as u32;
+        let png = shell.screenshot_png();
+        let shot = ticad_ui::testkit::Screenshot::from_png(&png).expect("decode PNG");
+        let px = shot.pixel(cx, cy);
+        [px[0], px[1], px[2]]
+    };
+
+    let dark_rgb = sample_rgb(ThemeMode::Dark);
+    let light_rgb = sample_rgb(ThemeMode::Light);
+    assert_eq!(
+        dark_rgb, light_rgb,
+        "F.Mask swatch differs between dark ({dark_rgb:?}) and light ({light_rgb:?}) themes"
+    );
+
+    let (appearance, theme) = shell.shell.state.appearance_and_theme();
+    let snap = shell.shell.state.snapshot.as_ref().expect("snapshot");
+    let rows = ticad_ui::panels::layers::layer_rows_from_board(&snap.board, &appearance, &theme);
+    let fmask_row = rows
+        .iter()
+        .find(|r| r.canonical_name == "F.Mask")
+        .expect("F.Mask row in layers");
+    let bg = theme.background;
+    let fg = fmask_row.color;
+    let a = fg.a as f32 / 255.0;
+    let expected = [
+        (fg.r as f32 * a + bg.r as f32 * (1.0 - a)).round() as u8,
+        (fg.g as f32 * a + bg.g as f32 * (1.0 - a)).round() as u8,
+        (fg.b as f32 * a + bg.b as f32 * (1.0 - a)).round() as u8,
+    ];
+    for c in 0..3 {
+        assert!(
+            dark_rgb[c].abs_diff(expected[c]) <= 6,
+            "F.Mask swatch {dark_rgb:?} differs from blended canvas colour {expected:?} (fg={fg:?}, bg={bg:?})"
+        );
+    }
+}
+
+#[test]
+fn history_rows_screen_in_catalogue() {
+    let _guard = CONFORMANCE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = HeadlessShell::new_with_adapter(None, [1280, 800], Some("software"))
+        .expect("headless shell starts on lavapipe");
+    shell.shell.register_default_panels();
+    shell.egui_ctx().enable_accesskit();
+    set_theme(&mut shell, ThemeMode::Dark);
+    set_language(&mut shell, "en");
+    shell.set_scale_factor(1.0);
+
+    let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3199_history_rows");
+    shell.render_initial();
+
+    let orig_u1_pos = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|sn| sn.board.footprints.iter().find(|fp| fp.reference == "U1"))
+        .map(|fp| fp.pos)
+        .expect("U1 footprint");
+
+    let catalogue = ScreenCatalogue::stage2a();
+    let entry = catalogue
+        .entries()
+        .iter()
+        .find(|e| e.id == "history.rows")
+        .expect("history.rows screen in ScreenCatalogue::stage2a");
+
+    let mut ak = AccessKitSnapshot::default();
+    (entry.activate)(&mut shell);
+    step_and_sync(&mut shell, &mut ak);
+
+    let panel_rect = *shell
+        .regions()
+        .panel_rects
+        .get("history")
+        .expect("history panel rect");
+    let texts: Vec<&str> = shell
+        .last_frame_rendered_texts()
+        .iter()
+        .filter(|(t, r, _, _)| !t.is_empty() && panel_rect.intersects(*r))
+        .map(|(t, _, _, _)| t.as_str())
+        .collect();
+
+    let has_entries = shell
+        .shell
+        .workspace
+        .panel::<ticad_ui::panels::history::HistoryPanel>(
+            ticad_ui::panels::history::PANEL_ID,
+        )
+        .is_some_and(|hp| hp.has_entries());
+    assert!(
+        has_entries,
+        "HistoryPanel::has_entries() must be true after activating history.rows (rev={:?}, texts={texts:?})",
+        shell.shell.state.snapshot.as_ref().map(|s| s.rev),
+    );
+
+    let current_marker = ticad_ui::tr!(
+        "history-current-marker",
+        context: "Marker line showing current undo position"
+    );
+    assert!(
+        texts.iter().any(|t| *t == current_marker),
+        "history.rows must render current-step marker {current_marker:?}, got: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("— user ")),
+        "history.rows must render at least one entry label, got: {texts:?}"
+    );
+
+    (entry.deactivate)(&mut shell);
+    let restored_u1_pos = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|sn| sn.board.footprints.iter().find(|fp| fp.reference == "U1"))
+        .map(|fp| fp.pos)
+        .expect("U1 footprint after deactivate");
+    assert_eq!(
+        restored_u1_pos, orig_u1_pos,
+        "history.rows deactivate must restore U1 to its original position"
+    );
+}
+

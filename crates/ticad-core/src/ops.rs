@@ -114,6 +114,8 @@ pub enum BoardPart {
     Guides(ticad_model::guides::GuideSet),
     /// Named reusable via structures (T2.543).
     ViaStructures(ticad_model::via_structure::ViaStructureSet),
+    /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
+    NeverMoved(std::collections::BTreeSet<String>),
 }
 
 impl BoardPart {
@@ -139,6 +141,7 @@ impl BoardPart {
             BoardPart::Waivers(_) => "waivers",
             BoardPart::Guides(_) => "guides",
             BoardPart::ViaStructures(_) => "via_structures",
+            BoardPart::NeverMoved(_) => "never_moved",
         }
     }
 }
@@ -164,6 +167,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Waivers(w) => BoardPart::Waivers(std::mem::replace(&mut b.waivers, w)),
         BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
+        BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
     }
 }
 
@@ -540,7 +544,7 @@ macro_rules! item_vecs {
         $m! {
             Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
             PadShape pad_shapes, Area areas, Variant variants, Group groups, Generated generated, FabNote fab_notes, Region regions,
-            Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders
+            Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders, WireBond wire_bonds
         }
     };
 }
@@ -551,7 +555,7 @@ macro_rules! item_vec_only {
         $m! {
             Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
             PadShape pad_shapes, Area areas, Variant variants, Group groups, Generated generated, FabNote fab_notes, Region regions,
-            Text texts, Dimension dimensions, Table tables, Barcode barcodes
+            Text texts, Dimension dimensions, Table tables, Barcode barcodes, WireBond wire_bonds
         }
     };
 }
@@ -650,7 +654,61 @@ fn check_footprint_children(b: &Board, f: &Footprint) -> Result<(), OpError> {
     Ok(())
 }
 
-fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> Result<Op, OpError> {
+fn validate_wire_bond(b: &Board, w: &mut ticad_model::wire_bond::WireBond) -> Result<(), OpError> {
+    let pad_a = if w.die_pad.is_empty() {
+        None
+    } else {
+        Some(
+            ticad_model::wire_bond::locate_pad(b, &w.die_pad)
+                .ok_or_else(|| OpError(format!("wire bond {}: unknown die pad '{}'", w.uuid, w.die_pad)))?,
+        )
+    };
+    let pad_b = if w.finger_pad.is_empty() {
+        None
+    } else {
+        Some(
+            ticad_model::wire_bond::locate_pad(b, &w.finger_pad)
+                .ok_or_else(|| OpError(format!("wire bond {}: unknown finger pad '{}'", w.uuid, w.finger_pad)))?,
+        )
+    };
+    if let (Some((fi_a, pi_a)), Some((fi_b, pi_b))) = (pad_a, pad_b) {
+        if w.die_pad == w.finger_pad {
+            return Err(OpError("wire bond cannot join a pad to itself".into()));
+        }
+        let net_a = b.footprints[fi_a].pads[pi_a].net;
+        let net_b = b.footprints[fi_b].pads[pi_b].net;
+        if net_a != net_b {
+            return Err(OpError(format!(
+                "wire bond cannot join pads of different nets ('{}' and '{}')",
+                b.net_name(net_a),
+                b.net_name(net_b)
+            )));
+        }
+        if w.net == NetId::NONE {
+            w.net = net_a;
+        } else if w.net != net_a {
+            return Err(OpError(format!(
+                "wire bond net '{}' does not match its pads' net '{}'",
+                b.net_name(w.net),
+                b.net_name(net_a)
+            )));
+        }
+    } else if let Some((fi, pi)) = pad_a.or(pad_b) {
+        let net = b.footprints[fi].pads[pi].net;
+        if w.net == NetId::NONE {
+            w.net = net;
+        } else if w.net != net {
+            return Err(OpError(format!(
+                "wire bond net '{}' does not match its pad's net '{}'",
+                b.net_name(w.net),
+                b.net_name(net)
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn insert_item(b: &mut Board, mut item: Item, parent: Option<String>, pos: Pos) -> Result<Op, OpError> {
     let kind = item.kind();
     let uuid = item.uuid().to_owned();
     if uuid.is_empty() {
@@ -661,6 +719,9 @@ fn insert_item(b: &mut Board, item: Item, parent: Option<String>, pos: Pos) -> R
     }
     if let Item::Footprint(f) = &item {
         check_footprint_children(b, f)?;
+    }
+    if let Item::WireBond(w) = &mut item {
+        validate_wire_bond(b, w)?;
     }
     // Only pads and footprint graphics have a position in a list. Every other kind is appended to
     // its persistent store, so a position in it cannot be honoured and is refused, not ignored.
@@ -763,12 +824,12 @@ fn restore_store_item(b: &mut Board, item: Item, slot: u32) -> Result<Op, OpErro
     }
     restore_kind!(Track tracks, Via vias, Footprint footprints, Zone zones, Stackup stackups, Padstack padstacks,
         PadShape pad_shapes, Area areas, Variant variants, Group groups, Generated generated, FabNote fab_notes, Region regions,
-        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders, Graphic graphics);
+        Text texts, Dimension dimensions, Table tables, Barcode barcodes, Leader leaders, WireBond wire_bonds, Graphic graphics);
     Ok(Op::Remove(ItemRef::new(kind, uuid)))
 }
 
-/// Remove a footprint and its entry in every variant's overlay, as one step. The inverse puts
-/// the footprint back in its place and restores each overlay entry it had.
+/// Remove a footprint, its wire bonds, and its entry in every variant's overlay, as one step.
+/// The inverse puts the footprint back in its place and restores each wire bond and overlay entry.
 fn remove_footprint(b: &mut Board, uuid: &str) -> Result<Op, OpError> {
     let id = b.footprints.by_uuid(uuid).ok_or_else(|| missing(ItemKind::Footprint, uuid))?;
     let mut inv = Vec::new();
@@ -776,6 +837,20 @@ fn remove_footprint(b: &mut Board, uuid: &str) -> Result<Op, OpError> {
     for mut v in touched {
         v.overlay.remove(uuid);
         inv.push(apply(b, Op::Replace(Item::Variant(v)))?);
+    }
+    let pad_uuids: Vec<String> = b
+        .footprints
+        .get(id)
+        .map(|f| f.pads.iter().map(|p| p.uuid.clone()).filter(|u| !u.is_empty()).collect())
+        .unwrap_or_default();
+    let bond_uuids: Vec<String> = b
+        .wire_bonds
+        .iter()
+        .filter(|w| pad_uuids.iter().any(|u| u == &w.die_pad || u == &w.finger_pad))
+        .map(|w| w.uuid.clone())
+        .collect();
+    for bu in bond_uuids {
+        inv.push(remove_item(b, ItemRef::new(ItemKind::WireBond, bu))?);
     }
     let f = b.footprints.remove(id).expect("indexed footprint exists");
     inv.push(Op::Insert { item: Item::Footprint(f), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None });
@@ -831,12 +906,30 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
                     Ok(Op::Insert { item: Item::Leader(l), parent: None, after: None, skip_unnamed: 0, slot: Some(id.0), group: None })
                 }
                 ItemKind::Pad => {
+                    let bond_uuids: Vec<String> = b
+                        .wire_bonds
+                        .iter()
+                        .filter(|w| w.die_pad == r.uuid || w.finger_pad == r.uuid)
+                        .map(|w| w.uuid.clone())
+                        .collect();
+                    let mut bond_invs = Vec::with_capacity(bond_uuids.len());
+                    for bu in bond_uuids {
+                        bond_invs.push(remove_item(b, ItemRef::new(ItemKind::WireBond, bu))?);
+                    }
                     let fid = footprint_where(b, |f| f.pads.iter().any(|p| p.uuid == r.uuid)).ok_or_else(|| missing(r.kind, &r.uuid))?;
                     let f = b.footprints.get_mut(fid).expect("owner is live");
                     let i = f.pads.iter().position(|p| p.uuid == r.uuid).unwrap();
                     let (after, skip_unnamed) = pred(&f.pads, i, |y| y.uuid.as_str());
                     let parent = Some(f.uuid.clone());
-                    Ok(Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed, slot: None, group: None })
+                    let pad_inv = Op::Insert { item: Item::Pad(f.pads.remove(i)), parent, after, skip_unnamed, slot: None, group: None };
+                    if bond_invs.is_empty() {
+                        Ok(pad_inv)
+                    } else {
+                        let mut ops = Vec::with_capacity(1 + bond_invs.len());
+                        ops.push(pad_inv);
+                        ops.extend(bond_invs.into_iter().rev());
+                        Ok(Op::Group(ops))
+                    }
                 }
                 ItemKind::Graphic => {
                     if let Some(id) = b.graphics.by_uuid(&r.uuid) {
@@ -856,7 +949,7 @@ fn remove_unlinked(b: &mut Board, r: ItemRef) -> Result<Op, OpError> {
     item_vec_only!(remove)
 }
 
-fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
+fn replace_item(b: &mut Board, mut item: Item) -> Result<Op, OpError> {
     let kind = item.kind();
     let uuid = item.uuid().to_owned();
     if uuid.is_empty() {
@@ -880,6 +973,9 @@ fn replace_item(b: &mut Board, item: Item) -> Result<Op, OpError> {
     }
     if let Item::Footprint(f) = &item {
         check_footprint_children(b, f)?;
+    }
+    if let Item::WireBond(w) = &mut item {
+        validate_wire_bond(b, w)?;
     }
     if let Item::Group(g) = &item {
         let i = b.group_index_of_uuid(&uuid).ok_or_else(|| missing(kind, &uuid))?;

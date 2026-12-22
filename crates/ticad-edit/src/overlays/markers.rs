@@ -121,6 +121,19 @@ pub fn build_marker_overlay_with_budget(
     budget: usize,
     out: &mut OverlayList,
 ) {
+    build_marker_overlay_with_budget_and_scale(snapshot, editor, view, budget, 1.0, out);
+}
+
+/// Append DRC violation marker primitives into `out`, capping emitted primitives at `budget`
+/// and scaling screen-space label offsets by `ui_scale`.
+pub fn build_marker_overlay_with_budget_and_scale(
+    snapshot: &Snapshot,
+    editor: &EditorState,
+    view: &View,
+    budget: usize,
+    ui_scale: f32,
+    out: &mut OverlayList,
+) {
     if budget == 0 {
         return;
     }
@@ -143,7 +156,7 @@ pub fn build_marker_overlay_with_budget(
             break;
         }
         if is_marker_selected(&editor.selection, &m.key) {
-            emit_selected_marker(&snapshot.board, m, view, mm_per_px, units, out);
+            emit_selected_marker(&snapshot.board, m, view, mm_per_px, units, ui_scale, out);
         }
     }
     if out.len() > max_len {
@@ -206,6 +219,7 @@ fn emit_selected_marker(
     view: &View,
     mm_per_px: f64,
     units: DisplayUnits,
+    ui_scale: f32,
     out: &mut OverlayList,
 ) {
     emit_glyph(m, out);
@@ -264,10 +278,10 @@ fn emit_selected_marker(
         let mid_mm = ((a_mm.0 + b_mm.0) * 0.5, (a_mm.1 + b_mm.1) * 0.5);
         let label = format_measured_value(m.kind, m.actual.or(Some(measured_nm)), units);
         if let Some(text) = label {
-            emit_marker_label(mid_mm, pos_mm, view, text, out);
+            emit_marker_label(mid_mm, pos_mm, view, ui_scale, text, out);
         }
     } else if let Some(text) = format_measured_value(m.kind, m.actual, units) {
-        emit_marker_label(pos_mm, pos_mm, view, text, out);
+        emit_marker_label(pos_mm, pos_mm, view, ui_scale, text, out);
     }
 }
 
@@ -275,26 +289,29 @@ fn emit_marker_label(
     at_mm: (f64, f64),
     glyph_mm: (f64, f64),
     view: &View,
+    ui_scale: f32,
     text: String,
     out: &mut OverlayList,
 ) {
+    let scale = f64::from(ui_scale.max(0.5));
     let (ax, ay) = view.mm_to_px(at_mm.0, at_mm.1);
     let (gx, gy) = view.mm_to_px(glyph_mm.0, glyph_mm.1);
-    let clear_r = f64::from(MARKER_GLYPH_SIZE_PX) * 0.65 + 2.0;
+    let clear_r = (f64::from(MARKER_GLYPH_SIZE_PX) * 0.65 + 2.0) * scale;
     let gx0 = gx - clear_r;
     let gx1 = gx + clear_r;
     let gy0 = gy - clear_r;
     let gy1 = gy + clear_r;
 
-    let font_h = 12.0;
+    let font_h = 12.0 * scale;
     let w = (text.chars().count().max(1) as f64) * font_h * 0.62;
     let h = font_h * 1.25;
+    let step = (12.0 * scale).round() as i64;
 
     let candidates = [
-        ((12_i64, -12_i64), LabelAnchor::BottomLeft),
-        ((12, 12), LabelAnchor::TopLeft),
-        ((-12, -12), LabelAnchor::BottomRight),
-        ((-12, 12), LabelAnchor::TopRight),
+        ((step, -step), LabelAnchor::BottomLeft),
+        ((step, step), LabelAnchor::TopLeft),
+        ((-step, -step), LabelAnchor::BottomRight),
+        ((-step, step), LabelAnchor::TopRight),
     ];
 
     let mut chosen = candidates[0];
@@ -317,8 +334,9 @@ fn emit_marker_label(
         }
     }
     if !found {
-        let dx = (gx1 - ax).ceil() as i64 + 2;
-        let dy = (gy0 - ay).floor() as i64 - 2;
+        let pad = (2.0 * scale).ceil() as i64;
+        let dx = (gx1 - ax).ceil() as i64 + pad;
+        let dy = (gy0 - ay).floor() as i64 - pad;
         chosen = ((dx, dy), LabelAnchor::BottomLeft);
     }
 

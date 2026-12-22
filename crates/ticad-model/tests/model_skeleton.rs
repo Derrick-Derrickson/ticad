@@ -38,6 +38,7 @@ fn pad() -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "p-1".into(),
     }
@@ -154,7 +155,8 @@ fn transfer<T: Reflect + Clone>(src: &T, dst: &T) {
                 assert_eq!(d.get(p.name).unwrap(), want, "{}", p.name);
             }
             None => {
-                assert_eq!(p.name, "UUID");
+                // Only UUID and the library identity (set by stamp_identity alone) are read-only.
+                assert!(matches!(p.name, "UUID" | "Library_Id" | "Library_Revision"), "unexpected read-only {}", p.name);
                 assert_eq!(d.set(p.name, want), Err(ValueError::ReadOnly(p.name)));
                 assert_eq!(d.get(p.name).unwrap(), before);
             }
@@ -357,6 +359,7 @@ fn item_enum_covers_every_board_field() {
         callout: Default::default(),
         last: Default::default(),
     });
+    b.wire_bonds.push(Default::default());
     let mut seen = std::collections::HashSet::new();
     for kind in ItemKind::ALL {
         let ids = b.item_ids(kind);

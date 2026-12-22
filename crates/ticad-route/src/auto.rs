@@ -7,6 +7,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use ticad_geom::prim::{gap, P};
 use ticad_geom::{CopperIndex, Prim};
+use ticad_gpu::Dispatch;
 use ticad_model::*;
 
 #[derive(Clone, Debug)]
@@ -74,21 +75,49 @@ impl Grid {
     }
 }
 
+/// What one obstacle contributes to a layer's map.
+enum Marked {
+    /// The cells it blocks, found on the CPU.
+    Cells(Vec<u32>),
+    /// Its capsules, for the raster stage.
+    Caps(Vec<crate::gpu_stage::CapObstacle>),
+}
+
 /// Rasterise obstacles: a cell is blocked on a layer if a disc of radius `r` centred on it
 /// would violate clearance with any foreign copper.
 /// Items for which `skip` is true are left out (soft obstacles when ripping up).
+///
+/// The cells are those of `rect`; the obstacles are the items meeting `scope` (the window of the
+/// whole map, which is `rect` itself unless a part of a map is patched). With a `dispatch` that
+/// sends the clearance raster stage to the GPU, the obstacles made only of capsules are rasterised
+/// there; the cells it leaves undecided are resolved on the CPU, so the map is cell for cell the
+/// one the CPU computes (T3.076).
 #[allow(clippy::too_many_arguments)]
-fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm, layers: &[LayerId], r: Nm, opts_zones: bool, skip: Option<&Rippable<'_>>, for_via: bool) -> Vec<Vec<bool>> {
+pub(crate) fn rasterise(
+    b: &Board,
+    idx: &CopperIndex,
+    route: &Route,
+    rect: Rect,
+    scope: Rect,
+    pitch: Nm,
+    layers: &[LayerId],
+    r: Nm,
+    opts_zones: bool,
+    skip: Option<&Rippable<'_>>,
+    for_via: bool,
+    dispatch: Option<&Dispatch>,
+) -> Vec<Vec<bool>> {
     let w = (rect.width() / pitch + 1) as usize;
     let h = (rect.height() / pitch + 1) as usize;
     use rayon::prelude::*;
     let mut res = ticad_rules::Resolver::new(b);
     let mut out = Vec::new();
+    let gpu = dispatch.filter(|d| crate::gpu_stage::raster_on_gpu(d, w, h, pitch));
     for &l in layers {
-        let items = idx.query_items(l, &rect);
+        let items = idx.query_items(l, &scope);
         res.prime_items(b, idx, &items);
         // Each obstacle marks its cells independently (parallel); results are merged.
-        let marked: Vec<Vec<u32>> = items
+        let marked: Vec<Marked> = items
             .par_iter()
             .filter_map(|&j| {
                 let it = &idx.items[j as usize];
@@ -111,6 +140,14 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                 }
                 let (cx0, cy0) = (((bb.min.x - rect.min.x).max(0) / pitch) as usize, ((bb.min.y - rect.min.y).max(0) / pitch) as usize);
                 let (cx1, cy1) = ((((bb.max.x - rect.min.x) / pitch).max(0) as usize).min(w.saturating_sub(1)), (((bb.max.y - rect.min.y) / pitch).max(0) as usize).min(h.saturating_sub(1)));
+                // Capsule-only obstacles go to the raster stage; the test is the one below.
+                if gpu.is_some() && it.fill.is_none() && !it.prims.is_empty() {
+                    let caps: Option<Vec<(P, P, f64)>> = it.prims.iter().map(|q| if let Prim::Cap { a, b, r } = q { Some((*a, *b, *r)) } else { None }).collect();
+                    if let Some(caps) = caps {
+                        let thr = req as f64 + pitch as f64 * 0.5;
+                        return Some(Marked::Caps(caps.into_iter().map(|(a, b, cr)| crate::gpu_stage::CapObstacle { a, b, r: cr, thr, win: [cx0, cy0, cx1, cy1] }).collect()));
+                    }
+                }
                 let mut v = Vec::new();
                 for cy in cy0..=cy1 {
                     for cx in cx0..=cx1 {
@@ -127,14 +164,23 @@ fn rasterise(b: &Board, idx: &CopperIndex, route: &Route, rect: Rect, pitch: Nm,
                         }
                     }
                 }
-                Some(v)
+                Some(Marked::Cells(v))
             })
             .collect();
         let mut g = vec![false; w * h];
-        for v in marked {
-            for k in v {
-                g[k as usize] = true;
+        let mut caps = Vec::new();
+        for m in marked {
+            match m {
+                Marked::Cells(v) => {
+                    for k in v {
+                        g[k as usize] = true;
+                    }
+                }
+                Marked::Caps(c) => caps.extend(c),
             }
+        }
+        if let Some(d) = gpu.filter(|_| !caps.is_empty()) {
+            crate::gpu_stage::mark_caps(d, rect.min, pitch, w, h, r, &caps, &mut g);
         }
         out.push(g);
     }
@@ -249,6 +295,15 @@ pub fn plan(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_l
 /// [`plan`], optionally passing through rippable items (the path is then not legal until they
 /// are removed).
 pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>) -> Result<Vec<Step>, String> {
+    plan_dispatch(b, idx, route, target, target_layers, o, rip, None)
+}
+
+/// [`plan_with`] with the clearance raster and the heuristic field routed through `dispatch`: on a
+/// window large enough that the dispatch table sends them to the GPU, the GPU rasterises the map
+/// and builds the field and the CPU resolves what it leaves undecided. The map, the field and so
+/// the path found are the same as without a dispatch (REQ_UI_297).
+#[allow(clippy::too_many_arguments)]
+pub fn plan_dispatch(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>, dispatch: Option<&Dispatch>) -> Result<Vec<Step>, String> {
     let start = route.head;
     // Endpoints outside the board can never be reached legally: fail fast.
     let bodies = crate::board_bodies(b);
@@ -276,15 +331,15 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
     let t0 = std::time::Instant::now();
     let zo = route.opts.zones_are_obstacles;
     let skip = rip.map(|r| r.rippable);
-    let blocked = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, skip, false);
-    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, pitch, &all_layers, route.via_size / 2, zo, skip, true) } else { vec![] };
+    let blocked = rasterise(b, idx, route, rect, rect, pitch, &layers, route.width / 2, zo, skip, false, dispatch);
+    let via_block = if o.allow_vias { rasterise(b, idx, route, rect, rect, pitch, &all_layers, route.via_size / 2, zo, skip, true, dispatch) } else { vec![] };
     // Rip-up: cells blocked only by rippable items cost extra instead of being walls.
     let (soft, via_soft): (Vec<Vec<bool>>, Vec<bool>) = match rip {
         Some(_) => {
-            let all = rasterise(b, idx, route, rect, pitch, &layers, route.width / 2, zo, None, false);
+            let all = rasterise(b, idx, route, rect, rect, pitch, &layers, route.width / 2, zo, None, false, dispatch);
             let soft = all.iter().zip(&blocked).map(|(a, h)| a.iter().zip(h).map(|(a, h)| *a && !*h).collect()).collect();
             let vs = if o.allow_vias {
-                let va = rasterise(b, idx, route, rect, pitch, &all_layers, route.via_size / 2, zo, None, true);
+                let va = rasterise(b, idx, route, rect, rect, pitch, &all_layers, route.via_size / 2, zo, None, true, dispatch);
                 (0..va.first().map_or(0, |g| g.len())).map(|k| va.iter().any(|g| g[k])).collect()
             } else {
                 vec![]
@@ -367,9 +422,21 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
     let mut dir = vec![8u8; n];
     let mut closed = vec![false; n];
     const WEIGHT: f64 = 1.5;
+    // The octile distances to the target as integers, from the GPU when the dispatch sends the
+    // field there; the cost is formed from the two integers the same way either way.
+    let field = dispatch.and_then(|d| crate::gpu_stage::heuristic_field(d, w, h, tx, ty));
     let heur = |x: usize, y: usize| {
-        let (dx, dy) = ((x as f64 - tx as f64).abs(), (y as f64 - ty as f64).abs());
-        (dx.max(dy) + (std::f64::consts::SQRT_2 - 1.0) * dx.min(dy)) * pitch as f64
+        let (dmax, dmin) = match &field {
+            Some(f) => {
+                let (a, c) = f[y * w + x];
+                (a as f64, c as f64)
+            }
+            None => {
+                let (dx, dy) = ((x as f64 - tx as f64).abs(), (y as f64 - ty as f64).abs());
+                (dx.max(dy), dx.min(dy))
+            }
+        };
+        (dmax + (std::f64::consts::SQRT_2 - 1.0) * dmin) * pitch as f64
     };
     let mut heap = BinaryHeap::new();
     let s0 = idx_of(sx, sy, li0);
@@ -495,7 +562,13 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
 
 /// Plan and replay through the exact checker. Returns the steps taken.
 pub fn autoroute(b: &Board, idx: &CopperIndex, route: &mut Route, target: Point, target_layers: LayerSet, o: &AutoOptions) -> Result<Vec<Step>, String> {
-    let steps = plan(b, idx, route, target, target_layers, o)?;
+    autoroute_dispatch(b, idx, route, target, target_layers, o, None)
+}
+
+/// [`autoroute`] with the planning stages routed through `dispatch` ([`plan_dispatch`]). The path
+/// is replayed through the exact checker as before.
+pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, target: Point, target_layers: LayerSet, o: &AutoOptions, dispatch: Option<&Dispatch>) -> Result<Vec<Step>, String> {
+    let steps = plan_dispatch(b, idx, route, target, target_layers, o, None, dispatch)?;
     let mark = route.pending_len();
     for s in &steps {
         let out = match s {

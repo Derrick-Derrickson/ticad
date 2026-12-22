@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use ticad_core::{Op, Snapshot};
 use ticad_model::board::Board;
+use ticad_model::footprint::REVISION_PROP;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::units::Point;
 
@@ -146,7 +147,8 @@ pub fn find_text(
             }
             if want_fields {
                 for field in &fp.fields {
-                    if !field.is_fixed() && field.text.contains(pattern) {
+                    // The library revision is written by stamp_identity alone.
+                    if !field.is_fixed() && field.name != REVISION_PROP && field.text.contains(pattern) {
                         matches.push(TextMatch {
                             item_uuid: fp.uuid.clone(),
                             item_kind: ItemKind::Footprint,
@@ -308,6 +310,7 @@ fn apply_footprint_replace(
             }
             Ok(true)
         }
+        REVISION_PROP => Ok(false),
         field_name => {
             let Some(f) = fp.field_mut(field_name) else {
                 return Ok(false);

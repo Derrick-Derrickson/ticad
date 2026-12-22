@@ -329,10 +329,19 @@ impl OverlayRegistry {
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
-        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register(
+            "labels",
+            Box::new(LabelsProvider::with_handle_and_readout(
+                label_settings,
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("markers", Box::new(MarkersProvider::new()));
+        reg.register(
+            "markers",
+            Box::new(MarkersProvider::with_readout_handle(cursor_readout.clone())),
+        );
         reg.register("hover", Box::new(HoverProvider::new()));
         reg.register(
             "cursor_readout",
@@ -370,10 +379,19 @@ impl OverlayRegistry {
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
-        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register(
+            "labels",
+            Box::new(LabelsProvider::with_handle_and_readout(
+                label_settings,
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("markers", Box::new(MarkersProvider::new()));
+        reg.register(
+            "markers",
+            Box::new(MarkersProvider::with_readout_handle(cursor_readout.clone())),
+        );
         let hover_provider = match appearance {
             Some(app) => HoverProvider::with_shared(hover_settings, hover_tracker, app),
             None => HoverProvider::with_handle(hover_settings),
@@ -655,6 +673,13 @@ pub fn collect_glyph_obstacles_with_text(
                     });
                 }
             }
+            RenderOverlayPrimitive::Rect {
+                min_mm, max_mm, ..
+            } => {
+                let p0 = to_screen(*min_mm);
+                let p2 = to_screen(*max_mm);
+                obstacles.push(GlyphObstacle::Rect(egui::Rect::from_two_pos(p0, p2)));
+            }
             RenderOverlayPrimitive::TextLabel {
                 at_mm,
                 offset_px,
@@ -705,15 +730,7 @@ pub fn choose_glyph_label_placement(
 ) -> (egui::Pos2, egui::Align2) {
     let dx = half + 3.0;
     let dy = 4.0;
-    let candidates = [
-        (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM),
-        (p + egui::vec2(dx, dy), egui::Align2::LEFT_TOP),
-        (p + egui::vec2(-dx, -dy), egui::Align2::RIGHT_BOTTOM),
-        (p + egui::vec2(-dx, dy), egui::Align2::RIGHT_TOP),
-    ];
-    let mut best = candidates[0];
-    let mut best_score = u32::MAX;
-    for &(pos, align) in &candidates {
+    let score_candidate = |pos: egui::Pos2, align: egui::Align2| -> u32 {
         let rect = align.anchor_size(pos, label_size).expand(2.0);
         let mut score: u32 = 0;
         for obs in obstacles {
@@ -740,12 +757,29 @@ pub fn choose_glyph_label_placement(
                 }
             }
         }
-        if score == 0 {
-            return (pos, align);
-        }
-        if score < best_score {
-            best_score = score;
-            best = (pos, align);
+        score
+    };
+
+    let mut best = (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM);
+    let mut best_score = u32::MAX;
+    for step in [0.0_f32, 12.0, 20.0, 28.0, 36.0] {
+        let sx = dx + step;
+        let sy = dy + step;
+        let candidates = [
+            (p + egui::vec2(sx, -sy), egui::Align2::LEFT_BOTTOM),
+            (p + egui::vec2(sx, sy), egui::Align2::LEFT_TOP),
+            (p + egui::vec2(-sx, -sy), egui::Align2::RIGHT_BOTTOM),
+            (p + egui::vec2(-sx, sy), egui::Align2::RIGHT_TOP),
+        ];
+        for &(pos, align) in &candidates {
+            let score = score_candidate(pos, align);
+            if score == 0 {
+                return (pos, align);
+            }
+            if score < best_score {
+                best_score = score;
+                best = (pos, align);
+            }
         }
     }
     best

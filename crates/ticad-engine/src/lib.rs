@@ -88,6 +88,7 @@ pub mod markers;
 pub mod outline;
 pub mod pipeline;
 pub mod place_modes;
+pub mod place_auto;
 pub mod place_region;
 pub mod room_move;
 pub mod setup;
@@ -1532,7 +1533,14 @@ impl Engine {
         }
     }
 
-    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
+    fn clear_never_moved_for_ops(&self, ops: &mut Vec<Op>) {
+        if let Some(s) = &self.session {
+            crate::place_auto::unplaced::clear_never_moved_for_placed_ops(&s.board, ops);
+        }
+    }
+
+    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
+        self.clear_never_moved_for_ops(&mut ops);
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
@@ -1566,7 +1574,8 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn apply_ops_with_thieving_regen(&mut self, ops: Vec<Op>) -> R<()> {
+    pub(crate) fn apply_ops_with_thieving_regen(&mut self, mut ops: Vec<Op>) -> R<()> {
+        self.clear_never_moved_for_ops(&mut ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_thiev.is_empty() {
             self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
@@ -2162,7 +2171,8 @@ impl Engine {
 
     /// Apply operations with an explicit lock override (for authorized system commands such as
     /// netlist updates).
-    pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
+    pub fn apply_with_lock_override(&mut self, mut ops: Vec<Op>) -> R<()> {
+        self.clear_never_moved_for_ops(&mut ops);
         self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))?;
         self.sync_route_sizes();
         Ok(())
@@ -2297,7 +2307,8 @@ impl Engine {
             })
         }
 
-        let b = self.board()?;
+        let snap = self.snapshot()?;
+        let b = &snap.board;
         let pp = P::from(at);
         let mut hit_uuids = Vec::new();
         for t in &b.tracks {
@@ -2321,11 +2332,13 @@ impl Engine {
         // Expand only placed via-structure groups (honouring `group_scope` via `scoped_unit_of`),
         // so plain user groups, stitching/thieving groups, and entered groups only delete the hit item.
         let mut seen = std::collections::HashSet::new();
+        let mut routing_uuids = Vec::new();
         let mut leaf_ops = Vec::new();
         let mut leaf_what = Vec::new();
         let mut group_ops = Vec::new();
         let mut group_what = Vec::new();
         let push_leaf = |uuid: String,
+                         routing_uuids: &mut Vec<String>,
                          leaf_ops: &mut Vec<Op>,
                          leaf_what: &mut Vec<String>,
                          seen: &mut std::collections::HashSet<String>| {
@@ -2336,12 +2349,12 @@ impl Engine {
                 if let Some(v) = b.vias.get(i) {
                     leaf_what.push(format!("via [{}]", b.net_name(v.net)));
                 }
-                leaf_ops.push(Op::RemoveVia { uuid });
+                routing_uuids.push(uuid);
             } else if let Some(i) = b.tracks.by_uuid(&uuid) {
                 if let Some(t) = b.tracks.get(i) {
                     leaf_what.push(format!("track {} [{}]", t.layer, b.net_name(t.net)));
                 }
-                leaf_ops.push(Op::RemoveTrack { uuid });
+                routing_uuids.push(uuid);
             } else if let Some(i) = b.zones.by_uuid(&uuid) {
                 if let Some(z) = b.zones.get(i) {
                     leaf_what.push(format!("zone [{}]", b.net_name(z.net)));
@@ -2380,16 +2393,20 @@ impl Engine {
                     if b.group_index_of_uuid(&m).is_some() {
                         push_group(m, &mut group_ops, &mut group_what, &mut seen);
                     } else {
-                        push_leaf(m, &mut leaf_ops, &mut leaf_what, &mut seen);
+                        push_leaf(m, &mut routing_uuids, &mut leaf_ops, &mut leaf_what, &mut seen);
                     }
                 }
                 push_group(root_uuid, &mut group_ops, &mut group_what, &mut seen);
             } else {
-                push_leaf(u, &mut leaf_ops, &mut leaf_what, &mut seen);
+                push_leaf(u, &mut routing_uuids, &mut leaf_ops, &mut leaf_what, &mut seen);
             }
         }
 
-        let mut ops = leaf_ops;
+        let mut ops = ticad_route::edit::unroute::unroute_including_locked(
+            &snap,
+            &ticad_route::edit::unroute::UnrouteScope::Segments(routing_uuids),
+        );
+        ops.extend(leaf_ops);
         ops.extend(group_ops);
         let mut what = leaf_what;
         what.extend(group_what);
@@ -2400,15 +2417,12 @@ impl Engine {
 
     /// Remove all tracks and vias of a net (rip-up).
     pub fn rip_net(&mut self, net: &str) -> R<String> {
-        let b = self.board()?;
-        let id = b.net(net).ok_or_else(|| EngineError(format!("no net '{net}'")))?;
-        let ops: Vec<Op> = b
-            .tracks
-            .iter()
-            .filter(|t| t.net == id)
-            .map(|t| Op::RemoveTrack { uuid: t.uuid.clone() })
-            .chain(b.vias.iter().filter(|v| v.net == id).map(|v| Op::RemoveVia { uuid: v.uuid.clone() }))
-            .collect();
+        let snap = self.snapshot()?;
+        let id = snap.board.net(net).ok_or_else(|| EngineError(format!("no net '{net}'")))?;
+        let ops = ticad_route::edit::unroute::unroute_including_locked(
+            &snap,
+            &ticad_route::edit::unroute::UnrouteScope::Net(id),
+        );
         let n = ops.len();
         self.apply(ops)?;
         Ok(format!("ripped up {n} items of {net}"))

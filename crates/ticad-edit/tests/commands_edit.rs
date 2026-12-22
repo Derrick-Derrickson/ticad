@@ -158,3 +158,144 @@ fn place_move_optionals_have_no_default() {
         assert!(p.default.is_none() && !p.is_required(), "{n}");
     }
 }
+
+#[test]
+fn del_on_locked_track_is_refused() {
+    let mut r = Registry::new();
+    edit::register(&mut r).unwrap();
+    let mut e = Engine::new();
+    e.open(&corpus_board()).unwrap();
+    e.set_dispatch(Arc::new(r));
+
+    let b = e.board().unwrap();
+    let t = b.tracks.iter().next().expect("corpus board has at least one track");
+    let uuid = t.uuid.clone();
+    let mid = Point::new(
+        (t.endpoints().0.x + t.endpoints().1.x) / 2,
+        (t.endpoints().0.y + t.endpoints().1.y) / 2,
+    );
+    let layer = t.layer.to_string();
+
+    e.apply(vec![ticad_core::Op::SetLocked {
+        items: vec![ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Track, uuid.clone())],
+        locked: true,
+    }])
+    .unwrap();
+
+    let reply = e.invoke(
+        "del",
+        Params::new()
+            .text("x", &mm(mid.x))
+            .text("y", &mm(mid.y))
+            .text("layer", &layer),
+    );
+    assert!(reply.is_error, "del on locked track should fail, got: {}", reply.text);
+    assert!(
+        reply.text.contains("is locked"),
+        "expected lock error, got: {}",
+        reply.text
+    );
+    assert!(
+        e.board().unwrap().tracks.by_uuid(&uuid).is_some(),
+        "locked track must still exist"
+    );
+}
+
+#[test]
+fn rip_on_net_with_locked_track_is_refused() {
+    let mut r = Registry::new();
+    edit::register(&mut r).unwrap();
+    let mut e = Engine::new();
+    e.open(&corpus_board()).unwrap();
+    e.set_dispatch(Arc::new(r));
+
+    let (net, locked_uuid, total_on_net) = {
+        let b = e.board().unwrap();
+        let t = b
+            .tracks
+            .iter()
+            .find(|t| !b.net_name(t.net).is_empty())
+            .expect("named net track");
+        let net_name = b.net_name(t.net).to_owned();
+        let count = b.tracks.iter().filter(|x| x.net == t.net).count()
+            + b.vias.iter().filter(|v| v.net == t.net).count();
+        (net_name, t.uuid.clone(), count)
+    };
+
+    e.apply(vec![ticad_core::Op::SetLocked {
+        items: vec![ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Track, locked_uuid.clone())],
+        locked: true,
+    }])
+    .unwrap();
+
+    let reply = e.invoke("rip", Params::new().text("net", &net));
+    assert!(reply.is_error, "rip on net with locked track should fail, got: {}", reply.text);
+    assert!(
+        reply.text.contains("is locked"),
+        "expected lock error, got: {}",
+        reply.text
+    );
+
+    let b = e.board().unwrap();
+    let net_id = b.net(&net).unwrap();
+    let remaining = b.tracks.iter().filter(|x| x.net == net_id).count()
+        + b.vias.iter().filter(|v| v.net == net_id).count();
+    assert_eq!(remaining, total_on_net, "rip must be all-or-nothing when any item is locked");
+}
+
+#[test]
+fn route_unroute_reports_skipped_locked_and_refuses_unknown_uuid() {
+    let mut r = Registry::new();
+    ticad_edit::commands::route_unroute::register(&mut r).unwrap();
+    let mut e = Engine::new();
+    e.open(&corpus_board()).unwrap();
+    e.set_dispatch(Arc::new(r));
+
+    let bad = e.invoke(
+        "route.unroute",
+        Params::new()
+            .text("scope", "segment")
+            .text("target", "00000000-0000-0000-0000-000000000000"),
+    );
+    assert!(bad.is_error, "unknown UUID should fail, got: {}", bad.text);
+    assert!(
+        bad.text.contains("unknown track or via"),
+        "unexpected error: {}",
+        bad.text
+    );
+
+    let (net, locked_uuid) = {
+        let b = e.board().unwrap();
+        let t = b
+            .tracks
+            .iter()
+            .find(|t| {
+                !b.net_name(t.net).is_empty()
+                    && b.tracks.iter().filter(|x| x.net == t.net).count() >= 2
+            })
+            .expect("net with at least 2 tracks");
+        (b.net_name(t.net).to_owned(), t.uuid.clone())
+    };
+
+    e.apply(vec![ticad_core::Op::SetLocked {
+        items: vec![ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Track, locked_uuid.clone())],
+        locked: true,
+    }])
+    .unwrap();
+
+    let ok = e.invoke(
+        "route.unroute",
+        Params::new().text("scope", "net").text("target", &net),
+    );
+    assert!(!ok.is_error, "route.unroute net should succeed: {}", ok.text);
+    assert!(
+        ok.text.contains("skipped 1 locked item(s)"),
+        "expected skipped locked summary, got: {}",
+        ok.text
+    );
+    assert!(
+        ok.text.contains(&locked_uuid),
+        "expected locked uuid in reply, got: {}",
+        ok.text
+    );
+}

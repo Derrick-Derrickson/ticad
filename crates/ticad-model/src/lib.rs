@@ -46,6 +46,7 @@ pub mod uuids;
 pub mod variant;
 pub mod via_structure;
 pub mod waivers;
+pub mod wire_bond;
 
 pub use board::*;
 pub use item::{Item, ItemId, ItemKind};

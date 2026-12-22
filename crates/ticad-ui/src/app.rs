@@ -2323,6 +2323,7 @@ impl Shell {
         };
         shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
+        crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
@@ -2335,6 +2336,7 @@ impl Shell {
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
         crate::panels::search::SearchPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
+        crate::panels::unplaced::UnplacedPanel::register(&mut shell);
         crate::panels::violations::ViolationsPanel::register(&mut shell);
         shell.restore_workspace_layout();
         shell
@@ -3351,7 +3353,9 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("toolbox_scroll")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                        )
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if let Some(slot) = &mut self.toolbox_slot {

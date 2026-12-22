@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 3;
+pub const CODEC_VERSION: u16 = 5;
 
 /// Decoded commit payload carrying operations and the commit's net-table delta.
 #[derive(Clone, Debug, PartialEq)]
@@ -547,6 +547,7 @@ impl Codec for ItemKind {
             ItemKind::Barcode => 17,
             ItemKind::Leader => 18,
             ItemKind::Generated => 19,
+            ItemKind::WireBond => 20,
         });
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -571,6 +572,7 @@ impl Codec for ItemKind {
             17 => Ok(ItemKind::Barcode),
             18 => Ok(ItemKind::Leader),
             19 => Ok(ItemKind::Generated),
+            20 => Ok(ItemKind::WireBond),
             v => Err(err(format!("invalid ItemKind {v}"))),
         }
     }
@@ -860,6 +862,10 @@ impl Codec for BoardPart {
             BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
             BoardPart::Guides(g) => { enc.u8(17); g.encode(enc); }
             BoardPart::ViaStructures(v) => { enc.u8(18); v.encode(enc); }
+            BoardPart::NeverMoved(n) => {
+                enc.u8(19);
+                n.iter().cloned().collect::<Vec<String>>().encode(enc);
+            }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -883,6 +889,7 @@ impl Codec for BoardPart {
             16 => Ok(BoardPart::ZoneDegassing(BTreeMap::<String, ZoneDegassing>::decode(dec)?)),
             17 => Ok(BoardPart::Guides(GuideSet::decode(dec)?)),
             18 => Ok(BoardPart::ViaStructures(ticad_model::via_structure::ViaStructureSet::decode(dec)?)),
+            19 => Ok(BoardPart::NeverMoved(Vec::<String>::decode(dec)?.into_iter().collect())),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -943,6 +950,7 @@ impl Codec for Item {
             Item::Barcode(v) => { enc.u8(17); v.encode(enc); }
             Item::Leader(v) => { enc.u8(18); v.encode(enc); }
             Item::Generated(v) => { enc.u8(19); v.encode(enc); }
+            Item::WireBond(v) => { enc.u8(20); v.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -967,6 +975,7 @@ impl Codec for Item {
             17 => Ok(Item::Barcode(Barcode::decode(dec)?)),
             18 => Ok(Item::Leader(Leader::decode(dec)?)),
             19 => Ok(Item::Generated(Generated::decode(dec)?)),
+            20 => Ok(Item::WireBond(ticad_model::wire_bond::WireBond::decode(dec)?)),
             v => Err(err(format!("invalid Item tag {v}"))),
         }
     }
@@ -1249,6 +1258,7 @@ impl Codec for Pad {
         self.pin_function.encode(enc);
         self.pin_type.encode(enc);
         self.pad_to_die.encode(enc);
+        self.pad_to_die_delay.encode(enc);
         self.fab_property.encode(enc);
         self.uuid.encode(enc);
     }
@@ -1275,6 +1285,7 @@ impl Codec for Pad {
             pin_function: Option::decode(dec)?,
             pin_type: Option::decode(dec)?,
             pad_to_die: Option::decode(dec)?,
+            pad_to_die_delay: Option::decode(dec)?,
             fab_property: FabProperty::decode(dec)?,
             uuid: String::decode(dec)?,
         })
@@ -2722,6 +2733,44 @@ impl Codec for Barcode {
     }
 }
 
+impl Codec for ticad_model::wire_bond::LoopProfile {
+    fn encode(&self, enc: &mut Encoder) {
+        self.kind.encode(enc);
+        self.height.encode(enc);
+        self.points.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            kind: String::decode(dec)?,
+            height: Nm::decode(dec)?,
+            points: Vec::<Point>::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ticad_model::wire_bond::WireBond {
+    fn encode(&self, enc: &mut Encoder) {
+        self.uuid.encode(enc);
+        self.die_pad.encode(enc);
+        self.finger_pad.encode(enc);
+        self.diameter.encode(enc);
+        self.material.encode(enc);
+        self.loop_profile.encode(enc);
+        self.net.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            uuid: String::decode(dec)?,
+            die_pad: String::decode(dec)?,
+            finger_pad: String::decode(dec)?,
+            diameter: Nm::decode(dec)?,
+            material: String::decode(dec)?,
+            loop_profile: ticad_model::wire_bond::LoopProfile::decode(dec)?,
+            net: NetId::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for Leader {
     fn encode(&self, enc: &mut Encoder) {
         self.uuid.encode(enc);
@@ -3120,6 +3169,9 @@ impl Codec for LayerStack {
         self.spans.encode(enc);
         self.unresolved_spans.encode(enc);
         self.symmetric.encode(enc);
+        self.via_length_in_totals.encode(enc);
+        self.er_eff_override.encode(enc);
+        self.package_er_eff.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -3130,6 +3182,9 @@ impl Codec for LayerStack {
         s.spans = Vec::decode(dec)?;
         s.unresolved_spans = Vec::decode(dec)?;
         s.symmetric = bool::decode(dec)?;
+        s.via_length_in_totals = bool::decode(dec)?;
+        s.er_eff_override = BTreeMap::decode(dec)?;
+        s.package_er_eff = Option::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }

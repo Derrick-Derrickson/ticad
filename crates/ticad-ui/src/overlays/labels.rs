@@ -4,7 +4,7 @@
 //! Emits zoom-scaled labels that fit inside their copper and are suppressed below
 //! [`MIN_LABEL_HEIGHT_PX`] (8 px), culled to the visible viewport and bounded per frame.
 
-use super::{MIN_LABEL_HEIGHT_PX, OverlayProvider, label_height_px};
+use super::{CursorReadoutHandle, MIN_LABEL_HEIGHT_PX, OverlayProvider, label_height_px};
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_edit::prefs::{PrefValue, PrefsHandle, Schema, SettingDef};
@@ -155,6 +155,7 @@ struct LabelsWorkerKey {
     board_ptr: usize,
     settings: LabelSettings,
     max_labels: usize,
+    ui_scale: u32,
     center_mm: (u64, u64),
     size_mm: (u64, u64),
     px: (u32, u32),
@@ -165,6 +166,7 @@ struct LabelsWorkerKey {
 #[derive(Clone)]
 pub struct LabelsProvider {
     settings: LabelSettingsHandle,
+    readout: Option<CursorReadoutHandle>,
     max_labels: usize,
     worker: Arc<crate::overlays::OverlayWorker<LabelsWorkerKey>>,
 }
@@ -188,6 +190,7 @@ impl LabelsProvider {
     pub fn new(settings: LabelSettings) -> Self {
         Self {
             settings: LabelSettingsHandle::new(settings),
+            readout: None,
             max_labels: DEFAULT_MAX_LABELS,
             worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
@@ -196,9 +199,28 @@ impl LabelsProvider {
     pub fn with_handle(settings: LabelSettingsHandle) -> Self {
         Self {
             settings,
+            readout: None,
             max_labels: DEFAULT_MAX_LABELS,
             worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
+    }
+
+    pub fn with_handle_and_readout(
+        settings: LabelSettingsHandle,
+        readout: CursorReadoutHandle,
+    ) -> Self {
+        Self {
+            settings,
+            readout: Some(readout),
+            max_labels: DEFAULT_MAX_LABELS,
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
+        }
+    }
+
+    fn ui_scale(&self) -> f32 {
+        self.readout
+            .as_ref()
+            .map_or(1.0, |h| h.get().canvas_scale.max(crate::scale::MIN_SCALE_FACTOR))
     }
 
     pub fn with_max_labels(mut self, max_labels: usize) -> Self {
@@ -248,6 +270,7 @@ impl OverlayProvider for LabelsProvider {
             return;
         };
 
+        let ui_scale = self.ui_scale();
         let query_small = (bounds.2 - bounds.0) <= 50.0 && (bounds.3 - bounds.1) <= 50.0;
         let board_items = snapshot.board.tracks.len()
             + snapshot.board.footprints.len()
@@ -268,6 +291,7 @@ impl OverlayProvider for LabelsProvider {
                     view,
                     bounds,
                     self.max_labels,
+                    ui_scale,
                     emitted,
                     out,
                     true,
@@ -285,6 +309,7 @@ impl OverlayProvider for LabelsProvider {
                     bounds,
                     settings,
                     self.max_labels,
+                    ui_scale,
                     emitted,
                     out,
                     true,
@@ -301,19 +326,29 @@ impl OverlayProvider for LabelsProvider {
                     bounds,
                     settings,
                     self.max_labels,
+                    ui_scale,
                     emitted,
                     out,
                     true,
                 );
             }
-            deoverlap_labels(&mut out.primitives[start_len..], view);
+            deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
             return;
         }
 
         if board_items <= 1024 {
             let start_len = out.len();
-            emit_all_labels_sync(snapshot, view, bounds, settings, self.max_labels, out, true);
-            deoverlap_labels(&mut out.primitives[start_len..], view);
+            emit_all_labels_sync(
+                snapshot,
+                view,
+                bounds,
+                settings,
+                self.max_labels,
+                ui_scale,
+                out,
+                true,
+            );
+            deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
             return;
         }
 
@@ -322,6 +357,7 @@ impl OverlayProvider for LabelsProvider {
             board_ptr: Arc::as_ptr(&snapshot.board) as usize,
             settings,
             max_labels: self.max_labels,
+            ui_scale: ui_scale.to_bits(),
             center_mm: (view.center_mm.0.to_bits(), view.center_mm.1.to_bits()),
             size_mm: (view.size_mm.0.to_bits(), view.size_mm.1.to_bits()),
             px: view.px,
@@ -338,10 +374,11 @@ impl OverlayProvider for LabelsProvider {
                 bounds,
                 settings,
                 max_labels,
+                ui_scale,
                 &mut list,
                 false,
             );
-            deoverlap_labels(&mut list.primitives, &view_clone);
+            deoverlap_labels(&mut list.primitives, &view_clone, ui_scale);
             list
         }) {
             out.primitives.extend(cached.primitives);
@@ -349,7 +386,12 @@ impl OverlayProvider for LabelsProvider {
     }
 }
 
-fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], view: &View) {
+fn deoverlap_labels(
+    primitives: &mut [ticad_render::overlay::OverlayPrimitive],
+    view: &View,
+    ui_scale: f32,
+) {
+    let scale_f = f64::from(ui_scale.max(crate::scale::MIN_SCALE_FACTOR));
     let mut placed: Vec<(f64, f64, f64, f64)> = Vec::new();
     for prim in primitives {
         let ticad_render::overlay::OverlayPrimitive::TextLabel {
@@ -364,8 +406,9 @@ fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], 
         };
         let (px, py) = view.mm_to_px(at_mm.0, at_mm.1);
         let s = (*scale).max(1) as f64;
-        let font_h = (s * 8.0).max(12.0);
+        let font_h = ((s * 8.0).max(12.0)) * scale_f;
         let w = (text.chars().count().max(1) as f64) * font_h * 0.6;
+        let pad_px = (2.0 * scale_f).ceil() as i64;
         for _ in 0..16 {
             let x0 = px + offset_px.0 as f64;
             let y0 = py + offset_px.1 as f64;
@@ -375,7 +418,7 @@ fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], 
                 .iter()
                 .find(|&&(ax0, ay0, ax1, ay1)| x0 < ax1 && x1 > ax0 && y0 < ay1 && y1 > ay0)
             {
-                offset_px.1 += (py1 - y0).ceil() as i64 + 2;
+                offset_px.1 += (py1 - y0).ceil() as i64 + pad_px;
             } else {
                 placed.push((x0, y0, x1, y1));
                 break;
@@ -443,6 +486,7 @@ fn emit_all_labels_sync(
     bounds: (f64, f64, f64, f64),
     settings: LabelSettings,
     max_labels: usize,
+    ui_scale: f32,
     out: &mut OverlayList,
     record_ui_visits: bool,
 ) {
@@ -454,6 +498,7 @@ fn emit_all_labels_sync(
             view,
             bounds,
             max_labels,
+            ui_scale,
             emitted,
             out,
             record_ui_visits,
@@ -473,6 +518,7 @@ fn emit_all_labels_sync(
             bounds,
             settings,
             max_labels,
+            ui_scale,
             emitted,
             out,
             record_ui_visits,
@@ -486,6 +532,7 @@ fn emit_all_labels_sync(
             bounds,
             settings,
             max_labels,
+            ui_scale,
             emitted,
             out,
             record_ui_visits,
@@ -500,6 +547,7 @@ fn emit_tracks_from_iter<'a>(
     view: &View,
     bounds: (f64, f64, f64, f64),
     max_labels: usize,
+    ui_scale: f32,
     mut emitted: usize,
     out: &mut OverlayList,
     record_ui_visits: bool,
@@ -511,96 +559,96 @@ fn emit_tracks_from_iter<'a>(
         if record_ui_visits {
             crate::latency::record_ui_item_visit(1);
         }
-            if trk.net.is_none() || !layer_visible(view, trk.layer) {
-                continue;
-            }
-            let net_name = snapshot.board.net_name(trk.net);
-            if net_name.is_empty() {
-                continue;
-            }
-            let width_mm = to_mm(trk.width);
-            if width_mm <= 0.0 {
-                continue;
-            }
+        if trk.net.is_none() || !layer_visible(view, trk.layer) {
+            continue;
+        }
+        let net_name = snapshot.board.net_name(trk.net);
+        if net_name.is_empty() {
+            continue;
+        }
+        let width_mm = to_mm(trk.width);
+        if width_mm <= 0.0 {
+            continue;
+        }
 
-            match trk.geom {
-                TrackGeom::Segment { a, b } => {
-                    let a_mm = (to_mm(a.x), to_mm(a.y));
-                    let b_mm = (to_mm(b.x), to_mm(b.y));
-                    let margin = width_mm * 0.5;
-                    let min_x = a_mm.0.min(b_mm.0) - margin;
-                    let max_x = a_mm.0.max(b_mm.0) + margin;
-                    let min_y = a_mm.1.min(b_mm.1) - margin;
-                    let max_y = a_mm.1.max(b_mm.1) + margin;
-                    if !aabb_intersects((min_x, min_y, max_x, max_y), bounds) {
-                        continue;
-                    }
-
-                    let dx = b_mm.0 - a_mm.0;
-                    let dy = b_mm.1 - a_mm.1;
-                    let len_mm = dx.hypot(dy);
-                    if len_mm <= 0.0 {
-                        continue;
-                    }
-                    let cos_t = (dx / len_mm).abs();
-                    let sin_t = (dy / len_mm).abs();
-                    let height_mm =
-                        fit_oriented_height_mm(len_mm, width_mm, cos_t, sin_t, net_name);
-                    if label_height_px(height_mm, view) < MIN_LABEL_HEIGHT_PX {
-                        continue;
-                    }
-
-                    let text_w_mm = (net_name.chars().count().max(1) as f64) * height_mm;
-                    let along_span_mm = text_w_mm * cos_t + height_mm * sin_t;
-                    let step_mm = (along_span_mm * 3.0).max(height_mm * 10.0);
-                    let count = (len_mm / step_mm)
-                        .floor()
-                        .clamp(1.0, MAX_TRACK_REPEATS as f64) as usize;
-                    for i in 0..count {
-                        if emitted >= max_labels {
-                            break;
-                        }
-                        let t = (i as f64 + 0.5) / (count as f64);
-                        let pt = (a_mm.0 + dx * t, a_mm.1 + dy * t);
-                        if point_in_view(pt, bounds, margin)
-                            && emit_centered_label(out, view, pt, height_mm, 0, net_name)
-                        {
-                            emitted += 1;
-                        }
-                    }
+        match trk.geom {
+            TrackGeom::Segment { a, b } => {
+                let a_mm = (to_mm(a.x), to_mm(a.y));
+                let b_mm = (to_mm(b.x), to_mm(b.y));
+                let margin = width_mm * 0.5;
+                let min_x = a_mm.0.min(b_mm.0) - margin;
+                let max_x = a_mm.0.max(b_mm.0) + margin;
+                let min_y = a_mm.1.min(b_mm.1) - margin;
+                let max_y = a_mm.1.max(b_mm.1) + margin;
+                if !aabb_intersects((min_x, min_y, max_x, max_y), bounds) {
+                    continue;
                 }
-                TrackGeom::Arc { start, mid, end } => {
-                    let s_mm = (to_mm(start.x), to_mm(start.y));
-                    let m_mm = (to_mm(mid.x), to_mm(mid.y));
-                    let e_mm = (to_mm(end.x), to_mm(end.y));
-                    let margin = width_mm * 0.5;
-                    if !point_in_view(m_mm, bounds, margin) {
-                        continue;
+
+                let dx = b_mm.0 - a_mm.0;
+                let dy = b_mm.1 - a_mm.1;
+                let len_mm = dx.hypot(dy);
+                if len_mm <= 0.0 {
+                    continue;
+                }
+                let cos_t = (dx / len_mm).abs();
+                let sin_t = (dy / len_mm).abs();
+                let height_mm =
+                    fit_oriented_height_mm(len_mm, width_mm, cos_t, sin_t, net_name);
+                if label_height_px(height_mm, view) < MIN_LABEL_HEIGHT_PX {
+                    continue;
+                }
+
+                let text_w_mm = (net_name.chars().count().max(1) as f64) * height_mm;
+                let along_span_mm = text_w_mm * cos_t + height_mm * sin_t;
+                let step_mm = (along_span_mm * 3.0).max(height_mm * 10.0);
+                let count = (len_mm / step_mm)
+                    .floor()
+                    .clamp(1.0, MAX_TRACK_REPEATS as f64) as usize;
+                for i in 0..count {
+                    if emitted >= max_labels {
+                        break;
                     }
-                    let chord_dx = e_mm.0 - s_mm.0;
-                    let chord_dy = e_mm.1 - s_mm.1;
-                    let chord_mm = chord_dx.hypot(chord_dy);
-                    let height_mm = if chord_mm > 1e-9 {
-                        let cos_t = (chord_dx / chord_mm).abs();
-                        let sin_t = (chord_dy / chord_mm).abs();
-                        fit_oriented_height_mm(
-                            chord_mm.max(width_mm),
-                            width_mm,
-                            cos_t,
-                            sin_t,
-                            net_name,
-                        )
-                    } else {
-                        fit_height_mm(width_mm, width_mm, net_name)
-                    };
-                    if emit_centered_label(out, view, m_mm, height_mm, 0, net_name) {
+                    let t = (i as f64 + 0.5) / (count as f64);
+                    let pt = (a_mm.0 + dx * t, a_mm.1 + dy * t);
+                    if point_in_view(pt, bounds, margin)
+                        && emit_centered_label(out, view, pt, height_mm, 0, ui_scale, net_name)
+                    {
                         emitted += 1;
                     }
                 }
             }
+            TrackGeom::Arc { start, mid, end } => {
+                let s_mm = (to_mm(start.x), to_mm(start.y));
+                let m_mm = (to_mm(mid.x), to_mm(mid.y));
+                let e_mm = (to_mm(end.x), to_mm(end.y));
+                let margin = width_mm * 0.5;
+                if !point_in_view(m_mm, bounds, margin) {
+                    continue;
+                }
+                let chord_dx = e_mm.0 - s_mm.0;
+                let chord_dy = e_mm.1 - s_mm.1;
+                let chord_mm = chord_dx.hypot(chord_dy);
+                let height_mm = if chord_mm > 1e-9 {
+                    let cos_t = (chord_dx / chord_mm).abs();
+                    let sin_t = (chord_dy / chord_mm).abs();
+                    fit_oriented_height_mm(
+                        chord_mm.max(width_mm),
+                        width_mm,
+                        cos_t,
+                        sin_t,
+                        net_name,
+                    )
+                } else {
+                    fit_height_mm(width_mm, width_mm, net_name)
+                };
+                if emit_centered_label(out, view, m_mm, height_mm, 0, ui_scale, net_name) {
+                    emitted += 1;
+                }
+            }
         }
-        emitted
     }
+    emitted
+}
 
 #[allow(clippy::too_many_arguments)]
 fn emit_pads_from_iter<'a>(
@@ -610,6 +658,7 @@ fn emit_pads_from_iter<'a>(
     bounds: (f64, f64, f64, f64),
     settings: LabelSettings,
     max_labels: usize,
+    ui_scale: f32,
     mut emitted: usize,
     out: &mut OverlayList,
     record_ui_visits: bool,
@@ -651,6 +700,7 @@ fn emit_pads_from_iter<'a>(
             eff_h,
             num,
             net,
+            ui_scale,
             max_labels - emitted,
         );
     }
@@ -665,6 +715,7 @@ fn emit_vias_from_iter<'a>(
     bounds: (f64, f64, f64, f64),
     settings: LabelSettings,
     max_labels: usize,
+    ui_scale: f32,
     mut emitted: usize,
     out: &mut OverlayList,
     record_ui_visits: bool,
@@ -694,6 +745,7 @@ fn emit_vias_from_iter<'a>(
             size_mm * 0.9,
             net,
             span.as_deref(),
+            ui_scale,
             max_labels - emitted,
         );
     }
@@ -709,6 +761,7 @@ fn emit_stacked_pair(
     avail_h_mm: f64,
     top: Option<&str>,
     bottom: Option<&str>,
+    ui_scale: f32,
     budget: usize,
 ) -> usize {
     if budget == 0 {
@@ -719,27 +772,27 @@ fn emit_stacked_pair(
             let half_h = avail_h_mm * 0.5;
             let ht = fit_height_mm(avail_w_mm, half_h, t);
             let hb = fit_height_mm(avail_w_mm, half_h, b);
-            let st = scale_for_height(ht, view);
-            let sb = scale_for_height(hb, view);
+            let st = scale_for_height(ht, view, ui_scale);
+            let sb = scale_for_height(hb, view, ui_scale);
             let mut added = 0;
             if let Some(scale) = st
                 && added < budget
             {
-                emit_label_with_scale(out, center_mm, scale, -(4 * scale + 1), t);
+                emit_label_with_scale(out, center_mm, scale, -(4 * scale + 1), ui_scale, t);
                 added += 1;
             }
             if let Some(scale) = sb
                 && added < budget
             {
                 let shift = if st.is_some() { 4 * scale + 1 } else { 0 };
-                emit_label_with_scale(out, center_mm, scale, shift, b);
+                emit_label_with_scale(out, center_mm, scale, shift, ui_scale, b);
                 added += 1;
             }
             added
         }
         (Some(text), None) | (None, Some(text)) => {
             let h = fit_height_mm(avail_w_mm, avail_h_mm, text);
-            usize::from(emit_centered_label(out, view, center_mm, h, 0, text))
+            usize::from(emit_centered_label(out, view, center_mm, h, 0, ui_scale, text))
         }
         (None, None) => 0,
     }
@@ -765,8 +818,8 @@ fn fit_oriented_height_mm(
     perp_limit.min(along_limit)
 }
 
-fn scale_for_height(height_mm: f64, view: &View) -> Option<i64> {
-    let px_h = label_height_px(height_mm, view);
+fn scale_for_height(height_mm: f64, view: &View, ui_scale: f32) -> Option<i64> {
+    let px_h = label_height_px(height_mm, view) / f64::from(ui_scale.max(crate::scale::MIN_SCALE_FACTOR));
     if px_h < MIN_LABEL_HEIGHT_PX {
         return None;
     }
@@ -778,13 +831,14 @@ fn emit_centered_label(
     view: &View,
     at_mm: (f64, f64),
     height_mm: f64,
-    y_shift_px: i64,
+    y_shift_pt: i64,
+    ui_scale: f32,
     text: &str,
 ) -> bool {
-    let Some(scale) = scale_for_height(height_mm, view) else {
+    let Some(scale) = scale_for_height(height_mm, view, ui_scale) else {
         return false;
     };
-    emit_label_with_scale(out, at_mm, scale, y_shift_px, text);
+    emit_label_with_scale(out, at_mm, scale, y_shift_pt, ui_scale, text);
     true
 }
 
@@ -792,14 +846,17 @@ fn emit_label_with_scale(
     out: &mut OverlayList,
     at_mm: (f64, f64),
     scale: i64,
-    y_shift_px: i64,
+    y_shift_pt: i64,
+    ui_scale: f32,
     text: &str,
 ) {
-    let half_w_px = (text.chars().count() as i64) * 4 * scale;
-    let half_h_px = 4 * scale;
+    let s = f64::from(ui_scale.max(crate::scale::MIN_SCALE_FACTOR));
+    let half_w_px = ((text.chars().count() as f64) * 4.0 * (scale as f64) * s).round() as i64;
+    let half_h_px = (4.0 * (scale as f64) * s).round() as i64;
+    let shift_px = ((y_shift_pt as f64) * s).round() as i64;
     out.text_label(
         at_mm,
-        (-half_w_px, -half_h_px + y_shift_px),
+        (-half_w_px, -half_h_px + shift_px),
         text.to_owned(),
         OverlayToken::Info.into(),
         None,

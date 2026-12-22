@@ -4,13 +4,25 @@
 //! different nets whose gap is below a threshold. Coordinates are f32 millimetres relative to
 //! a local origin; callers confirm candidates exactly on the CPU.
 
+pub mod clearance_raster;
 pub mod device;
+pub mod dispatch;
+pub mod layer_raster;
+pub mod place_score;
+pub mod pool;
 pub mod queue;
+pub mod stage;
+pub mod zone_cull;
 
 pub use device::{
     BASELINE_FEATURES, DeviceError, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
 };
-pub use queue::{ComputeQueue, Flight, GpuPool, PassError, PassResult};
+pub use dispatch::{ComputeMode, Dispatch, DispatchOutput, DispatchStats, Path};
+pub use pool::{AdapterEntry, GpuPool};
+pub use queue::{ComputeQueue, Flight, PassError, PassResult};
+pub use stage::{Candidates, SizeClass, Stage, StageError, StageId};
+pub use place_score::{PlaceBox, PlaceMove, PlaceProblem, PlaceScores, score_candidates};
+pub use zone_cull::{LayerBox, box_overlap_candidates};
 
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};

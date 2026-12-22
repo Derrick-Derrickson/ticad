@@ -533,6 +533,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::footprint::lib_texts_changed(orig_board, b) {
         let _ = ticad_model::footprint::write_lib_texts(b, &mut root);
     }
+    if ticad_model::footprint::never_moved_changed(orig_board, b) {
+        let _ = ticad_model::footprint::write_never_moved(b, &mut root);
+    }
     if ticad_model::defaults::zone_defaults_changed(orig_board, b) {
         let _ = ticad_model::defaults::write_zone_defaults(b, &mut root);
     }
@@ -580,6 +583,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     }
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
+    }
+    if ticad_model::wire_bond::changed(orig_board, b) {
+        let _ = ticad_model::wire_bond::write(b, &mut root);
     }
     patch_setup_mask_paste(orig_board, b, &mut root);
     if orig.child("layers").is_none() && root != *orig {
@@ -807,21 +813,23 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
             };
             let (ot, ft) = (texts(o), texts(f));
             // A visible field's text is written at its field position, so it may move on its own.
+            let o_fields = o.fields_for_save();
             let fields = f.fields_for_save();
             // The texts to check one by one: when unchanged in count/text/uuid, pair directly;
             // otherwise pair user texts by uuid (allowing newly added user texts with a uuid)
             // and require field text changes to come from field visibility edits.
-            let is_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
+            let is_o_field = |g: &Graphic| o_fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
+            let is_f_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
             let pairs: Vec<(&Graphic, &Graphic)> = if ot.len() == ft.len()
                 && ot.iter().zip(&ft).all(|(a, b)| text_of(a) == text_of(b) && a.uuid == b.uuid)
             {
                 ot.iter().copied().zip(ft.iter().copied()).collect()
             } else {
-                let user_o: Vec<&Graphic> = ot.iter().copied().filter(|g| !is_field(g)).collect();
-                let user_f: Vec<&Graphic> = ft.iter().copied().filter(|g| !is_field(g)).collect();
-                let field_o_cnt = ot.iter().filter(|g| is_field(g)).count();
-                let field_f_cnt = ft.iter().filter(|g| is_field(g)).count();
-                if field_o_cnt != field_f_cnt && fields == o.fields_for_save() {
+                let user_o: Vec<&Graphic> = ot.iter().copied().filter(|g| !is_o_field(g)).collect();
+                let user_f: Vec<&Graphic> = ft.iter().copied().filter(|g| !is_f_field(g)).collect();
+                let field_o_cnt = ot.iter().filter(|g| is_o_field(g)).count();
+                let field_f_cnt = ft.iter().filter(|g| is_f_field(g)).count();
+                if field_o_cnt != field_f_cnt && fields == o_fields {
                     return Err("a footprint text was added or removed; texts are written as fields".into());
                 }
                 if user_o.len() == user_f.len()
@@ -881,7 +889,7 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                     }
                 }
                 let moved = le != lf;
-                if moved && fg.uuid.is_empty() && !is_field(fg) {
+                if moved && fg.uuid.is_empty() && !is_f_field(fg) {
                     return Err(format!("text \"{}\" has no uuid (tstamp), so its layer, mirror, justification, position or angle cannot be written", text_of(fg)));
                 }
             }
@@ -965,6 +973,17 @@ fn set_at(node: &mut Sexpr, pos: Option<Point>, angle: Option<f64>) {
 }
 
 /// A float the way KiCad writes a ratio: up to six decimals, trailing zeros trimmed.
+/// Femtoseconds as the picoseconds KiCad's `die_delay` holds, with no trailing zeros.
+fn fmt_ps(fs: i64) -> String {
+    let (whole, frac) = (fs / 1000, (fs % 1000).abs());
+    if frac == 0 {
+        whole.to_string()
+    } else {
+        let sign = if fs < 0 && whole == 0 { "-" } else { "" };
+        format!("{sign}{whole}.{frac:03}").trim_end_matches('0').to_owned()
+    }
+}
+
 fn fmt_ratio(x: f64) -> String {
     let s = format!("{x:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -1479,6 +1498,15 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     }
     if ch(&|o| o.mask_margin != p.mask_margin) {
         put(node, &["solder_mask_margin"], length("solder_mask_margin", p.mask_margin), &PAD_TAIL[5..]);
+    }
+    // A length is also kept as an extension property (see `patch_pad_to_die`), which the reader
+    // prefers; the KiCad node is kept in step only where the file already had one.
+    if o.is_some_and(|(_, op, _)| op.pad_to_die != p.pad_to_die) && node.child("die_length").is_some() {
+        put(node, &["die_length"], length("die_length", p.pad_to_die), &PAD_TAIL[3..]);
+    }
+    if ch(&|o| o.pad_to_die_delay != p.pad_to_die_delay) {
+        let v = p.pad_to_die_delay.map(|fs| l(vec![a("die_delay"), a(fmt_ps(fs))])).into_iter().collect();
+        put(node, &["die_delay"], v, &PAD_TAIL[3..]);
     }
     if ch(&|o| o.mask_paste.paste_margin != p.mask_paste.paste_margin) {
         put(node, &["solder_paste_margin"], length("solder_paste_margin", p.mask_paste.paste_margin), &PAD_TAIL[6..]);

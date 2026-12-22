@@ -575,6 +575,15 @@ pub fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> Strin
     if rule == kind || rule.is_empty() {
         return kind_title.to_owned();
     }
+    if let Some(nets) = rule
+        .strip_prefix("shorting items (")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return format!(
+            "{} ({nets})",
+            tr!("drc-check-shorting-items", context: "DRC check display title")
+        );
+    }
     match rule {
         "shorting items" => tr!("drc-check-shorting-items", context: "DRC check display title"),
         "via is not connected or connected on only one layer" => tr!(
@@ -632,6 +641,12 @@ pub fn drc_check_display_title(id: &str) -> String {
         "track_not_centered_on_via" => tr!("drc-check-track-not-centered-on-via", context: "DRC check display title"),
         "smd_entry" => tr!("drc-check-smd-entry", context: "DRC check display title"),
         "smd_fanout" => tr!("drc-check-smd-fanout", context: "DRC check display title"),
+        "assembly_spacing" => tr!("drc-check-assembly-spacing", context: "DRC check display title"),
+        "component_outside_board" => tr!("drc-check-component-outside-board", context: "DRC check display title"),
+        "component_over_cutout" => tr!("drc-check-component-over-cutout", context: "DRC check display title"),
+        "component_in_keepout" => tr!("drc-check-component-in-keepout", context: "DRC check display title"),
+        "component_outside_keepin" => tr!("drc-check-component-outside-keepin", context: "DRC check display title"),
+        "component_outside_room" => tr!("drc-check-component-outside-room", context: "DRC check display title"),
         "text_height" => tr!("drc-check-text-height", context: "DRC check display title"),
         "text_thickness" => tr!("drc-check-text-thickness", context: "DRC check display title"),
         "text_on_edge_cuts" => tr!("drc-check-text-on-edge-cuts", context: "DRC check display title"),
@@ -736,7 +751,7 @@ fn build_table_model(
             unit: None,
             kind: ColumnKind::Text,
             editable: false,
-            default_width: 140.0,
+            default_width: 220.0,
         },
         TableColumn {
             id: "severity".into(),
@@ -758,7 +773,7 @@ fn build_table_model(
             unit: None,
             kind: ColumnKind::Text,
             editable: false,
-            default_width: 220.0,
+            default_width: 340.0,
         },
         TableColumn {
             id: "location".into(),

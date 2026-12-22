@@ -5,6 +5,7 @@
 //! or `workspace.rs`.
 
 pub mod console;
+pub mod constraints;
 pub mod design_status;
 pub mod eco_review;
 
@@ -22,6 +23,7 @@ pub mod query_builder;
 pub mod route_settings;
 pub mod search;
 pub mod select_filter;
+pub mod unplaced;
 pub mod violations;
 pub mod violations_actions;
 
