@@ -21,6 +21,7 @@ rayon = "1"
 
 [dev-dependencies]
 ticad-core = { path = "../../crates/ticad-core" }
+ticad-interop = { path = "../../crates/ticad-interop" }
 ticad-project = { path = "../../crates/ticad-project" }
 ticad-sexpr = { path = "../../crates/ticad-sexpr" }
 ticad-testkit = { path = "../../crates/ticad-testkit" }

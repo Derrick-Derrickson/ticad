@@ -1,6 +1,7 @@
 //! ticad command-line entry point.
 
 mod drc_cmd;
+mod import_cmd;
 
 use std::path::PathBuf;
 use ticad_engine::command::Params;
@@ -13,6 +14,8 @@ USAGE:
   ticad mcp [BOARD] [--http ADDR]   serve MCP over stdio, or streamable HTTP at ADDR/mcp
   ticad info BOARD                  board summary
   ticad drc BOARD [OPTIONS]         run native DRC (--severity, --refill, --parity, --format, --output, --threads; exit 0=clean, 1=violations, 2=error)
+  ticad import FILE -o BOARD [--format F] [--map FILE|k=v,...] [--drop LAYER] [--report FILE]
+                                    translate another tool's board (ticad import --help)
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save OUT;
@@ -168,6 +171,7 @@ fn main() {
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
+        Some("import") => std::process::exit(import_cmd::run(&args[1..])),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1], recover);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
