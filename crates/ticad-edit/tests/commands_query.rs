@@ -731,6 +731,8 @@ fn commands_query_make_no_commit() {
         ("lib.table_list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("guide.list", Params::new()),
+        ("help.contents", Params::new()),
+        ("help.open", Params::new().text("id", "route.begin")),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
         ("cursor.up", Params::new()),
