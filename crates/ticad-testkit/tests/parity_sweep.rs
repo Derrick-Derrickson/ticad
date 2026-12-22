@@ -126,6 +126,7 @@ const CASES: &[Case] = &[
     Case { id: "route.to", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.to x=182.69 y=116.84") },
     Case { id: "route.undo", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: Some("route.undo steps=2") },
     Case { id: "route.unfillet", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net=GND\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net=GND\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: None },
+    Case { id: "route.unroute", pre: &[], line: Some("route.unroute board") },
     Case { id: "route.via", pre: &["route.begin U1.5 layer=F.Cu width=0.25", "route.to x=182.69 y=116.84"], line: Some("route.via B.Cu") },
     Case { id: "route.use_pair", pre: &["route.layer_pair sig F.Cu B.Cu"], line: Some("route.use_pair sig") },
     Case { id: "route.variants", pre: &[], line: Some("route.variants {P0} {P1} count=4") },

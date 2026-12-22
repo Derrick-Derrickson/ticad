@@ -244,6 +244,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "route.to", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.to x=182.69 y=116.84") },
     FixtureCase { id: "route.undo", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: Some("route.undo steps=2") },
     FixtureCase { id: "route.unfillet", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={NP}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: None },
+    FixtureCase { id: "route.unroute", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\""], line: Some("route.unroute board") },
     FixtureCase { id: "route.via", pre: &["route.begin U1.5 layer=F.Cu width=0.25", "route.to x=182.69 y=116.84"], line: Some("route.via B.Cu") },
     FixtureCase { id: "route.use_pair", pre: &["route.layer_pair sig F.Cu B.Cu"], line: Some("route.use_pair sig") },
     FixtureCase { id: "route.variants", pre: &[], line: Some("route.variants {P0} {P1} count=4") },

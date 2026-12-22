@@ -182,6 +182,7 @@ const CASES: &[Case] = &[
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },
+    Case { id: "route.unroute", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\""], line: "route.unroute board", setup_may_refuse: false },
     Case { id: "route.use_pair", setup: &["route.layer_pair sig F.Cu B.Cu"], line: "route.use_pair sig", setup_may_refuse: false },
     Case { id: "group.add", setup: &["group.create pair {U0}"], line: "group.add pair {U1}", setup_may_refuse: false },
     Case { id: "group.dissolve", setup: &[GROUP], line: "group.dissolve pair", setup_may_refuse: false },

@@ -116,6 +116,7 @@ route.to
 route.toggle_posture
 route.undo
 route.unfillet
+route.unroute
 route.use_pair
 route.variants
 route.via
