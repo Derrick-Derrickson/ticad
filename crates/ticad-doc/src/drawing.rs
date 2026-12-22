@@ -7,7 +7,7 @@
 use crate::file;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
-use ticad_model::annot::vars::resolved_text;
+use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
 use ticad_model::guides::SnapPoint;
@@ -126,13 +126,16 @@ impl ViewRef {
                 })
                 .map(ViewItem::Zone),
         );
+        // Text is measured as it is shown, with its variables resolved; a footprint's private
+        // layers are not part of the board's outputs.
         out.extend(
             board
                 .graphics
                 .iter()
-                .chain(board.footprints.iter().flat_map(|f| f.graphics.iter()))
-                .filter(|g| on(g.layer) && inside(graphic_bbox(g)))
-                .map(ViewItem::Graphic),
+                .map(|g| (None, g))
+                .chain(board.footprints.iter().flat_map(|f| f.board_graphics().map(move |(_, g)| (Some(f), g))))
+                .filter(|(f, g)| on(g.layer) && inside(graphic_bbox(&resolved_graphic(board, *f, g))))
+                .map(|(_, g)| ViewItem::Graphic(g)),
         );
         out.extend(
             board
@@ -176,8 +179,10 @@ impl ViewRef {
             board
                 .barcodes
                 .iter()
-                .filter(|c| on(c.layer) && c.layout_in(board, None).is_ok_and(|l| inside(around(l.polygons.into_iter().flatten()))))
-                .map(ViewItem::Barcode),
+                .map(|c| (None, c))
+                .chain(board.footprints.iter().flat_map(|f| f.barcodes.iter().map(move |c| (Some(f), c))))
+                .filter(|(f, c)| on(c.layer) && c.layout_in(board, *f).is_ok_and(|l| inside(around(l.polygons.into_iter().flatten()))))
+                .map(|(_, c)| ViewItem::Barcode(c)),
         );
         out
     }
@@ -238,6 +243,15 @@ impl Drawing {
 
     /// Refuses a drawing that its file could not hold exactly.
     fn check(&self) -> Result<(), DocError> {
+        self.validate()?;
+        if file::parse(&file::to_text(self))? != *self {
+            return Err(DocError("the drawing holds a value its file cannot store".to_owned()));
+        }
+        Ok(())
+    }
+
+    /// The rules every drawing keeps, whether it was edited or read from a file.
+    pub(crate) fn validate(&self) -> Result<(), DocError> {
         let mut seen = HashSet::new();
         let mut unique = |id: &str| {
             if id.is_empty() || !seen.insert(id.to_owned()) {
@@ -267,9 +281,6 @@ impl Drawing {
                     return Err(DocError("a table needs one cell for every row and column".to_owned()));
                 }
             }
-        }
-        if file::parse(&file::to_text(self))? != *self {
-            return Err(DocError("the drawing holds a value its file cannot store".to_owned()));
         }
         Ok(())
     }

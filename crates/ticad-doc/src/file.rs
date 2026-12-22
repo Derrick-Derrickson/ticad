@@ -6,6 +6,7 @@
 //! holds anything this version would not write again is an error.
 
 use crate::drawing::{Annotation, DocError, Drawing, DrawingSheet, Scale, ViewRef};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use ticad_model::annot::dimstyle::{
@@ -22,6 +23,8 @@ use ticad_sexpr::{FormatMode, Sexpr, prettify, to_compact};
 pub const EXTENSION: &str = "ticad_dwg";
 const HEAD: &str = "ticad_dwg";
 const VERSION: &str = "1";
+/// The largest number a file may hold: a length of 10 km, in millimetres.
+const MAX_NUMBER: f64 = 1e7;
 
 const DIM_KINDS: [(DimKind, &str); 9] = [
     (DimKind::Aligned, "aligned"),
@@ -234,6 +237,23 @@ fn whole<T>(e: &Sexpr, value: T, write: impl Fn(&T) -> Sexpr) -> Result<T, DocEr
     }
 }
 
+/// Refuses a second header node, which would not be written back.
+fn once<'a>(seen: &mut HashSet<&'a str>, e: &'a Sexpr) -> Result<(), DocError> {
+    let name = e.head().unwrap_or("?");
+    if seen.insert(name) { Ok(()) } else { Err(DocError(format!("repeated {name}"))) }
+}
+
+/// Refuses a number no drawing can mean: the geometry code adds lengths without overflow checks.
+fn check_numbers(e: &Sexpr) -> Result<(), DocError> {
+    match e {
+        Sexpr::List(items) => items.iter().try_for_each(check_numbers),
+        Sexpr::Atom(a) if a.parse::<f64>().is_ok_and(|v| v.is_nan() || v.abs() > MAX_NUMBER) => {
+            Err(DocError(format!("number {a} is out of range")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Reads the text of a drawing file.
 pub fn parse(text: &str) -> Result<Drawing, DocError> {
     let root = ticad_sexpr::parse(text).map_err(|e| DocError(e.to_string()))?;
@@ -244,17 +264,25 @@ pub fn parse(text: &str) -> Result<Drawing, DocError> {
     if version != VERSION {
         return Err(DocError(format!("drawing format version {version} is not supported")));
     }
+    check_numbers(&root)?;
     let mut d = Drawing::default();
+    let mut seen = HashSet::new();
     for e in root.args() {
         match e.head() {
-            Some("version") => {}
-            Some("board_revision") if d.board_revision.is_none() => {
-                d.board_revision = Some(get(&root, "board_revision")?.to_owned());
+            Some("version") => {
+                once(&mut seen, e)?;
+                whole(e, (), |()| atom("version", VERSION))?;
+            }
+            Some("board_revision") => {
+                once(&mut seen, e)?;
+                let r = get(&root, "board_revision")?.to_owned();
+                d.board_revision = Some(whole(e, r, |r| string("board_revision", r))?);
             }
             Some("sheet") => d.sheets.push(Arc::new(parse_sheet(e)?)),
             _ => d.extra.push(e.clone()),
         }
     }
+    d.validate()?;
     Ok(d)
 }
 
@@ -265,9 +293,21 @@ fn parse_sheet(e: &Sexpr) -> Result<DrawingSheet, DocError> {
         paper: Paper::parse(get(e, "paper")?).map_err(DocError)?,
         ..Default::default()
     };
+    let mut seen = HashSet::new();
     for c in e.args() {
         match c.head() {
-            Some("uuid" | "name" | "paper") => {}
+            Some("uuid") => {
+                once(&mut seen, c)?;
+                whole(c, (), |()| string("uuid", &s.uuid))?;
+            }
+            Some("name") => {
+                once(&mut seen, c)?;
+                whole(c, (), |()| string("name", &s.name))?;
+            }
+            Some("paper") => {
+                once(&mut seen, c)?;
+                whole(c, (), |()| string("paper", &s.paper.format()))?;
+            }
             Some("view") => s.views.push(whole(c, parse_view(c)?, view_node)?),
             Some("text" | "dimension" | "leader" | "barcode" | "ref_point") => {
                 s.annotations.push(whole(c, parse_annotation(c)?, annotation_node)?);

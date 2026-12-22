@@ -231,6 +231,16 @@ fn drawing_commit_and_undo() {
     session.save(&project, "fab").unwrap();
     assert!(!session.unsaved());
     assert_eq!(DrawingSession::open(&project, "fab").unwrap().snapshot(), with_view);
+
+    // A new commit after an undo discards what was undone.
+    assert!(session.undo());
+    session.commit("other", |d| {
+        d.board_revision = Some("abc".into());
+        Ok(())
+    })
+    .unwrap();
+    assert!(!session.redo());
+    assert_eq!(session.history(), ["sheet", "other"]);
 }
 
 #[test]
@@ -275,4 +285,85 @@ fn drawing_view_is_a_reference_not_a_copy() {
     assert_eq!(tracks(&old.board).len(), 1);
     file::save(&project, "fab", &drawing).unwrap();
     assert_eq!(std::fs::read(drawing_path(&project, "fab").unwrap()).unwrap(), before);
+}
+
+const PARTS: &str = r#"(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (4 "In1.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user) (5 "F.SilkS" user))
+  (net 0 "")
+  (footprint "lib:part" (layer "F.Cu") (uuid "fp") (at 10 10)
+    (private_layers "Cmts.User")
+    (property "Reference" "LONG_REFERENCE_NAME" (at 0 0 0) (layer "F.SilkS") (hide yes) (uuid "ref")
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_text user "${REFERENCE}" (at 45 0 0) (layer "F.SilkS") (uuid "fp-text")
+      (effects (font (size 1 1) (thickness 0.15))))
+    (fp_line (start 0 0) (end 1 0) (stroke (width 0.1) (type solid)) (layer "F.SilkS") (uuid "fp-line"))
+    (fp_line (start 0 1) (end 1 1) (stroke (width 0.1) (type solid)) (layer "Cmts.User") (uuid "private"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (uuid "pad")))
+  (via (at 30 30) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 0) (uuid "via"))
+  (zone (net 0) (net_name "") (layer "F.Cu") (uuid "zone") (hatch edge 0.5)
+    (connect_pads (clearance 0.2)) (min_thickness 0.2) (fill (thermal_gap 0.5) (thermal_bridge_width 0.5))
+    (polygon (pts (xy 40 40) (xy 45 40) (xy 45 45))))
+  (gr_line (start 0 0) (end 50 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "edge"))
+  (gr_text "note" (at 20 20 0) (layer "F.SilkS") (uuid "text") (effects (font (size 1 1) (thickness 0.15))))
+)"#;
+
+#[test]
+fn drawing_view_resolves_every_kind_of_item() {
+    let dir = Dir::new("kinds");
+    std::fs::write(dir.0.join("amp.kicad_pcb"), PARTS).unwrap();
+    let mut board = (*Session::open(dir.0.join("amp.kicad_pcb")).unwrap().snapshot().board).clone();
+    let code = |uuid: &str| Barcode { uuid: uuid.into(), content: "A".into(), at: mm(5, 5), ..Default::default() };
+    board.barcodes.push(code("board-code"));
+    board.footprints[0].barcodes.push(code("fp-code"));
+
+    let names = |view: &ViewRef, b: &ticad_model::Board| -> Vec<String> {
+        view.resolve(b)
+            .into_iter()
+            .map(|i| match i {
+                ViewItem::Via(v) => v.uuid.clone(),
+                ViewItem::Pad(p) => p.uuid.clone(),
+                ViewItem::Zone(z) => z.uuid.clone(),
+                ViewItem::Graphic(g) => g.uuid.clone(),
+                ViewItem::Text(t) => t.uuid.clone(),
+                ViewItem::Barcode(c) => c.uuid.clone(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+    };
+    let mut v = ViewRef {
+        layers: [LayerId::F_CU, LayerId::F_SILKS, LayerId::EDGE_CUTS, LayerId::CMTS_USER].into(),
+        ..view("v")
+    };
+    // Footprint graphics on a private layer are not part of the board's outputs.
+    assert_eq!(names(&v, &board), ["via", "pad", "zone", "edge", "fp-text", "fp-line", "text", "board-code", "fp-code"]);
+
+    // A text is measured as it is shown: the reference, not the variable's name, reaches here.
+    v.region = Some(Rect { min: mm(48, 8), max: mm(50, 12) });
+    assert_eq!(names(&v, &board), ["fp-text"]);
+
+    // An inner layer sees the through via only; an empty layer set sees nothing.
+    v.region = None;
+    v.layers = [LayerId::inner(1)].into();
+    assert_eq!(names(&v, &board), ["via"]);
+    v.layers.clear();
+    assert!(names(&v, &board).is_empty());
+}
+
+#[test]
+fn drawing_file_rejects_what_it_could_not_keep() {
+    let text = file::to_text(&full_drawing());
+    for (from, to) in [
+        // Loads that would leave a session unable to commit.
+        ("(uuid \"v2\")", "(uuid \"v1\")"),
+        // Header values that would be dropped.
+        ("(version 1)", "(version 1)\n\t(version 1)"),
+        ("(uuid \"s2\")", "(uuid \"s2\")\n\t\t(uuid \"s3\")"),
+        ("(name \"Assembly\")", "(name \"Assembly\" \"spare\")"),
+        // Numbers that would overflow the geometry.
+        ("(column_widths 10 20)", "(column_widths 9000000000000 9000000000000)"),
+    ] {
+        assert!(text.contains(from), "{from}: {text}");
+        assert!(file::parse(&text.replacen(from, to, 1)).is_err(), "{to}");
+    }
 }
