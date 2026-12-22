@@ -504,16 +504,30 @@ pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
         if t.locked {
             continue;
         }
-        // A via holds the track only if it is locked or something else still connects to it.
-        let held = b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && (v.locked || via_connected(b, v, Some(&t.uuid))))
-            || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
-            || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p))
-            || zone_fills.iter().any(|(n, l, poly)| *n == net && *l == t.layer && ticad_geom::prim::pt_in_poly(ticad_geom::P::from(p), poly));
-        if held {
-            continue;
-        }
+        // Something other than `t` itself keeps its end at `p`.
+        let holds = |t: &Track, p: Point| {
+            // A via holds the track only if it is locked or something else still connects to it.
+            b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && (v.locked || via_connected(b, v, Some(&t.uuid))))
+                || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
+                || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p))
+                || zone_fills.iter().any(|(n, l, poly)| *n == net && *l == t.layer && ticad_geom::prim::pt_in_poly(ticad_geom::P::from(p), poly))
+        };
         let (a, e) = t.endpoints();
         let other = if a == p { e } else { a };
+        // A true T-junction (one track alone, clear of the far end) whose track leads on still needs `t`.
+        let ends_at = |x: &Track, q: Point| x.net == net && (x.endpoints().0 == q || x.endpoints().1 == q);
+        let needed = b.tracks.iter().filter(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid).any(|o| {
+            let (oa, oe) = o.endpoints();
+            [(oa, oe), (oe, oa)].into_iter().any(|(q, far)| {
+                touches_inside(t, q)
+                    && q.dist(other) > (t.width / 2) as f64
+                    && !b.tracks.iter().any(|x| x.uuid != o.uuid && ends_at(x, q))
+                    && (holds(o, far) || b.tracks.iter().any(|x| x.uuid != o.uuid && ends_at(x, far)))
+            })
+        });
+        if needed || holds(t, p) {
+            continue;
+        }
         // Tracks that joined the stub part-way along are now stubs too.
         for o in b.tracks.iter().filter(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid) {
             let (oa, oe) = o.endpoints();
@@ -763,5 +777,19 @@ mod tests {
         rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
         assert_eq!(uuids(&b), ["beyond"]);
         assert_eq!(b.vias.len(), 1);
+    }
+
+    #[test]
+    fn pruning_keeps_a_segment_that_joins_two_held_ends_part_way() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "trunk", (5.0, 0.0), (10.0, 0.0), false);
+        track(&mut b, "branch", (7.0, 0.0), (7.0, 3.0), false);
+        let net = b.intern_net("N");
+        for (uuid, pos) in [("v1", Point::mm(10.0, 0.0)), ("v2", Point::mm(7.0, 3.0))] {
+            b.vias.push(Via { pos, size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: true, unused: Default::default(), padstack: Default::default(), uuid: uuid.into(), drill_info: Default::default() });
+        }
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["trunk", "branch"]);
     }
 }
