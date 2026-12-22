@@ -24,6 +24,7 @@ pub fn stages() -> Vec<Arc<dyn Stage>> {
         Arc::new(index::IndexStage),
         Arc::new(conn::ConnStage::default()),
         Arc::new(zones::ZoneStage::default()),
+        Arc::new(crate::place_auto::density::DensityStage),
     ]
 }
 
@@ -38,6 +39,7 @@ pub(crate) fn engine_stages(
         Arc::new(index::IndexStage),
         Arc::new(conn::ConnStage::with_hook(conn_hook)),
         Arc::new(zones::ZoneStage::with_hook(zone_hook)),
+        Arc::new(crate::place_auto::density::DensityStage),
     ];
     if online_drc {
         v.push(Arc::new(drc::DrcStage { shared: drc }));

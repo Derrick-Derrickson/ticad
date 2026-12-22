@@ -509,6 +509,8 @@ fn commands_query_make_no_commit() {
         ("view.rulers", Params::new().text("state", "on")),
         ("view.sheet", Params::new().text("state", "on")),
         ("view.grid", Params::new().text("state", "on")),
+        ("view.density_map", Params::new().text("mode", "placement")),
+        ("place.density_map", Params::new().text("mode", "congestion")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),

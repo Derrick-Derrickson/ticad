@@ -449,3 +449,5 @@ place.arrange
 place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
+view.density_map
+place.density_map
