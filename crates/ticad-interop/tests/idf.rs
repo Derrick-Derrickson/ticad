@@ -10,6 +10,8 @@ use std::path::PathBuf;
 
 use ticad_engine::Engine;
 use ticad_interop::idf::{self, Hole, IdfBoard, KeepoutKind, Side, Units};
+use ticad_model::area::{HeightLimit, HeightRange};
+use ticad_model::board::PadShape;
 use ticad_model::footprint::Height;
 use ticad_model::{LayerId, Point};
 use ticad_sexpr::Sexpr;
@@ -433,4 +435,103 @@ fn idf_round_trip_is_stable() {
         }
         assert_eq!(idf::write(e.board().unwrap()).unwrap(), text);
     }
+}
+
+/// This function exports the board of `e` and imports the file again, in both units.
+fn assert_reimport_changes_nothing(e: &mut Engine, dir: &TempDir) {
+    for units in ["mm", "thou"] {
+        let file = dir.0.join(format!("again_{units}.emn"));
+        e.export_idf(&file, units).unwrap();
+        let reply = e.import_idf(&file).unwrap();
+        assert!(reply.contains("0 component(s) moved, outline unchanged"), "{units}: {reply}");
+        assert!(!reply.contains("thickness"), "{units}: {reply}");
+    }
+}
+
+#[test]
+fn reimport_keeps_an_arc_with_an_off_centre_mid_point() {
+    let dir = TempDir::new("midpoint");
+    let path = dir.0.join("sample.kicad_pcb");
+    // The same corner arc as the sample, with the mid point at 30 degrees from the start.
+    let board = sample_board().replace("(mid 138.535534 101.464466)", "(mid 137.5 100.669873)");
+    std::fs::write(&path, board).expect("write board");
+    let mut e = Engine::new();
+    e.open(&path).unwrap_or_else(|err| panic!("{}", err.0));
+    assert_reimport_changes_nothing(&mut e, &dir);
+}
+
+#[test]
+fn import_into_a_board_without_outline_does_not_copy_a_slot() {
+    let dir = TempDir::new("nooutline");
+    let mut e = sample_engine(&dir);
+    let file = dir.0.join("out.emn");
+    e.export_idf(&file, "mm").unwrap();
+    let edges: Vec<String> = e.board().unwrap().graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| g.uuid.clone()).collect();
+    let remove = edges.iter().map(|u| ticad_core::Op::Remove(ticad_core::ops::ItemRef::new(ticad_model::ItemKind::Graphic, u.clone())));
+    e.apply(remove.collect()).unwrap();
+    e.import_idf(&file).unwrap();
+    // Four lines, one arc, and one circle. The slot stays a property of its pad.
+    assert_eq!(e.board().unwrap().graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).count(), 6);
+}
+
+#[test]
+fn height_area_and_missing_courtyard_are_exported() {
+    let dir = TempDir::new("height");
+    let e = sample_engine(&dir);
+    let mut board = e.board().unwrap().clone();
+    let id = board.zones.iter().next().unwrap().uuid.clone();
+    let id = board.zones.by_uuid(&id).unwrap();
+    let keepout = board.zones.get_mut(id).unwrap().keepout.as_mut().unwrap();
+    keepout.height = Some(HeightLimit { top: HeightRange { min: None, max: Some(2_500_000) }, ..HeightLimit::default() });
+    // R1 has no courtyard and one 4 x 1 mm pad, turned with the footprint.
+    let id = board.footprints.by_key("R1").unwrap();
+    let r1 = board.footprints.get_mut(id).unwrap();
+    r1.graphics.clear();
+    let mut pad = board.footprints.iter().find(|f| f.reference == "J1").unwrap().pads[0].clone();
+    let r1 = board.footprints.get_mut(id).unwrap();
+    pad.pos = r1.pos;
+    pad.angle = r1.angle;
+    pad.drill = None;
+    pad.size = (4_000_000, 1_000_000);
+    pad.shape = PadShape::Rect;
+    r1.pads = vec![pad].into();
+
+    let (emn, emp) = idf::write(&board).unwrap();
+    assert!(emn.contains("TOP 2.500000"), "{emn}");
+    let got = idf::read(&emn, &emp).unwrap();
+    let r = got.packages.iter().find(|p| p.name == "R").unwrap();
+    let xs: Vec<i64> = r.outline[0].iter().map(|v| v.pos.x).collect();
+    let ys: Vec<i64> = r.outline[0].iter().map(|v| v.pos.y).collect();
+    let span = |v: &[i64]| v.iter().max().unwrap() - v.iter().min().unwrap();
+    assert!((span(&xs) - 4_000_000).abs() < 10 && (span(&ys) - 1_000_000).abs() < 10, "{:?}", r.outline);
+}
+
+#[test]
+fn bad_input_is_an_error() {
+    let board = |outline: &str| format!(".HEADER\nBOARD_FILE 3.0 \"x\" d 1\nb MM\n.END_HEADER\n.BOARD_OUTLINE ECAD\n1.6\n{outline}\n.END_BOARD_OUTLINE\n");
+    let ok = board("0 0 0 0\n0 10 0 0\n0 10 10 0\n0 0 0 0");
+    assert!(idf::read(&ok, "").is_ok());
+    assert!(idf::read(&format!("\u{feff}{ok}"), "").is_ok(), "a byte order mark is accepted");
+    for bad in [
+        board("0 0 0 0\n0 900000000 0 0"),
+        board("0 0 0 0\n0 10 0 720\n0 0 0 0"),
+        board("0 0 0 0\n0 nan 0 0"),
+        ".HEADER\n.END_HEADER\n".to_owned(),
+        ".PLACEMENT\n.END_PLACEMENT\n".to_owned(),
+        ".HEADER\nBOARD_FILE 3.0\n".to_owned(),
+    ] {
+        assert!(idf::read(&bad, "").is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn an_output_entry_runs_the_idf_generator() {
+    let dir = TempDir::new("output");
+    let mut e = sample_engine(&dir);
+    std::fs::write(dir.0.join("ticad.toml"), "[[output]]\ngenerator = \"idf\"\nunits = \"thou\"\n").expect("write config");
+    let out = dir.0.join("fab");
+    e.fab_export(&out).unwrap_or_else(|err| panic!("{}", err.0));
+    let emn = std::fs::read_to_string(out.join("sample.emn")).expect("board file");
+    assert!(emn.contains("\"sample\" THOU"), "{emn}");
+    assert!(out.join("sample.emp").exists());
 }

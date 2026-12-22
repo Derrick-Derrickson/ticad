@@ -92,7 +92,7 @@ impl Engine {
     pub fn import_idf(&mut self, path: &Path) -> Result<String, EngineError> {
         // MCAD tools also write board files as `.brd` or `.bdf`, so any extension is read.
         let path = if path.extension().is_some() { path.to_path_buf() } else { emn_path(path)? };
-        let read =|p: &Path| std::fs::read_to_string(p).map_err(|e| EngineError(format!("{}: {e}", p.display())));
+        let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| EngineError(format!("{}: {e}", p.display())));
         let emn = read(&path)?;
         let emp_path = path.with_extension("emp");
         let emp = if emp_path.exists() { read(&emp_path)? } else { String::new() };
@@ -160,7 +160,8 @@ impl Engine {
                 let _ = write!(out, "\n{label}: {}", refs.join(", "));
             }
         }
-        if data.thickness != board.stack.total_thickness() {
+        // A thou file rounds the thickness to 2.54 nm.
+        if (data.thickness - board.stack.total_thickness()).abs() > 1_000 {
             let _ = write!(out, "\nnote: the file's board thickness differs and is not applied");
         }
         for n in &outline.notes {

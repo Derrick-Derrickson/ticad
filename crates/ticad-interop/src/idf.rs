@@ -20,7 +20,7 @@ use std::fmt::Write as _;
 use ticad_geom::contour::chain;
 use ticad_model::area::RuleArea;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, Shape};
-use ticad_model::geom::{arc_center, arc_points};
+use ticad_model::geom::{arc_center, arc_points, pad_polygon};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::units::{Nm, Point};
 
@@ -33,6 +33,8 @@ const SAME_DEG: f64 = 0.001;
 /// Two package outlines share one library entry if the point distances are at most this value.
 /// Rotating a footprint back to the library frame rounds to the nanometre.
 const PACKAGE_EPS: f64 = 2_000.0;
+/// The largest length that is read, in nanometres. It keeps the geometry inside the range of `Nm`.
+const MAX_LEN: f64 = 1e11;
 /// IDF header dates are fixed so that the same board gives the same bytes.
 const DATE: &str = "1970/01/01.00:00:00";
 
@@ -218,7 +220,11 @@ impl Edge {
         let near = |a: Point, b: Point| a.dist(b) <= eps;
         match (*self, *other) {
             (Edge::Line(a, b), Edge::Line(c, d)) => (near(a, c) && near(b, d)) || (near(a, d) && near(b, c)),
-            (Edge::Arc(a, m, b), Edge::Arc(c, n, d)) => near(m, n) && ((near(a, c) && near(b, d)) || (near(a, d) && near(b, c))),
+            // The stored mid point may be anywhere on the arc, so compare the half-way points.
+            (Edge::Arc(a, m, b), Edge::Arc(c, n, d)) => {
+                near(arc_mid(a, b, sweep(a, m, b)), arc_mid(c, d, sweep(c, n, d)))
+                    && ((near(a, c) && near(b, d)) || (near(a, d) && near(b, c)))
+            }
             (Edge::Circle(a, r), Edge::Circle(b, s)) => near(a, b) && ((r - s).abs() as f64) <= eps,
             _ => false,
         }
@@ -510,6 +516,9 @@ fn board_edges(l: &Loop, origin: Point) -> Result<Vec<Edge>, IdfError> {
         if a == b {
             continue;
         }
+        if (w[1].angle.abs() - 360.0).abs() < SAME_DEG {
+            return err("an outline loop in the file has a full circle among other points");
+        }
         out.push(if w[1].angle.abs() < SAME_DEG {
             Edge::Line(to_board(a, origin), to_board(b, origin))
         } else {
@@ -616,10 +625,8 @@ fn package_outline(f: &Footprint) -> Loop {
     if let Some(c) = courtyard.filter(|c| !c.edges.is_empty()) {
         return idf_loop(&c.edges, &local, true);
     }
-    let corners: Vec<Point> = f.pads.iter().flat_map(|p| {
-        let r = ticad_model::geom::pad_bbox(p);
-        [r.min, Point::new(r.max.x, r.min.y), r.max, Point::new(r.min.x, r.max.y)]
-    }).map(local).collect();
+    // The pad corners are turned into the library frame first, so a turned part is not enlarged.
+    let corners: Vec<Point> = f.pads.iter().flat_map(|p| pad_polygon(p, 5_000.0)).map(local).collect();
     let (mut min, mut max) = (Point::new(Nm::MAX, Nm::MAX), Point::new(Nm::MIN, Nm::MIN));
     for p in &corners {
         min = Point::new(min.x.min(p.x), min.y.min(p.y));
@@ -816,6 +823,8 @@ struct Section {
 fn sections(text: &str, file: &str) -> Result<Vec<Section>, IdfError> {
     let mut out = Vec::new();
     let mut open: Option<Section> = None;
+    // Some Windows tools start the file with a byte order mark.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -865,7 +874,11 @@ impl Rec<'_> {
     }
 
     fn len(&self, i: usize, u: Units) -> Result<Nm, IdfError> {
-        Ok((self.num(i)? * u.nm()).round() as Nm)
+        let v = self.num(i)? * u.nm();
+        if v.abs() > MAX_LEN {
+            return err(format!("{}:{}: a length is more than 100 m", self.file, self.line));
+        }
+        Ok(v.round() as Nm)
     }
 }
 
@@ -883,6 +896,9 @@ fn read_loops<'a>(records: impl Iterator<Item = Rec<'a>>, u: Units) -> Result<Ve
             continue;
         }
         let v = Vertex { pos: Point::new(r.len(1, u)?, r.len(2, u)?), angle: r.num(3)? };
+        if v.angle.abs() > 360.0 {
+            return err(format!("{}:{}: an arc angle is more than 360 degrees", r.file, r.line));
+        }
         loops.entry(r.num(0)? as i64).or_default().push(v);
     }
     Ok(loops.into_values().collect())
@@ -1099,7 +1115,9 @@ pub fn plan_outline(before: &Board, after: &Board, idf: &IdfBoard) -> Result<Out
         Err(_) => (Vec::new(), true),
     };
     let moved = outlines(after).map(|o| o.written).unwrap_or_default();
-    let owned: Vec<&BoardLoop> = current.iter().chain(&moved).filter(|l| l.footprint).collect();
+    // Slots come from pads, also on a board whose outline cannot be read.
+    let slots: Vec<BoardLoop> = before.footprints.iter().chain(after.footprints.iter()).flat_map(slot_loops).collect();
+    let owned: Vec<&BoardLoop> = current.iter().chain(&moved).filter(|l| l.footprint).chain(&slots).collect();
     let add: Vec<&BoardLoop> = wanted
         .iter()
         .filter(|w| !current.iter().any(|c| c.matches(w, 2.0 * SAME_EPS)) && !owned.iter().any(|c| c.matches(w, 2.0 * SAME_EPS)))
@@ -1111,6 +1129,9 @@ pub fn plan_outline(before: &Board, after: &Board, idf: &IdfBoard) -> Result<Out
     if broken {
         // An open outline cannot be compared: the file's outline replaces the board's own.
         plan.remove = before.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| g.uuid.clone()).collect();
+        if !plan.remove.is_empty() {
+            plan.notes.push("the board outline is not closed: the file's outline replaces it".into());
+        }
     } else if gone.iter().any(|c| c.footprint) {
         plan.notes.push("the outline includes footprint graphics and differs from the file: the outline is unchanged".into());
         return Ok(plan);
