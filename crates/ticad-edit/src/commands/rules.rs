@@ -24,6 +24,7 @@ use ticad_rules::pairs::ObjectType;
 use ticad_rules::pinpair::define as define_pin_pair;
 use ticad_rules::precedence;
 use ticad_rules::sets::{Assignee, RuleSets, SetValues};
+use ticad_rules::si_limits;
 use ticad_rules::resolver::copper_subject;
 use ticad_rules::trace::{Considered, LayerTrace, Reject, Resolved, Step, Verdict};
 use ticad_rules::{
@@ -828,13 +829,15 @@ fn explain_item(e: &Engine, t: &str, kind: &str, layer: &str, limit: usize) -> R
     }
     let mut out = format!("rules for {t}");
     for r in shown {
+        // Signal integrity limits are volts, volts per nanosecond or picoseconds, not lengths.
+        let text = |v: Option<Nm>| v.and_then(|n| si_limits::format_value(&r.kind, n)).unwrap_or_else(|| mm_text(v));
         out.push_str(&format!(
             "\n{}: min {} max {} from {}; preferred {} from {}",
             r.kind.as_str(),
-            mm_text(r.value.min),
-            mm_text(r.value.max),
+            text(r.value.min),
+            text(r.value.max),
             r.limit_source,
-            mm_text(r.value.opt),
+            text(r.value.opt),
             r.opt_source
         ));
         considered_lines(&mut out, &r.considered, limit);

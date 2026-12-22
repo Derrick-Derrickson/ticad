@@ -131,6 +131,9 @@ fn format_scope_expr(e: &Expr) -> String {
 }
 
 fn format_rule_value(kind: &RuleKind, n: Nm, unit: LengthUnit) -> String {
+    if let Some(s) = ticad_rules::si_limits::format_value(kind, n) {
+        return s;
+    }
     if *kind == RuleKind::Delay {
         return format!("{n} ps");
     }
