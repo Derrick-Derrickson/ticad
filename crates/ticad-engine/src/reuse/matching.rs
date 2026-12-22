@@ -228,7 +228,8 @@ impl Mapping {
 
     /// Grows the mapping from the pairs made so far. A round pairs every component whose one
     /// consistent candidate is consistent with no other component, unless two such pairs
-    /// contradict each other. Footprint and connectivity decide; equal values are asked only when they leave nothing to pair.
+    /// contradict each other. Footprint and connectivity decide; equal values are asked only when
+    /// they leave nothing to pair.
     fn match_connectivity(&mut self) {
         loop {
             let mut new = self.forced_pairs(false);

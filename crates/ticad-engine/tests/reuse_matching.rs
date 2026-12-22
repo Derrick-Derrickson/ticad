@@ -104,6 +104,27 @@ fn match_by_hierarchy_on_multichannel_corpus_board() {
     let m = match_circuits(&b, &one, &both).unwrap();
     assert!(m.pairs().is_empty(), "{:?}", m.pairs());
     assert_eq!(m.unmatched().len(), one.len());
+
+    // Capacitors in parallel, which connectivity cannot tell apart: only the path pairs them.
+    let mut b = board(&[
+        ("U1", "OPA", "OPA", &["/P1", "GND"]),
+        ("C1", "C", "100n", &["/P1", "GND"]),
+        ("C2", "C", "100n", &["/P1", "GND"]),
+        ("U11", "OPA", "OPA", &["/P2", "GND"]),
+        ("C11", "C", "100n", &["/P2", "GND"]),
+        ("C12", "C", "100n", &["/P2", "GND"]),
+    ]);
+    let paths = ["/s1/u", "/s1/a", "/s1/b", "/s2/u", "/s2/b", "/s2/a"];
+    for (i, path) in paths.iter().enumerate() {
+        b.footprints[i].symbol_path = (*path).to_owned();
+    }
+    let m = match_circuits(&b, &["U1", "C1", "C2"], &["U11", "C11", "C12"]).unwrap();
+    assert_eq!(pairs(&m), want(&[("C1", "C12"), ("C2", "C11"), ("U1", "U11")]));
+
+    // Two candidates with one path (a footprint copied on the board): neither is picked.
+    b.footprints[4].symbol_path = "/s2/a".to_owned();
+    let m = match_circuits(&b, &["U1", "C1", "C2"], &["U11", "C11", "C12"]).unwrap();
+    assert_eq!(pairs(&m), want(&[("U1", "U11")]));
 }
 
 #[test]
@@ -186,6 +207,15 @@ fn ambiguous_parts_left_unmatched_not_guessed() {
     ]);
     let m = match_circuits(&split, &["D1", "Q1"], &["D11", "Q11"]).unwrap();
     assert!(m.pairs().is_empty(), "{:?}", m.pairs());
+
+    // D12 does not join its pads as D1 does, so D11 is the only candidate.
+    let joined = board(&[
+        ("D1", "D", "D", &["/A", "/A"]),
+        ("D11", "D", "D", &["/B", "/B"]),
+        ("D12", "D", "D", &["/C", "/E"]),
+    ]);
+    let m = match_circuits(&joined, &["D1"], &["D11", "D12"]).unwrap();
+    assert_eq!(pairs(&m), want(&[("D1", "D11")]));
 
     // Two identical candidate circuits: neither is chosen.
     let mut parts = two_stages();
