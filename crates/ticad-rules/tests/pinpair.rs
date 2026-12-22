@@ -38,6 +38,7 @@ fn pad(number: &str, uuid: &str, net: NetId) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: uuid.into(),
     }

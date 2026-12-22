@@ -7,6 +7,7 @@
 pub mod clearance_raster;
 pub mod device;
 pub mod dispatch;
+pub mod layer_raster;
 pub mod place_score;
 pub mod pool;
 pub mod queue;
