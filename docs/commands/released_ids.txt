@@ -456,3 +456,6 @@ lib.table_list
 lib.table_remove
 place.reannotate
 lib.search
+project.recent
+project.open_recent
+project.clear_recent

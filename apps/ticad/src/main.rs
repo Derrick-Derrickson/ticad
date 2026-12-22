@@ -130,6 +130,17 @@ fn main() {
         return;
     }
     let cmd = args.first().map(String::as_str);
+    // Sessions a user works in keep the recent-projects list; batch verbs (and `run` of anything
+    // but the `project.*` commands) leave it alone.
+    let session = match cmd {
+        Some("mcp" | "serve") => true,
+        Some("gui") => !args.iter().any(|a| a == "--snapshot"),
+        Some("run") => args.get(2).is_some_and(|id| id.starts_with("project.")),
+        _ => false,
+    };
+    if session {
+        ticad_edit::commands::recent::keep_in_user_state();
+    }
     match cmd {
         Some("mcp") => {
             let http = flag(&args, "--http");

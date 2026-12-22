@@ -537,6 +537,13 @@ impl Engine {
         resolve_layer(self.board()?, s)
     }
 
+    /// Tell the front end that the project of the board at `path` was opened or saved.
+    fn note_project_used(&self, path: &Path) {
+        if let Some(d) = &self.dispatch {
+            d.project_used(path);
+        }
+    }
+
     // ------------------------------------------------------------------ board
     /// Open a board. A recovery journal beside it is left on disk and not replayed; callers
     /// that offer recovery (the GUI and CLI) use [`Self::open_with_recovery`] instead.
@@ -735,6 +742,7 @@ impl Engine {
             s.notes = notes.clone();
         }
         let info = self.info()?;
+        self.note_project_used(path);
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
@@ -854,6 +862,7 @@ impl Engine {
             out.push_str(&format!("\nWARNING: discarded journal cleanup failed: {e}"));
         }
         self.recovery_status = None;
+        self.note_project_used(&p);
         Ok(out)
     }
 
