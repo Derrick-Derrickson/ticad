@@ -655,6 +655,11 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         let mut edges: Vec<RatsnestEdge> = ticad_conn::ratsnest(&work).into_iter().filter(|x| ripped_nets.contains(&x.net) && !given_up.contains(&key(x))).collect();
         order(&mut edges, &work, rules);
         let Some(x) = edges.into_iter().next() else { break };
+        // A re-route that joins nothing leaves a new missing connection, so only the clock ends
+        // this loop then. The attempt is given up whole.
+        if Instant::now() > deadline {
+            return Err("time budget used up".into());
+        }
         let idx3 = CopperIndex::build(&work);
         match route_edge(&work, &idx3, &x, o, rules) {
             Ok(mut r) => {
