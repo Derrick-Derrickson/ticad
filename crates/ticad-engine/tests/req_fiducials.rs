@@ -1,9 +1,12 @@
 //! Fiducial placement and assembly flagging (T3.030, REQ_BRD_214, REQ_BRD_215).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use ticad_engine::mech::fiducial::{place_fiducial, FiducialKind, FiducialOptions};
 use ticad_engine::Engine;
+use ticad_fab::framework::{Generator, OutputSink, Settings, Snapshot};
 use ticad_fab::outputs::{render_output, OutputSpec};
+use ticad_fab::placement::PositionGenerator;
 use ticad_model::pad::FabProperty;
 use ticad_model::units::{mm_f64, Point};
 use ticad_model::{Board, Footprint, LayerId};
@@ -113,6 +116,10 @@ fn req_brd_214_local_fiducial_bound_to_component() {
     let mut global = opts.clone();
     global.kind = FiducialKind::Global;
     assert!(place_fiducial(&snap.board, &global).is_err(), "a global fiducial has no component");
+    for (diameter, mask) in [(0, 2_000_000), (2_000_000, 2_000_000), (1_000_000, i64::MAX)] {
+        let bad = FiducialOptions { diameter, mask, ..opts.clone() };
+        assert!(place_fiducial(&snap.board, &bad).is_err(), "diameter {diameter}, mask {mask}");
+    }
 
     let r = place(&mut e, &opts);
     e.save(None).unwrap();
@@ -147,6 +154,21 @@ fn req_brd_215_fiducial_flagged_in_placement_file() {
     assert!(row("FID1").ends_with(",top,global_fiducial"), "{csv}");
     assert!(row("FID2").ends_with(",top,local_fiducial"), "{csv}");
     assert!(row("U1").ends_with(",top,"), "{csv}");
+
+    // The position generator, which writes the files of a fab run, flags them too. Columns the
+    // user chose are written as chosen.
+    let generate = |columns: Option<&[&str]>| {
+        let mut settings = Settings::new();
+        if let Some(c) = columns {
+            settings.set("columns", toml::Value::Array(c.iter().map(|&s| toml::Value::from(s)).collect()));
+        }
+        let mut sink = OutputSink::new();
+        PositionGenerator.generate(&Snapshot::new(Arc::new(b.clone()), "p".to_owned()), &settings, &mut sink).unwrap();
+        String::from_utf8(sink.into_files().remove(0).bytes).unwrap()
+    };
+    assert_eq!(generate(None), csv);
+    assert_eq!(generate(Some(&["ref"])), "Ref\n\"U2\"\n\"FID1\"\n\"FID2\"\n\"U1\"\n");
+    assert!(generate(Some(&["ref", "type"])).contains("\"FID2\",local_fiducial\n"));
 
     // Templates mark, leave out or list fiducials.
     let render = |skip: &str| render_output(b, "board", &spec(skip)).unwrap().1;

@@ -21,6 +21,9 @@ pub const DEFAULT_DIAMETER: Nm = 1_000_000;
 /// Solder mask opening diameter used when none is given.
 pub const DEFAULT_MASK: Nm = 2_000_000;
 
+/// Largest accepted mask opening; far above any real fiducial, and it keeps the geometry in range.
+const MAX_MASK: Nm = 100_000_000;
+
 /// Vertices of the keep-out outline.
 const SIDES: usize = 64;
 /// Courtyard margin outside the mask opening.
@@ -71,6 +74,9 @@ pub fn place_fiducial(board: &Board, o: &FiducialOptions) -> Result<PlacedFiduci
     }
     if o.mask <= o.diameter {
         return fail("fiducial mask opening must be larger than the copper dot");
+    }
+    if o.mask > MAX_MASK {
+        return fail("fiducial mask opening must be at most 100 mm");
     }
     let component = match (o.kind, o.for_ref.as_deref()) {
         (FiducialKind::Global, None) => None,

@@ -6,16 +6,8 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
 use ticad_engine::mech::fiducial::{place_fiducial, FiducialKind, FiducialOptions, DEFAULT_DIAMETER, DEFAULT_MASK};
 use ticad_engine::EngineError;
-use ticad_model::numeric::{parse_length, LengthUnit};
-use ticad_model::units::{fmt_mm, Nm};
+use ticad_model::units::fmt_mm;
 use ticad_model::LayerId;
-
-fn length_or(raw: &str, default: Nm, unit: LengthUnit, label: &str) -> Result<Nm, EngineError> {
-    match raw.trim() {
-        "" => Ok(default),
-        s => parse_length(s, unit).map_err(|e| EngineError(format!("{label} '{s}': {e}"))),
-    }
-}
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let units = r.units();
@@ -31,8 +23,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::required("at", ParamType::Text).doc("Position 'X,Y' in mm."),
         optional("for").doc("Reference designator of the component a local fiducial serves."),
         optional("side").doc("'top' or 'bottom'; omit for the component's side, else top."),
-        optional("diameter").doc("Copper dot diameter (default 1mm)."),
-        optional("mask").doc("Solder mask opening and keep-out diameter (default 2mm)."),
+        ParamSpec::optional("diameter", ParamType::Length, Value::Length(DEFAULT_DIAMETER))
+            .unit("mm")
+            .doc("Copper dot diameter."),
+        ParamSpec::optional("mask", ParamType::Length, Value::Length(DEFAULT_MASK))
+            .unit("mm")
+            .doc("Solder mask opening and keep-out diameter."),
     ];
 
     r.register(
@@ -57,8 +53,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let mut options = FiducialOptions::new(kind, at);
                 options.side = side;
                 options.for_ref = Some(text("for")).filter(|s| !s.is_empty());
-                options.diameter = length_or(&text("diameter"), DEFAULT_DIAMETER, unit, "diameter")?;
-                options.mask = length_or(&text("mask"), DEFAULT_MASK, unit, "mask")?;
+                options.diameter = p.length("diameter").unwrap_or(DEFAULT_DIAMETER);
+                options.mask = p.length("mask").unwrap_or(DEFAULT_MASK);
                 let placed = place_fiducial(&snap.board, &options)?;
                 e.apply(placed.ops)?;
                 Ok(format!("placed fiducial {} at ({}, {})", placed.reference, fmt_mm(at.x), fmt_mm(at.y)))
