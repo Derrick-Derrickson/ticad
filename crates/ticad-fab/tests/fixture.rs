@@ -270,3 +270,40 @@ fn fixture_drill_writes_a_slotted_tooling_hole_as_a_slot() {
     assert!(files["board-fixture-top.drl"].contains("\nX6Y-8G85X8Y-8\n"));
     assert!(files["board-fixture-bottom.drl"].contains("\nX-6Y-8G85X-8Y-8\n"));
 }
+
+#[test]
+fn fixture_drill_picks_the_probe_by_the_smaller_pad_side() {
+    let mut b = Board::new();
+    let mut oblong = pad("oblong", Point::mm(10.0, 20.0), 2_000_000, LayerId::F_CU);
+    oblong.size = (3_000_000, 1_000_000);
+    // Exactly the smallest pad size of the second table entry.
+    let exact = pad("exact", Point::mm(12.0, 20.0), 1_500_000, LayerId::F_CU);
+    b.footprints.push(footprint("TP1", vec![oblong, exact]));
+    let mut s = settings();
+    s.set("tooling_holes", strings(&[]));
+    let files = run(&b, s).expect("fixture drill files");
+    assert_eq!(
+        read_excellon(&files["board-fixture-top.drl"]),
+        [hit("1", 10.0, -20.0), hit("1.7", 12.0, -20.0)]
+    );
+}
+
+#[test]
+fn fixture_drill_places_tooling_holes_by_drill_offset_and_rotation() {
+    let mut b = board();
+    let mut slot = hole("slot", Point::mm(7.0, 8.0), 2_000_000);
+    slot.angle = 90.0;
+    let drill = slot.drill.as_mut().expect("drill");
+    drill.size = (4_000_000, 2_000_000);
+    drill.offset = Point::mm(1.0, 0.0);
+    // A plated hole of a tooling footprint is not a tooling hole.
+    let plated = Pad { kind: PadKind::ThruHole, ..hole("plated", Point::mm(9.0, 9.0), 900_000) };
+    b.footprints.push(footprint("H2", vec![slot, plated]));
+    let mut s = settings();
+    s.set("tooling_holes", strings(&["H2"]));
+    let files = run(&b, s).expect("fixture drill files");
+    let top = &files["board-fixture-top.drl"];
+    // The offset (1, 0) and the long axis both turn with the pad, from X to Y.
+    assert!(top.contains("\nT3\nX7Y-8G85X7Y-6\nM30\n"), "{top}");
+    assert!(!top.contains("C0.9"), "{top}");
+}
