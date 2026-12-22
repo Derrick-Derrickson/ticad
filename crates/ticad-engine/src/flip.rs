@@ -216,6 +216,7 @@ fn flip_one(
             l.last = mirror_sum(l.last, axis, sum);
             ops.push(Op::Replace(Item::Leader(l)));
         }
+        ItemKind::WireBond => {}
         ItemKind::Table => {
             let mut t = b.tables.iter().find(|t| t.uuid == uuid).unwrap().clone();
             let w: i64 = t.column_widths.iter().sum();
@@ -322,6 +323,13 @@ fn exact_item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
             let l = b.leaders.iter().find(|l| l.uuid == uuid).unwrap();
             r.add_point(l.callout.at);
             r.add_point(l.last);
+        }
+        ItemKind::WireBond => {
+            let w = b.wire_bonds.iter().find(|w| w.uuid == uuid).unwrap();
+            if let Some((a, c)) = w.endpoints(b) {
+                r.add_point(a);
+                r.add_point(c);
+            }
         }
         ItemKind::Table => {
             let t = b.tables.iter().find(|t| t.uuid == uuid).unwrap();

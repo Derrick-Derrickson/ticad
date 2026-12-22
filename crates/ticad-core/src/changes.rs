@@ -295,6 +295,7 @@ fn item_nets(b: &Board, item: &Item, out: &mut BTreeSet<String>) {
         Item::Pad(p) => insert_net(b, p.net, out),
         Item::Zone(z) => insert_net(b, z.net, out),
         Item::Graphic(g) => insert_net(b, g.net, out),
+        Item::WireBond(w) => insert_net(b, w.net, out),
         Item::Footprint(f) => f.pads.iter().for_each(|p| insert_net(b, p.net, out)),
         // Other kinds carry no net.
         _ => {}

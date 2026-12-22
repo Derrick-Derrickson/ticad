@@ -447,3 +447,6 @@ highlight.clear
 highlight.dim
 swap.optimise
 place.arrange
+place.wire_bond
+edit.wire_bond
+place.wire_bonds_auto
