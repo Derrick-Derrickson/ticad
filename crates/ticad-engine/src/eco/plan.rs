@@ -879,7 +879,13 @@ fn parse_lib_footprint(board: &Board, m: &Sexpr, c: &NetComp, fields: &ticad_fab
     scratch.stack = board.stack.clone();
     let legacy = HashMap::new();
     match ticad_model::read::item_from_node(&mut scratch, &node, &legacy) {
-        Some(Item::Footprint(f)) => Ok(f),
+        Some(Item::Footprint(mut f)) => {
+            // Every footprint placed from a library records where it came from (T3.087).
+            if let Ok(id) = ticad_lib::LibId::parse(&c.footprint) {
+                ticad_lib::stamp_identity(&mut f, &id, None);
+            }
+            Ok(f)
+        }
         _ => Err("the library footprint did not read back".into()),
     }
 }
