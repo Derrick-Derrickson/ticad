@@ -121,16 +121,15 @@ fn positive(value: f64, what: &str) -> Result<f64, SetupError> {
     Ok(value)
 }
 
-/// The pad written `REF.PAD`, for example `U1.7`.
+/// The pad written `REF.PAD`, for example `U1.7`; `U1.7/2` is the second pad with that number.
 fn pad(b: &Board, text: &str) -> Result<Pad, SetupError> {
-    let Some((reference, number)) = text.split_once('.') else {
-        return err(format!("{text} is not REF.PAD"));
+    let Some((fi, pi)) = b.find_pad(text) else {
+        return err(format!("no pad {text}"));
     };
-    let found = b.footprint(reference).and_then(|f| f.pads.iter().find(|p| p.number == number));
-    match found {
-        Some(p) => Ok(Pad { reference: reference.to_owned(), number: number.to_owned(), uuid: p.uuid.clone() }),
-        None => err(format!("no pad {text}")),
-    }
+    // `find_pad` checked both indices.
+    let f = &b.footprints[fi];
+    let p = &f.pads[pi];
+    Ok(Pad { reference: f.reference.clone(), number: p.number.clone(), uuid: p.uuid.clone() })
 }
 
 fn return_pad(b: &Board, text: Option<&str>) -> Result<Option<Pad>, SetupError> {
@@ -144,21 +143,23 @@ fn component(b: &Board, reference: &str) -> Result<Component, SetupError> {
     }
 }
 
-/// Is `c` the record of the component `reference`? The footprint on the board decides by UUID;
-/// a record of a deleted footprint still answers to its stored reference.
+/// Is `c` the record of the component `reference`? The footprint on the board decides by UUID.
+/// A record whose footprint was deleted still answers to its stored reference, so that a
+/// replacement with that reference takes it over instead of adding a second record.
 fn is_component(b: &Board, c: &Component, reference: &str) -> bool {
     match b.footprint(reference) {
-        Some(f) if !f.uuid.is_empty() => c.uuid == f.uuid,
+        Some(f) if !f.uuid.is_empty() => {
+            c.uuid == f.uuid || (c.reference == reference && !b.footprints.iter().any(|g| g.uuid == c.uuid))
+        }
         _ => c.reference == reference,
     }
 }
 
-/// Replace the entry `same` finds, keeping its place, or append.
+/// Replace every entry `same` finds with `value`, at the place of the first, or append.
 fn upsert<T>(list: &mut Vec<T>, same: impl Fn(&T) -> bool, value: T) {
-    match list.iter_mut().find(|x| same(x)) {
-        Some(x) => *x = value,
-        None => list.push(value),
-    }
+    let at = list.iter().position(&same);
+    list.retain(|x| !same(x));
+    list.insert(at.unwrap_or(list.len()), value);
 }
 
 fn remove<T>(list: &mut Vec<T>, same: impl Fn(&T) -> bool, what: &str) -> Result<(), SetupError> {

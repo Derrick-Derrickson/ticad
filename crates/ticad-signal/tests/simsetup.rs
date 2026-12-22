@@ -94,3 +94,17 @@ fn simsetup_replaces_removes_and_refuses() {
     broken.sim_setup = "not json".into();
     assert!(SimSetup::from_board(&broken).is_err());
 }
+
+#[test]
+fn simsetup_replacement_part_takes_over_a_deleted_record() {
+    let board = read::from_sexpr(&ticad_sexpr::parse(BOARD).unwrap()).unwrap();
+    let text = full(&board).to_text();
+    // U1 is deleted and another footprint is placed with the same reference.
+    let mut replaced = read::from_sexpr(&ticad_sexpr::parse(&BOARD.replace("fp-1", "fp-2")).unwrap()).unwrap();
+    replaced.sim_setup = text;
+    let mut s = SimSetup::from_board(&replaced).unwrap();
+    s.set_power(&replaced, "U1", 2.0).unwrap();
+    s.set_model(&replaced, "U1", "models/other.ibs", "").unwrap();
+    assert_eq!((s.power.len(), s.power[0].watts, s.power[0].component.uuid.as_str()), (1, 2.0, "fp-2"));
+    assert_eq!((s.models.len(), s.models[0].file.as_str()), (1, "models/other.ibs"));
+}
