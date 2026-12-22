@@ -16,6 +16,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `main_window` | MainWindow | Main Window | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `empty_window` | MainWindow | Empty Window | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `console` | Panel | Console | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `constraints` | Panel | Constraints | [ ] | [ ] | [ ] | [ ] | |
 | `design_status` | Panel | Design Status | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `history` | Panel | History | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `history.rows` | Panel | History (with rows) | [ ] | [ ] | [ ] | [ ] | |
