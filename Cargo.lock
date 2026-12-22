@@ -3713,6 +3713,7 @@ version = "0.3.0"
 dependencies = [
  "rayon",
  "ticad-geom",
+ "ticad-gpu",
  "ticad-model",
 ]
 
@@ -4027,6 +4028,7 @@ dependencies = [
  "ticad-core",
  "ticad-geom",
  "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
