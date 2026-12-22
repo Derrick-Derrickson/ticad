@@ -1445,3 +1445,6 @@ constraints-empty-nets = No nets on this board.
 constraints-empty-classes = No net classes defined.
 constraints-empty-pairs = No differential pairs defined.
 constraints-empty-groups = No net groups defined.
+constraints-commit-set = Set constraint
+constraints-commit-clear = Clear constraint
+constraints-batch-disconnected = Failed to apply constraint update.

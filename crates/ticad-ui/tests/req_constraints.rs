@@ -753,3 +753,77 @@ fn req_rul_002_tab_switch_ignores_stale_edit_and_via_edits_handle_drill() {
         assert_eq!(power.via_drill, None);
     }
 }
+
+// req: REQ_RUL_002
+#[test]
+fn req_rul_002_clear_length_limit_preserves_other_limit() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1400, 900]);
+    kit.render_initial();
+    open_constraints_panel(&mut kit);
+
+    let nets_model = wait_for_model(&mut kit, ConstraintTab::Nets, 1);
+    let row = &nets_model.rows[0];
+    let row_id = row.id;
+
+    // Set both Length Min (col 5) and Length Max (col 6).
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 5, "10.0");
+    }
+    let after_min = wait_for_model(&mut kit, ConstraintTab::Nets, nets_model.version + 1);
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 6, "25.0");
+    }
+    let after_both = wait_for_model(&mut kit, ConstraintTab::Nets, after_min.version + 1);
+    let both_row = after_both.rows.iter().find(|r| r.id == row_id).unwrap();
+    assert_eq!(both_row.cells[5].display_str(), "10.000");
+    assert_eq!(both_row.cells[6].display_str(), "25.000");
+
+    // Clear Length Min: Length Max must remain 25.000.
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 5, "");
+    }
+    let after_clear_min = wait_for_model(&mut kit, ConstraintTab::Nets, after_both.version + 1);
+    let row_after_clear_min = after_clear_min.rows.iter().find(|r| r.id == row_id).unwrap();
+    assert_ne!(row_after_clear_min.cells[5].display_str(), "10.000");
+    assert_eq!(row_after_clear_min.cells[6].display_str(), "25.000");
+
+    // Re-set Length Min, then clear Length Max: Length Min must remain 10.000.
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 5, "10.0");
+    }
+    let after_reset_min =
+        wait_for_model(&mut kit, ConstraintTab::Nets, after_clear_min.version + 1);
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 6, "");
+    }
+    let after_clear_max =
+        wait_for_model(&mut kit, ConstraintTab::Nets, after_reset_min.version + 1);
+    let row_after_clear_max = after_clear_max.rows.iter().find(|r| r.id == row_id).unwrap();
+    assert_eq!(row_after_clear_max.cells[5].display_str(), "10.000");
+    assert_ne!(row_after_clear_max.cells[6].display_str(), "25.000");
+}

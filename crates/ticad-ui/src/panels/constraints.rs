@@ -8,16 +8,18 @@
 //! thread from each [`Snapshot`] and edits issue `rule.*` / `netclass.set` /
 //! `object.set` commands in one undo step.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use egui::RichText;
 use ticad_core::Snapshot;
 use ticad_engine::command::Params;
+use ticad_engine::Reply;
 use ticad_engine::handle::BatchCommand;
 use ticad_geom::ItemRef;
 use ticad_model::board::{Board, NetClass};
@@ -874,7 +876,7 @@ fn apply_scoped_rule_updates(
     tab: ConstraintTab,
     row_name: &str,
     updates: &[ScopedRuleUpdate<'_>],
-) {
+) -> Option<Receiver<Reply>> {
     let tab_tag = match tab {
         ConstraintTab::Nets => "net",
         ConstraintTab::NetClasses => "class",
@@ -922,18 +924,25 @@ fn apply_scoped_rule_updates(
     }
 
     if cmds.is_empty() {
-        return;
+        return None;
     }
     if cmds.len() == 1 {
         let cmd = cmds.into_iter().next().expect("non-empty");
         state.send_command(&cmd.id, cmd.params);
+        None
     } else {
         let title = if removing_only {
-            "Clear constraint"
+            tr!(
+                "constraints-commit-clear",
+                context: "Undo history title for clearing a constraint in the Constraints panel"
+            )
         } else {
-            "Set constraint"
+            tr!(
+                "constraints-commit-set",
+                context: "Undo history title for setting a constraint in the Constraints panel"
+            )
         };
-        let _ = state.handle.invoke_batch(title, cmds);
+        Some(state.handle.invoke_batch(title, cmds))
     }
 }
 
@@ -949,6 +958,7 @@ pub struct ConstraintsPanel {
     computed: Option<ComputedConstraints>,
     measured: Option<Arc<dyn MeasuredColumns>>,
     measured_rev: u64,
+    pending_batches: RefCell<Vec<Receiver<Reply>>>,
 }
 
 impl Default for ConstraintsPanel {
@@ -970,6 +980,7 @@ impl ConstraintsPanel {
             computed: None,
             measured: None,
             measured_rev: 0,
+            pending_batches: RefCell::new(Vec::new()),
         }
     }
 
@@ -1173,7 +1184,11 @@ impl ConstraintsPanel {
                         values: None,
                     },
                 ];
-                apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
+                if let Some(rx) =
+                    apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates)
+                {
+                    self.pending_batches.borrow_mut().push(rx);
+                }
                 return;
             }
             let Some((dm, hm)) = parse_via_spec(trimmed, unit) else {
@@ -1191,7 +1206,11 @@ impl ConstraintsPanel {
                     values: Some(format!("min={hm} opt={hm}")),
                 });
             }
-            apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
+            if let Some(rx) =
+                apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates)
+            {
+                self.pending_batches.borrow_mut().push(rx);
+            }
             return;
         }
 
@@ -1204,12 +1223,29 @@ impl ConstraintsPanel {
         };
 
         if clearing {
+            let values = match col {
+                COL_LENGTH_MIN => {
+                    let (_, existing_max) =
+                        explicit_length_limits(&rs, self.active_tab, row_name, board);
+                    existing_max.map(|max_nm| format!("max={}", max_nm as f64 / 1_000_000.0))
+                }
+                COL_LENGTH_MAX => {
+                    let (existing_min, _) =
+                        explicit_length_limits(&rs, self.active_tab, row_name, board);
+                    existing_min.map(|min_nm| format!("min={}", min_nm as f64 / 1_000_000.0))
+                }
+                _ => None,
+            };
             let updates = [ScopedRuleUpdate {
                 kind_str,
                 rule_kind,
-                values: None,
+                values,
             }];
-            apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
+            if let Some(rx) =
+                apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates)
+            {
+                self.pending_batches.borrow_mut().push(rx);
+            }
             return;
         }
 
@@ -1260,7 +1296,42 @@ impl ConstraintsPanel {
             rule_kind,
             values: Some(values),
         }];
-        apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
+        if let Some(rx) =
+            apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates)
+        {
+            self.pending_batches.borrow_mut().push(rx);
+        }
+    }
+
+    fn poll_pending_batches(&self, ctx: &egui::Context, state: &mut ShellState) {
+        let mut batches = self.pending_batches.borrow_mut();
+        if batches.is_empty() {
+            return;
+        }
+        let mut remaining = Vec::with_capacity(batches.len());
+        for rx in batches.drain(..) {
+            match rx.try_recv() {
+                Ok(reply) => {
+                    if reply.is_error {
+                        state.status.set_transient(reply.text.clone());
+                    }
+                    if !reply.text.is_empty() {
+                        state.log.push(reply.text);
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    remaining.push(rx);
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Disconnected) => {
+                    state.status.set_transient(tr!(
+                        "constraints-batch-disconnected",
+                        context: "Error shown when a constraint update batch channel disconnects"
+                    ));
+                }
+            }
+        }
+        *batches = remaining;
     }
 }
 
@@ -1282,6 +1353,7 @@ impl Panel for ConstraintsPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
+        self.poll_pending_batches(ui.ctx(), state);
         let tokens = state.ui_tokens.clone();
 
         let Some(snapshot) = state.snapshot.as_ref().map(Arc::clone) else {
