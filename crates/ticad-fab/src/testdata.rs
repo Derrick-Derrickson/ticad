@@ -3,7 +3,7 @@
 //!
 //! A test point is a pad with the test point fabrication property or a via with a test point mark.
 //! Its `side` is the side of the mark; its `access` is the sides where a probe can touch it, that
-//! is where it has copper and a solder mask opening. Coordinates are top view, relative to the
+//! is where it has copper (after unused-layer removal) and a solder mask opening. Coordinates are top view, relative to the
 //! `origin` setting, with Y increasing upward (`{y}` in a column template is Y downward).
 //!
 //! Probe limits are not checked here: that is the job of the manufacturability checks.
@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
+use crate::gerber::writer::fab_conn;
 use crate::natural_key;
 use crate::origin::{relative_point, resolve_placement_origin, OutputOrigin};
 use crate::outputs::{cell, Quote};
@@ -18,7 +19,7 @@ use ticad_geom::ItemRef;
 use ticad_model::layer::LayerId;
 use ticad_model::padstack::TestPointKind;
 use ticad_model::units::{Nm, Point};
-use ticad_model::{Board, NetId, PadKind};
+use ticad_model::{Board, NetId};
 use ticad_rules::{Resolver, Side};
 
 /// The two outer sides, in output order.
@@ -59,14 +60,18 @@ impl TestSite {
 /// Every test point of the board, ordered by net, reference, pad, position and side.
 fn test_points(board: &Board) -> Vec<TestSite> {
     let resolver = Resolver::new(board);
-    let open = |item: ItemRef, side: Side| !resolver.mask_opening(board, item, side).is_empty();
+    // Only unused-layer removal needs connectivity to tell where the copper is.
+    let conn = fab_conn(board);
     let cu = [LayerId::F_CU, LayerId::B_CU];
+    let open = |item: ItemRef, side: Side| {
+        ticad_conn::copper_on(board, item, cu[side_index(side)], conn.as_ref())
+            && !resolver.mask_opening(board, item, side).is_empty()
+    };
     let mut out = Vec::new();
     for (fi, f) in board.footprints.iter().enumerate() {
         for (pi, p) in f.pads.iter().enumerate() {
             let Some(mark) = p.test_point() else { continue };
             let item = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
-            let copper = !matches!(p.kind, PadKind::NpThruHole | PadKind::Aperture);
             out.push(TestSite {
                 net: p.net,
                 reference: f.reference.clone(),
@@ -76,7 +81,7 @@ fn test_points(board: &Board) -> Vec<TestSite> {
                 pos: p.pos,
                 side: (mark.layer == LayerId::B_CU) as usize,
                 size: cu.map(|l| p.size_on(l)),
-                access: SIDES.map(|s| copper && p.layers.contains(cu[side_index(s)]) && open(item, s)),
+                access: SIDES.map(|s| open(item, s)),
             });
         }
     }
@@ -97,6 +102,8 @@ fn test_points(board: &Board) -> Vec<TestSite> {
     out.sort_by_cached_key(|p| {
         (
             natural_key(board.net_name(p.net)),
+            // `N1` and `N01` have equal natural keys, and a net's points must stay together.
+            board.net_name(p.net).to_owned(),
             natural_key(&p.reference),
             natural_key(&p.pad),
             (p.pos.x, p.pos.y),
@@ -329,8 +336,9 @@ fn used_nets(board: &Board) -> BTreeSet<NetId> {
     pads.chain(vias).chain(tracks).filter(|n| *n != NetId::NONE).collect()
 }
 
-/// Generator of the probe location file, `<name>-probes-<method>.csv`, and the list of nets
-/// without a probe, `<name>-probes-<method>-uncovered.csv`.
+/// Generator of the probe location file, `<name>-probes-<method>.csv` unless the `file` setting
+/// says otherwise, and the list of nets without a probe, the same name with `-uncovered` before
+/// the extension.
 pub struct ProbeLocationGenerator;
 
 impl Generator for ProbeLocationGenerator {
@@ -340,6 +348,7 @@ impl Generator for ProbeLocationGenerator {
 
     fn settings(&self) -> Schema {
         Schema::new()
+            .field("file", SettingKind::Text, "Output file name; {board} is the board name, {method} the test method")
             .field("method", SettingKind::Text, "Test method: ict (default) or flying_probe")
             .field("per", SettingKind::Text, "One probe per net (ict default) or per point (flying_probe default)")
             .field("side", SettingKind::Text, "Sides to probe: both (default), top or bottom")
@@ -427,8 +436,17 @@ impl Generator for ProbeLocationGenerator {
             rest.push_str(&csv_line(&[name, why.reason()], separator, quote)?);
         }
 
-        sink.push_text(format!("{}-probes-{method}.csv", snapshot.name), text);
-        sink.push_text(format!("{}-probes-{method}-uncovered.csv", snapshot.name), rest);
+        let file = settings
+            .get_str("file")
+            .unwrap_or("{board}-probes-{method}.csv")
+            .replace("{method}", method)
+            .replace("{board}", &snapshot.name);
+        let uncovered_file = match file.rsplit_once('.') {
+            Some((stem, extension)) => format!("{stem}-uncovered.{extension}"),
+            None => format!("{file}-uncovered"),
+        };
+        sink.push_text(file, text);
+        sink.push_text(uncovered_file, rest);
         Ok(())
     }
 }

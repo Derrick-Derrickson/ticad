@@ -158,7 +158,50 @@ fn req_out_086_probe_locations_for_ict_and_flying_probe() {
     assert_eq!(probed(&files[0].1), ["/A,top,TP3", "/B,bottom,TP2", "/C,top,J1"]);
     assert!(files[1].1.contains("\n/D,no probe type for the pad size\n"), "{}", files[1].1);
 
+    // A file name per output keeps a top and a bottom list apart.
+    let files = run("probe_locations", &[("side", text("top")), ("file", text("{board}-{method}-top.txt"))]);
+    assert_eq!((files[0].0.as_str(), files[1].0.as_str()), ("demo-ict-top.txt", "demo-ict-top-uncovered.txt"));
+
     for (key, value) in [("method", text("x")), ("per", text("x")), ("side", text("x")), ("probe_types", list(&["large"]))] {
         assert!(try_run(&board(), "probe_locations", &settings(&[(key, value)])).is_err(), "{key}");
     }
+}
+
+// req: REQ_OUT_086
+#[test]
+fn req_out_086_no_probe_where_unused_layer_removal_leaves_no_copper() {
+    let mut b = board();
+    // Nothing connects to J1 pad 1 or to the via, so removing unused layers takes their copper.
+    let j1 = b.footprints.iter().position(|f| f.reference == "J1").unwrap();
+    let mut footprint = b.footprints[j1].clone();
+    footprint.pads[0].unused.remove = true;
+    b.footprints[j1] = footprint;
+    b.vias[0].unused.remove = true;
+    let files = try_run(&b, "probe_locations", &Settings::new()).unwrap();
+    assert_eq!(probed(&files[0].1), ["/A,top,TP3", "/B,bottom,TP2"]);
+    assert!(files[1].1.starts_with("Net,Reason\n/C,no accessible side\n/D,no accessible side\n"), "{}", files[1].1);
+}
+
+// req: REQ_OUT_086
+#[test]
+fn req_out_086_one_probe_per_net_for_names_that_sort_alike() {
+    let pad = |reference: &str, x: &str, net: &str| {
+        footprint(reference, "F.Cu", x, &format!("(pad \"1\" smd circle (at 0 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (property pad_prop_testpoint) (net {net}))"))
+    };
+    // `/D1` and `/D01` have the same natural sort key, and their references interleave.
+    let footprints = [
+        pad("TP1", "10 10", "1 \"/D1\""),
+        pad("TP2", "20 10", "2 \"/D01\""),
+        pad("TP3", "30 10", "1 \"/D1\""),
+        pad("TP4", "40 10", "2 \"/D01\""),
+    ]
+    .concat();
+    let src = format!(
+        "(kicad_pcb (version 20241229) (generator \"pcbnew\")\n\
+         (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal) (1 \"F.Mask\" user) (3 \"B.Mask\" user))\n\
+         (net 0 \"\") (net 1 \"/D1\") (net 2 \"/D01\")\n{footprints})\n"
+    );
+    let b = ticad_model::read::from_sexpr(&ticad_model::read::parse_parallel(&src).unwrap()).unwrap();
+    let files = try_run(&b, "probe_locations", &Settings::new()).unwrap();
+    assert_eq!(probed(&files[0].1), ["/D01,top,TP2", "/D1,top,TP1"]);
 }
