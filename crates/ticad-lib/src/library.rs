@@ -119,7 +119,7 @@ pub trait Library<T> {
 pub(crate) fn kicad_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
-        .or_else(|| (name.starts_with("KICAD") && name.ends_with("_FOOTPRINT_DIR")).then(|| "/usr/share/kicad/footprints".to_string()))
+        .or_else(|| (name.starts_with("KICAD") && name.ends_with("_FOOTPRINT_DIR")).then(|| ticad_platform::kicad_footprint_dir().to_string_lossy().into_owned()))
 }
 
 /// Library name -> directory, from a KiCad `fp-lib-table`. Entries whose URI cannot be resolved
@@ -281,7 +281,7 @@ impl FootprintLibs {
             }
         }
         if !lib.is_empty() {
-            cands.push(PathBuf::from(format!("/usr/share/kicad/footprints/{lib}.pretty")).join(&file));
+            cands.push(ticad_platform::kicad_footprint_dir().join(format!("{lib}.pretty")).join(&file));
         }
         for c in cands {
             if c.is_file() {

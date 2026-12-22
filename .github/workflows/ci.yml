@@ -225,6 +225,31 @@ jobs:
       - name: Identity at 1, 2 and 8 threads
         run: target/release/ticad bench scale "${{ runner.temp }}/refboard.kicad_pcb" --identity-only --threads 1,2,8 --check
 
+  portability:
+    # Windows and macOS are kept possible, not supported (ARCH_PLAT_001): the headless crates must
+    # type-check there. Nothing is packaged and no test runs. Runners of each system are used
+    # because some dependencies compile C and C++ in their build scripts.
+    name: portability ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo check --workspace --exclude ticad --exclude ticad-ui --target ${{ matrix.target }}
+
   clippy:
     runs-on: ubuntu-24.04
     steps:

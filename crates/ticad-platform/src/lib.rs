@@ -83,6 +83,74 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
     c
 }
 
+/// Where an installed KiCad keeps its footprint libraries by default (not checked for existence).
+pub fn kicad_footprint_dir() -> PathBuf {
+    if cfg!(windows) {
+        env_dir("ProgramFiles")
+            .unwrap_or_else(|| r"C:\Program Files".into())
+            .join(r"KiCad\10.0\share\kicad\footprints")
+    } else if cfg!(target_os = "macos") {
+        "/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints".into()
+    } else {
+        "/usr/share/kicad/footprints".into()
+    }
+}
+
+/// The manifest of the software Vulkan driver (lavapipe) where the system installs one.
+pub fn software_vulkan_icd() -> Option<&'static str> {
+    let path = "/usr/share/vulkan/icd.d/lvp_icd.json";
+    (cfg!(target_os = "linux") && std::path::Path::new(path).exists()).then_some(path)
+}
+
+// The Linux process table. Elsewhere `/proc` does not exist, so the lists are empty and the
+// reads return `None`.
+
+fn numbered_entries(dir: &str) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+}
+
+/// Ids of the running processes.
+pub fn process_ids() -> Vec<u32> {
+    numbered_entries("/proc")
+}
+
+/// Ids of the threads of process `pid`.
+pub fn thread_ids(pid: u32) -> Vec<u32> {
+    numbered_entries(&format!("/proc/{pid}/task"))
+}
+
+/// Status line of process `pid`, in the format of Linux's `/proc/<pid>/stat`.
+pub fn process_stat(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
+}
+
+/// Status line of thread `tid` of process `pid`, in the same format.
+pub fn thread_stat(pid: u32, tid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()
+}
+
+/// System-wide CPU counters, in the format of Linux's `/proc/stat`.
+pub fn system_stat() -> Option<String> {
+    std::fs::read_to_string("/proc/stat").ok()
+}
+
+/// The Vulkan version (major, minor, patch) of `adapter`; `None` when it is not a Vulkan adapter.
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+pub fn vulkan_api_version(adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
+    // SAFETY: `as_hal` only borrows the HAL adapter for the duration of the guard;
+    // we only read its immutable physical device properties.
+    let hal_adapter = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+    let v = hal_adapter.physical_device_capabilities().properties().api_version;
+    Some(((v >> 22) & 0x7f, (v >> 12) & 0x3ff, v & 0xfff))
+}
+
+/// Apple systems and the web have no Vulkan back-end in this build.
+#[cfg(all(feature = "gpu", any(target_arch = "wasm32", target_vendor = "apple")))]
+pub fn vulkan_api_version(_adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
+    None
+}
+
 /// Cores this process may use: the affinity mask, limited by a cgroup CPU quota; at least 1.
 pub fn allowed_cores() -> usize {
     let mut n = affinity_cores().unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));

@@ -3858,6 +3858,7 @@ dependencies = [
  "bytemuck",
  "pollster",
  "rayon",
+ "ticad-platform",
  "wgpu",
 ]
 
@@ -3940,6 +3941,7 @@ name = "ticad-platform"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "wgpu",
 ]
 
 [[package]]
@@ -4054,6 +4056,7 @@ dependencies = [
  "ticad-geom",
  "ticad-mcp",
  "ticad-model",
+ "ticad-platform",
  "ticad-project",
  "ticad-rules",
  "ticad-script",

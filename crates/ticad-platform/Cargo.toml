@@ -4,5 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# GPU back-end queries, for ticad-gpu.
+gpu = ["dep:wgpu"]
+
+[dependencies]
+wgpu = { version = "30", optional = true }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
