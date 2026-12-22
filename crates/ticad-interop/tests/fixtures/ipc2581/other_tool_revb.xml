@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written sample in the style of a non-KiCad CAD export: revision B, mil-era units,
+     its own layer names, nested stack group, weights, a surface finish and a few extras. -->
+<IPC-2581 revision="B" xmlns="http://webstds.ipc.org/2581">
+  <Content roleRef="Owner">
+    <FunctionMode mode="FABRICATION"/>
+    <StepRef name="pcb"/>
+    <DictionaryStandard units="MICRON">
+      <EntryStandard id="C_900"><Circle diameter="900"/></EntryStandard>
+    </DictionaryStandard>
+    <DictionaryLineDesc units="MICRON">
+      <EntryLineDesc id="L_150"><LineDesc lineWidth="150" lineEnd="ROUND"/></EntryLineDesc>
+    </DictionaryLineDesc>
+  </Content>
+  <LogisticHeader><Role id="Owner" roleFunction="SENDER"/></LogisticHeader>
+  <Ecad name="design">
+    <CadHeader units="INCH">
+      <Spec name="CU_1OZ">
+        <General type="MATERIAL"><Property text="CU-HTE"/></General>
+        <Conductor type="OTHER"><Property unit="OZ" value="1"/></Conductor>
+      </Spec>
+      <Spec name="CU_HALF">
+        <General type="MATERIAL"><Property text="CU-HTE"/></General>
+        <Conductor type="OTHER"><Property unit="OZ" value="0.5"/></Conductor>
+      </Spec>
+      <Spec name="PP">
+        <General type="MATERIAL"><Property text="370HR 2116"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="4.04"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.021"/></Dielectric>
+      </Spec>
+      <Spec name="CORE">
+        <General type="MATERIAL"><Property text="370HR"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="4.34"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.018"/></Dielectric>
+      </Spec>
+      <Spec name="LPI">
+        <General type="MATERIAL"><Property text="LPI"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.5"/></Dielectric>
+      </Spec>
+    </CadHeader>
+    <CadData>
+      <Layer name="SILK_TOP" layerFunction="LEGEND" side="TOP" polarity="POSITIVE"/>
+      <Layer name="MASK_TOP" layerFunction="SOLDERMASK" side="TOP" polarity="POSITIVE"/>
+      <Layer name="FINISH_TOP" layerFunction="COATINGCOND" side="TOP" polarity="POSITIVE"/>
+      <Layer name="TOP" layerFunction="SIGNAL" side="TOP" polarity="POSITIVE"/>
+      <Layer name="PREPREG_A" layerFunction="DIELPREG" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="L2_GND" layerFunction="PLANE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="CORE_B" layerFunction="DIELCORE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="L3_PWR" layerFunction="PLANE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="PREPREG_C" layerFunction="DIELPREG" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="BOTTOM" layerFunction="SIGNAL" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="MASK_BOT" layerFunction="SOLDERMASK" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="DRILL_1_4" layerFunction="DRILL" side="ALL" polarity="POSITIVE"><Span fromLayer="TOP" toLayer="BOTTOM"/></Layer>
+      <Stackup name="4L" overallThickness="0.0624" tolPlus="0" tolMinus="0" whereMeasured="MASK">
+        <StackupGroup name="all" thickness="0.0624">
+          <StackupLayer layerOrGroupRef="SILK_TOP" thickness="0" sequence="1"/>
+          <StackupLayer layerOrGroupRef="MASK_TOP" thickness="0.0008" sequence="2"><SpecRef id="LPI"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="FINISH_TOP" thickness="0.000004" sequence="3"/>
+          <StackupLayer layerOrGroupRef="TOP" thickness="0.0014" sequence="4"><SpecRef id="CU_1OZ"/></StackupLayer>
+          <StackupGroup name="laminate" thickness="0.0566">
+            <StackupLayer layerOrGroupRef="PREPREG_A" thickness="0.0079" sequence="5"><SpecRef id="PP"/></StackupLayer>
+            <StackupLayer layerOrGroupRef="L2_GND" thickness="0.0007" sequence="6"><SpecRef id="CU_HALF"/></StackupLayer>
+            <StackupLayer layerOrGroupRef="CORE_B" thickness="0.039" sequence="7"><SpecRef id="CORE"/></StackupLayer>
+            <StackupLayer layerOrGroupRef="L3_PWR" thickness="0.0007" sequence="8"><SpecRef id="CU_HALF"/></StackupLayer>
+            <StackupLayer layerOrGroupRef="PREPREG_C" thickness="0.0079" sequence="9"><SpecRef id="PP"/></StackupLayer>
+          </StackupGroup>
+          <StackupLayer layerOrGroupRef="BOTTOM" thickness="0.0014" sequence="10"><SpecRef id="CU_1OZ"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="MASK_BOT" thickness="0.0008" sequence="11"><SpecRef id="LPI"/></StackupLayer>
+        </StackupGroup>
+      </Stackup>
+      <Step name="pcb">
+        <Datum x="0" y="0"/>
+        <Profile>
+          <Polygon>
+            <PolyBegin x="0" y="0"/><PolyStepSegment x="1" y="0"/><PolyStepSegment x="1" y="1"/>
+            <PolyStepCurve x="0" y="0" centerX="0" centerY="1" clockwise="true"/>
+          </Polygon>
+        </Profile>
+        <Component refDes="R1" packageRef="R0603" part="RES-10K" layerRef="TOP" mountType="SMT">
+          <Xform rotation="90" mirror="false"/>
+          <Location x="0.25" y="0.5"/>
+        </Component>
+        <LogicalNet name="GND"><PinRef componentRef="R1" pin="1"/></LogicalNet>
+        <VendorWidget colour="blue"/>
+        <LayerFeature layerRef="TOP">
+          <Set net="GND" componentRef="R1">
+            <Pad padstackDefRef="V1"><Location x="0.25" y="0.5"/><StandardPrimitiveRef id="C_900"/><PinRef pin="1" componentRef="R1"/></Pad>
+            <Features>
+              <Location x="0" y="0"/>
+              <Polyline><PolyBegin x="0.1" y="0.1"/><PolyStepSegment x="0.2" y="0.1"/><LineDescRef id="L_150"/></Polyline>
+            </Features>
+          </Set>
+        </LayerFeature>
+        <LayerFeature layerRef="DRILL_1_4">
+          <Set net="GND">
+            <Hole name="H1" diameter="0.012" platingStatus="VIA" plusTol="0" minusTol="0" x="0.3" y="0.4"/>
+          </Set>
+        </LayerFeature>
+      </Step>
+    </CadData>
+  </Ecad>
+</IPC-2581>

@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hand-written after the layout of KiCad's IPC-2581 export: revision C, millimetres, one
+     SPEC_LAYER_ specification per stack-up item, a thickness-only StackupLayer list. -->
+<IPC-2581 revision="C" xmlns="http://webstds.ipc.org/2581">
+  <Content roleRef="Owner">
+    <FunctionMode mode="FABRICATION"/>
+    <StepRef name="board"/>
+  </Content>
+  <LogisticHeader/>
+  <HistoryRecord number="1" software="KiCad"/>
+  <Ecad name="Design">
+    <CadHeader units="MILLIMETER">
+      <Spec name="SPEC_LAYER_F.Silkscreen">
+        <General type="MATERIAL"><Property text=""/></General>
+      </Spec>
+      <Spec name="SPEC_LAYER_F.Paste">
+        <General type="MATERIAL"><Property text=""/></General>
+      </Spec>
+      <Spec name="SPEC_LAYER_F.Mask">
+        <General type="MATERIAL"><Property text=""/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.3"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_LAYER_F.Cu">
+        <General type="MATERIAL"><Property text="COPPER"/></General>
+        <Conductor type="CONDUCTIVITY"><Property unit="SIEMENS/M" value="5.959E7"/></Conductor>
+      </Spec>
+      <Spec name="SPEC_LAYER_DIELECTRIC_1">
+        <General type="MATERIAL"><Property text="FR408-HR"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.69"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.0091"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_LAYER_In1.Cu">
+        <General type="MATERIAL"><Property text="COPPER"/></General>
+        <Conductor type="CONDUCTIVITY"><Property unit="SIEMENS/M" value="5.959E7"/></Conductor>
+      </Spec>
+      <Spec name="SPEC_LAYER_DIELECTRIC_2">
+        <General type="MATERIAL"><Property text="FR408-HR"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.65"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.0092"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_LAYER_In2.Cu">
+        <General type="MATERIAL"><Property text="COPPER"/></General>
+        <Conductor type="CONDUCTIVITY"><Property unit="SIEMENS/M" value="5.959E7"/></Conductor>
+      </Spec>
+      <Spec name="SPEC_LAYER_DIELECTRIC_3">
+        <General type="MATERIAL"><Property text="FR408-HR"/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.69"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0.0091"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_LAYER_B.Cu">
+        <General type="MATERIAL"><Property text="COPPER"/></General>
+        <Conductor type="CONDUCTIVITY"><Property unit="SIEMENS/M" value="5.959E7"/></Conductor>
+      </Spec>
+      <Spec name="SPEC_LAYER_B.Mask">
+        <General type="MATERIAL"><Property text=""/></General>
+        <Dielectric type="DIELECTRIC_CONSTANT"><Property value="3.3"/></Dielectric>
+        <Dielectric type="LOSS_TANGENT"><Property value="0"/></Dielectric>
+      </Spec>
+      <Spec name="SPEC_LAYER_B.Paste">
+        <General type="MATERIAL"><Property text=""/></General>
+      </Spec>
+      <Spec name="SPEC_LAYER_B.Silkscreen">
+        <General type="MATERIAL"><Property text=""/></General>
+      </Spec>
+    </CadHeader>
+    <CadData>
+      <Layer name="F.Silkscreen" layerFunction="SILKSCREEN" side="TOP" polarity="POSITIVE"/>
+      <Layer name="F.Paste" layerFunction="SOLDERPASTE" side="TOP" polarity="POSITIVE"/>
+      <Layer name="F.Mask" layerFunction="SOLDERMASK" side="TOP" polarity="POSITIVE"/>
+      <Layer name="F.Cu" layerFunction="CONDUCTOR" side="TOP" polarity="POSITIVE"/>
+      <Layer name="DIELECTRIC_1" layerFunction="DIELPREG" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="In1.Cu" layerFunction="CONDUCTOR" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="DIELECTRIC_2" layerFunction="DIELCORE" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="In2.Cu" layerFunction="CONDUCTOR" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="DIELECTRIC_3" layerFunction="DIELPREG" side="INTERNAL" polarity="POSITIVE"/>
+      <Layer name="B.Cu" layerFunction="CONDUCTOR" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="B.Mask" layerFunction="SOLDERMASK" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="B.Paste" layerFunction="SOLDERPASTE" side="BOTTOM" polarity="POSITIVE"/>
+      <Layer name="B.Silkscreen" layerFunction="SILKSCREEN" side="BOTTOM" polarity="POSITIVE"/>
+      <Stackup name="Primary_Stackup" overallThickness="1.5912" tolPlus="0.0" tolMinus="0.0" whereMeasured="MASK">
+        <StackupGroup name="Primary_Stackup_Group" thickness="1.5912" tolPlus="0.0" tolMinus="0.0">
+          <StackupLayer layerOrGroupRef="F.Silkscreen" thickness="0" tolPlus="0.0" tolMinus="0.0" sequence="0"><SpecRef id="SPEC_LAYER_F.Silkscreen"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="F.Paste" thickness="0" tolPlus="0.0" tolMinus="0.0" sequence="1"><SpecRef id="SPEC_LAYER_F.Paste"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="F.Mask" thickness="0.01" tolPlus="0.0" tolMinus="0.0" sequence="2"><SpecRef id="SPEC_LAYER_F.Mask"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="F.Cu" thickness="0.035" tolPlus="0.0" tolMinus="0.0" sequence="3"><SpecRef id="SPEC_LAYER_F.Cu"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="0.1" tolPlus="0.0" tolMinus="0.0" sequence="4"><SpecRef id="SPEC_LAYER_DIELECTRIC_1"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="In1.Cu" thickness="0.0152" tolPlus="0.0" tolMinus="0.0" sequence="5"><SpecRef id="SPEC_LAYER_In1.Cu"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="DIELECTRIC_2" thickness="1.2" tolPlus="0.0" tolMinus="0.0" sequence="6"><SpecRef id="SPEC_LAYER_DIELECTRIC_2"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="In2.Cu" thickness="0.0152" tolPlus="0.0" tolMinus="0.0" sequence="7"><SpecRef id="SPEC_LAYER_In2.Cu"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="DIELECTRIC_3" thickness="0.1" tolPlus="0.0" tolMinus="0.0" sequence="8"><SpecRef id="SPEC_LAYER_DIELECTRIC_3"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="DIELECTRIC_3" thickness="0.0708" tolPlus="0.0" tolMinus="0.0" sequence="9"><SpecRef id="SPEC_LAYER_DIELECTRIC_3"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="B.Cu" thickness="0.035" tolPlus="0.0" tolMinus="0.0" sequence="10"><SpecRef id="SPEC_LAYER_B.Cu"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="B.Mask" thickness="0.01" tolPlus="0.0" tolMinus="0.0" sequence="11"><SpecRef id="SPEC_LAYER_B.Mask"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="B.Paste" thickness="0" tolPlus="0.0" tolMinus="0.0" sequence="12"><SpecRef id="SPEC_LAYER_B.Paste"/></StackupLayer>
+          <StackupLayer layerOrGroupRef="B.Silkscreen" thickness="0" tolPlus="0.0" tolMinus="0.0" sequence="13"><SpecRef id="SPEC_LAYER_B.Silkscreen"/></StackupLayer>
+        </StackupGroup>
+      </Stackup>
+      <Step name="board">
+        <Datum x="0.0" y="0.0"/>
+      </Step>
+    </CadData>
+  </Ecad>
+</IPC-2581>

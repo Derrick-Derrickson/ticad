@@ -233,6 +233,7 @@ const CASES: &[Case] = &[
     Case { id: "zone.set_priority", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zp1"], line: "zone.set_priority zp1 3", setup_may_refuse: true },
     Case { id: "zone.unfill", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zu1"], line: "zone.unfill zu1", setup_may_refuse: true },
     Case { id: "zone.unfill_all", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zua1"], line: "zone.unfill_all", setup_may_refuse: true },
+    Case { id: "import.stack", setup: &[], line: "import.stack {DIR}/stack.xml", setup_may_refuse: false },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },
     Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}", setup_may_refuse: false },
@@ -441,6 +442,8 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     );
     let netlist_path = dir.0.join("sweep.net");
     std::fs::write(&netlist_path, netlist_src).expect("write netlist");
+    let stack_xml = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
+    std::fs::write(dir.0.join("stack.xml"), stack_xml).expect("write IPC-2581 stack");
     let swap_netlist_src = format!(
         "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"{}\") (value \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets\n    (net (code \"1\") (name \"SWEEP_SWAP_A\") (node (ref \"{}\") (pin \"{}\")))\n    (net (code \"2\") (name \"SWEEP_SWAP_B\") (node (ref \"{}\") (pin \"{}\")))))\n",
         w.swap_ref, w.swap_val, w.swap_p1, w.swap_p2, w.swap_p1, w.swap_p2, w.swap_ref, w.swap_p1, w.swap_ref, w.swap_p2

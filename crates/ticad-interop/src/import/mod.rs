@@ -4,6 +4,7 @@
 //! an [`ImportReport`] listing every dropped or approximated object and design rule.
 
 pub mod altium;
+pub mod ipc2581;
 pub mod layermap;
 pub mod netlist;
 pub mod report;

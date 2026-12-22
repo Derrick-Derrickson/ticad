@@ -13,7 +13,7 @@ use ticad_model::{Board, Item, ItemKind, Pad, PadKind};
 const DEFAULT_COPPER_NM: i64 = 35_000;
 const DEFAULT_DIELECTRIC_NM: i64 = 200_000;
 
-fn target_copper_ids(count: usize) -> Vec<LayerId> {
+pub(super) fn target_copper_ids(count: usize) -> Vec<LayerId> {
     let mut ids = Vec::with_capacity(count);
     ids.push(LayerId::F_CU);
     for i in 1..count.saturating_sub(1) {
@@ -223,6 +223,122 @@ fn remap_removed_items(
     Ok(res.ops)
 }
 
+/// The board-side changes of a change of copper layers, around the new stack.
+pub(super) struct CopperChange {
+    /// Changes that come before the stack: moved items and through-hole pad layers.
+    pub ops: Vec<Op>,
+    /// Changes that come after it: the layer table and layer pairs.
+    pub after_stack: Vec<Op>,
+    /// A locked footprint's through-hole pads change, so the commit overrides the lock.
+    pub locked_tht: bool,
+    pub removed_pairs: Vec<String>,
+}
+
+/// Plan the change of the board's copper layers from `current` to `target_ids`. Items on a
+/// removed layer move to `move_to`; without it they refuse the change with `refusal`.
+pub(super) fn copper_change(b: &Board, current: &[LayerId], target_ids: &[LayerId], move_to: Option<&str>, refusal: &str) -> R<CopperChange> {
+    let removed: Vec<LayerId> = current.iter().copied().filter(|id| !target_ids.contains(id)).collect();
+    let added: Vec<LayerId> = target_ids.iter().copied().filter(|id| !current.contains(id)).collect();
+
+    let mut ops = Vec::new();
+
+    if !removed.is_empty() {
+        let mut per_layer = Vec::new();
+        let mut total_items = 0usize;
+        for &id in &removed {
+            let n = count_items_on_layer(b, id);
+            if n > 0 {
+                total_items += n;
+                per_layer.push(format!("{}: {n}", b.layer_name(id)));
+            }
+        }
+        if total_items > 0 {
+            let target_name = move_to.map(str::trim).filter(|s| !s.is_empty());
+            let Some(target_name) = target_name else {
+                return Err(EngineError(format!(
+                    "{refusal}: {total_items} item(s) remain on removed layer(s) ({}); remove or move them, or pass move_to=<layer>",
+                    per_layer.join(", ")
+                )));
+            };
+            let target_id = b
+                .layer_by_name(target_name)
+                .ok_or_else(|| EngineError(format!("unknown target layer '{target_name}'")))?;
+            if !target_id.is_copper() || !target_ids.contains(&target_id) {
+                let kept: Vec<String> = target_ids.iter().map(|&id| b.layer_name(id)).collect();
+                return Err(EngineError(format!(
+                    "cannot move items to '{target_name}'; choose a remaining copper layer ({})",
+                    kept.join(", ")
+                )));
+            }
+            ops.extend(remap_removed_items(b, &removed, target_id)?);
+        }
+    }
+
+    let mut next_layers = b.layers.clone();
+    next_layers.retain(|d| !d.id.is_copper() || target_ids.contains(&d.id));
+    for &id in &added {
+        if !next_layers.iter().any(|d| d.id == id) {
+            next_layers.push(LayerDef {
+                id,
+                kind: "signal".into(),
+                user_name: None,
+                function: None,
+            });
+        }
+    }
+
+    let mut next_pairs = b.layer_pairs.clone();
+    let removed_pairs: Vec<String> = next_pairs
+        .0
+        .iter()
+        .filter(|&&(a, c)| {
+            !(next_layers.iter().any(|d| d.id == a) && next_layers.iter().any(|d| d.id == c))
+        })
+        .map(|&(a, c)| format!("{}-{}", b.layer_name(a), b.layer_name(c)))
+        .collect();
+    next_pairs
+        .0
+        .retain(|&(a, c)| next_layers.iter().any(|d| d.id == a) && next_layers.iter().any(|d| d.id == c));
+    if target_ids.contains(&LayerId::F_CU)
+        && target_ids.contains(&LayerId::B_CU)
+        && !next_pairs
+            .0
+            .iter()
+            .any(|&(a, c)| a == LayerId::F_CU || c == LayerId::F_CU || a == LayerId::B_CU || c == LayerId::B_CU)
+    {
+        next_pairs.0.insert(0, (LayerId::F_CU, LayerId::B_CU));
+    }
+
+    let mut next_cu = LayerSet::EMPTY;
+    for &id in target_ids {
+        next_cu.insert(id);
+    }
+    let mut has_locked_tht = false;
+    for f in &b.footprints {
+        let mut updated = f.clone();
+        let mut changed = false;
+        for p in &mut updated.pads {
+            if is_through_hole_pad(p) && !p.layers.copper().is_empty() && p.layers.copper() != next_cu {
+                let non_cu = LayerSet(p.layers.0 & !p.layers.copper().0);
+                p.layers = non_cu.union(next_cu);
+                changed = true;
+            }
+        }
+        if changed {
+            if is_locked(b, &f.uuid) {
+                has_locked_tht = true;
+            }
+            ops.push(Op::Replace(Item::Footprint(updated)));
+        }
+    }
+
+    let mut after_stack = vec![Op::SetBoardPart(BoardPart::Layers(next_layers))];
+    if next_pairs != b.layer_pairs {
+        after_stack.push(Op::SetBoardPart(BoardPart::LayerPairs(next_pairs)));
+    }
+    Ok(CopperChange { ops, after_stack, locked_tht: has_locked_tht, removed_pairs })
+}
+
 fn parse_copper_layer_type(kind: &str) -> Result<&'static str, EngineError> {
     match kind {
         "signal" => Ok("signal"),
@@ -269,39 +385,8 @@ impl Engine {
             .filter(|id| !current.contains(id))
             .collect();
 
-        let mut ops = Vec::new();
-
-        if !removed.is_empty() {
-            let mut per_layer = Vec::new();
-            let mut total_items = 0usize;
-            for &id in &removed {
-                let n = count_items_on_layer(b, id);
-                if n > 0 {
-                    total_items += n;
-                    per_layer.push(format!("{}: {n}", b.layer_name(id)));
-                }
-            }
-            if total_items > 0 {
-                let target_name = move_to.map(str::trim).filter(|s| !s.is_empty());
-                let Some(target_name) = target_name else {
-                    return Err(EngineError(format!(
-                        "cannot reduce copper count to {count}: {total_items} item(s) remain on removed layer(s) ({}); remove or move them, or pass move_to=<layer>",
-                        per_layer.join(", ")
-                    )));
-                };
-                let target_id = b
-                    .layer_by_name(target_name)
-                    .ok_or_else(|| EngineError(format!("unknown target layer '{target_name}'")))?;
-                if !target_id.is_copper() || !target_ids.contains(&target_id) {
-                    let kept: Vec<String> = target_ids.iter().map(|&id| b.layer_name(id)).collect();
-                    return Err(EngineError(format!(
-                        "cannot move items to '{target_name}'; choose a remaining copper layer ({})",
-                        kept.join(", ")
-                    )));
-                }
-                ops.extend(remap_removed_items(b, &removed, target_id)?);
-            }
-        }
+        let CopperChange { mut ops, after_stack, locked_tht: has_locked_tht, removed_pairs } =
+            copper_change(b, &current, &target_ids, move_to, &format!("cannot reduce copper count to {count}"))?;
 
         let mut next_stack = b.stack.clone();
         for &id in &removed {
@@ -320,69 +405,8 @@ impl Engine {
             next_stack.spans.retain(|s| !invalid.contains(&s.name));
         }
 
-        let mut next_layers = b.layers.clone();
-        next_layers.retain(|d| !d.id.is_copper() || target_ids.contains(&d.id));
-        for &id in &added {
-            if !next_layers.iter().any(|d| d.id == id) {
-                next_layers.push(LayerDef {
-                    id,
-                    kind: "signal".into(),
-                    user_name: None,
-                    function: None,
-                });
-            }
-        }
-
-        let mut next_pairs = b.layer_pairs.clone();
-        let removed_pairs: Vec<String> = next_pairs
-            .0
-            .iter()
-            .filter(|&&(a, c)| {
-                !(next_layers.iter().any(|d| d.id == a) && next_layers.iter().any(|d| d.id == c))
-            })
-            .map(|&(a, c)| format!("{}-{}", b.layer_name(a), b.layer_name(c)))
-            .collect();
-        next_pairs
-            .0
-            .retain(|&(a, c)| next_layers.iter().any(|d| d.id == a) && next_layers.iter().any(|d| d.id == c));
-        if target_ids.contains(&LayerId::F_CU)
-            && target_ids.contains(&LayerId::B_CU)
-            && !next_pairs
-                .0
-                .iter()
-                .any(|&(a, c)| a == LayerId::F_CU || c == LayerId::F_CU || a == LayerId::B_CU || c == LayerId::B_CU)
-        {
-            next_pairs.0.insert(0, (LayerId::F_CU, LayerId::B_CU));
-        }
-
-        let mut next_cu = LayerSet::EMPTY;
-        for &id in &target_ids {
-            next_cu.insert(id);
-        }
-        let mut has_locked_tht = false;
-        for f in &b.footprints {
-            let mut updated = f.clone();
-            let mut changed = false;
-            for p in &mut updated.pads {
-                if is_through_hole_pad(p) && !p.layers.copper().is_empty() && p.layers.copper() != next_cu {
-                    let non_cu = LayerSet(p.layers.0 & !p.layers.copper().0);
-                    p.layers = non_cu.union(next_cu);
-                    changed = true;
-                }
-            }
-            if changed {
-                if is_locked(b, &f.uuid) {
-                    has_locked_tht = true;
-                }
-                ops.push(Op::Replace(Item::Footprint(updated)));
-            }
-        }
-
         ops.push(Op::SetBoardPart(BoardPart::Stack(Box::new(next_stack))));
-        ops.push(Op::SetBoardPart(BoardPart::Layers(next_layers)));
-        if next_pairs != b.layer_pairs {
-            ops.push(Op::SetBoardPart(BoardPart::LayerPairs(next_pairs)));
-        }
+        ops.extend(after_stack);
 
         if has_locked_tht {
             self.apply_with_lock_override(ops)?;
