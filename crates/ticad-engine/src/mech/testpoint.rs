@@ -12,7 +12,7 @@ use ticad_model::board::{Board, NetId, Pad, PadKind, PadShape, UnusedLayers, Via
 use ticad_model::footprint::{Attrs, Field, Footprint, FootprintOverrides, Heights, MountType};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::pad::{FabProperty, MaskPaste};
-use ticad_model::padstack::{Padstack, TestPoint, TestPointKind};
+use ticad_model::padstack::{Padstack, SideProtection, TestPoint, TestPointKind};
 use ticad_model::units::{Nm, Point, NM_PER_MM};
 use ticad_model::Item;
 
@@ -81,6 +81,14 @@ pub fn place_test_point(snapshot: &Snapshot, opts: &TestPointOptions) -> Result<
             let placed = place_free_via(snapshot, &FreeViaOptions { pos: opts.pos, layers: None, net: Some(opts.net) })?;
             let mut via = placed.via;
             via.padstack.test_point = Some(TestPoint { kind: TestPointKind::Fabrication, layer: opts.side });
+            // A probe cannot reach a tented via, so the mask is opened on the probed side. The
+            // other side is left to the via rule.
+            let open = Some(SideProtection { open: true, ..SideProtection::default() });
+            if opts.side == LayerId::F_CU {
+                via.padstack.protection.top = open;
+            } else {
+                via.padstack.protection.bottom = open;
+            }
             let uuid = via.uuid.clone();
             Ok(PlacedTestPoint { ops: vec![Op::AddVia(via)], uuid, reference: None })
         }

@@ -174,6 +174,8 @@ fn req_brd_217_test_point_pad_and_via_on_net() {
     let via = b.vias.iter().find(|v| v.uuid == via_uuid).expect("the via test point");
     assert_eq!((via.net, via.pos), (gnd, at(50.0, 30.0)));
     assert_eq!(via.padstack.test_point, Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
+    assert!(via.padstack.protection.top.is_some_and(|s| s.open), "the probed side has a mask opening");
+    assert_eq!(via.padstack.protection.bottom, None);
     assert!(check_integrity(b).is_empty());
 
     // A second pad takes the next reference, on the back side with its own size.
@@ -235,6 +237,7 @@ fn test_point_flag_round_trips_in_file() {
     assert_eq!(fp.pads[0].fab_property, FabProperty::TestPoint);
     assert_eq!(b.net_name(fp.pads[0].net), "GND");
     let via = b.vias.iter().next().unwrap();
+    assert!(via.padstack.protection.top.is_some_and(|s| s.open), "the mask opening is saved");
     assert_eq!(via.padstack.test_point, Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
     let back = &b.footprint("TP2").unwrap().pads[0];
     assert_eq!((back.pos, back.size), (at(70.0, 30.0), (mm_f64(1.0), mm_f64(1.0))));
