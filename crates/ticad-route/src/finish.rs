@@ -476,7 +476,7 @@ pub fn stub_points(b: &Board, tracks: &HashSet<String>, vias: &HashSet<String>) 
 
 /// Remove the tracks left hanging at `frontier` points (see [`stub_points`]), following each stub
 /// back to the pad, via, zone or junction that holds it, then the vias left with nothing on them.
-/// Locked tracks are kept.
+/// Locked tracks and vias are kept, and a locked via holds the tracks that reach it.
 pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
     let zone_fills: Vec<(NetId, LayerId, Vec<ticad_geom::P>)> = b
         .zones
@@ -504,8 +504,8 @@ pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
         if t.locked {
             continue;
         }
-        // A via holds the track only if something else still connects to it.
-        let held = b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && via_connected(b, v, Some(&t.uuid)))
+        // A via holds the track only if it is locked or something else still connects to it.
+        let held = b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && (v.locked || via_connected(b, v, Some(&t.uuid))))
             || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
             || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p))
             || zone_fills.iter().any(|(n, l, poly)| *n == net && *l == t.layer && ticad_geom::prim::pt_in_poly(ticad_geom::P::from(p), poly));
@@ -533,7 +533,7 @@ pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
         .vias
         .iter()
         .filter(|v| touched.iter().any(|(n, p)| *n == v.net && v.pos.dist(*p) <= (v.size / 2) as f64))
-        .filter(|v| !via_connected(b, v, None))
+        .filter(|v| !v.locked && !via_connected(b, v, None))
         .map(|v| v.uuid.clone())
         .collect();
     b.vias.retain(|v| !stranded.contains(&v.uuid));
@@ -751,5 +751,17 @@ mod tests {
         track(&mut b, "locked", (5.0, 0.0), (10.0, 0.0), true);
         rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
         assert_eq!(uuids(&b), ["locked"]);
+    }
+
+    #[test]
+    fn pruning_keeps_a_locked_via_and_the_track_beyond_it() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "beyond", (5.0, 0.0), (10.0, 0.0), false);
+        let net = b.intern_net("N");
+        b.vias.push(Via { pos: Point::mm(5.0, 0.0), size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: true, unused: Default::default(), padstack: Default::default(), uuid: "v".into(), drill_info: Default::default() });
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["beyond"]);
+        assert_eq!(b.vias.len(), 1);
     }
 }
