@@ -4,6 +4,7 @@
 //! different nets whose gap is below a threshold. Coordinates are f32 millimetres relative to
 //! a local origin; callers confirm candidates exactly on the CPU.
 
+pub mod clearance_raster;
 pub mod device;
 pub mod dispatch;
 pub mod pool;

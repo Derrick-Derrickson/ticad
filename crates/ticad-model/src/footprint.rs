@@ -15,6 +15,8 @@ pub const HEIGHTS_KEY: &str = "heights";
 pub const EMBED_KEY: &str = "embed";
 /// Extension property (board node) holding recorded library text poses per footprint UUID.
 pub const LIB_TEXTS_KEY: &str = "lib_texts";
+/// Extension property (board node) holding UUIDs of footprints never moved since being added.
+pub const NEVER_MOVED_KEY: &str = "never_moved";
 /// Sampling error for arcs in an outline, in nm (1 um).
 const OUTLINE_ERR: f64 = 1_000.0;
 
@@ -734,4 +736,38 @@ pub fn write_lib_texts(b: &crate::board::Board, root: &mut Sexpr) -> Result<(), 
 /// True if `b.lib_texts` differs from `a.lib_texts`.
 pub fn lib_texts_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
     a.lib_texts != b.lib_texts
+}
+
+/// Read `ticad:never_moved` from `root` into `b.never_moved`.
+pub fn read_never_moved(b: &mut crate::board::Board, root: &Sexpr) {
+    b.never_moved.clear();
+    let Some(Value::List(items)) = ext::get_value(root, NEVER_MOVED_KEY) else {
+        return;
+    };
+    for v in items {
+        if let Value::Str(uuid) = v {
+            b.never_moved.insert(uuid);
+        }
+    }
+}
+
+/// Write `b.never_moved` to `root` as `ticad:never_moved` (or remove it when empty).
+pub fn write_never_moved(b: &crate::board::Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let list: Vec<Value> = b
+        .never_moved
+        .iter()
+        .filter(|uuid| b.footprints.iter().any(|f| f.uuid == **uuid))
+        .cloned()
+        .map(Value::Str)
+        .collect();
+    if list.is_empty() {
+        ext::remove(root, NEVER_MOVED_KEY);
+        return Ok(());
+    }
+    ext::set_value(root, NEVER_MOVED_KEY, &Value::List(list))
+}
+
+/// True if `b.never_moved` differs from `a.never_moved`.
+pub fn never_moved_changed(a: &crate::board::Board, b: &crate::board::Board) -> bool {
+    a.never_moved != b.never_moved
 }

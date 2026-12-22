@@ -793,7 +793,7 @@ impl Workspace {
 
     /// Apply one of the five shipped workspace presets (UIG-025).
     ///
-    /// TODO(UIG-025): `unplaced` and `comments` panels are not implemented yet and are
+    /// TODO(UIG-025): the `comments` panel is not implemented yet and is
     /// skipped if unregistered; Placement toolbox ordering, Routing tool-options mode,
     /// and Review hiding of editing toolbars will be wired when those regions support
     /// preset overrides.

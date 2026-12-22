@@ -3982,6 +3982,7 @@ dependencies = [
  "ticad-drc",
  "ticad-engine",
  "ticad-geom",
+ "ticad-gpu",
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",

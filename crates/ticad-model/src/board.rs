@@ -581,6 +581,8 @@ pub struct Board {
     pub zone_cutouts: std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>,
     /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
+    /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
+    pub never_moved: std::collections::BTreeSet<String>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,
