@@ -146,7 +146,8 @@ fn req_ui_269_new_project_from_each_bundled_template_opens_with_zero_drc_errors(
         // The template's rules are in force: a track below their minimum width is reported.
         invoke(&reg, &mut e, "object.add", Params::new().text("kind", "track").text("props", "Start=120mm 100mm End=140mm 100mm Width=0.1mm Layer=F.Cu"));
         let narrow = e.drc_violations(None).unwrap();
-        assert!(narrow.iter().any(|v| v.severity == ticad_drc::Severity::Error), "{name}: {narrow:?}");
+        // The limit is the rule file's own: the violation names its rule.
+        assert!(narrow.iter().any(|v| v.severity == ticad_drc::Severity::Error && v.rule.contains("Minimum track width")), "{name}: {narrow:?}");
 
         // A second project.new in the same folder is refused.
         assert!(reg.invoke(&mut e, "project.new", Params::new().text("dir", dir.to_str().unwrap()).text("template", name)).is_error);
