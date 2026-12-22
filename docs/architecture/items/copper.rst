@@ -154,7 +154,9 @@ The engines that create and reason about copper.
    one connection are searched at once, each on its own branch of the snapshot; connections
    whose search windows do not overlap are searched at once and committed in a fixed order,
    a later one being re-searched if an earlier commit entered its window; the clearance map
-   is rasterised by layer and tile. The result does not depend on the thread count.
+   is rasterised by layer and tile, on the GPU when the dispatch table says so (cells within a margin
+   of an obstacle are left undecided and resolved on the CPU, and the search heuristic is an integer
+   field), cell for cell the map the CPU computes. The result does not depend on the thread count.
 
 .. arch:: Differential pair and bus routing
    :id: ARCH_ROUTE_004
