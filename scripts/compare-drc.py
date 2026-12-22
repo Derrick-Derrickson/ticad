@@ -90,6 +90,7 @@ KICAD_LACKS = {
     "vias_under_smd": "KiCad lacks a vias-under-SMD DRC check",
     "smd_entry": "KiCad lacks an SMD pad entry geometry check",
     "smd_fanout": "KiCad lacks an SMD fanout DRC check",
+    "assembly_spacing": "KiCad has courtyard clearance only, no assembly spacing matrix",
     "via_style": "KiCad lacks a via-style DRC check",
     "via_span": "KiCad lacks a via-span DRC check",
     "microvia_stack": "KiCad lacks a microvia-stack DRC check",
