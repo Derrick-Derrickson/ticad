@@ -178,6 +178,7 @@ const CASES: &[Case] = &[
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90", setup_may_refuse: false },
     Case { id: "place.pick", setup: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: "place.pick UP1 x=25 y=25", setup_may_refuse: false },
+    Case { id: "route.cleanup", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\""], line: "route.cleanup", setup_may_refuse: false },
     Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },

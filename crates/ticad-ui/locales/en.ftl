@@ -1418,3 +1418,27 @@ object-list-item-label = { $kind } { $id }
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = via is not connected or connected on only one layer
 drc-rule-track-dangling = track has unconnected end
+
+# Clean Up Tracks and Vias dialog (T3.015)
+dialog-cleanup-title = Clean Up Routing
+dialog-cleanup-scope-label = Scope:
+dialog-cleanup-scope-board = Entire Board
+dialog-cleanup-scope-net = Net
+dialog-cleanup-scope-net-class = Net Class
+dialog-cleanup-scope-layer = Layer
+dialog-cleanup-scope-selection = Selection
+dialog-cleanup-target-label = Target:
+dialog-cleanup-opt-single-layer-vias = Single-layer vias
+dialog-cleanup-opt-dangling-tracks = Dangling tracks
+dialog-cleanup-opt-tracks-inside-pads = Tracks inside pads
+dialog-cleanup-opt-duplicates = Duplicate and zero-length segments
+dialog-cleanup-opt-collinear = Merge collinear segments
+dialog-cleanup-opt-shorts = Shorting tracks
+dialog-cleanup-col-item = Item
+dialog-cleanup-col-reason = Reason
+dialog-cleanup-col-net = Net
+dialog-cleanup-col-layer = Layer
+dialog-cleanup-empty = No redundant tracks or vias found.
+dialog-cleanup-action = Clean Up
+dialog-cleanup-close = Close
+dialog-cleanup-count = { $count } item(s) to clean up
