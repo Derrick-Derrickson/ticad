@@ -3682,8 +3682,12 @@ version = "0.3.0"
 dependencies = [
  "cc",
  "flate2",
+ "rayon",
  "sha2",
  "ticad-core",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
