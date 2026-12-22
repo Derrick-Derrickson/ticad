@@ -1455,5 +1455,5 @@ dialog-cleanup-reason-duplicate-segment = [Đŭpŀīčåŧē şēğmēñŧ ··�
 dialog-cleanup-reason-zero-length-segment = [Ƶēřø-ŀēñğŧħ şēğmēñŧ ······]
 dialog-cleanup-reason-collinear-merge = [Čøŀŀīñēåř mēřğē ·····]
 dialog-cleanup-reason-shorting-nets = [Şħøřŧīñğ ñēŧş ····]
-dialog-cleanup-item-track = [Ŧřåčķ ({ $x1 }, { $y1 }) → ({ $x2 }, { $y2 }) ·····]
+dialog-cleanup-item-track = [Ŧřåčķ ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 }) ·····]
 dialog-cleanup-item-via = [Vīå åŧ ({ $x }, { $y }) ····]

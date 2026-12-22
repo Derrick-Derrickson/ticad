@@ -1453,5 +1453,5 @@ dialog-cleanup-reason-duplicate-segment = Duplicate segment
 dialog-cleanup-reason-zero-length-segment = Zero-length segment
 dialog-cleanup-reason-collinear-merge = Collinear merge
 dialog-cleanup-reason-shorting-nets = Shorting nets
-dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) → ({ $x2 }, { $y2 })
+dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 })
 dialog-cleanup-item-via = Via at ({ $x }, { $y })
