@@ -367,6 +367,9 @@ impl ImportBoardDialog {
             return;
         }
         self.poll();
+        // Read before drawing: an open drop-down closes itself on the Escape that must not also
+        // close the dialog.
+        let popup_was_open = egui::Popup::is_any_open(ctx);
         if self.job.is_some() {
             ctx.request_repaint();
         }
@@ -401,6 +404,7 @@ impl ImportBoardDialog {
                     if field.changed() {
                         // The table belongs to the file it was read from.
                         self.job = None;
+                        self.format = None;
                         self.source = None;
                         self.rows.clear();
                         self.error = None;
@@ -456,7 +460,7 @@ impl ImportBoardDialog {
         if !ctx.text_edit_focused() && ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
             ctx.copy_text(self.tsv());
         }
-        if !egui::Popup::is_any_open(ctx)
+        if !popup_was_open
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             cancel = true;

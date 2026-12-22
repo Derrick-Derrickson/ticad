@@ -889,3 +889,27 @@ fn layer_table_lists_altium_layers_with_match_and_object_count() {
     assert!(row("MECHANICAL1").matched.is_some());
     assert_eq!(row("BOTTOM").objects, 0);
 }
+
+// Infrastructure test, no requirement (T4.084: "Drop layer" must not move pads to another layer).
+#[test]
+fn dropped_layer_takes_its_surface_pads_with_it() {
+    let path = std::env::temp_dir().join(format!("ticad_altium_drop_pads_{}.PcbDoc", std::process::id()));
+    std::fs::write(
+        &path,
+        "|RECORD=Board|KIND=Protel_Advanced_PCB|\n\
+         |RECORD=Pad|LAYER=TOP|NAME=1|X=0mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|\n\
+         |RECORD=Pad|LAYER=BOTTOM|NAME=2|X=100mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|\n",
+    )
+    .expect("write board");
+    let options = ImportOptions {
+        layer_map: ticad_interop::import::LayerMap::parse_spec("BOTTOM=-").expect("map"),
+        ..ImportOptions::default()
+    };
+    let out = ImporterRegistry::with_builtins().import_file(&path, Some("altium"), &options);
+    let _ = std::fs::remove_file(&path);
+    let (board, report) = out.expect("import");
+
+    let pads: Vec<_> = board.footprints.iter().flat_map(|f| &f.pads).map(|p| p.number.as_str()).collect();
+    assert_eq!(pads, ["1"]);
+    assert!(report.entries().iter().any(|e| e.item == "pad:BOTTOM"), "{:?}", report.entries());
+}

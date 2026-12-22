@@ -344,6 +344,17 @@ pub fn build_board(
     let mut free_pads: Vec<Pad> = Vec::new();
     for (idx, pad) in doc.pads.iter().enumerate() {
         let net = resolve_net_idx(pad.common.net_index);
+        // A surface pad goes with its layer when the mapping drops it.
+        if !pad.common.layer.eq_ignore_ascii_case("MULTILAYER")
+            && layer_map.is_dropped(&canonical_layer_name(&pad.common.layer))
+        {
+            report.drop_object(
+                format!("pad:{}", pad.common.layer),
+                loc(source, "pad"),
+                format!("layer '{}' dropped by layer mapping", pad.common.layer),
+            );
+            continue;
+        }
         let built = build_pad(pad, net, board_copper, &layer_map, &mut report, &mut uuids, source);
         if let Some(ci) = pad.common.component_index
             && ci >= 0

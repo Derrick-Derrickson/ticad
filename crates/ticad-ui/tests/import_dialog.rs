@@ -164,3 +164,32 @@ fn saved_layer_mapping_is_applied_when_the_file_is_opened_again() {
     wait_for(&mut kit, "the import", |kit| kit.shell().state.handle.latest().is_some());
     assert_eq!(track_layers(&kit), vec![LayerId::B_CU]);
 }
+
+// Infrastructure test, no requirement: Escape closes an open drop-down first, then the dialog.
+#[test]
+fn escape_closes_an_open_drop_down_before_the_dialog() {
+    let scratch = Scratch::new("escape");
+    let mut kit = common::start_shell([1280, 800]);
+    open_dialog(&mut kit, &scratch.board());
+    kit.click_by_name(&drop_down("L_TOP", &LayerId::F_CU.name())).expect("open the drop-down");
+    assert!(kit.find_by_name("Drop layer").is_some());
+
+    press_escape(&mut kit);
+    assert!(kit.shell().import_board.is_open(), "the first Escape closes only the drop-down");
+
+    press_escape(&mut kit);
+    assert!(!kit.shell().import_board.is_open(), "the second Escape closes the dialog");
+}
+
+fn press_escape(kit: &mut UiTestKit) {
+    for pressed in [true, false] {
+        kit.feed_events(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+    kit.settle();
+}
