@@ -451,6 +451,7 @@ place.arrange
 place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
+lib.filter
 lib.table_add
 lib.table_edit
 lib.table_list

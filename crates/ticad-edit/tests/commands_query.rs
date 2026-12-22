@@ -731,6 +731,7 @@ fn commands_query_make_no_commit() {
         ("plot.layers", Params::new()),
         ("lib.table_list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
+        ("lib.filter", Params::new().text("filter", "name ~ R")),
         ("guide.list", Params::new()),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),

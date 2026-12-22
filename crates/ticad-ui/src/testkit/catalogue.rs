@@ -108,6 +108,7 @@ impl ScreenCatalogue {
             ("history", "History"),
             ("versions", "Versions"),
             ("layers", "Layers"),
+            ("library_browser", "Library Browser"),
             ("nets", "Nets"),
             ("object_list", "Object List"),
             ("overview", "Overview"),
@@ -132,6 +133,7 @@ impl ScreenCatalogue {
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
+                    "library_browser" => |s| { s.shell.workspace.show_panel("library_browser"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
                     "object_list" => |s| { s.shell.workspace.show_panel("object_list"); },
                     "overview" => |s| {
@@ -933,6 +935,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "palette" | "palette.search" => ui!("palette.rs", "T5.059"),
         "properties" => ui!("panels/properties.rs", "T5.060"),
         "layers" => ui!("panels/layers.rs", "T5.061"),
+        "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
         "nets" => ui!("panels/nets.rs", "T5.062"),

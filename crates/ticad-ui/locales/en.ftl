@@ -1482,3 +1482,22 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+## Library browser (T4.033)
+panel-library-browser-title = Library Browser
+library-col-part = Part
+library-col-value = Value
+library-loading = Loading libraries…
+library-empty-no-libraries = No footprint libraries. Run lib.table_add to add one.
+library-empty-no-parts = The libraries hold no footprints.
+library-empty-no-match = No parts match. Change or remove a filter.
+library-filter-parameter = Filter parameter
+library-filter-parameter-none = Parameter
+library-filter-operator = Filter operator
+library-filter-value = Filter value
+library-filter-value-hint = 100 nF
+library-filter-not-number = Enter a number with an optional unit, such as 100 nF.
+library-filter-remove = Remove
+library-filter-add = Add Filter
+library-reload = Reload Libraries
+library-problems = Library items not read: { $count }

@@ -33,6 +33,7 @@ file_change_bar,MessageBar,crates/ticad-ui/src/live.rs,T5.058
 history,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
 history.rows,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
 layers,Panel,crates/ticad-ui/src/panels/layers.rs,T5.061
+library_browser,Panel,crates/ticad-ui/src/panels/library_filter.rs,T5.066
 main_toolbar,Toolbar,crates/ticad-ui/src/menus.rs,T5.056
 main_window,MainWindow,crates/ticad-ui/src/app.rs,T5.056
 measure.busy,Tool,crates/ticad-edit/src/tools/measure.rs,T5.075
