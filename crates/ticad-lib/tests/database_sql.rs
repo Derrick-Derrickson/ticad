@@ -144,11 +144,41 @@ fn database_records_are_filtered_by_text_parameter_and_limit() {
     let limit = RecordFilter { limit: Some(2), ..Default::default() };
     assert_eq!(part_numbers(&find(limit)), ["R-10K", "R-4K7"]);
 
+    let both = RecordFilter {
+        text: Some("r-".into()),
+        equals: params(&[("Tolerance", "5%")]),
+        limit: Some(usize::MAX),
+    };
+    assert_eq!(part_numbers(&find(both)), ["R-BARE"]);
+    let empty = RecordFilter { text: Some(String::new()), ..Default::default() };
+    assert_eq!(find(empty).len(), 3);
+
     let unknown = RecordFilter { equals: params(&[("Power", "1")]), ..Default::default() };
     assert!(matches!(
         source.records("Resistors", &unknown),
         Err(DatabaseError::UnknownParameter { parameter, .. }) if parameter == "Power"
     ));
+}
+
+#[test]
+fn database_generated_columns_map_and_matches_are_exact() {
+    let config = CONFIG.replace("Tolerance = \"tolerance\"", "Label = \"label\"");
+    let (dir, path) = fixture("generated", &config);
+    let db = Connection::open(dir.0.join("parts.sqlite")).unwrap();
+    db.execute_batch(
+        "ALTER TABLE resistors ADD COLUMN label TEXT COLLATE NOCASE
+             GENERATED ALWAYS AS ('R' || ohms) VIRTUAL;",
+    )
+    .unwrap();
+    db.close().unwrap();
+    let source = open(&path).unwrap();
+
+    let equals = |value: &str| {
+        let filter = RecordFilter { equals: params(&[("Label", value)]), ..Default::default() };
+        source.records("Resistors", &filter).unwrap()
+    };
+    assert_eq!(part_numbers(&equals("R4700")), ["R-4K7"]);
+    assert!(equals("r4700").is_empty(), "the column's NOCASE collation is not used");
 }
 
 #[test]

@@ -52,6 +52,11 @@ fn as_text(column: &str) -> String {
     format!("CAST({} AS TEXT)", quote(column))
 }
 
+/// The condition that a column is exactly parameter `n`, whatever collation the column declares.
+fn equal(column: &str, n: usize) -> String {
+    format!("{} = ?{n} COLLATE BINARY", as_text(column))
+}
+
 /// The text of a result column; `None` for NULL and for blank text.
 fn text(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
     Ok(match row.get_ref(index)? {
@@ -61,10 +66,11 @@ fn text(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
     })
 }
 
-/// Check that every column a mapping names exists.
+/// Check that every column a mapping names exists. `table_xinfo`, unlike `table_info`, also lists
+/// generated columns.
 fn check_mapping(db: &Connection, t: &TableMapping) -> Result<(), DatabaseError> {
     let mut statement = db
-        .prepare("SELECT name FROM pragma_table_info(?1)")
+        .prepare("SELECT name FROM pragma_table_xinfo(?1)")
         .map_err(query_error)?;
     let columns = statement
         .query_map([&t.source], |row| row.get::<_, String>(0))
@@ -151,6 +157,8 @@ impl SqlSource {
         }
         sql.push_str(&format!(" ORDER BY {}", quote(&t.key)));
         if let Some(limit) = limit {
+            // SQLite integers are signed 64-bit.
+            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
             sql.push_str(&format!(" LIMIT {limit}"));
         }
         let db = connect(&self.path)?;
@@ -230,7 +238,7 @@ impl ComponentSource for SqlSource {
         let t = self.mapping(table)?;
         let mut conditions = Vec::new();
         let mut values = Vec::new();
-        if let Some(wanted) = &filter.text {
+        if let Some(wanted) = filter.text.as_ref().filter(|t| !t.is_empty()) {
             values.push(wanted.clone());
             let n = values.len();
             let any: Vec<String> = std::iter::once(&t.part_number)
@@ -245,14 +253,14 @@ impl ComponentSource for SqlSource {
                 parameter: name.clone(),
             })?;
             values.push(value.clone());
-            conditions.push(format!("{} = ?{}", as_text(column), values.len()));
+            conditions.push(equal(column, values.len()));
         }
         self.select(t, &conditions, &values, filter.limit)
     }
 
     fn record(&self, key: &RecordKey) -> Result<Option<ComponentRecord>, DatabaseError> {
         let t = self.mapping(&key.table)?;
-        let condition = format!("{} = ?1", as_text(&t.key));
+        let condition = equal(&t.key, 1);
         let mut found =
             self.select(t, &[condition], std::slice::from_ref(&key.key), Some(2))?;
         if found.len() > 1 {

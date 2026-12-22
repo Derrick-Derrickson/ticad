@@ -7,7 +7,7 @@ mod sql;
 
 pub use sql::SqlSource;
 
-use crate::library::{LibError, LibId};
+use crate::library::LibId;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -69,12 +69,6 @@ impl fmt::Display for DatabaseError {
 
 impl std::error::Error for DatabaseError {}
 
-impl From<DatabaseError> for LibError {
-    fn from(e: DatabaseError) -> Self {
-        LibError::Parse(e.to_string())
-    }
-}
-
 /// The identity of one record: the configured table and the value of its key column.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RecordKey {
@@ -128,7 +122,8 @@ pub struct ComponentRecord {
 /// Which records of a table to return. All conditions must hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RecordFilter {
-    /// Contained in the part number or a parameter value, ignoring ASCII case.
+    /// Contained in the part number or a parameter value, ignoring ASCII case. Empty text
+    /// matches every record.
     pub text: Option<String>,
     /// Parameter name and the exact value it must have.
     pub equals: Vec<(String, String)>,
