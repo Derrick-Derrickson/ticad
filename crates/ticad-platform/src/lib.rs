@@ -83,6 +83,27 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
     c
 }
 
+/// Moves a file or directory to the desktop's trash (the freedesktop trash, the Windows recycle
+/// bin, the macOS Trash), from which the user can restore it. An error, with `path` left in place,
+/// where there is no usable trash.
+pub fn move_to_trash(path: &std::path::Path) -> std::io::Result<()> {
+    #[allow(unused_mut)]
+    let mut ctx = trash::TrashContext::default();
+    // The default asks Finder through a script, which needs a permission prompt.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx.delete(path).map_err(std::io::Error::other)
+}
+
+/// Whether `XDG_DATA_HOME` says where the trash is (the freedesktop trash), so that a test can
+/// redirect it away from the user's.
+pub fn trash_follows_data_dir() -> bool {
+    cfg!(all(unix, not(target_os = "macos")))
+}
+
 /// Cores this process may use: the affinity mask, limited by a cgroup CPU quota; at least 1.
 pub fn allowed_cores() -> usize {
     let mut n = affinity_cores().unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));

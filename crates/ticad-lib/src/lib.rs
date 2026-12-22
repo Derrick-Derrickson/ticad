@@ -3,6 +3,7 @@
 pub mod identity;
 pub mod index;
 pub mod library;
+pub mod ops;
 pub mod pretty;
 pub mod search;
 pub mod table;

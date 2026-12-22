@@ -141,6 +141,33 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
+        id if id.starts_with("lib.") && id != "lib.search" => {
+            // A library with one footprint and a second, empty one; deletes are permanent so that
+            // nothing reaches the user's trash.
+            for (cmd, p) in [
+                ("lib.create", Params::new().text("path", "${KIPRJMOD}/Mine.pretty")),
+                ("lib.create", Params::new().text("path", "${KIPRJMOD}/Other.pretty")),
+                ("lib.footprint_create", Params::new().text("footprint", "Mine:NewPart")),
+            ] {
+                let r = e.invoke(cmd, p);
+                assert!(!r.is_error, "setup {cmd}: {}", r.text);
+            }
+            let lib = Params::new().text("library", "Mine");
+            let fp = Params::new().text("footprint", "Mine:NewPart");
+            let permanent = |p: Params| p.with("permanent", EValue::Bool(true));
+            match id {
+                "lib.rename" => lib.text("name", "Ours"),
+                "lib.copy" | "lib.move" | "lib.save_as" => lib.text("path", "${KIPRJMOD}/Moved.pretty"),
+                "lib.delete" => permanent(lib),
+                "lib.footprint_create" => Params::new().text("footprint", "Mine:Second"),
+                "lib.footprint_rename" => fp.text("name", "Renamed"),
+                "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
+                "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
+                "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                other => panic!("no arguments for {other}"),
+            }
+        }
         "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.pick" => {
             let r = e.invoke(
