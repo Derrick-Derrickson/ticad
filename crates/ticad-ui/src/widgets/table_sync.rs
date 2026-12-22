@@ -101,6 +101,58 @@ impl TableSync {
     where
         F: Fn(RowId) -> Option<TableRowTarget>,
     {
+        if !self.take_change(editor, model) {
+            return false;
+        }
+
+        let mut next_sel = HashSet::new();
+        if !editor.selection.is_empty() || !editor.highlighted_nets().is_empty() {
+            // `Selection::contains` scans the selection; hash it once so a large selection
+            // against a large table stays linear (T3.195).
+            let selected: HashSet<&str> =
+                editor.selection.items().iter().map(String::as_str).collect();
+            for row in &model.rows {
+                crate::latency::record_ui_item_visit(1);
+                let matched = match target_for_row(row.id) {
+                    Some(TableRowTarget::Object(id)) => selected.contains(id.as_str()),
+                    Some(TableRowTarget::Net(net_id)) => editor.is_net_highlighted(net_id),
+                    None => false,
+                };
+                if matched {
+                    next_sel.insert(row.id);
+                }
+            }
+        }
+        Self::apply_next(model, table_state, table_selection, next_sel)
+    }
+
+    /// [`Self::sync_from_editor`] for tables that can map the shared selection straight to row
+    /// IDs: `rows_for_editor` receives the editor and returns the matching rows, so a selection
+    /// change costs time in proportion to the selection, not to the table (T3.195).
+    pub fn sync_from_editor_rows<F>(
+        &mut self,
+        editor: &EditorState,
+        model: &TableModel,
+        table_state: &mut ItemTableState,
+        table_selection: &mut HashSet<RowId>,
+        rows_for_editor: F,
+    ) -> bool
+    where
+        F: FnOnce(&EditorState) -> HashSet<RowId>,
+    {
+        if !self.take_change(editor, model) {
+            return false;
+        }
+        let next_sel = if editor.selection.is_empty() && editor.highlighted_nets().is_empty() {
+            HashSet::new()
+        } else {
+            rows_for_editor(editor)
+        };
+        Self::apply_next(model, table_state, table_selection, next_sel)
+    }
+
+    /// Record the current revisions; `false` when nothing changed since the last sync.
+    fn take_change(&mut self, editor: &EditorState, model: &TableModel) -> bool {
         let sel_rev = editor.selection.revision();
         let hl_rev = editor.highlight_revision();
         let model_ver = Some(model.version);
@@ -117,22 +169,16 @@ impl TableSync {
         self.last_selection_rev = sel_rev;
         self.last_highlight_rev = hl_rev;
         self.last_model_version = model_ver;
+        true
+    }
 
-        let mut next_sel = HashSet::new();
-        if !editor.selection.is_empty() || !editor.highlighted_nets().is_empty() {
-            for row in &model.rows {
-                crate::latency::record_ui_item_visit(1);
-                let matched = match target_for_row(row.id) {
-                    Some(TableRowTarget::Object(id)) => editor.selection.contains(&id),
-                    Some(TableRowTarget::Net(net_id)) => editor.is_net_highlighted(net_id),
-                    None => false,
-                };
-                if matched {
-                    next_sel.insert(row.id);
-                }
-            }
-        }
-
+    /// Store `next_sel` and queue a scroll to its first newly matching row; `true` if it changed.
+    fn apply_next(
+        model: &TableModel,
+        table_state: &mut ItemTableState,
+        table_selection: &mut HashSet<RowId>,
+        next_sel: HashSet<RowId>,
+    ) -> bool {
         if next_sel == *table_selection {
             return false;
         }
