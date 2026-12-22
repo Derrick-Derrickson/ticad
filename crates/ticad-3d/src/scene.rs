@@ -295,11 +295,19 @@ impl Scene3d {
             }
             let mut sources = body.outline.clone();
             let outline = polys(&body.rings);
+            let area_of = bbox(&body.rings);
             let mut drilled = Polys::new();
             for (uuid, hole) in &self.holes {
+                if hole.span.is_some() || !hole.shape.bbox.intersects(&area_of) {
+                    continue;
+                }
+                // A castellation is centred on the edge and takes a bite out of it.
+                let shape = polys(&hole.shape.rings);
                 let at = hole.shape.bbox.center();
-                if hole.span.is_none() && poly::contains(&outline, P::new(at.x as f64, at.y as f64)) {
-                    drilled.extend(polys(&hole.shape.rings));
+                if poly::contains(&outline, P::new(at.x as f64, at.y as f64))
+                    || !poly::intersection(outline.clone(), shape.clone(), Rule::NonZero).is_empty()
+                {
+                    drilled.extend(shape);
                     sources.insert(uuid.clone());
                 }
             }

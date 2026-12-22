@@ -35,10 +35,14 @@ const PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
 "#;
 
 fn session() -> Session {
+    open(PCB)
+}
+
+fn open(pcb: &str) -> Session {
     let dir = std::env::temp_dir().join(format!("ticad-3d-{}-{}", std::process::id(), new_uuid()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("t.kicad_pcb");
-    std::fs::write(&path, PCB).unwrap();
+    std::fs::write(&path, pcb).unwrap();
     let session = Session::open(&path).unwrap();
     std::fs::remove_dir_all(&dir).ok();
     session
@@ -111,6 +115,34 @@ fn scene_build_has_one_node_per_layer_and_body() {
     // The via drill, the SMD opening, and the pad opening (which holds its own drill).
     let expected = bare - 1.5 * 1.5 - pi + pi * 0.25;
     assert!(close(area(mask), expected), "{} {expected}", area(mask));
+}
+
+/// A hole half over the edge, and a footprint whose two holes lie either side of a cut-out. Its
+/// pads carry no uuid, so both holes are keyed by the footprint's.
+const EDGE_HOLES: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (paper "A4")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (net 0 "")
+  (footprint "Lib:Holes" (layer "F.Cu") (uuid "fp-holes") (at 15 10)
+    (pad "" np_thru_hole circle (at -10 0) (size 2 2) (drill 2) (layers "*.Cu"))
+    (pad "" np_thru_hole circle (at 10 0) (size 2 2) (drill 2) (layers "*.Cu")))
+  (footprint "Lib:Castellation" (layer "F.Cu") (uuid "fp-edge") (at 0 5)
+    (pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu") (uuid "castellation")))
+  (gr_rect (start 0 0) (end 30 20) (layer "Edge.Cuts") (width 0.1) (uuid "edge"))
+  (gr_rect (start 10 5) (end 20 15) (layer "Edge.Cuts") (width 0.1) (uuid "cut-out")))
+"#;
+
+#[test]
+fn scene_body_is_drilled_where_a_hole_is_centred_off_it() {
+    let scene = Scene3d::build(&open(EDGE_HOLES).snapshot());
+    let body = &scene.nodes()[&NodeKey::Body(0)];
+    let pi = std::f64::consts::PI;
+    let expected = 600.0 - 100.0 - 2.0 * pi - pi * 0.25 / 2.0;
+    assert!(close(area(body), expected), "{} {expected}", area(body));
+    for uuid in ["fp-holes", "castellation"] {
+        assert!(body.sources.contains(uuid), "{uuid}");
+    }
 }
 
 #[test]
