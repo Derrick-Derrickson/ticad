@@ -726,6 +726,7 @@ fn commands_query_make_no_commit() {
             "check.report",
             Params::new().text("file", &report_str).text("format", "json"),
         ),
+        ("report.run", Params::new().text("kind", "statistics")),
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("plot.layers", Params::new()),

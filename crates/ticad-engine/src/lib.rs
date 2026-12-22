@@ -90,6 +90,7 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_auto;
 pub mod place_region;
+pub mod report;
 pub mod reuse;
 pub mod room_move;
 mod route_pair;
@@ -1245,43 +1246,7 @@ impl Engine {
     }
 
     pub fn info(&self) -> R<String> {
-        let s = self.s()?;
-        let b = &s.board;
-        let bb = b.bbox();
-        let pads: usize = b.footprints.iter().map(|f| f.pads.len()).sum();
-        let mut o = String::new();
-        let _ = writeln!(o, "board: {}", s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-        let _ = writeln!(
-            o,
-            "outline: x {}..{} y {}..{} mm ({} x {} mm); +x right, +y DOWN",
-            mm(bb.min.x),
-            mm(bb.max.x),
-            mm(bb.min.y),
-            mm(bb.max.y),
-            mm(bb.width()),
-            mm(bb.height())
-        );
-        let stack: Vec<String> = b.copper_stack().iter().enumerate().map(|(i, l)| format!("L{}={}", i + 1, l)).collect();
-        let _ = writeln!(o, "copper: {}", stack.join(" "));
-        let _ = writeln!(o, "counts: {} footprints, {} pads, {} nets, {} tracks, {} vias, {} zones", b.footprints.len(), pads, b.nets.len() - 1, b.tracks.len(), b.vias.len(), b.zones.len());
-        let r = &b.rules;
-        let _ = writeln!(
-            o,
-            "rules: clearance {} track {} via {}/{} | min: track {} edge-clearance {} hole-to-hole {}",
-            mm(r.clearance),
-            mm(r.track_width),
-            mm(r.via_size),
-            mm(r.via_drill),
-            mm(r.min_track_width),
-            mm(r.min_copper_edge_clearance),
-            mm(r.min_hole_to_hole)
-        );
-        for c in r.netclasses() {
-            let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
-        }
-        let rn = self.connectivity()?;
-        let _ = writeln!(o, "unrouted connections: {}", rn.ratsnest.len());
-        Ok(o)
+        Ok(self.report(ticad_fab::report::ReportKind::Info, None)?.text())
     }
 
     /// Full design rules: board minimums, netclasses and any custom `.kicad_dru` rules.
@@ -1345,24 +1310,7 @@ impl Engine {
 
     // ------------------------------------------------------------------ queries
     pub fn footprints(&self, filter: Option<&str>, limit: usize) -> R<String> {
-        let b = self.board()?;
-        let mut o = String::new();
-        let mut n = 0;
-        for f in &b.footprints {
-            if let Some(q) = filter
-                && !f.reference.contains(q) && !f.value.contains(q) && !f.lib_id.contains(q) {
-                    continue;
-                }
-            n += 1;
-            if n > limit {
-                continue;
-            }
-            let _ = writeln!(o, "{} {} @{} r{} {}{} pads:{} {}", f.reference, f.value, f.pos, f.angle, if f.layer == LayerId::B_CU { "bottom" } else { "top" }, if f.locked { " locked" } else { "" }, f.pads.len(), f.lib_id);
-        }
-        if n > limit {
-            let _ = writeln!(o, "... {} more (raise limit or filter)", n - limit);
-        }
-        Ok(o)
+        Ok(ticad_fab::report::footprints(self.board()?, filter, limit).text())
     }
 
     pub fn footprint(&self, reference: &str) -> R<String> {
@@ -1471,32 +1419,12 @@ impl Engine {
     }
 
     fn anchor_name(&self, b: &Board, it: ItemRef, p: Point) -> String {
-        match it {
-            ItemRef::Pad { fp, pad } => {
-                let f = &b.footprints[fp as usize];
-                format!("{}.{}@{}", f.reference, f.pads[pad as usize].number, p)
-            }
-            ItemRef::Via(_) => format!("via@{p}"),
-            ItemRef::Track(_) => format!("track-end@{p}"),
-            _ => format!("{p}"),
-        }
+        ticad_fab::report::anchor_name(b, it, p)
     }
 
     pub fn unrouted(&self, limit: usize) -> R<String> {
-        let b = self.board()?;
         let conn = self.connectivity()?;
-        let rn = &conn.ratsnest;
-        let mut o = format!("{} unrouted connections\n", rn.len());
-        for e in rn.iter().take(limit) {
-            let a = self.anchor_name(b, e.a_item, e.a);
-            let b_name = self.anchor_name(b, e.b_item, e.b);
-            let (first, second) = if a <= b_name { (a, b_name) } else { (b_name, a) };
-            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), first, second, e.length / 1e6);
-        }
-        if rn.len() > limit {
-            let _ = writeln!(o, "... {} more", rn.len() - limit);
-        }
-        Ok(o)
+        Ok(ticad_fab::report::unrouted(self.board()?, &conn.ratsnest, limit).text())
     }
 
     /// Items touching a point (or within `radius` mm) on any or one layer.

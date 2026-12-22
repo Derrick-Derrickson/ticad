@@ -102,6 +102,7 @@ pub mod zone_fill;
 pub mod zone_order;
 
 pub mod query;
+pub mod report;
 
 /// The registry of the core commands, with the plugin commands (`plugin.list`, `plugin.reload`,
 /// `script.run`) and no plugins. It reads nothing from the environment, so it is the same on every
@@ -198,6 +199,7 @@ pub(crate) fn build_registry_with_macro(
         .expect("fab preset command family");
     check_config::register(&mut reg).expect("check config command family");
     check_report::register(&mut reg).expect("check report command family");
+    report::register(&mut reg).expect("report command");
     waiver::register(&mut reg).expect("waiver command family");
     waiver_review::register(&mut reg).expect("waiver_review command family");
     wire_bond::register(&mut reg).expect("wire bond command family");

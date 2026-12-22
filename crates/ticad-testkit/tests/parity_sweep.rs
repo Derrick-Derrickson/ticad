@@ -282,6 +282,11 @@ const CASES: &[Case] = &[
         pre: &[],
         line: Some("check.report {DIR}/drc_report.json json"),
     },
+    Case {
+        id: "report.run",
+        pre: &[],
+        line: Some("report.run statistics csv {DIR}/statistics.csv"),
+    },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
