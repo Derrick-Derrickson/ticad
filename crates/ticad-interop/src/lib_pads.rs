@@ -9,30 +9,52 @@
 //!
 //! # The format as read
 //!
-//! A decal starts with a header line `name unit origin-x origin-y ...` (the counts that follow are
-//! not needed: the records are recognised by their form). The unit is `I` (mils), `M` (millimetres),
-//! `D` (decimils) or `B` (PADS basic units, 38100 to the mil). The decal origin is subtracted
-//! from every coordinate. Records, one per line, with the lines of a record following it:
+//! The format is the `*PARTDECAL*` section of the PADS ASCII design file, which PADS also writes
+//! for a decal library (the reader follows the layout of KiCad's PADS importer, `parseSectionPARTDECAL`,
+//! and was checked against the decals of its `LCORE_2` test design). The records are counted, not
+//! recognised by their form: the header of a decal says how many of each follow, in this order.
 //!
-//! * `"Ref.Des." x y rotation layer height width ...` and `"Part Type" ...`: the reference and the
-//!   value labels. Other labels are dropped and logged.
-//! * `OPEN n width layer`, `CLOSED n width layer`, `CIRCLE n width layer`, `COPCLS`, `COPOPN`,
-//!   `COPCIR`, each followed by `n` coordinate lines. A coordinate line is `x y`, or
-//!   `x y angle1 angle2 llx lly urx ury` for an arc that ends at `x y`: the arc runs
-//!   counter-clockwise from `angle1` to `angle2` about the centre of the box. `CIRCLE` gives
-//!   the two ends of a diameter. Other piece types (keep-outs, tagged pieces) are dropped and
-//!   logged.
-//! * `x y rotation layer height width mirror hjust vjust ...` followed by a line of text.
-//! * `Tx y nx ny pin`: a terminal, the position of pad `pin`.
-//! * `PAD pin layers drill plating ...` followed by one `layer size shape [params]` line per
-//!   layer: the pad stack of pin `pin` (pin 0 is the default for every pin). Layer 1 is the top,
-//!   -1 the bottom and -2 the inner layers. Shapes `R` (round), `S` (square), `OF` (oval finger,
-//!   `ori length offset`) and `RF` (rectangular finger, `corner ori length offset`) are
-//!   read; annular and other shapes are approximated by a round or square pad and logged.
+//! * The decal header `NAME UNITS ORIX ORIY PIECES TERMINALS STACKS TEXT LABELS`. `UNITS` is `I`
+//!   (mils), `M` (millimetres), `D` (decimils) or `B` (PADS basic units, 38100 to the mil); `INCH`,
+//!   `MIL` and `MM` are accepted too. If the first line of the file contains the word `BASIC`, every
+//!   length in the file is in basic units whatever `UNITS` says, as in the design files that PADS
+//!   writes with `!PADS-POWERPCB-V9.4-BASIC!`. `ORIX ORIY` is where the decal sits in the drawing
+//!   it was written from: the coordinates of the decal are already relative to the decal origin, so
+//!   it is not subtracted.
+//! * `PIECES` graphics. A piece is `TYPE CORNERS WIDTH LEVEL` or `TYPE CORNERS WIDTH LINESTYLE LEVEL`
+//!   followed by `CORNERS` coordinate lines. `OPEN`, `CLOSED`, `CIRCLE` (the two ends of a
+//!   diameter), `COPCLS`, `COPOPN` and `COPCIR` are read. A coordinate line is `x y`, or
+//!   `x1 y1 ab aa llx lly urx ury` for an arc: `(x1, y1)` is the arc start point, `ab` the begin
+//!   angle and `aa` the sweep (negative is clockwise), both in tenths of a degree, and the box is
+//!   the bounding box of the arc's circle. Other piece types (keep-outs, `TAG`, copper cut-outs)
+//!   are dropped and logged.
+//! * `TEXT` plus `LABELS` entries. A free text is `x y ori level height width N|M LEFT|CENTER|RIGHT
+//!   UP|CENTER|DOWN [rr]`; a label is the same line behind a type (`VALUE`, `NAME`, `FULL_NAME`,
+//!   `BOTH`, `FULL_BOTH` or `NONE` for a hidden one). From version 9 a font line
+//!   (`Regular <Romansim Stroke Font>`) follows, and then a line that is the text itself or, for a
+//!   label, the attribute it shows: `Ref.Des.` is the reference and `Part Type` the value; other
+//!   labels are dropped and logged.
+//! * `TERMINALS` lines `Tx y nmx nmy [pin]`: the position of a pin. The pin name defaults to its
+//!   index (from 1).
+//! * `STACKS` pad stacks. `PAD pin lines [P|N|drill]` is followed by `lines` layer lines
+//!   `LEVEL SIZE SHAPE parameters [drill [P|N [slot-orientation slot-length slot-offset]]]`. Pin 0 is
+//!   the default stack for every pin, and pin `n` applies to the `n`th terminal. Level -2 is the
+//!   top copper, -1 the inner layers and 0 the bottom copper (1 also counts as top); any other level
+//!   (mask, paste) is not read. The shapes are `R` (round), `S` (square, `[corner]`), `A`
+//!   (annular, inner diameter), `O` (oval), `OF` (oval finger) with `ori length offset`, and `RF`
+//!   and `RC` (rectangular finger) with `ori length offset [corner]`; `RA`, `SA`, `RT` and `ST`
+//!   (thermal and anti-pad shapes of plane layers) are skipped. The pad of a finger is `length` by
+//!   `size`, turned by `ori` and shifted by `offset` along its length. The drill and the plating
+//!   (`P` plated, `N` not) are on the layer line (or the `PAD` line); the first layer with a drill
+//!   gives the hole. A square or rectangle with two numbers before the plating reads them as
+//!   corner and drill; with one number it is the drill. A positive corner gives a rounded
+//!   rectangle; a negative one (chamfer) is drawn square and logged.
 //!
-//! Drawing layers map to footprint layers as 0 and 26 to `F.SilkS`, 27 to `B.SilkS`, 28 to
-//! `F.Fab`, 29 to `B.Fab`, 1 to `F.Cu` and -1 to `B.Cu`; a piece on another layer is dropped and
-//! logged. Y is up in PADS and down in the model, and angles are counter-clockwise in both.
+//! Drawing levels map to footprint layers as 0, 1 and 26 to `F.SilkS`, 27 to `B.SilkS`, 21 to
+//! `F.Fab`, 22 to `B.Fab`, 25 and 28 to `F.Mask` and `B.Mask`, 29 and 30 to `F.Paste` and
+//! `B.Paste`, 18 to `Dwgs.User` and 19 and 20 to `Cmts.User`; copper pieces on level 1 stay on
+//! `F.Cu`. A piece on another level is dropped and logged. Y is up in PADS and down in the model,
+//! and angles are counter-clockwise in both.
 //!
 //! Input that does not parse is an error and never a panic.
 
@@ -51,8 +73,8 @@ use crate::loss::{LossLog, SourceLocation};
 /// The largest library file that is read; a larger one is an error, not an allocation.
 pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
-/// The most coordinate lines one piece may claim; a larger count is an error, not a loop.
-const MAX_PIECE_COORDS: usize = 1_000_000;
+/// The most records of one kind a decal may claim; a larger count is an error, not a loop.
+const MAX_RECORDS: usize = 1_000_000;
 
 /// The most layer lines one pad stack may claim.
 const MAX_STACK_LAYERS: usize = 4096;
@@ -95,16 +117,18 @@ pub enum PadsUnit {
     Mil,
     Metric,
     Decimil,
+    Inch,
     Basic,
 }
 
 impl PadsUnit {
     fn from_code(code: &str) -> Option<PadsUnit> {
-        match code {
-            "I" | "i" => Some(PadsUnit::Mil),
-            "M" | "m" => Some(PadsUnit::Metric),
-            "D" | "d" => Some(PadsUnit::Decimil),
-            "B" | "b" => Some(PadsUnit::Basic),
+        match code.to_ascii_uppercase().as_str() {
+            "I" | "MIL" | "MILS" => Some(PadsUnit::Mil),
+            "M" | "MM" | "METRIC" => Some(PadsUnit::Metric),
+            "D" => Some(PadsUnit::Decimil),
+            "INCH" | "INCHES" => Some(PadsUnit::Inch),
+            "B" => Some(PadsUnit::Basic),
             _ => None,
         }
     }
@@ -115,21 +139,24 @@ impl PadsUnit {
             PadsUnit::Mil => 0.0254,
             PadsUnit::Metric => 1.0,
             PadsUnit::Decimil => 0.00254,
+            PadsUnit::Inch => 25.4,
             PadsUnit::Basic => 0.0254 / 38100.0,
         }
     }
 }
 
-/// The arc data of a coordinate line.
+/// The arc data of a coordinate line, in degrees (counter-clockwise, Y up).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PadsArc {
     pub start_angle: f64,
-    pub end_angle: f64,
+    /// Positive is counter-clockwise.
+    pub sweep: f64,
     pub centre: (f64, f64),
     pub radius: f64,
 }
 
-/// One point of a piece; with `arc` set, the piece reaches the point along an arc.
+/// One coordinate line of a piece. With `arc` set the line is an arc whose start point is
+/// `(x, y)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PadsCoord {
     pub x: f64,
@@ -148,9 +175,25 @@ pub struct PadsPiece {
     pub line: usize,
 }
 
-/// A text of a decal.
+/// Horizontal justification of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadsHJust {
+    Left,
+    Center,
+    Right,
+}
+
+/// Vertical justification of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PadsVJust {
+    Up,
+    Center,
+    Down,
+}
+
+/// Where and how a text or label is drawn.
 #[derive(Debug, Clone, PartialEq)]
-pub struct PadsText {
+pub struct PadsPlace {
     pub x: f64,
     pub y: f64,
     pub rotation: f64,
@@ -158,21 +201,26 @@ pub struct PadsText {
     pub height: f64,
     pub width: f64,
     pub mirror: bool,
-    pub hjust: i32,
-    pub vjust: i32,
+    pub hjust: PadsHJust,
+    pub vjust: PadsVJust,
+}
+
+/// A free text of a decal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PadsText {
+    pub place: PadsPlace,
     pub text: String,
     pub line: usize,
 }
 
-/// A reference or attribute label of a decal.
+/// A label of a decal: the reference, the part type or another attribute.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PadsLabel {
+    /// `VALUE`, `NAME`, `FULL_NAME`, `BOTH`, `FULL_BOTH` or `NONE`.
+    pub kind: String,
+    /// The attribute shown: `Ref.Des.`, `Part Type`, ...
     pub name: String,
-    pub x: f64,
-    pub y: f64,
-    pub rotation: f64,
-    pub height: f64,
-    pub width: f64,
+    pub place: PadsPlace,
     pub line: usize,
 }
 
@@ -188,17 +236,29 @@ pub struct PadsTerminal {
 /// One layer line of a pad stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PadsStackLayer {
+    /// -2 top copper, -1 inner copper, 0 bottom copper.
     pub layer: i32,
     pub size: f64,
+    /// `R`, `S`, `A`, `OF`, `RF`, ... in upper case.
     pub shape: String,
-    pub params: Vec<f64>,
+    /// The orientation of a finger, in degrees.
+    pub rotation: f64,
+    /// The length of a finger (the size for the other shapes).
+    pub length: f64,
+    /// The shift of a finger along its length.
+    pub offset: f64,
+    /// The corner radius of a square or rectangle; negative for a chamfer.
+    pub corner: f64,
+    /// The drill diameter, 0 for none.
+    pub drill: f64,
+    pub plated: bool,
+    /// Slot orientation, length and offset of a slotted drill.
+    pub slot: Option<(f64, f64, f64)>,
 }
 
 /// A pad stack.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PadsStack {
-    pub drill: f64,
-    pub plated: bool,
     pub layers: Vec<PadsStackLayer>,
     pub line: usize,
 }
@@ -216,7 +276,7 @@ pub struct PadsDecal {
     pub terminals: Vec<PadsTerminal>,
     /// Pad stacks by pin number; 0 is the default stack.
     pub stacks: BTreeMap<i64, PadsStack>,
-    /// Lines that no record form matched, with their line numbers.
+    /// Lines between decals that no record form matched, with their line numbers.
     pub unknown: Vec<(usize, String)>,
 }
 
@@ -224,14 +284,77 @@ pub struct PadsDecal {
 // Parser
 // ---------------------------------------------------------------------------------------------
 
-const PIECE_KINDS: [&str; 9] = ["OPEN", "CLOSED", "CIRCLE", "COPCLS", "COPOPN", "COPCIR", "KPTCLS", "KPTCIR", "TAGGED"];
+type Lines<'a> = [(usize, &'a str)];
 
-fn is_decal_header(tok: &[&str]) -> bool {
-    tok.len() >= 4 && tok[1].len() == 1 && PadsUnit::from_code(tok[1]).is_some() && is_num(tok[2]) && is_num(tok[3])
+/// The counts of a decal header.
+struct Header {
+    unit: PadsUnit,
+    origin: (f64, f64),
+    pieces: usize,
+    terminals: usize,
+    stacks: usize,
+    texts: usize,
+    labels: usize,
+}
+
+fn count_tok(tok: &str, line: usize, what: &str) -> Result<usize, LibError> {
+    tok.parse::<usize>()
+        .ok()
+        .filter(|c| *c <= MAX_RECORDS)
+        .ok_or_else(|| parse_err(format!("line {line}: {what} count \"{tok}\" is not a number up to {MAX_RECORDS}")))
 }
 
 fn int_tok(tok: &str, line: usize) -> Result<i64, LibError> {
     tok.parse::<i64>().map_err(|_| parse_err(format!("line {line}: \"{tok}\" is not an integer")))
+}
+
+fn level_tok(tok: &str, line: usize) -> Result<i32, LibError> {
+    i32::try_from(int_tok(tok, line)?).map_err(|_| parse_err(format!("line {line}: level \"{tok}\" is out of range")))
+}
+
+/// `NAME UNITS ORIX ORIY PIECES TERMINALS STACKS TEXT LABELS`, or `None` for another line.
+fn parse_header(tok: &[&str], line: usize) -> Result<Option<Header>, LibError> {
+    if tok.len() < 9 || !tok[2..9].iter().all(|t| is_num(t)) {
+        return Ok(None);
+    }
+    let Some(unit) = PadsUnit::from_code(tok[1]) else {
+        return Ok(None);
+    };
+    let h = Header {
+        unit,
+        origin: (num(tok[2], line)?, num(tok[3], line)?),
+        pieces: count_tok(tok[4], line, "piece")?,
+        terminals: count_tok(tok[5], line, "terminal")?,
+        stacks: count_tok(tok[6], line, "pad stack")?,
+        texts: count_tok(tok[7], line, "text")?,
+        labels: count_tok(tok[8], line, "label")?,
+    };
+    Ok(Some(h))
+}
+
+/// Whether the library version puts a font line in each text and label (version 9 and later, or
+/// a version that does not parse).
+fn has_font_lines(first: &str) -> bool {
+    let major = first
+        .find("DECALS-V")
+        .map(|p| &first[p + "DECALS-V".len()..])
+        .map(|s| s.chars().take_while(char::is_ascii_digit).collect::<String>())
+        .and_then(|d| d.parse::<u32>().ok())
+        .unwrap_or(0);
+    major == 0 || major >= 9
+}
+
+fn next_line<'a>(lines: &Lines<'a>, i: &mut usize, what: &str, at_line: usize) -> Result<(usize, &'a str), LibError> {
+    let Some(&l) = lines.get(*i) else {
+        return Err(parse_err(format!("line {at_line}: {what} is cut off by the end of the file")));
+    };
+    *i += 1;
+    Ok(l)
+}
+
+/// Count of leading numeric tokens of `t`.
+fn leading_numeric(t: &[&str]) -> usize {
+    t.iter().take_while(|s| is_num(s)).count()
 }
 
 fn parse_coord(text: &str, line: usize) -> Result<PadsCoord, LibError> {
@@ -240,11 +363,11 @@ fn parse_coord(text: &str, line: usize) -> Result<PadsCoord, LibError> {
         return Err(parse_err(format!("line {line}: coordinate line has fewer than two numbers")));
     }
     let (x, y) = (num(t[0], line)?, num(t[1], line)?);
-    let arc = if t.len() >= 8 {
+    let arc = if t.len() >= 8 && t[2..8].iter().all(|s| is_num(s)) {
         let (llx, lly, urx, ury) = (num(t[4], line)?, num(t[5], line)?, num(t[6], line)?, num(t[7], line)?);
         Some(PadsArc {
-            start_angle: num(t[2], line)?,
-            end_angle: num(t[3], line)?,
+            start_angle: num(t[2], line)? / 10.0,
+            sweep: num(t[3], line)? / 10.0,
             centre: ((llx + urx) / 2.0, (lly + ury) / 2.0),
             radius: ((urx - llx).abs().max((ury - lly).abs())) / 2.0,
         })
@@ -254,38 +377,215 @@ fn parse_coord(text: &str, line: usize) -> Result<PadsCoord, LibError> {
     Ok(PadsCoord { x, y, arc })
 }
 
-fn parse_label(text: &str, line: usize) -> Result<PadsLabel, LibError> {
-    let rest = &text[1..];
-    let end = rest.find('"').ok_or_else(|| parse_err(format!("line {line}: label name has no closing quote")))?;
-    let name = rest[..end].to_owned();
-    let t: Vec<&str> = rest[end + 1..].split_whitespace().collect();
-    if t.len() < 6 {
-        return Err(parse_err(format!("line {line}: label \"{name}\" needs x y rotation layer height width")));
+fn parse_piece(text: &str, line: usize, lines: &Lines<'_>, i: &mut usize) -> Result<PadsPiece, LibError> {
+    let t: Vec<&str> = text.split_whitespace().collect();
+    if t.len() < 3 {
+        return Err(parse_err(format!("line {line}: a piece needs a type, a corner count and a width")));
     }
-    Ok(PadsLabel {
-        name,
+    let kind = t[0].to_ascii_uppercase();
+    let corners = count_tok(t[1], line, "corner")?;
+    let width = num(t[2], line)?;
+    // `LEVEL` or `LINESTYLE LEVEL`; a copper piece may carry a pin number after the level and a
+    // keep-out its restrictions.
+    let ints: Vec<&str> = t[3..].iter().copied().take(2).take_while(|s| s.parse::<i64>().is_ok()).collect();
+    let level_tok_ = if kind.starts_with("COP") || kind.starts_with("KPT") { ints.first() } else { ints.last() };
+    let layer = level_tok_.map(|s| level_tok(s, line)).transpose()?.unwrap_or(0);
+    let mut coords = Vec::new();
+    if kind != "TAG" {
+        for _ in 0..corners {
+            let (cl, ctext) = next_line(lines, i, "a piece", line)?;
+            coords.push(parse_coord(ctext, cl)?);
+        }
+    }
+    Ok(PadsPiece { kind, width, layer, coords, line })
+}
+
+/// `x y ori level height width N|M hjust vjust [rr]`.
+fn parse_place(t: &[&str], line: usize) -> Result<PadsPlace, LibError> {
+    if t.len() < 9 {
+        return Err(parse_err(format!("line {line}: a text needs x y orientation level height width mirror hjust vjust")));
+    }
+    let hjust = match t[7].to_ascii_uppercase().as_str() {
+        "LEFT" => PadsHJust::Left,
+        "RIGHT" => PadsHJust::Right,
+        _ => PadsHJust::Center,
+    };
+    let vjust = match t[8].to_ascii_uppercase().as_str() {
+        "UP" => PadsVJust::Up,
+        "DOWN" => PadsVJust::Down,
+        _ => PadsVJust::Center,
+    };
+    Ok(PadsPlace {
         x: num(t[0], line)?,
         y: num(t[1], line)?,
         rotation: num(t[2], line)?,
+        layer: level_tok(t[3], line)?,
         height: num(t[4], line)?,
         width: num(t[5], line)?,
+        mirror: t[6].eq_ignore_ascii_case("M"),
+        hjust,
+        vjust,
+    })
+}
+
+/// The defaults a `PAD pin lines [P|N|drill] [ori len off]` line gives its layer lines.
+struct StackHeader {
+    drill: f64,
+    plated: bool,
+    slot: Option<(f64, f64, f64)>,
+}
+
+fn slot_of(t: &[&str], line: usize) -> Result<Option<(f64, f64, f64)>, LibError> {
+    if leading_numeric(t) >= 3 {
+        Ok(Some((num(t[0], line)?, num(t[1], line)?, num(t[2], line)?)))
+    } else {
+        Ok(None)
+    }
+}
+
+fn plating_flag(tok: &str) -> Option<bool> {
+    match tok.to_ascii_uppercase().as_str() {
+        "P" | "Y" => Some(true),
+        "N" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_stack_layer(text: &str, line: usize, hdr: &StackHeader) -> Result<PadsStackLayer, LibError> {
+    let t: Vec<&str> = text.split_whitespace().collect();
+    if t.len() < 3 {
+        return Err(parse_err(format!("line {line}: pad stack layer needs level, size and shape")));
+    }
+    let layer = level_tok(t[0], line)?;
+    let size = num(t[1], line)?;
+    let shape = t[2].to_ascii_uppercase();
+    let mut rest: &[&str] = &t[3..];
+    let (mut rotation, mut length, mut offset) = (0.0, size, 0.0);
+    let mut with_corner = false;
+    match shape.as_str() {
+        "OF" | "RF" | "RC" if leading_numeric(rest) >= 3 => {
+            rotation = num(rest[0], line)?;
+            length = num(rest[1], line)?;
+            offset = num(rest[2], line)?;
+            rest = &rest[3..];
+            with_corner = shape != "OF";
+        }
+        "S" => with_corner = true,
+        "A" if leading_numeric(rest) >= 1 => rest = &rest[1..],
+        "RT" | "ST" => rest = &rest[leading_numeric(rest).min(4)..],
+        _ => {}
+    }
+    let k = leading_numeric(rest);
+    let nums = rest[..k].iter().map(|s| num(s, line)).collect::<Result<Vec<f64>, _>>()?;
+    let (corner, drill) = match nums.as_slice() {
+        [c, d, ..] if with_corner => (*c, Some(*d)),
+        [d, ..] => (0.0, Some(*d)),
+        [] => (0.0, None),
+    };
+    let mut idx = k;
+    let flag = rest.get(idx).and_then(|s| plating_flag(s));
+    if flag.is_some() {
+        idx += 1;
+    }
+    let slot = slot_of(&rest[idx..], line)?.or(hdr.slot);
+    Ok(PadsStackLayer {
+        layer,
+        size,
+        shape,
+        rotation,
+        length,
+        offset,
+        corner,
+        drill: drill.unwrap_or(hdr.drill),
+        plated: flag.unwrap_or(hdr.plated),
+        slot,
+    })
+}
+
+fn parse_stack(text: &str, line: usize, lines: &Lines<'_>, i: &mut usize) -> Result<(i64, PadsStack), LibError> {
+    let t: Vec<&str> = text.split_whitespace().collect();
+    if t.len() < 3 || t[0] != "PAD" {
+        return Err(parse_err(format!("line {line}: expected a PAD line, found \"{}\"", text.chars().take(40).collect::<String>())));
+    }
+    let pin = int_tok(t[1], line)?;
+    let count = t[2]
+        .parse::<usize>()
+        .ok()
+        .filter(|c| *c <= MAX_STACK_LAYERS)
+        .ok_or_else(|| parse_err(format!("line {line}: pad stack claims \"{}\" layers", t[2])))?;
+    let mut hdr = StackHeader { drill: 0.0, plated: true, slot: None };
+    let mut idx = 3;
+    if let Some(tok) = t.get(3) {
+        if let Some(p) = plating_flag(tok) {
+            hdr.plated = p;
+            idx = 4;
+        } else if is_num(tok) {
+            hdr.drill = num(tok, line)?;
+            idx = 4;
+        }
+    }
+    hdr.slot = slot_of(&t[idx.min(t.len())..], line)?;
+    let mut layers = Vec::new();
+    for _ in 0..count {
+        let (cl, ctext) = next_line(lines, i, "a pad stack", line)?;
+        layers.push(parse_stack_layer(ctext, cl, &hdr)?);
+    }
+    Ok((pin, PadsStack { layers, line }))
+}
+
+fn parse_terminal(text: &str, line: usize, index: usize) -> Result<PadsTerminal, LibError> {
+    let rest = text
+        .strip_prefix('T')
+        .ok_or_else(|| parse_err(format!("line {line}: expected a terminal line (Tx y nx ny pin), found \"{}\"", text.chars().take(40).collect::<String>())))?;
+    let t: Vec<&str> = rest.split_whitespace().collect();
+    if t.len() < 4 || !t[..4].iter().all(|s| is_num(s)) {
+        return Err(parse_err(format!("line {line}: a terminal needs x y and the name position")));
+    }
+    Ok(PadsTerminal {
+        x: num(t[0], line)?,
+        y: num(t[1], line)?,
+        pin: t.get(4).map_or_else(|| (index + 1).to_string(), |s| (*s).to_owned()),
         line,
     })
 }
 
-fn take_lines<'a>(
-    lines: &[(usize, &'a str)],
-    i: &mut usize,
-    count: usize,
-    what: &str,
-    at_line: usize,
-) -> Result<Vec<(usize, &'a str)>, LibError> {
-    if count > lines.len().saturating_sub(*i) {
-        return Err(parse_err(format!("line {at_line}: {what} claims {count} lines but the file ends first")));
+/// Read the records a decal header counts.
+fn parse_body(d: &mut PadsDecal, h: &Header, lines: &Lines<'_>, i: &mut usize, fonts: bool) -> Result<(), LibError> {
+    while lines.get(*i).is_some_and(|(_, l)| l.starts_with("TIMESTAMP")) {
+        *i += 1;
     }
-    let out = lines[*i..*i + count].to_vec();
-    *i += count;
-    Ok(out)
+    for _ in 0..h.pieces {
+        let (ln, text) = next_line(lines, i, "a decal", d.line)?;
+        d.pieces.push(parse_piece(text, ln, lines, i)?);
+    }
+    for _ in 0..h.texts + h.labels {
+        let (ln, attr) = next_line(lines, i, "a decal", d.line)?;
+        if fonts {
+            next_line(lines, i, "a text", ln)?;
+        }
+        let (_, name) = next_line(lines, i, "a text", ln)?;
+        let t: Vec<&str> = attr.split_whitespace().collect();
+        if t.first().is_some_and(|s| is_num(s)) {
+            d.texts.push(PadsText { place: parse_place(&t, ln)?, text: name.to_owned(), line: ln });
+        } else if let Some(kind) = t.first() {
+            d.labels.push(PadsLabel {
+                kind: kind.to_ascii_uppercase(),
+                name: name.to_owned(),
+                place: parse_place(&t[1..], ln)?,
+                line: ln,
+            });
+        }
+    }
+    for index in 0..h.terminals {
+        let (ln, text) = next_line(lines, i, "a decal", d.line)?;
+        d.terminals.push(parse_terminal(text, ln, index)?);
+    }
+    for _ in 0..h.stacks {
+        let (ln, text) = next_line(lines, i, "a decal", d.line)?;
+        let (pin, stack) = parse_stack(text, ln, lines, i)?;
+        d.stacks.insert(pin, stack);
+    }
+    Ok(())
 }
 
 /// Parse a PADS ASCII decal library. Malformed input is an error and never a panic.
@@ -297,30 +597,32 @@ pub fn parse_decals(src: &str) -> Result<Vec<PadsDecal>, LibError> {
     }
     let lines: Vec<(usize, &str)> =
         src.lines().enumerate().map(|(i, l)| (i + 1, l.trim())).filter(|(_, l)| !l.is_empty()).collect();
-    match lines.first() {
-        Some((_, first)) if first.starts_with("*PADS-LIBRARY-PCB-DECALS") => {}
+    let first = match lines.first() {
+        Some((_, first)) if first.starts_with("*PADS-LIBRARY-PCB-DECALS") => *first,
         Some((l, first)) if first.starts_with("*PADS") => {
             return Err(parse_err(format!("line {l}: {first} is not a PCB decal library")));
         }
         _ => return Err(parse_err("not a PADS ASCII decal library (the first line must be *PADS-LIBRARY-PCB-DECALS-V9*)")),
-    }
+    };
+    let basic = first.to_ascii_uppercase().contains("BASIC");
+    let fonts = has_font_lines(first);
     let mut decals: Vec<PadsDecal> = Vec::new();
     let mut i = 1;
     while i < lines.len() {
         let (ln, text) = lines[i];
         i += 1;
-        let tok: Vec<&str> = text.split_whitespace().collect();
-        if text.starts_with("*END") {
+        if text.starts_with("*END") || text.starts_with("*PADS-LIBRARY") {
             break;
         }
-        if text.starts_with('*') {
+        if text.starts_with('*') || text.starts_with("TIMESTAMP") {
             continue;
         }
-        if is_decal_header(&tok) {
-            decals.push(PadsDecal {
+        let tok: Vec<&str> = text.split_whitespace().collect();
+        if let Some(h) = parse_header(&tok, ln)? {
+            let mut d = PadsDecal {
                 name: tok[0].to_owned(),
-                unit: PadsUnit::from_code(tok[1]).unwrap_or(PadsUnit::Mil),
-                origin: (num(tok[2], ln)?, num(tok[3], ln)?),
+                unit: if basic { PadsUnit::Basic } else { h.unit },
+                origin: h.origin,
                 line: ln,
                 labels: Vec::new(),
                 pieces: Vec::new(),
@@ -328,83 +630,13 @@ pub fn parse_decals(src: &str) -> Result<Vec<PadsDecal>, LibError> {
                 terminals: Vec::new(),
                 stacks: BTreeMap::new(),
                 unknown: Vec::new(),
-            });
-            continue;
-        }
-        let Some(d) = decals.last_mut() else {
-            return Err(parse_err(format!("line {ln}: record before the first decal header")));
-        };
-        if tok[0] == "TIMESTAMP" {
-            continue;
-        }
-        if text.starts_with('"') {
-            d.labels.push(parse_label(text, ln)?);
-        } else if PIECE_KINDS.contains(&tok[0]) && tok.len() >= 2 && is_num(tok[1]) {
-            let count = int_tok(tok[1], ln)?;
-            let count = usize::try_from(count).ok().filter(|c| *c <= MAX_PIECE_COORDS).ok_or_else(|| {
-                parse_err(format!("line {ln}: piece claims {count} coordinates (at most {MAX_PIECE_COORDS})"))
-            })?;
-            let width = tok.get(2).map(|t| num(t, ln)).transpose()?.unwrap_or(0.0);
-            let layer = tok.get(3).map(|t| int_tok(t, ln)).transpose()?.unwrap_or(0);
-            let layer = i32::try_from(layer).map_err(|_| parse_err(format!("line {ln}: layer {layer} is out of range")))?;
-            let mut coords = Vec::new();
-            for (cl, ctext) in take_lines(&lines, &mut i, count, "piece", ln)? {
-                coords.push(parse_coord(ctext, cl)?);
-            }
-            d.pieces.push(PadsPiece { kind: tok[0].to_owned(), width, layer, coords, line: ln });
-        } else if tok[0] == "PAD" && tok.len() >= 3 && is_num(tok[1]) {
-            let pin = int_tok(tok[1], ln)?;
-            let count = int_tok(tok[2], ln)?;
-            let count = usize::try_from(count)
-                .ok()
-                .filter(|c| *c <= MAX_STACK_LAYERS)
-                .ok_or_else(|| parse_err(format!("line {ln}: pad stack claims {count} layers")))?;
-            let drill = tok.get(3).map(|t| num(t, ln)).transpose()?.unwrap_or(0.0);
-            let plated = tok.get(4).is_none_or(|p| !p.eq_ignore_ascii_case("N"));
-            let mut layers = Vec::new();
-            for (cl, ctext) in take_lines(&lines, &mut i, count, "pad stack", ln)? {
-                let t: Vec<&str> = ctext.split_whitespace().collect();
-                if t.len() < 3 {
-                    return Err(parse_err(format!("line {cl}: pad stack layer needs layer, size and shape")));
-                }
-                let layer = i32::try_from(int_tok(t[0], cl)?)
-                    .map_err(|_| parse_err(format!("line {cl}: layer \"{}\" is out of range", t[0])))?;
-                let params = t[3..].iter().filter(|p| is_num(p)).map(|p| num(p, cl)).collect::<Result<Vec<_>, _>>()?;
-                layers.push(PadsStackLayer { layer, size: num(t[1], cl)?, shape: t[2].to_ascii_uppercase(), params });
-            }
-            d.stacks.insert(pin, PadsStack { drill, plated, layers, line: ln });
-        } else if tok[0].starts_with('T')
-            && (tok[0] == "T" || is_num(&tok[0][1..]))
-            && (if tok[0] == "T" { tok.len() >= 6 } else { tok.len() >= 5 })
-        {
-            let mut v: Vec<&str> = Vec::new();
-            if tok[0] != "T" {
-                v.push(&tok[0][1..]);
-            }
-            v.extend(&tok[1..]);
-            d.terminals.push(PadsTerminal { x: num(v[0], ln)?, y: num(v[1], ln)?, pin: v[4].to_owned(), line: ln });
-        } else if tok.len() >= 8 && tok[..8].iter().all(|t| is_num(t)) {
-            let Some(&(_, body)) = lines.get(i) else {
-                return Err(parse_err(format!("line {ln}: text record has no text line")));
             };
-            i += 1;
-            let layer = i32::try_from(int_tok(tok[3], ln)?)
-                .map_err(|_| parse_err(format!("line {ln}: layer \"{}\" is out of range", tok[3])))?;
-            d.texts.push(PadsText {
-                x: num(tok[0], ln)?,
-                y: num(tok[1], ln)?,
-                rotation: num(tok[2], ln)?,
-                layer,
-                height: num(tok[4], ln)?,
-                width: num(tok[5], ln)?,
-                mirror: num(tok[6], ln)? != 0.0,
-                hjust: num(tok[7], ln)? as i32,
-                vjust: tok.get(8).map(|t| num(t, ln)).transpose()?.unwrap_or(0.0) as i32,
-                text: body.to_owned(),
-                line: ln,
-            });
-        } else {
+            parse_body(&mut d, &h, &lines, &mut i, fonts)?;
+            decals.push(d);
+        } else if let Some(d) = decals.last_mut() {
             d.unknown.push((ln, text.chars().take(80).collect()));
+        } else {
+            return Err(parse_err(format!("line {ln}: record before the first decal header")));
         }
     }
     if decals.is_empty() {
@@ -417,14 +649,22 @@ pub fn parse_decals(src: &str) -> Result<Vec<PadsDecal>, LibError> {
 // Footprint
 // ---------------------------------------------------------------------------------------------
 
-fn kicad_layer(layer: i32) -> Option<&'static str> {
-    Some(match layer {
-        0 | 26 => "F.SilkS",
+/// The footprint layer of a drawing level of a piece or free text.
+fn kicad_layer(kind: &str, level: i32) -> Option<&'static str> {
+    if kind.starts_with("COP") && level == 1 {
+        return Some("F.Cu");
+    }
+    Some(match level {
+        0 | 1 | 26 => "F.SilkS",
         27 => "B.SilkS",
-        28 => "F.Fab",
-        29 => "B.Fab",
-        1 => "F.Cu",
-        -1 => "B.Cu",
+        21 => "F.Fab",
+        22 => "B.Fab",
+        25 => "F.Mask",
+        28 => "B.Mask",
+        29 => "F.Paste",
+        30 => "B.Paste",
+        18 => "Dwgs.User",
+        19 | 20 => "Cmts.User",
         _ => return None,
     })
 }
@@ -441,22 +681,113 @@ impl Ctx<'_> {
     }
 }
 
-/// Point in decal coordinates to millimetres from the decal origin.
-fn pt(d: &PadsDecal, x: f64, y: f64) -> (f64, f64) {
+type P2 = (f64, f64);
+
+/// A point of a decal in millimetres (Y still up).
+fn pt(d: &PadsDecal, x: f64, y: f64) -> P2 {
     let f = d.unit.mm_per_unit();
-    ((x - d.origin.0) * f, (y - d.origin.1) * f)
+    (x * f, y * f)
 }
 
-fn arc_mid(prev: (f64, f64), end: (f64, f64), a: &PadsArc) -> Option<(f64, f64)> {
-    if a.radius < 1e-12 || (prev.0 - end.0).hypot(prev.1 - end.1) < 1e-12 {
-        return None;
+fn on_circle(c: P2, r: f64, deg: f64) -> P2 {
+    let a = deg.to_radians();
+    (c.0 + r * a.cos(), c.1 + r * a.sin())
+}
+
+/// An arc in millimetres.
+#[derive(Clone, Copy)]
+struct ArcMm {
+    centre: P2,
+    radius: f64,
+    start_angle: f64,
+    sweep: f64,
+}
+
+impl ArcMm {
+    fn start(&self) -> P2 {
+        on_circle(self.centre, self.radius, self.start_angle)
     }
-    let mut sweep = (a.end_angle - a.start_angle).rem_euclid(360.0);
-    if sweep < 1e-9 {
-        sweep = 360.0;
+    fn mid(&self) -> P2 {
+        on_circle(self.centre, self.radius, self.start_angle + self.sweep / 2.0)
     }
-    let mid = (a.start_angle + sweep / 2.0).to_radians();
-    Some((a.centre.0 + a.radius * mid.cos(), a.centre.1 + a.radius * mid.sin()))
+    fn end(&self) -> P2 {
+        on_circle(self.centre, self.radius, self.start_angle + self.sweep)
+    }
+    fn full_circle(&self) -> bool {
+        self.sweep.abs() >= 359.99
+    }
+    /// Points along the arc, at most 10 degrees apart.
+    fn flatten(&self) -> Vec<P2> {
+        let steps = ((self.sweep.abs() / 10.0).ceil() as usize).clamp(1, 72);
+        (0..=steps).map(|k| on_circle(self.centre, self.radius, self.start_angle + self.sweep * k as f64 / steps as f64)).collect()
+    }
+}
+
+/// A vertex of a piece: a point, reached along an arc when `arc` is set.
+struct Vertex {
+    p: P2,
+    arc: Option<ArcMm>,
+}
+
+fn vertices(d: &PadsDecal, p: &PadsPiece) -> Vec<Vertex> {
+    let f = d.unit.mm_per_unit();
+    let mut v = Vec::with_capacity(p.coords.len());
+    for c in &p.coords {
+        v.push(Vertex { p: pt(d, c.x, c.y), arc: None });
+        if let Some(a) = c.arc.filter(|a| a.radius * f > 1e-9) {
+            let arc = ArcMm { centre: pt(d, a.centre.0, a.centre.1), radius: a.radius * f, start_angle: a.start_angle, sweep: a.sweep };
+            v.push(Vertex { p: arc.end(), arc: Some(arc) });
+        }
+    }
+    v
+}
+
+fn dist(a: P2, b: P2) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// The label or text layer and `justify` of a place; labels and free texts differ in how `UP` and
+/// `DOWN` anchor (as in KiCad's PADS importer).
+fn justify(pl: &PadsPlace, label: bool, back: bool) -> String {
+    let mut j: Vec<&str> = Vec::new();
+    match pl.hjust {
+        PadsHJust::Left => j.push("left"),
+        PadsHJust::Right => j.push("right"),
+        PadsHJust::Center => {}
+    }
+    match (pl.vjust, label) {
+        (PadsVJust::Up, true) | (PadsVJust::Down, false) => j.push("bottom"),
+        (PadsVJust::Down, true) | (PadsVJust::Up, false) => j.push("top"),
+        _ => {}
+    }
+    if back || pl.mirror {
+        j.push("mirror");
+    }
+    if j.is_empty() { String::new() } else { format!(" (justify {})", j.join(" ")) }
+}
+
+/// The `fp_text` line of a free text, or the `property` of the reference or the value.
+fn text_line(d: &PadsDecal, kind: &str, content: &str, pl: &PadsPlace, layer: &str, label: bool, hide: bool) -> String {
+    let f = d.unit.mm_per_unit();
+    let (x, y) = pt(d, pl.x, pl.y);
+    let size = if pl.height > 0.0 { pl.height * f } else { 1.0 };
+    let rot = if pl.rotation.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(pl.rotation)) };
+    let just = justify(pl, label, layer.starts_with("B."));
+    let head = match kind {
+        "reference" => format!("(property \"Reference\" {}", q(content)),
+        "value" => format!("(property \"Value\" {}", q(content)),
+        _ => format!("(fp_text {kind} {}", q(content)),
+    };
+    let hide = if hide { " (hide yes)" } else { "" };
+    format!(
+        "\t{head} (at {} {}{rot}) (layer {}){hide} (effects (font (size {} {}) (thickness {})){just}))\n",
+        n(x),
+        n(-y),
+        q(layer),
+        n(size),
+        n(size),
+        n(pl.width * f)
+    )
 }
 
 /// Build the `.kicad_mod` text of one decal, and the log of what it could not hold.
@@ -477,7 +808,7 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
     // Pieces.
     for p in &d.pieces {
         let kind = p.kind.as_str();
-        let Some(kl) = kicad_layer(p.layer) else {
+        let Some(kl) = kicad_layer(kind, p.layer) else {
             let loc = c.loc(p.line, kind);
             c.log.drop_object(kind, loc, format!("layer {} has no footprint layer", p.layer));
             continue;
@@ -487,75 +818,69 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
             "OPEN" | "CLOSED" | "COPOPN" | "COPCLS" if p.coords.len() >= 2 => {
                 let filled = kind == "COPCLS";
                 let closed = kind == "CLOSED" || filled;
-                let mut pts: Vec<(f64, f64)> = Vec::new();
-                let mut arcs = false;
-                let mut segs = String::new();
-                let mut prev: Option<(f64, f64)> = None;
-                for co in &p.coords {
-                    let cur = pt(d, co.x, co.y);
-                    if let Some(pv) = prev {
-                        let mid = co.arc.as_ref().and_then(|a| {
-                            let a = PadsArc {
-                                centre: pt(d, a.centre.0, a.centre.1),
-                                radius: a.radius * f,
-                                ..*a
-                            };
-                            arc_mid(pv, cur, &a)
-                        });
-                        if let Some(m) = mid {
-                            arcs = true;
+                let vs = vertices(d, p);
+                if filled {
+                    let mut pts: Vec<P2> = Vec::new();
+                    let mut arcs = false;
+                    for v in &vs {
+                        let new: Vec<P2> = match &v.arc {
+                            Some(a) => {
+                                arcs = true;
+                                a.flatten()
+                            }
+                            None => vec![v.p],
+                        };
+                        for np in new {
+                            if pts.last().is_none_or(|l| dist(*l, np) > 1e-9) {
+                                pts.push(np);
+                            }
+                        }
+                    }
+                    if arcs {
+                        let loc = c.loc(p.line, kind);
+                        c.log.approx_object(kind, loc, "arcs of a filled copper shape flattened to line segments");
+                    }
+                    let list: Vec<String> = pts.iter().map(|v| xy(v.0, v.1)).collect();
+                    let _ = writeln!(body, "\t(fp_poly (pts {}) {stroke} (fill solid) (layer {}))", list.join(" "), q(kl));
+                    continue;
+                }
+                let line_seg = |a: P2, b: P2| {
+                    format!("\t(fp_line (start {}) (end {}) {stroke} (layer {}))\n", at(a.0, a.1), at(b.0, b.1), q(kl))
+                };
+                for k in 1..vs.len() {
+                    if let Some(a) = &vs[k].arc {
+                        if a.full_circle() {
                             let _ = writeln!(
-                                segs,
-                                "\t(fp_arc (start {}) (mid {}) (end {}) {stroke} (layer {}))",
-                                at(pv.0, pv.1),
-                                at(m.0, m.1),
-                                at(cur.0, cur.1),
+                                body,
+                                "\t(fp_circle (center {}) (end {}) {stroke} (fill none) (layer {}))",
+                                at(a.centre.0, a.centre.1),
+                                at(a.centre.0 + a.radius, a.centre.1),
                                 q(kl)
                             );
-                            pts.push(m);
                         } else {
+                            let (s, m, e) = (a.start(), a.mid(), a.end());
                             let _ = writeln!(
-                                segs,
-                                "\t(fp_line (start {}) (end {}) {stroke} (layer {}))",
-                                at(pv.0, pv.1),
-                                at(cur.0, cur.1),
+                                body,
+                                "\t(fp_arc (start {}) (mid {}) (end {}) {stroke} (layer {}))",
+                                at(s.0, s.1),
+                                at(m.0, m.1),
+                                at(e.0, e.1),
                                 q(kl)
                             );
                         }
+                    } else if dist(vs[k - 1].p, vs[k].p) > 1e-9 {
+                        body.push_str(&line_seg(vs[k - 1].p, vs[k].p));
                     }
-                    pts.push(cur);
-                    prev = Some(cur);
                 }
-                if filled {
-                    if arcs {
-                        let loc = c.loc(p.line, kind);
-                        c.log.approx_object(kind, loc, "arcs of a filled copper shape flattened to two line segments");
-                    }
-                    let list: Vec<String> = pts.iter().map(|v| xy(v.0, v.1)).collect();
-                    let _ = writeln!(
-                        body,
-                        "\t(fp_poly (pts {}) {stroke} (fill solid) (layer {}))",
-                        list.join(" "),
-                        q(kl)
-                    );
-                } else {
-                    body.push_str(&segs);
-                    if closed && let (Some(first), Some(last)) = (pts.first(), prev) {
-                        let _ = writeln!(
-                            body,
-                            "\t(fp_line (start {}) (end {}) {stroke} (layer {}))",
-                            at(last.0, last.1),
-                            at(first.0, first.1),
-                            q(kl)
-                        );
-                    }
+                if closed && let (Some(first), Some(last)) = (vs.first(), vs.last()) && dist(first.p, last.p) > 1e-9 {
+                    body.push_str(&line_seg(last.p, first.p));
                 }
             }
             "CIRCLE" | "COPCIR" if p.coords.len() >= 2 => {
                 let a = pt(d, p.coords[0].x, p.coords[0].y);
                 let b = pt(d, p.coords[1].x, p.coords[1].y);
                 let centre = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
-                let r = (a.0 - b.0).hypot(a.1 - b.1) / 2.0;
+                let r = dist(a, b) / 2.0;
                 let fill = if kind == "COPCIR" { "solid" } else { "none" };
                 let _ = writeln!(
                     body,
@@ -578,9 +903,6 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
 
     // Labels and texts.
     for l in &d.labels {
-        let (x, y) = pt(d, l.x, l.y);
-        let size = if l.height > 0.0 { l.height * f } else { 1.0 };
-        let rot = if l.rotation.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(l.rotation)) };
         let (kind, content, layer) = match l.name.to_ascii_lowercase().as_str() {
             "ref.des." if !reference_done => {
                 reference_done = true;
@@ -596,130 +918,133 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
                 continue;
             }
         };
-        let _ = writeln!(
-            body,
-            "\t(fp_text {kind} {} (at {} {}{rot}) (layer {}) (effects (font (size {} {}) (thickness {}))))",
-            q(&content),
-            n(x),
-            n(-y),
-            q(layer),
-            n(size),
-            n(size),
-            n(l.width * f)
-        );
+        body.push_str(&text_line(d, kind, &content, &l.place, layer, true, l.kind == "NONE"));
     }
     for t in &d.texts {
-        let Some(kl) = kicad_layer(t.layer) else {
+        let Some(kl) = kicad_layer("TEXT", t.place.layer) else {
             let loc = c.loc(t.line, "text");
-            c.log.drop_object("text", loc, format!("layer {} has no footprint layer", t.layer));
+            c.log.drop_object("text", loc, format!("layer {} has no footprint layer", t.place.layer));
             continue;
         };
-        let (x, y) = pt(d, t.x, t.y);
-        let size = if t.height > 0.0 { t.height * f } else { 1.0 };
-        let mut justify: Vec<&str> = Vec::new();
-        match t.hjust {
-            0 => justify.push("left"),
-            2 => justify.push("right"),
-            _ => {}
-        }
-        match t.vjust {
-            0 => justify.push("bottom"),
-            2 => justify.push("top"),
-            _ => {}
-        }
-        if kl.starts_with("B.") {
-            justify.push("mirror");
-        }
-        if t.mirror {
-            let loc = c.loc(t.line, "text");
-            c.log.approx_object("text", loc, "mirror flag of the text not applied");
-        }
-        let just = if justify.is_empty() { String::new() } else { format!(" (justify {})", justify.join(" ")) };
-        let rot = if t.rotation.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(t.rotation)) };
-        let _ = writeln!(
-            body,
-            "\t(fp_text user {} (at {} {}{rot}) (layer {}) (effects (font (size {} {}) (thickness {})){just}))",
-            q(&t.text),
-            n(x),
-            n(-y),
-            q(kl),
-            n(size),
-            n(size),
-            n(t.width * f)
-        );
+        body.push_str(&text_line(d, "user", &t.text, &t.place, kl, false, false));
     }
 
     // Terminals.
-    for t in &d.terminals {
-        let stack = t.pin.parse::<i64>().ok().and_then(|p| d.stacks.get(&p)).or_else(|| d.stacks.get(&0));
+    for (index, t) in d.terminals.iter().enumerate() {
+        let stack = i64::try_from(index + 1).ok().and_then(|p| d.stacks.get(&p)).or_else(|| d.stacks.get(&0));
         let Some(stack) = stack else {
             let loc = c.loc(t.line, "pad");
             c.log.drop_object("pad", loc, format!("pin {} has no pad stack", t.pin));
             continue;
         };
-        let top = stack.layers.iter().find(|l| l.layer == 1);
-        let bottom = stack.layers.iter().find(|l| l.layer == -1);
-        let inner = stack.layers.iter().find(|l| l.layer == -2);
-        let Some(primary) = top.or(inner).or(bottom) else {
-            let loc = c.loc(t.line, "pad");
-            c.log.drop_object("pad", loc, format!("the pad stack of pin {} has no copper layer", t.pin));
-            continue;
+        // Thermal and anti-pad shapes belong to plane layers; a size of 0 is "no pad here".
+        let copper = |layers: &[i32]| {
+            stack
+                .layers
+                .iter()
+                .find(|l| layers.contains(&l.layer) && l.size > 0.0 && !matches!(l.shape.as_str(), "RT" | "ST" | "RA" | "SA"))
         };
+        let (top, inner, bottom) = (copper(&[-2, 1]), copper(&[-1]), copper(&[0]));
+        let hole = stack.layers.iter().find(|l| l.drill > 0.0);
+        let primary = top.or(inner).or(bottom);
+        if primary.is_none() && hole.is_none() {
+            let loc = c.loc(t.line, "pad");
+            c.log.drop_object("pad", loc, format!("the pad stack of pin {} has no copper layer and no hole", t.pin));
+            continue;
+        }
         if let (Some(a), Some(b)) = (top, bottom)
             && (a.shape != b.shape || (a.size - b.size).abs() > 1e-9)
         {
             let loc = c.loc(t.line, "pad");
             c.log.approx_object("pad", loc, "the bottom layer differs from the top layer: the top layer shape is used on all layers");
         }
-        let size = primary.size * f;
-        let mut shape_note: Option<String> = None;
-        let (kshape, w, h, angle, shift) = match primary.shape.as_str() {
-            "R" => ("circle", size, size, 0.0, 0.0),
-            "S" => ("rect", size, size, 0.0, 0.0),
-            "OF" | "RF" => {
-                let skip = usize::from(primary.shape == "RF");
-                let ori = primary.params.get(skip).copied().unwrap_or(0.0);
-                let length = primary.params.get(skip + 1).copied().unwrap_or(primary.size) * f;
-                let offset = primary.params.get(skip + 2).copied().unwrap_or(0.0) * f;
-                let ks = if primary.shape == "OF" { "oval" } else { "rect" };
-                (ks, length.max(size), size, ori, offset)
+        let (px, py) = pt(d, t.x, t.y);
+        let mut notes: Vec<String> = Vec::new();
+        // The copper shape: shape name, width and height, rotation, shift along the length and
+        // the corner ratio of a rounded rectangle.
+        let (kshape, w, h, angle, shift, rratio) = match primary {
+            None => {
+                let dr = hole.map_or(0.0, |l| l.drill * f);
+                notes.push("the stack has no copper size: the pad is as large as the hole".to_owned());
+                ("circle", dr, dr, 0.0, 0.0, None)
             }
-            "SA" => {
-                shape_note = Some("annular square pad drawn as a solid square".to_owned());
-                ("rect", size, size, 0.0, 0.0)
-            }
-            other => {
-                shape_note = Some(format!("pad shape {other} drawn as a round pad"));
-                ("circle", size, size, 0.0, 0.0)
+            Some(pl) => {
+                let size = pl.size * f;
+                let length = pl.length * f;
+                let ratio = |w: f64, h: f64| {
+                    let r = pl.corner * f / w.min(h).max(1e-9);
+                    Some(r.min(0.5))
+                };
+                let corner_ratio = |w: f64, h: f64, notes: &mut Vec<String>| {
+                    if pl.corner < 0.0 {
+                        notes.push("the chamfered corner of the pad is drawn square".to_owned());
+                        None
+                    } else if pl.corner > 0.0 {
+                        ratio(w, h)
+                    } else {
+                        None
+                    }
+                };
+                match pl.shape.as_str() {
+                    "R" | "A" | "C" | "O" | "OT" => ("circle", size, size, 0.0, 0.0, None),
+                    "S" => ("rect", size, size, 0.0, 0.0, corner_ratio(size, size, &mut notes)),
+                    "OF" => ("oval", length, size, pl.rotation, pl.offset * f, None),
+                    "RF" => ("rect", length, size, pl.rotation, pl.offset * f, corner_ratio(length, size, &mut notes)),
+                    "RC" => {
+                        let r = corner_ratio(length, size, &mut notes).or(Some(0.25));
+                        ("rect", length, size, pl.rotation, pl.offset * f, r)
+                    }
+                    "OC" => ("rect", size, size, 0.0, 0.0, Some(0.25)),
+                    other => {
+                        notes.push(format!("pad shape {other} drawn as a round pad"));
+                        ("circle", size, size, 0.0, 0.0, None)
+                    }
+                }
             }
         };
-        if let Some(note) = shape_note {
+        for note in notes {
             let loc = c.loc(t.line, "pad");
             c.log.approx_object("pad", loc, note);
         }
-        let (px, py) = pt(d, t.x, t.y);
-        let rad = angle.to_radians();
-        let (px, py) = (px + shift * rad.cos(), py + shift * rad.sin());
+        let kshape_name = match (kshape, rratio) {
+            ("rect", Some(_)) => "roundrect",
+            (s, _) => s,
+        };
+        let rr = rratio.map_or(String::new(), |r| format!(" (roundrect_rratio {})", n(r)));
         let ang = if angle.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(angle)) };
-        let drill = stack.drill * f;
-        if drill > 0.0 {
+        if let Some(hl) = hole {
             has_thru = true;
-            let kind = if stack.plated { "thru_hole" } else { "np_thru_hole" };
+            let dr = hl.drill * f;
+            let kind = if hl.plated { "thru_hole" } else { "np_thru_hole" };
+            let slot = hl.slot.filter(|s| s.1 * f > dr * 1.0001);
+            let mut drill = match slot {
+                Some((ori, len, _)) => {
+                    let rel = (ori - angle).rem_euclid(360.0);
+                    let vertical = (rel > 45.0 && rel < 135.0) || (rel > 225.0 && rel < 315.0);
+                    if vertical { format!("(drill oval {} {}", n(dr), n(len * f)) } else { format!("(drill oval {} {}", n(len * f), n(dr)) }
+                }
+                None => format!("(drill {}", n(dr)),
+            };
+            if shift != 0.0 {
+                let _ = write!(drill, " (offset {} 0)", n(shift));
+            }
+            drill.push(')');
             let _ = writeln!(
                 body,
-                "\t(pad {} {kind} {kshape} (at {}{ang}) (size {} {}) (drill {}) (layers \"*.Cu\" \"*.Mask\"))",
+                "\t(pad {} {kind} {kshape_name} (at {}{ang}) (size {} {}){rr} {drill} (layers \"*.Cu\" \"*.Mask\"))",
                 q(&t.pin),
                 at(px, py),
                 n(w),
-                n(h),
-                n(drill)
+                n(h)
             );
         } else {
             has_smd = true;
             let side = if top.is_none() && inner.is_none() && bottom.is_some() { "B" } else { "F" };
+            let rad = angle.to_radians();
+            let (px, py) = (px + shift * rad.cos(), py + shift * rad.sin());
             let _ = writeln!(
                 body,
-                "\t(pad {} smd {kshape} (at {}{ang}) (size {} {}) (layers \"{side}.Cu\" \"{side}.Mask\" \"{side}.Paste\"))",
+                "\t(pad {} smd {kshape_name} (at {}{ang}) (size {} {}){rr} (layers \"{side}.Cu\" \"{side}.Mask\" \"{side}.Paste\"))",
                 q(&t.pin),
                 at(px, py),
                 n(w),
@@ -739,7 +1064,10 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
         let _ = writeln!(out, "\t(attr smd)");
     }
     if !reference_done {
-        let _ = writeln!(out, "\t(fp_text reference \"REF**\" (at 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))) hide)");
+        let _ = writeln!(out, "\t(property \"Reference\" \"REF**\" (at 0 0) (layer \"F.SilkS\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))");
+    }
+    if !value_done {
+        let _ = writeln!(out, "\t(property \"Value\" {} (at 0 0) (layer \"F.Fab\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))", q(&d.name));
     }
     out.push_str(&body);
     out.push_str(")\n");

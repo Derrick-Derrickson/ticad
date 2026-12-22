@@ -31,6 +31,11 @@
 //! `SOLDERMASK_*`, `PASTEMASK_*`, and `ETCH/TOP` and `ETCH/BOTTOM`. Text of the class
 //! `REF DES` is the reference and of `COMPONENT VALUE` the value.
 //!
+//! The column layouts above follow Cadence's description of the extract views. No extract file
+//! written by Allegro was available when the reader was written, so they, the arc columns in
+//! particular, are as documented and not checked against a real file. A directory library leaves
+//! out the binary padstack (`.pad`) and board (`.brd`) files: they are not symbols.
+//!
 //! The library path is one file, or a directory whose files are read together.
 //!
 //! Input that does not parse is an error and never a panic.
@@ -497,10 +502,12 @@ fn needs_export_message(file: &Path) -> String {
     )
 }
 
-/// Whether the file name is one of Allegro's binary symbol or board types.
+/// Whether the file name is one of Allegro's binary symbol types. Padstacks (`.pad`) and boards
+/// (`.brd`) are binary too but are not symbols: a directory library leaves them out, and a pad
+/// shape is read from the pins of a symbol export.
 fn has_binary_extension(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
-    matches!(ext.as_deref(), Some("dra" | "psm" | "pad" | "brd"))
+    matches!(ext.as_deref(), Some("dra" | "psm"))
 }
 
 #[derive(Clone, PartialEq)]

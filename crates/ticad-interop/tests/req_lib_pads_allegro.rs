@@ -1,5 +1,5 @@
-//! PADS ASCII decal and Allegro ASCII symbol library readers (T3.103, REQ_LIB_082). The fixtures
-//! are written for these tests.
+//! PADS ASCII decal and Allegro ASCII symbol library readers (T3.103, REQ_LIB_082). The PADS fixtures
+//! are real-format decal libraries (see the PADS section); the Allegro fixtures are written for these tests.
 
 use std::path::{Path, PathBuf};
 
@@ -33,94 +33,63 @@ fn close(a: Point, x_mm: f64, y_mm: f64) -> bool {
     (a.x - nm(x_mm)).abs() <= 2 && (a.y - nm(y_mm)).abs() <= 2
 }
 
+
 // ---------------------------------------------------------------------------------------------
 // PADS
 // ---------------------------------------------------------------------------------------------
+//
+// Fixture provenance: `fixtures/pads/lcore2_decals_v9.d` holds the 0402, 0603, SOLDERPAD and HOLE2
+// decals copied verbatim from `LCORE_2.asc` in KiCad's PADS importer test data (CERN-OHL-W-2.0),
+// under a library header; they are real PADS output, with pad stacks on levels -2, -1 and 0, the
+// font line of version 9 and lengths in basic units. `fixtures/pads/v9_through_hole_mils.d` is
+// written in the same record layout for what that design lacks: through-hole stacks with drills,
+// fingers, a slot, arcs and free text.
 
-const PADS: &str = "*PADS-LIBRARY-PCB-DECALS-V9*
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pads").join(name)
+}
 
-RES0603 M 0 0 0 2 1 1 2 1
-TIMESTAMP 2024.01.01.00.00.00
-\"Ref.Des.\" 0 1.5 0 26 1 0.1 0 1 0
-\"Part Type\" 0 -1.5 0 28 0.8 0.08 0 1 0
-OPEN 2 0.127 26
--1.5 1
-1.5 1
-OPEN 2 0.2 26
-1 0
-0 1 0 90 -1 -1 1 1
-CIRCLE 2 0.1 28
--0.3 0
-0.3 0
-0 -1.2 0 26 0.8 0.1 0 0 0
-HELLO
-T-0.8 0.5 -0.8 0.5 1
-T0.8 0.5 0.8 0.5 2
-PAD 0 1 0 P 0 0
-1 0.9 S
-PAD 2 1 0 P 0 0
-1 0.8 OF 90 1.2 0
-
-DIP4 I 0 0 0 2 1 0 4 3
-TIMESTAMP 2024.01.01.00.00.00
-CLOSED 4 10 26
--50 -50
-350 -50
-350 150
--50 150
-T0 0 0 0 1
-T100 0 100 0 2
-T200 0 200 0 3
-T300 0 300 0 4
-PAD 0 3 32 P 0 0
-1 60 R
--2 60 R
--1 60 R
-PAD 1 3 32 P 0 0
-1 60 S
--2 60 S
--1 60 S
-PAD 2 1 32 P 0 0
-1 60 OF 90 100 50
-PAD 3 1 32 P 0 0
-1 60 RF 0 45 120 0
-PAD 4 1 40 N 0 0
-1 80 R
-
-ORG I 50 50 0 0 0 0 2 1
-T50 50 50 50 1
-T150 50 150 50 2
-PAD 0 1 0 P 0 0
-1 40 S
-
-LOSSY M 0 0 0 1 1 0 1 1
-\"Mfr\" 0 0 0 26 1 0.1 0 0 0
-KPTCLS 3 0.1 26
-0 0
-1 0
-1 1
-OPEN 2 0.1 77
-0 0
-1 1
-T0 0 0 0 1
-T1 0 1 0 2
-PAD 0 1 0 P 0 0
-1 1 RA 0.5
-this line is not a decal record
-*END*
-";
-
-fn write_pads(dir: &Path) -> PathBuf {
-    let p = dir.join("test.d");
-    std::fs::write(&p, PADS).unwrap();
+/// A copy of a fixture in `dir` (the corpus and fixtures are never written to).
+fn copy_fixture(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    std::fs::copy(fixture(name), &p).unwrap();
     p
+}
+
+/// Millimetres in `v` PADS basic units.
+fn bu(v: f64) -> f64 {
+    v * 0.0254 / 38100.0
+}
+
+fn field<'a>(fp: &'a ticad_model::Footprint, name: &str) -> &'a ticad_model::Field {
+    fp.fields.iter().find(|f| f.name == name).unwrap_or_else(|| panic!("no field {name}: {:?}", fp.fields))
+}
+
+fn segments(fp: &ticad_model::Footprint) -> Vec<(LayerId, i64, Point, Point)> {
+    fp.graphics
+        .iter()
+        .filter_map(|g| match &g.geom {
+            GraphicGeom::Simple(Shape::Segment { a, b }) => Some((g.layer, g.width, *a, *b)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn arcs(fp: &ticad_model::Footprint) -> Vec<(Point, Point, Point)> {
+    fp.graphics
+        .iter()
+        .filter_map(|g| match &g.geom {
+            GraphicGeom::Simple(Shape::Arc { start, mid, end }) => Some((*start, *mid, *end)),
+            _ => None,
+        })
+        .collect()
 }
 
 // req: REQ_LIB_082
 #[test]
 fn req_lib_082_pads_decal_library_listed_and_loaded() {
     let tmp = tmp_dir("pads-listed");
-    let path = write_pads(&tmp.0);
+    let path = copy_fixture(&tmp.0, "lcore2_decals_v9.d");
     let before = std::fs::read(&path).unwrap();
 
     // A library table entry of type pads, as KiCad's fp-lib-table writes it.
@@ -134,113 +103,260 @@ fn req_lib_082_pads_decal_library_listed_and_loaded() {
     assert!(PadsLibrary::from_table_entry("kicad", "x").is_err());
 
     assert!(lib.is_read_only());
-    assert_eq!(lib.list().unwrap(), vec!["DIP4", "LOSSY", "ORG", "RES0603"]);
-    let fp = lib.load("RES0603").unwrap();
-    assert_eq!(fp.lib_id, "RES0603");
+    assert_eq!(lib.list().unwrap(), vec!["0402", "0603", "HOLE2", "SOLDERPAD"]);
+    let fp = lib.load("0603").unwrap();
+    assert_eq!(fp.lib_id, "0603");
     assert_eq!(fp.pads.len(), 2);
     assert_eq!(fp.reference, "REF**");
-    assert_eq!(fp.value, "RES0603");
+    assert_eq!(fp.value, "0603");
     assert!(matches!(lib.load("nope"), Err(LibError::NotFound(_))));
 
     // Read-only: save and delete refuse and the file is untouched.
-    assert!(matches!(lib.save("RES0603", &fp), Err(LibError::ReadOnly(_))));
-    assert!(matches!(lib.delete("RES0603"), Err(LibError::ReadOnly(_))));
+    assert!(matches!(lib.save("0603", &fp), Err(LibError::ReadOnly(_))));
+    assert!(matches!(lib.delete("0603"), Err(LibError::ReadOnly(_))));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
     // In place: an edit of the file shows on the next call, with no conversion step.
-    std::fs::write(&path, PADS.replace("DIP4 I", "DIP4B I")).unwrap();
-    assert_eq!(lib.list().unwrap(), vec!["DIP4B", "LOSSY", "ORG", "RES0603"]);
+    let text = String::from_utf8(before).unwrap();
+    std::fs::write(&path, text.replace("SOLDERPAD        I", "SOLDERPAD2       I")).unwrap();
+    assert_eq!(lib.list().unwrap(), vec!["0402", "0603", "HOLE2", "SOLDERPAD2"]);
     assert_eq!(std::fs::read_dir(&tmp.0).unwrap().count(), 1);
+
+    // The real decals read as real decals: nothing of them is unknown or dropped but the labels
+    // of no counterpart and the hole with no copper size.
+    for name in ["0402", "0603", "SOLDERPAD2"] {
+        let (_, log) = lib.load_with_loss(name).unwrap();
+        assert!(log.is_empty(), "{name}: {}", log.to_text());
+    }
 }
 
 #[test]
 fn pads_units_and_rotations_match_fixture() {
     let tmp = tmp_dir("pads-geometry");
-    let lib = PadsLibrary::open(write_pads(&tmp.0));
+    let lib = PadsLibrary::open(copy_fixture(&tmp.0, "lcore2_decals_v9.d"));
 
-    // Metric decal: millimetres, Y up in the file and down in the model.
-    let r = lib.load("RES0603").unwrap();
-    let p1 = &r.pads[0];
-    assert_eq!(p1.number, "1");
+    // 0402 (written with unit M, in basic units): -2 is the top copper, so the pads are SMD on
+    // F.Cu; the -1 and 0 lines of size 0 add no copper. Terminals are without a pin name: 1 and 2.
+    let r = lib.load("0402").unwrap();
+    assert_eq!(r.pads.len(), 2);
+    let (p1, p2) = (&r.pads[0], &r.pads[1]);
+    assert_eq!((p1.number.as_str(), p2.number.as_str()), ("1", "2"));
     assert_eq!(p1.kind, PadKind::Smd);
     assert_eq!(p1.shape, PadShape::Rect);
-    assert!(close(p1.pos, -0.8, -0.5), "{:?}", p1.pos);
-    assert_eq!(p1.size, (nm(0.9), nm(0.9)));
+    assert!(close(p1.pos, -bu(675000.0), 0.0) && close(p2.pos, bu(675000.0), 0.0), "{:?} {:?}", p1.pos, p2.pos);
+    assert_eq!(p1.size, (nm(0.55), nm(0.55)));
+    assert!(p1.angle.abs() < 1e-9 && p1.drill.is_none());
     assert!(p1.layers.contains(LayerId::F_CU) && p1.layers.contains(LayerId::F_MASK) && p1.layers.contains(LayerId::F_PASTE));
-    let p2 = &r.pads[1];
-    assert_eq!(p2.shape, PadShape::Oval);
-    assert_eq!(p2.size, (nm(1.2), nm(0.8)));
-    assert!((p2.angle - 90.0).abs() < 1e-9);
-    let seg = r
-        .graphics
-        .iter()
-        .find_map(|g| match &g.geom {
-            GraphicGeom::Simple(Shape::Segment { a, b }) => Some((g.layer, g.width, *a, *b)),
-            _ => None,
-        })
-        .expect("segment");
-    assert_eq!(seg.0, LayerId::F_SILKS);
-    assert_eq!(seg.1, nm(0.127));
-    assert!(close(seg.2, -1.5, -1.0) && close(seg.3, 1.5, -1.0));
-    // The arc from (1,0) to (0,1) about the origin, counter-clockwise, passes (r, r) / sqrt 2.
-    let (s, m, e) = r
-        .graphics
-        .iter()
-        .find_map(|g| match &g.geom {
-            GraphicGeom::Simple(Shape::Arc { start, mid, end }) => Some((*start, *mid, *end)),
-            _ => None,
-        })
-        .expect("arc");
-    let h = std::f64::consts::FRAC_1_SQRT_2;
-    assert!(close(s, 1.0, 0.0) && close(e, 0.0, -1.0) && close(m, h, -h), "{s:?} {m:?} {e:?}");
-    let circle = r.graphics.iter().find(|g| matches!(g.geom, GraphicGeom::Simple(Shape::Circle { .. }))).expect("circle");
-    assert_eq!(circle.layer, LayerId::F_FAB);
-    if let GraphicGeom::Simple(Shape::Circle { radius, .. }) = circle.geom {
-        assert_eq!(radius, nm(0.3));
-    }
-    assert!(r.graphics.iter().any(|g| matches!(&g.geom, GraphicGeom::Text { .. })), "the text record is read");
+    assert!(!p1.layers.contains(LayerId::B_CU));
+    // Two open lines of 0.1016 mm on the silkscreen (level 0), Y up in the file and down here.
+    let segs = segments(&r);
+    assert_eq!(segs.len(), 2);
+    assert!(segs.iter().all(|s| s.0 == LayerId::F_SILKS && s.1 == nm(0.1016)));
+    assert!(close(segs[0].2, bu(-211500.0), -bu(375000.0)) && close(segs[0].3, bu(216000.0), -bu(375000.0)), "{segs:?}");
+    // The labels of the decal: Ref.Des. and Part Type, with the font line of version 9 between
+    // the attribute line and the name.
+    let rf = field(&r, "Reference");
+    assert!(close(rf.position, bu(-1605000.0), bu(375000.0)), "{:?}", rf.position);
+    assert_eq!(rf.size, (nm(1.2), nm(1.2)));
+    assert_eq!(rf.style.thickness, nm(0.1));
+    let vf = field(&r, "Value");
+    assert!(close(vf.position, bu(-1545000.0), bu(240000.0)), "{:?}", vf.position);
+    assert_eq!(vf.layer, LayerId::F_FAB);
 
-    // Imperial decal: mils to millimetres.
-    let d = lib.load("DIP4").unwrap();
-    assert_eq!(d.pads.len(), 4);
-    let a = &d.pads[0];
+    // 0603 (unit I): a rectangular finger 0.609 mm high and 0.889 mm long, no rotation; the
+    // outline is five points with the first repeated, so four sides.
+    let d = lib.load("0603").unwrap();
+    let (a, b) = (&d.pads[0], &d.pads[1]);
+    // The terminals are `T0 -914400 0 -914400` and `T0 914400 0 914400`: x 0, y -0.6096 mm (below, Y up) and +0.6096.
+    assert!(close(a.pos, 0.0, 0.6096) && close(b.pos, 0.0, -0.6096), "{:?} {:?}", a.pos, b.pos);
+    assert_eq!(a.size, (nm(0.889), nm(0.6096)));
+    assert_eq!(a.shape, PadShape::Rect);
+    assert_eq!(segments(&d).len(), 4);
+    assert!(close(field(&d, "Reference").position, 0.7366, -0.4572));
+    assert!(close(field(&d, "Value").position, 0.7366, 1.0668));
+
+    // SOLDERPAD: the finger orientation is 90 (the first value of `RF 90.000 2286000 0`), the
+    // length 2286000 and the offset 0; the pad is 1.524 long and 0.762 high, turned 90 degrees.
+    let s = lib.load("SOLDERPAD").unwrap();
+    assert_eq!(s.pads.len(), 1);
+    assert_eq!(s.pads[0].size, (nm(1.524), nm(0.762)));
+    assert!((s.pads[0].angle - 90.0).abs() < 1e-9, "{}", s.pads[0].angle);
+    assert!(close(s.pads[0].pos, 0.0, 0.0));
+    let sides = segments(&s);
+    assert_eq!(sides.len(), 4, "a closed piece of five points, the first repeated");
+    assert!(sides.iter().all(|g| g.1 == nm(0.127)));
+    // The labels are centred: no justification beyond the centre.
+    assert!(close(field(&s, "Value").position, bu(4050000.0), bu(1275000.0)));
+
+    // HOLE2: a stack of one hole (`-2 0 R 3000000 N`): size 0 with a drill of 2 mm that is not
+    // plated is an unplated hole.
+    let (h, log) = lib.load_with_loss("HOLE2").unwrap();
+    assert_eq!(h.pads.len(), 1);
+    assert_eq!(h.pads[0].kind, PadKind::NpThruHole);
+    assert_eq!(h.pads[0].shape, PadShape::Circle);
+    assert_eq!(h.pads[0].drill.as_ref().unwrap().size, (nm(2.0), nm(2.0)));
+    assert_eq!(h.pads[0].size, (nm(2.0), nm(2.0)));
+    assert_eq!(log.len(), 1, "{}", log.to_text());
+    assert!(log.entries()[0].reason.contains("no copper size"));
+}
+
+#[test]
+fn pads_through_hole_decals_drill_plating_and_fingers() {
+    let tmp = tmp_dir("pads-thru");
+    let lib = PadsLibrary::open(copy_fixture(&tmp.0, "v9_through_hole_mils.d"));
+    assert_eq!(lib.list().unwrap(), vec!["BOTTOM", "HDR2", "JACK", "LOSSY"]);
+
+    // HDR2 (mils): pin 1 has its own stack (`-2 60 S 0 32 P`: corner 0, drill 32, plated), pin
+    // 2 falls back to the default stack (`-2 60 R 32 P`).
+    let h = lib.load("HDR2").unwrap();
+    assert_eq!(h.pads.len(), 2);
+    let (a, b) = (&h.pads[0], &h.pads[1]);
     assert_eq!(a.kind, PadKind::ThruHole);
-    assert_eq!(a.shape, PadShape::Rect, "pin 1 has its own stack");
+    assert_eq!(a.shape, PadShape::Rect);
     assert_eq!(a.size, (nm(1.524), nm(1.524)));
     assert_eq!(a.drill.as_ref().unwrap().size, (nm(0.8128), nm(0.8128)));
+    assert!(a.layers.contains(LayerId::F_CU) && a.layers.contains(LayerId::B_CU));
     assert!(close(a.pos, 0.0, 0.0));
-    // Oval finger turned 90 degrees, shifted 50 mil along its axis (up in the file).
-    let b = &d.pads[1];
-    assert_eq!(b.shape, PadShape::Oval);
-    assert_eq!(b.size, (nm(2.54), nm(1.524)));
-    assert!((b.angle - 90.0).abs() < 1e-9);
-    assert!(close(b.pos, 2.54, -1.27), "{:?}", b.pos);
-    // Rectangular finger turned 45 degrees (the corner parameter is skipped).
-    let c = &d.pads[2];
-    assert_eq!(c.shape, PadShape::Rect);
-    assert_eq!(c.size, (nm(3.048), nm(1.524)));
-    assert!((c.angle - 45.0).abs() < 1e-9);
-    // Default stack: round. Pin 4: unplated hole.
-    let e = &d.pads[3];
-    assert_eq!(e.kind, PadKind::NpThruHole);
-    assert_eq!(e.shape, PadShape::Circle);
-    assert_eq!(e.drill.as_ref().unwrap().size, (nm(1.016), nm(1.016)));
-    // The closed outline is a rectangle of four segments: 400 x 200 mil.
-    let segs: Vec<_> = d.graphics.iter().filter(|g| matches!(g.geom, GraphicGeom::Simple(Shape::Segment { .. }))).collect();
-    assert_eq!(segs.len(), 4);
-    assert!(segs.iter().all(|g| g.width == nm(0.254)));
+    assert_eq!(b.kind, PadKind::ThruHole);
+    assert_eq!(b.shape, PadShape::Circle);
+    assert_eq!(b.size, (nm(1.524), nm(1.524)));
+    assert_eq!(b.drill.as_ref().unwrap().size, (nm(0.8128), nm(0.8128)));
+    assert!(close(b.pos, 2.54, 0.0));
+    // The labels: Ref.Des. at (0, -80) mil, Part Type at (0, 200) mil; Y flips.
+    let rf = field(&h, "Reference");
+    assert!(close(rf.position, 0.0, 2.032), "{:?}", rf.position);
+    assert_eq!(rf.size, (nm(1.27), nm(1.27)));
+    assert!(close(field(&h, "Value").position, 0.0, -5.08));
+    // The free text PIN1 at (0, -150) mil turned 90 degrees, on level 26 (silkscreen).
+    let (t, tl) = h
+        .graphics
+        .iter()
+        .find_map(|g| match &g.geom {
+            GraphicGeom::Text { item, .. } if item.text == "PIN1" => Some((item, g.layer)),
+            _ => None,
+        })
+        .expect("free text");
+    assert_eq!((t.text.as_str(), tl), ("PIN1", LayerId::F_SILKS));
+    assert!(close(t.at, 0.0, 3.81), "{:?}", t.at);
+    assert!((t.angle - 90.0).abs() < 1e-9);
+    assert_eq!(t.size.0, nm(1.016));
 
-    // The decal origin is subtracted: pin 1 of ORG sits at (50, 50) mil in the file.
-    let o = lib.load("ORG").unwrap();
-    assert!(close(o.pads[0].pos, 0.0, 0.0), "{:?}", o.pads[0].pos);
-    assert!(close(o.pads[1].pos, 2.54, 0.0), "{:?}", o.pads[1].pos);
-    assert_eq!(o.pads[0].size, (nm(1.016), nm(1.016)));
+    // Pieces: `CLOSED 5 10 1 26` has the line style before the level (silkscreen 26), `OPEN 2 8 21`
+    // is on the assembly layer 21 (F.Fab).
+    let segs = segments(&h);
+    let silk: Vec<_> = segs.iter().filter(|s| s.0 == LayerId::F_SILKS && s.1 == nm(0.254)).collect();
+    assert_eq!(silk.len(), 5, "four sides of the closed piece and the line before the arc: {segs:?}");
+    let fab: Vec<_> = segs.iter().filter(|s| s.0 == LayerId::F_FAB).collect();
+    assert_eq!(fab.len(), 1);
+    assert!(close(fab[0].2, -1.27, -0.762) && close(fab[0].3, 3.81, -0.762));
+    assert_eq!(fab[0].1, nm(0.2032));
+    // The open line of the arc piece: from (-60, 40) to the arc start (-60, 100) mil, then the
+    // arc (centre (0, 100), radius 60 mil; begin angle 180.0, sweep -90.0 degrees) to (0, 160)
+    // mil through 135 degrees.
+    let line = segs.iter().find(|s| s.1 == nm(0.254) && close(s.2, -1.524, -1.016)).expect("line before the arc");
+    assert!(close(line.3, -1.524, -2.54), "{line:?}");
+    let arc = arcs(&h);
+    assert_eq!(arc.len(), 1);
+    let m = 60.0 * 0.0254 * std::f64::consts::FRAC_1_SQRT_2;
+    assert!(close(arc[0].0, -1.524, -2.54), "{:?}", arc[0]);
+    assert!(close(arc[0].1, -m, -(100.0 * 0.0254 + m)), "{:?}", arc[0]);
+    assert!(close(arc[0].2, 0.0, -4.064), "{:?}", arc[0]);
+    // The circle on level 26 is given by the ends of its diameter: (100, -100) and (140, -100) mil.
+    let circle = h.graphics.iter().find_map(|g| match &g.geom {
+        GraphicGeom::Simple(Shape::Circle { center, radius, .. }) => Some((g.layer, g.width, *center, *radius)),
+        _ => None,
+    });
+    let (cl, cw, cc, cr) = circle.expect("circle");
+    assert_eq!((cl, cw, cr), (LayerId::F_SILKS, nm(0.2032), nm(0.508)));
+    assert!(close(cc, 3.048, 2.54), "{cc:?}");
+
+    // JACK: pin 1 is an oval finger turned 90 degrees (`OF 90.000 120 20`, drill 40 plated):
+    // 120 by 60 mil, its copper shifted 20 mil along the finger from the hole.
+    let j = lib.load("JACK").unwrap();
+    assert_eq!(j.pads.len(), 3);
+    let o = &j.pads[0];
+    assert_eq!(o.kind, PadKind::ThruHole);
+    assert_eq!(o.shape, PadShape::Oval);
+    assert_eq!(o.size, (nm(3.048), nm(1.524)));
+    assert!((o.angle - 90.0).abs() < 1e-9);
+    assert_eq!(o.drill.as_ref().unwrap().size, (nm(1.016), nm(1.016)));
+    assert!(close(o.pos, 0.0, -0.508), "{:?}", o.pos);
+    // Pin 2: a rectangular finger with corner 10 mil, drill 40, not plated.
+    let r = &j.pads[1];
+    assert_eq!(r.kind, PadKind::NpThruHole);
+    assert!(matches!(r.shape, PadShape::RoundRect { rratio } if (rratio - 0.2).abs() < 1e-6), "{:?}", r.shape);
+    assert_eq!(r.size, (nm(2.54), nm(1.27)));
+    assert_eq!(r.drill.as_ref().unwrap().size, (nm(1.016), nm(1.016)));
+    assert!(close(r.pos, 5.08, 0.0));
+    // Pin 3: the drill and the slot are on the `PAD` line: `PAD 3 1 40 0 80 0` is a 40 mil hole
+    // slotted 80 mil long along the X axis.
+    let sl = &j.pads[2];
+    assert_eq!(sl.kind, PadKind::ThruHole);
+    assert_eq!(sl.shape, PadShape::Circle);
+    assert_eq!(sl.drill.as_ref().unwrap().size, (nm(2.032), nm(1.016)));
+
+    // A pad that has copper on the bottom only is a bottom SMD pad.
+    let bt = lib.load("BOTTOM").unwrap();
+    assert_eq!(bt.pads[0].kind, PadKind::Smd);
+    assert!(bt.pads[0].layers.contains(LayerId::B_CU) && bt.pads[0].layers.contains(LayerId::B_PASTE));
+    assert!(!bt.pads[0].layers.contains(LayerId::F_CU));
+    assert_eq!(bt.pads[0].size, (nm(1.2), nm(1.2)));
+}
+
+#[test]
+fn pads_arcs_start_at_the_first_point_and_sweep_in_tenths_of_a_degree() {
+    // `x1 y1 ab aa llx lly urx ury`: (x1, y1) is the start, ab the begin angle and aa the sweep,
+    // both in tenths of a degree; the box bounds the circle.
+    let src = "*PADS-LIBRARY-PCB-DECALS-V9*\n\
+        A M 0 0 3 0 0 0 0\n\
+        OPEN 2 0.1 1 26\n\
+        10 0 0 900 -10 -10 10 10\n\
+        0 10\n\
+        OPEN 2 0.1 26\n\
+        0 10 900 -900 -10 -10 10 10\n\
+        10 0\n\
+        OPEN 2 0.1 26\n\
+        0 -10 2700 3600 -10 -10 10 10\n\
+        0 -10\n";
+    let decals = parse_decals(src).unwrap();
+    assert_eq!(decals[0].pieces[0].coords[0].arc.map(|a| (a.start_angle, a.sweep)), Some((0.0, 90.0)));
+    let (text, log) = decal_to_kicad_mod(&decals[0], "x.d");
+    assert!(log.is_empty(), "{}", log.to_text());
+    let (fp, _) = ticad_model::read::read_footprint_file(&text).unwrap();
+    let h = std::f64::consts::FRAC_1_SQRT_2 * 10.0;
+    let arc = arcs(&fp);
+    assert_eq!(arc.len(), 2, "{text}");
+    // 0 degrees, sweep +90 (counter-clockwise): (10, 0) through 45 degrees to (0, 10); Y flips.
+    assert!(close(arc[0].0, 10.0, 0.0) && close(arc[0].1, h, -h) && close(arc[0].2, 0.0, -10.0), "{:?}", arc[0]);
+    // 90 degrees, sweep -90 (clockwise): (0, 10) through 45 degrees to (10, 0).
+    assert!(close(arc[1].0, 0.0, -10.0) && close(arc[1].1, h, -h) && close(arc[1].2, 10.0, 0.0), "{:?}", arc[1]);
+    // A sweep of 360 degrees is a circle.
+    let circles = fp.graphics.iter().filter(|g| matches!(g.geom, GraphicGeom::Simple(Shape::Circle { .. }))).count();
+    assert_eq!(circles, 1, "{text}");
+}
+
+#[test]
+fn pads_versions_before_9_have_no_font_line() {
+    let src = "*PADS-LIBRARY-PCB-DECALS-V5*\n\
+        R5 I 0 0 0 1 1 1 1\n\
+        0 0 0.000 26 50 5 N LEFT DOWN\n\
+        NOTE\n\
+        VALUE 0 100 0.000 1 50 5 N LEFT DOWN\n\
+        Ref.Des.\n\
+        T0 0 0 0\n\
+        PAD 0 1\n\
+        -2 60 R\n";
+    let decals = parse_decals(src).unwrap();
+    assert_eq!(decals[0].texts[0].text, "NOTE");
+    assert_eq!(decals[0].labels[0].name, "Ref.Des.");
+    assert_eq!(decals[0].terminals[0].pin, "1");
+    assert!(decals[0].unknown.is_empty());
 }
 
 #[test]
 fn pads_unsupported_items_recorded_in_loss_log() {
     let tmp = tmp_dir("pads-loss");
-    let lib = PadsLibrary::open(write_pads(&tmp.0));
+    let lib = PadsLibrary::open(copy_fixture(&tmp.0, "v9_through_hole_mils.d"));
 
     let (fp, log) = lib.load_with_loss("LOSSY").unwrap();
     assert_eq!(fp.pads.len(), 2);
@@ -248,14 +364,15 @@ fn pads_unsupported_items_recorded_in_loss_log() {
     assert_eq!(dropped, vec!["record", "KPTCLS", "OPEN", "label"]);
     let layer = log.entries().iter().find(|e| e.item == "OPEN").unwrap();
     assert!(layer.reason.contains("layer 77"));
-    assert_eq!(layer.location.file.as_deref(), Some("test.d"));
+    assert_eq!(layer.location.file.as_deref(), Some("v9_through_hole_mils.d"));
     assert!(layer.location.line.is_some());
     assert_eq!(layer.location.path.as_deref(), Some("LOSSY/OPEN"));
     let approx: Vec<&str> = log.entries().iter().filter(|e| e.kind == LossKind::ApproximatedObject).map(|e| e.reason.as_str()).collect();
     assert_eq!(approx.len(), 2, "{approx:?}");
-    assert!(approx.iter().all(|r| r.contains("RA")));
+    assert!(approx[0].contains("XYZ"), "{approx:?}");
+    assert!(approx[1].contains("chamfer"), "{approx:?}");
     // The log is per footprint.
-    assert!(lib.loss_log("RES0603").unwrap().is_empty());
+    assert!(lib.loss_log("HDR2").unwrap().is_empty());
 }
 
 #[test]
@@ -265,26 +382,36 @@ fn pads_malformed_input_is_an_error_not_a_panic() {
     assert!(parse_decals("*PADS-LIBRARY-LINE-ITEMS-V9*\n").is_err());
     assert!(parse_decals("*PADS-LIBRARY-PCB-DECALS-V9*\n").is_err());
     assert!(parse_decals("*PADS-LIBRARY-PCB-DECALS-V9*\nOPEN 2 1 26\n").is_err());
-    let head = "*PADS-LIBRARY-PCB-DECALS-V9*\nX I 0 0 0 0 0 0 0 0\n";
-    assert!(parse_decals(&format!("{head}OPEN 2 1 26\n0 0\n")).is_err(), "truncated piece");
-    assert!(parse_decals(&format!("{head}OPEN 99999999999 1 26\n0 0\n")).is_err(), "huge count");
-    assert!(parse_decals(&format!("{head}OPEN 2 1 26\n0 nan\n1 1\n")).is_err());
-    assert!(parse_decals(&format!("{head}OPEN 2 1 26\n0 1e300\n1 1\n")).is_err());
-    assert!(parse_decals(&format!("{head}PAD 0 5 0 P\n1 60 R\n")).is_err(), "truncated stack");
-    assert!(parse_decals(&format!("{head}0 0 0 26 1 1 0 0\n")).is_err(), "text without its line");
-    assert!(parse_decals(&format!("{head}\"Ref.Des. 0 0\n")).is_err());
-    assert!(parse_decals(&format!("{head}OPEN 2 1 26\n0 0\n1 1\nT0 0 0 0 1\nPAD 0 1 0 P\n1 1 R\n")).is_ok());
+    let head = "*PADS-LIBRARY-PCB-DECALS-V9*\n";
+    let dec = |counts: &str| format!("{head}X I 0 0 {counts}\n");
+    assert!(parse_decals(&format!("{}OPEN 2 1 26\n0 0\n", dec("1 0 0 0 0"))).is_err(), "truncated piece");
+    assert!(parse_decals(&format!("{}OPEN 99999999999 1 26\n0 0\n", dec("1 0 0 0 0"))).is_err(), "huge count");
+    assert!(parse_decals(&dec("99999999999 0 0 0 0")).is_err(), "huge decal count");
+    assert!(parse_decals(&format!("{}OPEN 2 1 26\n0 nan\n1 1\n", dec("1 0 0 0 0"))).is_err());
+    assert!(parse_decals(&format!("{}OPEN 2 1 26\n0 1e300\n1 1\n", dec("1 0 0 0 0"))).is_err());
+    assert!(parse_decals(&format!("{}PAD 0 5\n1 60 R\n", dec("0 0 1 0 0"))).is_err(), "truncated stack");
+    assert!(parse_decals(&format!("{}PAD 0 1 x\n1 60 R\n", dec("0 0 1 0 0"))).is_ok(), "an unknown header token is ignored");
+    assert!(parse_decals(&format!("{}PAD 0 1\n-2 6\n", dec("0 0 1 0 0"))).is_err(), "stack line without a shape");
+    assert!(parse_decals(&format!("{}PAD 0 1\n-2 6 R 1e300\n", dec("0 0 1 0 0"))).is_err());
+    assert!(parse_decals(&format!("{}0 0 0 26 1 1 N LEFT UP\n", dec("0 0 0 1 0"))).is_err(), "text without its font and text lines");
+    assert!(parse_decals(&format!("{}VALUE 0 0 0\nfont\nRef.Des.\n", dec("0 0 0 0 1"))).is_err(), "short label line");
+    assert!(parse_decals(&format!("{}T0 0 0\n", dec("0 1 0 0 0"))).is_err(), "short terminal");
+    assert!(parse_decals(&format!("{}Q0 0 0 0\n", dec("0 1 0 0 0"))).is_err(), "not a terminal");
+    assert!(parse_decals(&format!("{}OPEN 2 1 26\n0 0\n1 1\nT0 0 0 0 1\nPAD 0 1\n1 1 R\n", dec("1 1 1 0 0"))).is_ok());
     assert!(parse_decals("*PADS-LIBRARY-PCB-DECALS-V9*\n\0\0\0").unwrap_err().to_string().contains("binary"));
 
-    // Every prefix of the fixture parses or errors, and a decal that parses builds a footprint.
-    for i in 0..PADS.len() {
-        if !PADS.is_char_boundary(i) {
-            continue;
-        }
-        if let Ok(decals) = parse_decals(&PADS[..i]) {
-            for d in &decals {
-                let (text, _) = decal_to_kicad_mod(d, "x.d");
-                assert!(ticad_model::read::read_footprint_file(&text).is_ok(), "{text}");
+    // Every prefix of the fixtures parses or errors, and a decal that parses builds a footprint.
+    for name in ["lcore2_decals_v9.d", "v9_through_hole_mils.d"] {
+        let full = std::fs::read_to_string(fixture(name)).unwrap();
+        for i in 0..full.len() {
+            if !full.is_char_boundary(i) {
+                continue;
+            }
+            if let Ok(decals) = parse_decals(&full[..i]) {
+                for d in &decals {
+                    let (text, _) = decal_to_kicad_mod(d, "x.d");
+                    assert!(ticad_model::read::read_footprint_file(&text).is_ok(), "{text}");
+                }
             }
         }
     }
@@ -422,6 +549,10 @@ fn allegro_binary_file_gives_actionable_message() {
     std::fs::write(tmp.0.join("QFP44.psm"), b"\x00\x0e\x01\x02 allegro binary \x00\xff\xfe").unwrap();
     std::fs::write(tmp.0.join("logo.dra"), vec![0u8; 64]).unwrap();
     std::fs::write(tmp.0.join("photo.png"), b"\x89PNG\r\n\x1a\n\x00\x00").unwrap();
+    // Padstacks and boards are binary Allegro files too, but they are not symbols: they are not
+    // listed as footprints that need an export.
+    std::fs::write(tmp.0.join("via10.pad"), b"\x00\x01 padstack \x00").unwrap();
+    std::fs::write(tmp.0.join("main.brd"), vec![0u8; 64]).unwrap();
     let lib = AllegroLibrary::open(&tmp.0);
 
     // Binary files are listed, with a status that names the export needed.
