@@ -581,6 +581,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::netgroup::changed(orig_board, b) {
         let _ = ticad_model::netgroup::write(b, &mut root);
     }
+    if ticad_model::wire_bond::changed(orig_board, b) {
+        let _ = ticad_model::wire_bond::write(b, &mut root);
+    }
     patch_setup_mask_paste(orig_board, b, &mut root);
     if orig.child("layers").is_none() && root != *orig {
         // Saved from a skeleton (a minimal file, or an imported board): KiCad needs the header

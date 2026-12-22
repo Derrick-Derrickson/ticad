@@ -475,6 +475,50 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
         "via.place" => Params::new().text("at", "120,100"),
+        "place.wire_bond" => {
+            let b = e.board().unwrap();
+            let mut same_net_pads: Option<(String, String)> = None;
+            'outer: for (fi, fp) in b.footprints.iter().enumerate() {
+                for p1 in &fp.pads {
+                    if p1.uuid.is_empty() || p1.net.is_none() {
+                        continue;
+                    }
+                    for fp2 in b.footprints.iter().skip(fi + 1) {
+                        if let Some(p2) = fp2.pads.iter().find(|p| !p.uuid.is_empty() && p.net == p1.net) {
+                            same_net_pads = Some((p1.uuid.clone(), p2.uuid.clone()));
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            let (dp, fp) = same_net_pads.unwrap_or_default();
+            Params::new().text("die_pad", &dp).text("finger_pad", &fp)
+        }
+        "edit.wire_bond" => {
+            let b = e.board().unwrap();
+            let mut same_net_pads: Option<(String, String)> = None;
+            'outer2: for (fi, fp) in b.footprints.iter().enumerate() {
+                for p1 in &fp.pads {
+                    if p1.uuid.is_empty() || p1.net.is_none() {
+                        continue;
+                    }
+                    for fp2 in b.footprints.iter().skip(fi + 1) {
+                        if let Some(p2) = fp2.pads.iter().find(|p| !p.uuid.is_empty() && p.net == p1.net) {
+                            same_net_pads = Some((p1.uuid.clone(), p2.uuid.clone()));
+                            break 'outer2;
+                        }
+                    }
+                }
+            }
+            let (dp, fp) = same_net_pads.unwrap_or_default();
+            let _ = e.invoke("place.wire_bond", Params::new().text("die_pad", &dp).text("finger_pad", &fp));
+            let wb_uuid = e.board().unwrap().wire_bonds.iter().last().map(|w| w.uuid.clone()).unwrap_or_default();
+            Params::new().text("uuid", &wb_uuid).text("diameter", "0.03mm")
+        }
+        "place.wire_bonds_auto" => {
+            let die_ref = e.board().unwrap().footprints.iter().find(|f| f.pads.iter().any(|p| !p.net.is_none())).map(|f| f.reference.clone()).unwrap_or_default();
+            Params::new().text("die_ref", &die_ref)
+        }
         "via.array" => Params::new()
             .text("kind", "rect")
             .with("rows", EValue::Int(2))

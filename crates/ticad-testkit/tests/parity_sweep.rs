@@ -104,6 +104,8 @@ const CASES: &[Case] = &[
     Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     Case { id: "place.pick", pre: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: Some("place.pick UP1 x=25 y=25") },
     Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
+    Case { id: "place.wire_bond", pre: &["object.set J1.1 Net=GND"], line: Some("place.wire_bond U1:1 J1:1 0.025mm gold standard:0.15mm") },
+    Case { id: "edit.wire_bond", pre: &["object.set J1.1 Net=GND", "place.wire_bond U1:1 J1:1"], line: Some("edit.wire_bond 0 diameter=0.03mm material=copper") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
     Case { id: "room.move", pre: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: Some("room.move RF 5,10") },
     Case { id: "text.move", pre: &[], line: Some("text.move U1 reference +2,-3") },

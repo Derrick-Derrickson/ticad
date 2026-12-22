@@ -221,7 +221,8 @@ fn item_bounds(item: &ticad_model::Item) -> Option<ticad_model::Rect> {
         | Item::Dimension(_)
         | Item::Table(_)
         | Item::Barcode(_)
-        | Item::Leader(_) => return None,
+        | Item::Leader(_)
+        | Item::WireBond(_) => return None,
     })
 }
 

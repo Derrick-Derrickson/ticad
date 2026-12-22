@@ -547,6 +547,7 @@ impl Codec for ItemKind {
             ItemKind::Barcode => 17,
             ItemKind::Leader => 18,
             ItemKind::Generated => 19,
+            ItemKind::WireBond => 20,
         });
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -571,6 +572,7 @@ impl Codec for ItemKind {
             17 => Ok(ItemKind::Barcode),
             18 => Ok(ItemKind::Leader),
             19 => Ok(ItemKind::Generated),
+            20 => Ok(ItemKind::WireBond),
             v => Err(err(format!("invalid ItemKind {v}"))),
         }
     }
@@ -943,6 +945,7 @@ impl Codec for Item {
             Item::Barcode(v) => { enc.u8(17); v.encode(enc); }
             Item::Leader(v) => { enc.u8(18); v.encode(enc); }
             Item::Generated(v) => { enc.u8(19); v.encode(enc); }
+            Item::WireBond(v) => { enc.u8(20); v.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -967,6 +970,7 @@ impl Codec for Item {
             17 => Ok(Item::Barcode(Barcode::decode(dec)?)),
             18 => Ok(Item::Leader(Leader::decode(dec)?)),
             19 => Ok(Item::Generated(Generated::decode(dec)?)),
+            20 => Ok(Item::WireBond(ticad_model::wire_bond::WireBond::decode(dec)?)),
             v => Err(err(format!("invalid Item tag {v}"))),
         }
     }
@@ -2718,6 +2722,44 @@ impl Codec for Barcode {
             quiet: Nm::decode(dec)?,
             ecc: QrEcc::decode(dec)?,
             inverted: bool::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ticad_model::wire_bond::LoopProfile {
+    fn encode(&self, enc: &mut Encoder) {
+        self.kind.encode(enc);
+        self.height.encode(enc);
+        self.points.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            kind: String::decode(dec)?,
+            height: Nm::decode(dec)?,
+            points: Vec::<Point>::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ticad_model::wire_bond::WireBond {
+    fn encode(&self, enc: &mut Encoder) {
+        self.uuid.encode(enc);
+        self.die_pad.encode(enc);
+        self.finger_pad.encode(enc);
+        self.diameter.encode(enc);
+        self.material.encode(enc);
+        self.loop_profile.encode(enc);
+        self.net.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            uuid: String::decode(dec)?,
+            die_pad: String::decode(dec)?,
+            finger_pad: String::decode(dec)?,
+            diameter: Nm::decode(dec)?,
+            material: String::decode(dec)?,
+            loop_profile: ticad_model::wire_bond::LoopProfile::decode(dec)?,
+            net: NetId::decode(dec)?,
         })
     }
 }
