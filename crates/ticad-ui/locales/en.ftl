@@ -1116,6 +1116,7 @@ drc-check-track-segment-length = Track Segment Length
 drc-check-track-not-centered-on-via = Track Not Centered on Via
 drc-check-smd-entry = SMD Entry
 drc-check-smd-fanout = SMD Fanout
+drc-check-assembly-spacing = Assembly Spacing
 drc-check-text-height = Text Height
 drc-check-text-thickness = Text Thickness
 drc-check-text-on-edge-cuts = Text on Edge.Cuts
