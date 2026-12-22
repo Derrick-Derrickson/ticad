@@ -39,6 +39,7 @@ const DRAW_LIMIT: usize = 200;
 const NOT_SWEPT: &[(&str, &str)] = &[
     ("board.open", "opens a board: it is not an edit of one"),
     ("board.new", "replaces the open board with a new file"),
+    ("project.open_file", "opens a board of the project: it is not an edit of one"),
     ("import.board", "opens an imported board as a new board: it is not an edit of one"),
     ("board.save", "writes a file outside the board"),
     ("board.save_template", "writes a template directory"),

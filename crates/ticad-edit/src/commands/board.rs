@@ -1,6 +1,8 @@
 //! Board and file family: open, save, info, new, outline, netlist import, rules reload.
 //! Handlers only convert parameters and call the `Engine` methods; replies are unchanged.
 
+use crate::documents::DocumentsHandle;
+use crate::net_colours::NetColoursHandle;
 use crate::params::{ParamSpec, ParamType};
 use crate::prefs::{PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
@@ -65,6 +67,27 @@ pub fn register_board_prefs(schema: &mut PrefSchema) {
     }
 }
 
+/// Open the board at `path` for `board.open` and `project.open_file`: queued to the document
+/// tabs when a GUI is attached. `shown` names the board in the reply to a queued open.
+pub(super) fn open_board(
+    e: &mut Engine,
+    docs: &DocumentsHandle,
+    net_colours: &NetColoursHandle,
+    path: &Path,
+    shown: &str,
+) -> Reply {
+    if !shown.is_empty() && docs.request_open(path) {
+        return Reply::text(format!("board open requested {shown}"));
+    }
+    let res = e.open(path);
+    if res.is_ok()
+        && let Some(bp) = e.board_path()
+    {
+        let _ = net_colours.load_from_project(&bp);
+    }
+    reply(res)
+}
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let _ = reg.prefs().register_schema(register_board_prefs);
     let docs_open = reg.documents();
@@ -79,17 +102,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(move |e: &mut Engine, p| {
             let path_str = p.str("path").unwrap_or_default();
-            let path = PathBuf::from(path_str);
-            if !path_str.is_empty() && docs_open.request_open(&path) {
-                return Reply::text(format!("board open requested {path_str}"));
-            }
-            let res = e.open(&path);
-            if res.is_ok()
-                && let Some(bp) = e.board_path()
-            {
-                let _ = net_colours_open.load_from_project(&bp);
-            }
-            reply(res)
+            open_board(e, &docs_open, &net_colours_open, &PathBuf::from(path_str), path_str)
         }),
     )?;
 
