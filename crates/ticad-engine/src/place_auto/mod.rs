@@ -3,4 +3,5 @@
 pub mod density;
 pub mod pack;
 pub mod reannotate;
+pub mod score_stage;
 pub mod unplaced;

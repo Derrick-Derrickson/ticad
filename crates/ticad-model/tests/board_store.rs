@@ -71,6 +71,7 @@ fn footprint_n(n: usize) -> Footprint {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
             fab_property: FabProperty::None,
             uuid: format!("p{n}"),
         }],
