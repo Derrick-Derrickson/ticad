@@ -3864,10 +3864,12 @@ name = "ticad-interop"
 version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
+ "quick-xml",
  "serde_json",
  "ticad-core",
  "ticad-drc",
  "ticad-geom",
+ "ticad-lib",
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",
@@ -4025,6 +4027,7 @@ dependencies = [
  "ticad-core",
  "ticad-geom",
  "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -4093,6 +4096,7 @@ dependencies = [
  "ticad-core",
  "ticad-drc",
  "ticad-geom",
+ "ticad-gpu",
  "ticad-model",
  "ticad-render",
  "ticad-rules",

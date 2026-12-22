@@ -453,3 +453,4 @@ lib.table_add
 lib.table_edit
 lib.table_list
 lib.table_remove
+place.reannotate
