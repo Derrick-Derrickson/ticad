@@ -413,11 +413,12 @@ fn constraints_table_frame_cost_on_largest_board() {
     };
 
     // Warm up one frame, then verify virtualisation and average over 10 frames.
-    let _ = ctx.run_ui(raw_input.clone(), |ui| {
+    let mut out = ctx.run_ui(raw_input.clone(), |ui| {
         egui::CentralPanel::default().show(ui, |ui| {
             panel.ui(ui, state);
         });
     });
+    out.textures_delta.clear();
     let rendered = panel.last_rendered_range();
     assert!(
         !rendered.is_empty() && rendered.len() <= 60,
@@ -427,11 +428,12 @@ fn constraints_table_frame_cost_on_largest_board() {
 
     let start = Instant::now();
     for _ in 0..10 {
-        let _ = ctx.run_ui(raw_input.clone(), |ui| {
+        let mut out = ctx.run_ui(raw_input.clone(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
                 panel.ui(ui, state);
             });
         });
+        out.textures_delta.clear();
     }
     let per_frame = start.elapsed() / 10;
     assert!(
@@ -853,4 +855,161 @@ fn req_rul_002_clear_length_limit_preserves_other_limit() {
     let row_after_clear_max = after_clear_max.rows.iter().find(|r| r.id == row_id).unwrap();
     assert_eq!(row_after_clear_max.cells[5].display_str(), "10.000");
     assert_ne!(row_after_clear_max.cells[6].display_str(), "25.000");
+}
+
+// req: REQ_RUL_002
+#[test]
+fn req_rul_002_compound_and_two_scope_rules_preserved_on_edit() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1400, 900]);
+    kit.render_initial();
+
+    invoke_ok(
+        &mut kit,
+        "netclass.set",
+        Params::new()
+            .text("name", "Power")
+            .text("settings", "width=0.5 clearance=0.3 via=0.8/0.4"),
+    );
+
+    let net_a = {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        snap.board
+            .nets
+            .iter()
+            .skip(1)
+            .find(|n| !n.is_empty())
+            .expect("corpus board must have a named net")
+            .clone()
+    };
+
+    // Add a narrower compound rule on net_a (e.g. NetName && B.Type == 'via') and a two-scope
+    // class-pair clearance rule (Power <-> Default). Neither is a single-scope row rule.
+    invoke_ok(
+        &mut kit,
+        "rule.add",
+        Params::new()
+            .text("name", "narrow_net_via_clr")
+            .text("kind", "clearance")
+            .text("scope_a", &format!("A.NetName == '{net_a}' && B.Type == 'via'"))
+            .text("scope_b", "-")
+            .text("values", "min=0.9 opt=0.9"),
+    );
+    invoke_ok(
+        &mut kit,
+        "rule.add",
+        Params::new()
+            .text("name", "class_pair_clr")
+            .text("kind", "clearance")
+            .text("scope_a", "A.NetClass == 'Power'")
+            .text("scope_b", "B.NetClass == 'Default'")
+            .text("values", "min=0.8 opt=0.8"),
+    );
+
+    open_constraints_panel(&mut kit);
+    let nets_model = wait_for_model(&mut kit, ConstraintTab::Nets, 1);
+    let net_row = nets_model
+        .rows
+        .iter()
+        .find(|r| r.cells[0].display_str() == net_a)
+        .expect("net_a row");
+    let net_row_id = net_row.id;
+
+    // The compound rule (0.900) must NOT be displayed as the net row's own explicit clearance.
+    assert_ne!(net_row.cells[3].display_str(), "0.900");
+
+    // Edit the net's clearance cell to 0.45, then clear it: the compound rule and class-pair rule
+    // must both survive untouched.
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, net_row_id, 3, "0.45");
+    }
+    let after_set = wait_for_model(&mut kit, ConstraintTab::Nets, nets_model.version + 1);
+    let row_after_set = after_set.rows.iter().find(|r| r.id == net_row_id).unwrap();
+    assert_eq!(row_after_set.cells[3].display_str(), "0.450");
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let rs = parse_rules(&snap.board.custom_rules);
+        assert!(
+            rs.iter().any(|r| r.name == "narrow_net_via_clr"),
+            "compound rule must be preserved after editing the net row"
+        );
+        assert!(
+            rs.iter().any(|r| r.name == "class_pair_clr"),
+            "two-scope rule must be preserved after editing the net row"
+        );
+    }
+
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, net_row_id, 3, "");
+    }
+    let _after_clear = wait_for_model(&mut kit, ConstraintTab::Nets, after_set.version + 1);
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let rs = parse_rules(&snap.board.custom_rules);
+        assert!(
+            rs.iter().any(|r| r.name == "narrow_net_via_clr"),
+            "compound rule must be preserved after clearing the net row"
+        );
+        assert!(
+            rs.iter().any(|r| r.name == "class_pair_clr"),
+            "two-scope rule must be preserved after clearing the net row"
+        );
+    }
+}
+
+// req: REQ_RUL_002
+#[test]
+fn req_rul_002_netclass_via_diameter_only_preserves_drill() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1400, 900]);
+    kit.render_initial();
+
+    invoke_ok(
+        &mut kit,
+        "netclass.set",
+        Params::new()
+            .text("name", "Power")
+            .text("settings", "width=0.5 clearance=0.3 via=0.8/0.35"),
+    );
+
+    open_constraints_panel(&mut kit);
+    let classes_model = wait_for_model(&mut kit, ConstraintTab::NetClasses, 1);
+    let power_row_id = classes_model
+        .rows
+        .iter()
+        .find(|r| r.cells[0].display_str() == "Power")
+        .expect("Power row")
+        .id;
+
+    // Edit Via cell with diameter only: existing class drill (0.35mm) must be preserved.
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, power_row_id, 4, "1.2");
+    }
+    let after_via = wait_for_model(&mut kit, ConstraintTab::NetClasses, classes_model.version + 1);
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let power = snap
+            .board
+            .rules
+            .netclasses()
+            .iter()
+            .find(|c| c.name == "Power")
+            .expect("Power class");
+        assert_eq!(power.via_diameter, Some(mm_f64(1.2)));
+        assert_eq!(power.via_drill, Some(mm_f64(0.35)));
+    }
+    let _ = after_via;
 }

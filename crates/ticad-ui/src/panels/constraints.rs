@@ -292,9 +292,6 @@ fn via_cell(dia: Option<Nm>, drill: Option<Nm>, explicit: bool, unit: LengthUnit
 
 fn expr_targets_scope(expr: &Expr, tab: ConstraintTab, name: &str) -> bool {
     match expr {
-        Expr::Bin(box_a, op, box_b) if op == "&&" => {
-            expr_targets_scope(box_a, tab, name) || expr_targets_scope(box_b, tab, name)
-        }
         Expr::Bin(box_a, op, box_b) if op == "==" => match (tab, &**box_a, &**box_b) {
             (ConstraintTab::Nets, Expr::Prop('A', p), Expr::Str(s))
             | (ConstraintTab::Nets, Expr::Str(s), Expr::Prop('A', p))
@@ -1115,7 +1112,16 @@ impl ConstraintsPanel {
                         parse_length_mm(trimmed, unit).map(|mm| format!("diffgap={mm}"))
                     }
                     COL_VIA => parse_via_spec(trimmed, unit).map(|(dm, hm)| {
-                        let hm = hm.unwrap_or(dm * 0.5);
+                        let hm = hm.unwrap_or_else(|| {
+                            board
+                                .rules
+                                .netclasses()
+                                .iter()
+                                .find(|c| c.name == *row_name)
+                                .and_then(|c| c.via_drill)
+                                .map(|nm| nm as f64 / 1_000_000.0)
+                                .unwrap_or(dm * 0.5)
+                        });
                         format!("via={dm}/{hm}")
                     }),
                     _ => None,
@@ -1138,8 +1144,11 @@ impl ConstraintsPanel {
                             COL_PAIR_GAP => parse_length_mm(trimmed, unit)
                                 .map(|mm| format!("DiffPairGap={mm}mm")),
                             COL_VIA => parse_via_spec(trimmed, unit).map(|(dm, hm)| {
-                                let hm = hm.unwrap_or(dm * 0.5);
-                                format!("ViaDiameter={dm}mm ViaDrill={hm}mm")
+                                if let Some(hm) = hm {
+                                    format!("ViaDiameter={dm}mm ViaDrill={hm}mm")
+                                } else {
+                                    format!("ViaDiameter={dm}mm")
+                                }
                             }),
                             _ => None,
                         };
