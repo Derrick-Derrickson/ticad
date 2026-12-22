@@ -20,6 +20,8 @@ pub enum DrcError {
 }
 fn run(report: &mut Report) -> Result<(), String> {
     report.warn("zone was not filled");
+    warnings.push(format!("track {name} is locked; left in place"));
+    notes.push("warning: fills are out of date".to_owned());
     debug_assert!(true, "never shown to anyone");
     let lifetime: &'static str = "PCB_TRACE";
     let _quote = ('"', '\'');
@@ -43,6 +45,27 @@ fn register(reg: &mut Registry) {
     s.description = "Save the board.".into();
 }
 ''',
+    "crates/ticad-edit/src/tools/route.rs": r'''
+impl Tool for RouteTool {
+    fn title(&self) -> &str {
+        "Route"
+    }
+    fn activate(&mut self) -> ToolStep {
+        ToolStep::cont().with_hint("Drag to move · Esc cancel")
+    }
+    fn cancel(&mut self) -> ToolStep {
+        ToolStep::cont().with_hint("Cancelled")
+    }
+}
+fn presentation(name: &str) -> (&str, &str, u16) {
+    match name {
+        "Width" => ("Width", "Geometry", 30),
+    }
+}
+fn commands(reg: Builder) {
+    reg.menu("Tools/Query");
+}
+''',
     "crates/ticad-ui/src/panel.rs": r'''
 fn draw(ui: &mut egui::Ui) {
     ui.label(crate::tr!("panel-title"));
@@ -53,6 +76,10 @@ fn draw(ui: &mut egui::Ui) {
         "# A comment\n"
         "panel-title = Layers\n"
         "cmd-board-open-title = Open Board\n"
+        "tool-route = Route\n"
+        "tool-hint-drag-to-move = Drag to move\n"
+        "tool-hint-esc-cancel = Esc cancel\n"
+        "status-cancelled = Cancelled\n"
         "count = { $n ->\n    [one] 1 net\n   *[other] { $n } nets\n}\n"
     ),
     "apps/ticad/src/main.rs": 'const USAGE: &str = "usage: ticad drc BOARD";\n',
@@ -99,6 +126,8 @@ class TextInventoryTest(unittest.TestCase):
                 ("error", "DrcError::NoLayer", "no copper layer {0}"),
                 ("warning", "", "zone was not filled"),
                 ("error", "", "track {name} is too thin"),
+                ("warning", "", "track {name} is locked; left in place"),
+                ("warning", "", "warning: fills are out of date"),
             },
         )
         self.assertEqual(
@@ -114,6 +143,16 @@ class TextInventoryTest(unittest.TestCase):
                 ("tr", "cmd-board-open-title", "Open Board"),
                 ("tr", "count", "{ $n ->\n[one] 1 net\n*[other] { $n } nets\n}"),
                 ("label", "", "Hardcoded status"),
+                ("label", "", "Route"),
+                ("label", "", "Drag to move · Esc cancel"),
+                ("label", "", "Cancelled"),
+                ("label", "", "Width"),
+                ("label", "", "Geometry"),
+                ("command-label", "", "Tools/Query"),
+                ("tr", "tool-route", "Route"),
+                ("tr", "tool-hint-drag-to-move", "Drag to move"),
+                ("tr", "tool-hint-esc-cancel", "Esc cancel"),
+                ("tr", "status-cancelled", "Cancelled"),
             },
         )
         self.assertEqual(
@@ -134,6 +173,11 @@ class TextInventoryTest(unittest.TestCase):
         self.assertIn("Save Board", flagged)  # a command with no catalogue entry
         self.assertNotIn("Layers", flagged)
         self.assertNotIn("Open Board", flagged)  # translated by cmd-board-open-title
+        # The UI looks tool titles and hints up by key, so equal English text is not enough.
+        self.assertNotIn("Route", flagged)
+        self.assertNotIn("Drag to move · Esc cancel", flagged)
+        self.assertIn("Cancelled", flagged)
+        self.assertIn("Geometry", flagged)
         self.assertIn("crates/ticad-ui/src/panel.rs:4: bypasses tr!: 'Hardcoded status'", output)
 
     def test_text_inventory_keeps_review_marks(self):

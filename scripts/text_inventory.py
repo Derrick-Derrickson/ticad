@@ -217,6 +217,9 @@ def call_head(tokens, i):
         j -= 2
     if j >= 1 and tokens[j - 1].value == ".":
         head = "." + head
+        # `warnings.push(..)` is a warning; keep the name of the list in the head.
+        if head in (".push", ".extend") and j >= 2 and WARNING_HEADS.search(tokens[j - 2].value):
+            head = tokens[j - 2].value + head
     return head
 
 
@@ -237,6 +240,16 @@ def block_frame(tokens, i, statement):
 def words_of(text):
     """Remove the format placeholders from `text`."""
     return re.sub(r"\{[^{}]*\}", " ", text)
+
+
+def slug(text):
+    """Make a catalogue key part from an English text, as `ticad-ui` does for tool hints."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def tool_title_key(title):
+    special = {"Vertex Editor": "vertex", "Lasso Select": "lasso"}
+    return f"tool-{special.get(title) or slug(title)}"
 
 
 def is_prose(text):
@@ -325,9 +338,13 @@ class Scanner:
             return
         if self.command_text(tokens, i, inner):
             return
+        if self.editor_text(tokens, i, stack):
+            return
         if CODE_RE.match(text):
             return
         kind = self.classify(stack, heads, const_name)
+        if re.match(r"\s*warning:", text, re.IGNORECASE):
+            kind = "warning"
         if kind is None:
             if not is_prose(text):
                 return
@@ -336,6 +353,37 @@ class Scanner:
         shown = kind == "label" or (self.crate == "ticad-ui" and kind in ("message", "warning", "error"))
         bypass = shown and self.crate in UI_CRATES and not any(h.endswith("tr!") for h in heads)
         self.add(kind, "", line, text, bypass)
+
+    def editor_text(self, tokens, i, stack):
+        """Menu paths, tool titles, tool hints, and property names, which can be single words."""
+        if self.crate not in UI_CRATES:
+            return False
+        text, line = tokens[i].value, tokens[i].line
+        following = tokens[i + 1].value if i + 1 < len(tokens) else ""
+        if following in ("=>", "|", "="):
+            return False  # a match pattern
+        head = stack[-1].head if stack else ""
+        function = next((f.name for f in reversed(stack) if f.head == "fn"), "")
+
+        def add(kind, ident, keys):
+            self.add(kind, ident, line, text, True)
+            if keys:
+                self.rows[-1]["keys"] = keys
+
+        if head == ".menu":
+            add("command-label", self.command_id, None)
+        elif head == ".with_hint" or function in ("hint", "status_hint"):
+            parts = [part.strip() for part in text.split("\u00b7") if part.strip()]
+            add("label", "", [f"tool-hint-{slug(part)}" for part in parts])
+        elif function == "title" and self.crate == "ticad-edit":
+            add("label", "", [tool_title_key(text)])
+        elif function.endswith("presentation") and following == "," and head in ("", "Some"):
+            # A property title or a section name in the Properties panel.
+            key = f"prop-{slug(text)}-title" if stack[-1].arg == 0 else f"prop-section-{slug(text)}"
+            add("label", "", [key])
+        else:
+            return False
+        return True
 
     def command_text(self, tokens, i, inner):
         """Command labels and descriptions, and other texts passed by parameter name."""
@@ -374,6 +422,8 @@ class Scanner:
         if not ids and "CommandSpec" not in returns and self.crate not in UI_CRATES:
             return False  # below the UI, a `label` is a GPU or file-format name
         command = "CommandSpec" in returns or ids
+        if not command and "Result" in returns:
+            return False  # a parser's `label` names the argument in its error message
         if command and ids:
             # The scanner reads the ID argument before the label arguments.
             ident = self.command_id
@@ -448,6 +498,8 @@ def translated(row, keys, english):
     menu segments and other editor texts by keys with the same English text.
     """
     text = row["text"]
+    if "keys" in row:  # the UI looks these up by key only
+        return all(key in keys for key in row["keys"])
     if row["kind"].startswith("command-") and row["id"]:
         suffix = "title" if row["kind"] == "command-label" else "desc"
         if f"cmd-{row['id'].replace('.', '-')}-{suffix}" in keys:
@@ -543,7 +595,7 @@ def write(areas, out):
                     if old.get("review"):
                         reviews.setdefault(review_key(old), []).append(old["review"])
         with path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, COLUMNS, lineterminator="\n")
+            writer = csv.DictWriter(f, COLUMNS, extrasaction="ignore", lineterminator="\n")
             writer.writeheader()
             for row in rows:
                 marks = reviews.get(review_key(row))

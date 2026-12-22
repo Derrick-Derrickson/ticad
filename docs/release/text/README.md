@@ -39,6 +39,12 @@ script prints the count of dropped marks.
 The script prints each of these strings with the location. In `ticad-ui`, it flags literals in
 widget calls and other prose. In `ticad-edit`, the script flags each command
 text and label without a catalogue entry. A command title or description needs a `cmd-<id>-title` or `cmd-<id>-desc` key.
+The UI looks up a tool title, a tool hint, and a property or section name by a key only
+(`tool-<title>`, `tool-hint-<text>`, `prop-<name>-title`, `prop-section-<name>`). The script
+flags one without that key, even if the catalogue holds the same English text. The script takes
+these from `with_hint`, `.menu`, the functions `title`, `hint`, and `status_hint`, and the
+`*presentation` functions of the Properties panel.
+
 The script does not flag the errors and replies of `ticad-edit` or of the engine
 crates, because tl and MCP clients read the text of these strings.
 
@@ -46,7 +52,8 @@ crates, because tl and MCP clients read the text of these strings.
 
 The script reads source text and does not compile it. It decides the kind from the enclosing call,
 attribute, or `impl` block, so check the source when a kind looks wrong. It can miss a single word
-that reaches the user through a variable or a function result. The list also includes some file-format
+that reaches the user through a variable or a function result, such as an overlay label, a
+preference choice, or a name in an array. The list also includes some file-format
 tokens, which no user sees. Note each such row in the `review` column.
 
 The script does not read the JavaScript and CSS in the `resources` directories.
