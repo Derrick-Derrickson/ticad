@@ -95,6 +95,17 @@ fn req_lib_169_easyeda_file_import() {
         assert_eq!(&counts(&reloaded), expected, "{name} after save and reload");
         let findings = check_integrity(&reloaded);
         assert!(findings.is_empty(), "{name} after save and reload: {findings:#?}");
+        let pads = |b: &Board| {
+            let mut pads: Vec<_> = b
+                .footprints
+                .iter()
+                .flat_map(|f| &f.pads)
+                .map(|p| (p.pos.x, p.pos.y, p.size, p.angle.rem_euclid(360.0).to_bits(), p.number.clone()))
+                .collect();
+            pads.sort();
+            pads
+        };
+        assert_eq!(pads(&reloaded), pads(&board), "{name}: pads after save and reload");
     }
 }
 
@@ -232,4 +243,91 @@ fn easyeda_importer_makes_no_network_request() {
     })
     .join()
     .unwrap();
+}
+
+/// An enabled inner layer with nothing on it is still a layer of the board: through-hole pads
+/// are on it.
+#[test]
+fn easyeda_keeps_empty_inner_layers() {
+    let doc = br#"{"head":{"docType":"3","x":0,"y":0},"layers":["21~Inner1~#000~true~false~true~","22~Inner2~#000~true~false~true~"],
+        "shape":["PAD~ELLIPSE~10~10~6~6~11~A~1~1.5~~0~g1~0~~Y~0","TRACK~1~10~~0 0 100 0~g2~0"]}"#;
+    let (board, report) = import_bytes(doc).unwrap();
+    assert_eq!(counts(&board)["copper_layers"], 4, "{:#?}", report.entries());
+    let findings = check_integrity(&board);
+    assert!(findings.is_empty(), "{findings:#?}");
+}
+
+/// A net class that sets only some values takes the others from the board defaults.
+#[test]
+fn easyeda_partial_net_class_falls_back_to_board_rules() {
+    let doc = br#"{"head":{"docType":"3"},"shape":["TRACK~1~1~A~0 0 100 0~g~0"],
+        "DRCRULE":{"Default":{"trackWidth":1,"clearance":0.6,"viaHoleDiameter":2.4,"viaHoleD":1.2},
+                   "WIDE":{"trackWidth":2,"nets":["A"]}}}"#;
+    let (board, _) = import_bytes(doc).unwrap();
+    let net = board.tracks[0].net;
+    let p = board.net_params(net).unwrap();
+    assert_eq!((p.track_width, p.clearance, p.via_diameter, p.via_drill), (508_000, 152_400, 609_600, 304_800));
+}
+
+#[test]
+fn easyeda_reports_what_it_does_not_read() {
+    let (_, report) = import(&fixture("board_std.json")).unwrap();
+    for what in ["mask and paste expansions", "pour fills", "locked flags"] {
+        assert_eq!(reported(&report, what), 1, "{what}: {:#?}", report.entries());
+    }
+    let board = "[\"POLY\",\"o\",0,\"\",11,4,[\"R\",0,100,200,100,0,10],0]\n";
+    let (_, report) = import_bytes(&zip(&[("PCB/b.epcb", board)])).unwrap();
+    assert_eq!(reported(&report, "corner radius"), 1, "{:#?}", report.entries());
+}
+
+#[test]
+fn easyeda_bounds_footprint_expansion() {
+    // One large footprint placed many times: a small file that would expand without bound.
+    let mut footprint = String::from("[\"FILL\",\"f\",0,\"\",3,6,0,[[0,0,\"L\"");
+    for i in 0..100_000 {
+        footprint += &format!(",{},{}", i % 100, i % 7);
+    }
+    footprint += "]],0]\n";
+    let board: String =
+        (0..1000).map(|i| format!("[\"COMPONENT\",\"c{i}\",0,1,0,0,0,{{\"Footprint\":\"f\"}},0]\n")).collect();
+    let data = zip(&[("PCB/b.epcb", &board), ("FOOTPRINT/f.efoo", &footprint)]);
+    let error = import_bytes(&data).unwrap_err();
+    assert!(error.0.contains("expand"), "{error}");
+}
+
+/// A ZIP archive of stored entries.
+fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    let le16 = |v: &mut Vec<u8>, n: usize| v.extend((n as u16).to_le_bytes());
+    let le32 = |v: &mut Vec<u8>, n: usize| v.extend((n as u32).to_le_bytes());
+    for (name, text) in entries {
+        let mut crc = flate2::Crc::new();
+        crc.update(text.as_bytes());
+        let offset = out.len();
+        out.extend(b"PK\x03\x04");
+        out.extend([0; 22]);
+        le16(&mut out, name.len());
+        le16(&mut out, 0);
+        out.extend(name.as_bytes());
+        out.extend(text.as_bytes());
+        central.extend(b"PK\x01\x02");
+        central.extend([0; 12]);
+        le32(&mut central, crc.sum() as usize);
+        le32(&mut central, text.len());
+        le32(&mut central, text.len());
+        le16(&mut central, name.len());
+        central.extend([0; 12]);
+        le32(&mut central, offset);
+        central.extend(name.as_bytes());
+    }
+    let at = out.len();
+    out.extend(&central);
+    out.extend(b"PK\x05\x06");
+    out.extend([0; 4]);
+    le16(&mut out, entries.len());
+    le16(&mut out, entries.len());
+    le32(&mut out, central.len());
+    le32(&mut out, at);
+    le16(&mut out, 0);
+    out
 }

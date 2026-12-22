@@ -36,6 +36,8 @@ const MAX_ENTRIES: usize = 50_000;
 /// Largest number of objects on an imported board. Components share footprint entries, so a
 /// small archive could otherwise expand without bound.
 const MAX_OBJECTS: usize = 2_000_000;
+/// Largest number of points of one outline.
+const MAX_POINTS: usize = 1_000_000;
 /// Coordinates and sizes beyond 2 m are rejected.
 const MAX_NM: f64 = 2.0e9;
 /// Standard edition canvas unit: 10 mil.
@@ -272,8 +274,48 @@ impl Builder {
         self.count();
     }
 
-    /// Define every layer in use, the stack and the outline check.
-    fn finish(mut self, thickness: Option<Nm>) -> (Board, ImportReport) {
+    /// Fail when the objects and report entries so far exceed [`MAX_OBJECTS`].
+    fn check_size(&self) -> Result<(), ImportError> {
+        if self.report.imported_objects + self.report.losses.len() > MAX_OBJECTS {
+            return Err(ImportError(format!("the board has more than {MAX_OBJECTS} objects")));
+        }
+        Ok(())
+    }
+
+    /// A class that leaves a value unset would otherwise give its nets zero for it, so the
+    /// board defaults are also the `Default` class.
+    fn default_class(&mut self) {
+        let classes = self.board.rules.netclasses();
+        if classes.is_empty() || classes.iter().any(|c| c.name == "Default") {
+            return;
+        }
+        let r = &self.board.rules;
+        let class = netclass(
+            "Default",
+            &RuleValues {
+                clearance: Some(r.clearance),
+                track_width: Some(r.track_width),
+                via_diameter: Some(r.via_size),
+                via_drill: Some(r.via_drill),
+            },
+        );
+        // Appended last, so the member indices of the other classes hold.
+        Arc::make_mut(&mut self.board.rules).netclasses_mut().push(class);
+    }
+
+    /// Define every layer in use, the stack and the outline check. `inner` is the number of
+    /// inner copper layers of the source, used or not.
+    fn finish(mut self, thickness: Option<Nm>, inner: u8) -> (Board, ImportReport) {
+        self.default_class();
+        if self.board.footprints.iter().any(|f| !f.pads.is_empty()) {
+            self.approx("pads", "per-pad solder mask and paste expansions are not read");
+        }
+        if !self.board.zones.is_empty() {
+            self.approx("zones", "saved pour fills are not imported: refill the zones");
+        }
+        if self.report.imported_objects > 0 {
+            self.approx("locks", "locked flags are not read");
+        }
         let mut used: BTreeSet<LayerId> = [
             LayerId::F_CU,
             LayerId::B_CU,
@@ -299,7 +341,8 @@ impl Builder {
             used.extend(fp.graphics.iter().map(|g| g.layer));
         }
         // Inner layers are contiguous: a stack with In2.Cu also has In1.Cu.
-        let top_inner = (1..=30u8).rev().find(|&n| used.contains(&LayerId::inner(n))).unwrap_or(0);
+        let used_inner = (1..=30u8).rev().find(|&n| used.contains(&LayerId::inner(n))).unwrap_or(0);
+        let top_inner = used_inner.max(inner);
         used.extend((1..=top_inner).map(LayerId::inner));
         for &id in &used {
             let kind = if id.is_copper() { "signal" } else { "user" };
@@ -501,20 +544,7 @@ impl Builder {
             }
             Some(name) => {
                 let idx = rules.netclasses().len();
-                rules.netclasses_mut().push(NetClass {
-                    name: name.to_owned(),
-                    clearance: v.clearance,
-                    track_width: v.track_width,
-                    via_diameter: v.via_diameter,
-                    via_drill: v.via_drill,
-                    diff_pair_gap: None,
-                    microvia_diameter: None,
-                    microvia_drill: None,
-                    diff_pair_width: None,
-                    diff_pair_via_gap: None,
-                    priority: None,
-                    patterns: Vec::new(),
-                });
+                rules.netclasses_mut().push(netclass(name, &v));
                 for net in members {
                     rules.net_to_class_mut().entry(net.clone()).or_default().push(idx);
                 }
@@ -525,6 +555,23 @@ impl Builder {
             }
         }
         self.report.imported_rules += 1;
+    }
+}
+
+fn netclass(name: &str, v: &RuleValues) -> NetClass {
+    NetClass {
+        name: name.to_owned(),
+        clearance: v.clearance,
+        track_width: v.track_width,
+        via_diameter: v.via_diameter,
+        via_drill: v.via_drill,
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: None,
+        patterns: Vec::new(),
     }
 }
 
@@ -595,6 +642,9 @@ enum Piece {
 fn polygon(pieces: &[Piece], to: &dyn Fn((f64, f64)) -> Option<Point>) -> Option<Vec<Point>> {
     let mut out: Vec<(f64, f64)> = Vec::new();
     for piece in pieces {
+        if out.len() > MAX_POINTS {
+            return None;
+        }
         match *piece {
             Piece::Line(a, b) => out.extend([a, b]),
             Piece::Arc(a, m, b) => {
@@ -839,6 +889,9 @@ impl Std {
                     .collect::<Option<Vec<_>>>()?;
                 let pts = coords.as_chunks::<2>().0.iter().map(|c| self.point((c[0], c[1]))).collect::<Option<Vec<_>>>()?;
                 if pts.len() < 2 {
+                    return None;
+                }
+                if pts.len() > MAX_POINTS {
                     return None;
                 }
                 let layer = self.b.layer(layer_name, item);
@@ -1114,6 +1167,10 @@ impl Std {
         let param = |key: &str| params.as_chunks::<2>().0.iter().find(|c| c[0] == key).map(|c| c[1]);
         let mut parts = Parts::default();
         for (i, sub) in records.enumerate() {
+            // The caller reports the error; stop growing here.
+            if self.b.check_size().is_err() {
+                break;
+            }
             let f: Vec<&str> = sub.split('~').collect();
             let item = format!("{item}/{}#{i}", f[0]);
             if self.record(&f, Some(&mut parts), &item).is_none() {
@@ -1237,8 +1294,10 @@ fn import_std(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
         if ok.is_none() {
             std.b.dropped(&item, "malformed record");
         }
+        std.b.check_size()?;
     }
-    Ok(std.b.finish(None))
+    let inner = std.inner;
+    Ok(std.b.finish(None, inner))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1403,6 +1462,14 @@ fn pro_point(p: (f64, f64)) -> Option<Point> {
     Some(Point::new(scaled(p.0, PRO_UNIT_NM)?, scaled(-p.1, PRO_UNIT_NM)?))
 }
 
+/// Whether `v` holds a `["R", x, y, w, h, angle, radius]` path with rounded corners.
+fn rounded_rect(v: &Value) -> bool {
+    v.as_array().is_some_and(|a| {
+        let rounded = a.first().and_then(Value::as_str) == Some("R") && a.get(6).and_then(number).is_some_and(|r| r > 0.0);
+        rounded || a.iter().any(rounded_rect)
+    })
+}
+
 /// A path: `[x, y, "L", x, y, …, "ARC", angle, x, y, …]`, `["CIRCLE", cx, cy, r]` or
 /// `["R", x, y, w, h, angle]` (x, y: the top-left corner). A list of paths gives each.
 fn pro_paths(v: &Value, place: Placement) -> Option<Vec<Vec<Piece>>> {
@@ -1544,6 +1611,7 @@ impl Pro {
             angle: num_of(comp, 6).unwrap_or(0.0),
             bottom: num_of(comp, 3) == Some(2.0),
         };
+        let pos = pro_point(place.at)?;
         let mut pads = Vec::new();
         let mut graphics = Vec::new();
         for (i, r) in records.iter().enumerate() {
@@ -1568,7 +1636,6 @@ impl Pro {
         }
         let attr = |k: &str| attrs.get(k).cloned().unwrap_or_default();
         let value = attrs.get("Value").or_else(|| attrs.get("Name")).cloned().unwrap_or_default();
-        let pos = pro_point(place.at)?;
         self.b.footprint(package, attr("Designator"), value, pos, place.angle, place.bottom, pads, graphics);
         Some(())
     }
@@ -1857,10 +1924,13 @@ fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
     }
     pro.rules(&records);
 
-    let mut footprints: HashMap<String, Vec<Vec<Value>>> = HashMap::new();
+    // Parsed footprints with their size in the archive, and the total size placed so far.
+    let mut footprints: HashMap<String, (Vec<Vec<Value>>, u64)> = HashMap::new();
+    let mut placed = 0u64;
     for (i, r) in records.iter().enumerate() {
-        if pro.b.report.imported_objects > MAX_OBJECTS {
-            return Err(ImportError(format!("the board has more than {MAX_OBJECTS} objects")));
+        pro.b.check_size()?;
+        if r.iter().any(rounded_rect) {
+            pro.b.approx(&format!("record#{i}"), "rectangle corner radius is not imported");
         }
         let kind = text_of(r, 0);
         let item = format!("record#{i}/{kind}");
@@ -1889,9 +1959,17 @@ fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
                 if bad > 0 {
                     pro.b.dropped(&entry, "some lines are not records");
                 }
-                footprints.insert(uuid.clone(), records);
+                if records.iter().flatten().any(rounded_rect) {
+                    pro.b.approx(&entry, "rectangle corner radius is not imported");
+                }
+                footprints.insert(uuid.clone(), (records, data.len() as u64));
             }
-            let body = footprints.get(&uuid).map_or(&[][..], Vec::as_slice);
+            let (body, size) = footprints.get(&uuid).map_or((&[][..], 0), |(r, n)| (r.as_slice(), *n));
+            // Each placement copies the footprint, so bound the total, not only the entry.
+            placed += size;
+            if placed > MAX_ARCHIVE_BYTES {
+                return Err(ImportError("the footprints expand to too much data".to_owned()));
+            }
             if body.is_empty() {
                 pro.b.dropped(&item, "the archive does not hold the component's footprint");
             }
@@ -1909,5 +1987,7 @@ fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
     if thickness.is_some() {
         pro.b.approx("stackup", "only the total board thickness is taken from the physical stack");
     }
-    Ok(pro.b.finish(thickness))
+    pro.b.check_size()?;
+    let inner = pro.inner;
+    Ok(pro.b.finish(thickness, inner))
 }
