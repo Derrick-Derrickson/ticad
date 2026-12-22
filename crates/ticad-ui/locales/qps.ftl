@@ -1407,6 +1407,12 @@ pref-editor-snap-intersections-title = [Şñåp ŧø īñŧēřşēčŧīøñş:
 pref-select-modifier-add-title = [Åđđ ŧø şēŀēčŧīøñ møđīfīēř: ·············]
 pref-select-modifier-remove-title = [Řēmøvē fřøm şēŀēčŧīøñ møđīfīēř: ···············]
 pref-select-modifier-toggle-title = [Ŧøğğŀē şēŀēčŧīøñ møđīfīēř: ·············]
+pref-gpu-compute-title = [ĞPŬ čømpŭŧē: ·····]
+pref-gpu-compute-opt-auto = [Åŭŧø ···]
+pref-gpu-compute-opt-on = [Øñ ···]
+pref-gpu-compute-opt-off = [Øff ···]
+pref-gpu-render-adapter-title = [Řēñđēř åđåpŧēř: ·····]
+pref-gpu-compute-adapters-title = [Čømpŭŧē åđåpŧēřş: ·····]
 
 # Object list fallback item label (T2.603)
 object-list-item-label = [{ $kind } { $id }]

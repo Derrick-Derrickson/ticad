@@ -1405,6 +1405,12 @@ pref-editor-snap-intersections-title = Snap to intersections:
 pref-select-modifier-add-title = Add to selection modifier:
 pref-select-modifier-remove-title = Remove from selection modifier:
 pref-select-modifier-toggle-title = Toggle selection modifier:
+pref-gpu-compute-title = GPU compute:
+pref-gpu-compute-opt-auto = Auto
+pref-gpu-compute-opt-on = On
+pref-gpu-compute-opt-off = Off
+pref-gpu-render-adapter-title = Render adapter:
+pref-gpu-compute-adapters-title = Compute adapters:
 
 # Object list fallback item label (T2.603)
 object-list-item-label = { $kind } { $id }
