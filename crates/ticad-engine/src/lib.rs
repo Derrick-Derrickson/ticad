@@ -5555,7 +5555,8 @@ fn push_finish_log(o: &mut String, log: &[String]) {
 
 /// The routing options `route.finish` runs with.
 fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_route::finish::FinishOptions {
-    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0).min(86_400.0)), rip, layers, ..Default::default() }
+    let secs = if secs.is_nan() { 1.0 } else { secs.clamp(1.0, 86_400.0) };
+    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs), rip, layers, ..Default::default() }
 }
 
 /// The report of a fabrication export: where the files went and which came from templates.
