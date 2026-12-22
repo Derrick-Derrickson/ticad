@@ -82,11 +82,22 @@ pub fn fill_in_with_stats(
     zones: &[ZoneId],
     tasks: &dyn TaskCtx,
 ) -> Result<(Vec<Op>, crate::FillStats), Cancelled> {
+    fill_in_with_stats_dispatch(snapshot, zones, tasks, None)
+}
+
+/// [`fill_in_with_stats`] with the fill's candidate stages routed through `dispatch` (which may
+/// run them on the GPU; the ops are the same either way, REQ_UI_297). `None` runs them on the CPU.
+pub fn fill_in_with_stats_dispatch(
+    snapshot: &Snapshot,
+    zones: &[ZoneId],
+    tasks: &dyn TaskCtx,
+    dispatch: Option<&ticad_gpu::Dispatch>,
+) -> Result<(Vec<Op>, crate::FillStats), Cancelled> {
     if zones.is_empty() {
         return Ok((Vec::new(), crate::FillStats::default()));
     }
     let selected: BTreeSet<&str> = zones.iter().map(String::as_str).collect();
-    let (fills, stats) = fill_selected_core(&snapshot.board, Some(&selected), STRIP_SPAN, tasks)?;
+    let (fills, stats) = fill_selected_core(&snapshot.board, Some(&selected), STRIP_SPAN, tasks, dispatch)?;
     let ops = snapshot
         .board
         .zones
