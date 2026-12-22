@@ -1118,6 +1118,7 @@ drc-check-track-segment-length = [Ŧřåčķ Şēğmēñŧ Ŀēñğŧħ ····
 drc-check-track-not-centered-on-via = [Ŧřåčķ Ñøŧ Čēñŧēřēđ øñ Vīå ·······]
 drc-check-smd-entry = [ŞMĎ Ēñŧřŷ ···]
 drc-check-smd-fanout = [ŞMĎ Fåñøŭŧ ···]
+drc-check-assembly-spacing = [Åşşēmþłŷ Şþåčīñğ ·····]
 drc-check-text-height = [Ŧēxŧ Ħēīğŧħ ···]
 drc-check-text-thickness = [Ŧēxŧ Ŧħīčķñēşş ····]
 drc-check-text-on-edge-cuts = [Ŧēxŧ øñ Ēđğē.Čŭŧş ·····]
