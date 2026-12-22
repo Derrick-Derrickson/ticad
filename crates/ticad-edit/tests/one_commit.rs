@@ -825,6 +825,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r5.is_error, "setup select 2: {}", r5.text);
             Params::new()
         }
+        "route.unroute" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r1.is_error, "setup track: {}", r1.text);
+            Params::new().text("scope", "board")
+        }
         "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),
         "via.fence" => {
             let ft = first_track(e);
