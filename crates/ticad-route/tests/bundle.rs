@@ -78,10 +78,11 @@ fn assert_inside(b: &Board, corridor: &Corridor) {
     }
 }
 
-/// The violation counts of a DRC report, without the run time.
+/// The violation counts of a DRC report, without the run time and the incremental-run note.
 fn counts(report: &str) -> String {
     let line = report.lines().next().unwrap_or_default();
-    line.split_once('{').map_or(line, |(_, rest)| rest).to_string()
+    let counts = line.split_once('{').map_or(line, |(_, rest)| rest);
+    counts.split(" | ").filter(|part| !part.starts_with("incremental:")).collect::<Vec<_>>().join(" | ")
 }
 
 fn connected(b: &Board, net: &str) -> bool {
