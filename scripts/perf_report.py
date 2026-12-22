@@ -21,13 +21,20 @@ ROW = re.compile(r"^(drc|zone_fill|connectivity|fab_output)\s+(\d+)\s+([\d.]+)\s
 
 def limits(path):
     """The limits, from the requirement statements in `path`."""
-    text = Path(path).read_text()
+    def unusable(message):
+        print(f"perf_report: {path}: {message}", file=sys.stderr)
+        sys.exit(2)
+
+    try:
+        text = Path(path).read_text()
+    except (OSError, ValueError) as e:
+        unusable(e)
 
     def statement(req, pattern):
         m = re.search(rf"^- ID: {req}\n- Statement: (.*)$", text, re.M)
         found = m and re.search(pattern, m.group(1))
         if not found:
-            sys.exit(f"perf_report: {path}: {req} does not state its limit as expected")
+            unusable(f"{req} does not state its limit as expected")
         return [float(g.replace(",", "")) for g in found.groups()]
 
     statement("REQ_UI_297", r"identical .* whether a stage runs on the GPU or on the CPU")
@@ -52,8 +59,9 @@ def load_state(directory, exit_code):
     try:
         quiet = json.loads((directory / "quiet" / "quiet.json").read_text())
     except (OSError, ValueError):
-        # No guard report: the wait before the measurement timed out, or it never got that far.
-        return NOT_MEASURED if exit_code == 3 else None
+        # No guard report: the wait timed out, or nothing shows that the run was guarded. A command
+        # that failed for another reason is judged on what it left behind.
+        return NOT_MEASURED if exit_code in (0, 3) else None
     runs = [a.get("run") or {} for a in quiet.get("attempts", [])]
     status = quiet.get("status")
     if status == "valid":
@@ -167,9 +175,22 @@ def measurement_rows(directory, dry, cores, lim):
         return gpu_rows(name, log, exit_code)
     else:
         return [(name, "measurement did not finish", "-", NOT_MEASURED)]
+    return [timing_row(r, state, dry) for r in rows]
+
+
+def timing_row(row, state, dry):
+    """`row` as it stands after the guard's verdict `state` and, on a dry run, without timings."""
+    what, measured, limit, _ = row
     # Load can spoil a timing but cannot make two results differ.
-    return [r if r[2] == "identical" or not (state or dry) else
-            (r[0], r[1] if state or r[1].endswith("dry run") else r[1] + ", dry run", r[2], state or NOT_MEASURED) for r in rows]
+    if limit == "identical":
+        return row
+    if state:
+        return (what, measured, limit, state)
+    # A dry run judges no timing, but a measurement that left no report or failed the probe's own
+    # checks is broken however fast the machine is.
+    if not dry or measured == "no report" or limit == "all met":
+        return row
+    return (what, measured if measured.endswith("dry run") else measured + ", dry run", limit, NOT_MEASURED)
 
 
 def main(argv):

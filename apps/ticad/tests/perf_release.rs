@@ -94,6 +94,56 @@ fn perf_report_voids_run_under_foreign_load() {
 }
 
 #[test]
+fn perf_report_flags_slow_frames_slow_scaling_and_differences() {
+    let tmp = TmpDir::new("others");
+    write(&tmp.0.join("run.txt"), "dry_run 0\ncomplete yes\n");
+    write(&tmp.0.join("machine.txt"), "physical_cores 8\n");
+    let measurement = |name: &str, kind: &str, report: &str, log: &str| {
+        let m = tmp.0.join(name);
+        write(&m.join("meta.txt"), &format!("kind {kind}\nboard ref.kicad_pcb\nexit 0\n"));
+        write(&m.join("report.txt"), report);
+        write(&m.join("output.log"), log);
+        write(&m.join("quiet/quiet.json"), r#"{"status":"valid","attempts":[]}"#);
+    };
+    // One frame over 1/30 s, although the 99th percentile is well inside it.
+    measurement(
+        "fps-ref-gpu",
+        "fps",
+        "ticad-report 1 fps\nkind hardware\ncomponents 20000\ntracks 200000\nlayers 50\np99_ms 10.000\nmax_ms 33.400\n",
+        "",
+    );
+    // DRC halves its time at 8 threads only (serial fraction far above 10 per cent); zone fill
+    // scales but differs.
+    let mut scale = String::new();
+    for op in ["drc", "zone_fill", "connectivity", "fab_output"] {
+        for n in [1u32, 2, 4, 8] {
+            let secs = if op == "drc" { 0.5 + 0.5 / f64::from(n) } else { 1.0 / f64::from(n) };
+            let same = if op == "zone_fill" && n == 8 { "DIFFERENT" } else { "same" };
+            scale.push_str(&format!("{op}  {n}  {secs:.3}  {:.2}x  -  {same}\n", 1.0 / secs));
+        }
+    }
+    measurement("scale-ref", "scale", &scale, "");
+    measurement("gpu-drc.clearance", "gpu", "", "x: identical: true | gpu-caps identical: false\n");
+    measurement("gpu-conn.touch", "gpu", "", "test result: ok. 0 passed; 0 failed\n");
+
+    let out = report(&tmp.0, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    for what in ["slowest frame", "drc serial fraction", "zone_fill identical", "gpu-drc.clearance", "gpu-conn.touch"] {
+        assert!(row(&text, what).contains("| FAIL |"), "{what}:\n{text}");
+    }
+    assert!(row(&text, "zone_fill serial fraction").contains("| pass |"), "{text}");
+
+    // A dry run judges no timing, but a measurement that left no report still fails it.
+    write(&tmp.0.join("run.txt"), "dry_run 1\ncomplete yes\n");
+    std::fs::remove_file(tmp.0.join("fps-ref-gpu/report.txt")).unwrap();
+    let out = report(&tmp.0, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(row(&text, "slowest frame").contains("| FAIL |"), "{text}");
+    assert!(row(&text, "drc serial fraction").contains("| not measured |"), "{text}");
+}
+
+#[test]
 fn perf_release_dry_run_on_lavapipe() {
     let tmp = TmpDir::new("dry-run");
     // Stands in for cargo: the GPU stage tests are built and run by their own test targets, and a
@@ -113,14 +163,17 @@ fn perf_release_dry_run_on_lavapipe() {
         .output()
         .expect("sh");
     let log = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert_eq!(out.status.code(), Some(0), "{log}");
+    // Without an adapter the GUI measurements leave no report, which fails the run.
+    let adapter = std::env::var("TICAD_ALLOW_NO_ADAPTER").is_err();
+    if adapter {
+        assert_eq!(out.status.code(), Some(0), "{log}");
+    }
     let runs: Vec<PathBuf> = std::fs::read_dir(tmp.0.join("release")).unwrap().map(|e| e.unwrap().path()).collect();
     assert_eq!(runs.len(), 1, "one dated directory: {runs:?}");
     let run = &runs[0];
     assert!(std::fs::read_to_string(run.join("machine.txt")).unwrap().contains("kernel "));
     let table = std::fs::read_to_string(run.join("report.txt")).unwrap();
-    assert!(!table.contains("| FAIL |"), "{table}\n{log}");
-    let adapter = std::env::var("TICAD_ALLOW_NO_ADAPTER").is_err();
+    assert!(!adapter || !table.contains("| FAIL |"), "{table}\n{log}");
     let mut measured = vec!["scale-board"];
     if adapter {
         measured.extend(["latency-board-software", "fps-board-software"]);

@@ -19,7 +19,7 @@ one; `TICAD_GPU` restricts the GPU measurements to one adapter.
 |---|---|---|
 | `latency-*` | `bench latency --gui`: input latency, idle and with the worker pool saturated | maximum, REQ_UI_281 |
 | `fps-*` | `bench fps`: pan and zoom tour of the reference board | slowest frame, REQ_UI_253 |
-| `scale-*` | `bench scale` at 1, 2, 4 and 8 threads, workers pinned to physical cores | serial fraction and identity, REQ_UI_293 |
+| `scale-*` | `bench scale` of the reference board at 1, 2, 4 and 8 threads, workers pinned to physical cores | serial fraction and identity, REQ_UI_293 |
 | `gpu-*` | each GPU compute stage on and off, results compared | identity, REQ_UI_297 |
 
 The limits are read from `docs/requirements/source/ui.md` each time a report is made. The scaling

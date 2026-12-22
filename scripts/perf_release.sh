@@ -24,6 +24,20 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# A missing board is found now, not after hours of waiting, and each board has its own directories.
+STEMS="$NL"
+IFS_WAS="$IFS"
+IFS="$NL"
+for board in $BOARDS; do
+    [ -f "$board" ] || { echo "perf release: no such board: $board" >&2; exit 2; }
+    stem=$(basename "$board" .kicad_pcb)
+    case "$STEMS" in
+        *"$NL$stem$NL"*) echo "perf release: two boards are named $stem" >&2; exit 2 ;;
+    esac
+    STEMS="$STEMS$stem$NL"
+done
+IFS="$IFS_WAS"
+
 CARGO_CMD="${PERF_CARGO:-cargo}"
 TARGET="${CARGO_TARGET_DIR:-target}"
 if [ -z "${TICAD:-}" ]; then
@@ -183,7 +197,6 @@ if [ "$DRY" = 0 ]; then
         [ "$CORES" -ge 8 ] || echo "$CORES"; } | sort -nu | paste -sd, -)
 fi
 
-IFS_WAS="$IFS"
 IFS="$NL"
 for board in $BOARDS; do
     IFS="$IFS_WAS"
@@ -197,16 +210,18 @@ for board in $BOARDS; do
         done
         IFS="$IFS_WAS"
     fi
-    name="scale-$(basename "$board" .kicad_pcb)"
-    # `bench scale` has no --report: its output is the report.
-    # shellcheck disable=SC2086
-    measure "$name" scale "$board" "$SCALE_QUIET" \
-        "$TICAD" bench scale "$board" --threads "$THREADS" $PIN $SCALE_QUIET --out "$RUN/$name/quiet"
-    if [ -f "$RUN/$name/output.log" ]; then
-        cp "$RUN/$name/output.log" "$RUN/$name/report.txt"
-    fi
 done
 IFS="$IFS_WAS"
+
+# REQ_UI_293 is about the largest reference board: only that board is scaled.
+name="scale-$(basename "$REF" .kicad_pcb)"
+# `bench scale` has no --report: its output is the report.
+# shellcheck disable=SC2086
+measure "$name" scale "$REF" "$SCALE_QUIET" \
+    "$TICAD" bench scale "$REF" --threads "$THREADS" $PIN $SCALE_QUIET --out "$RUN/$name/quiet"
+if [ -f "$RUN/$name/output.log" ]; then
+    cp "$RUN/$name/output.log" "$RUN/$name/report.txt"
+fi
 
 # Each GPU compute stage on and off with a result comparison: the stages' own identity tests, and
 # the DRC clearance comparison on the reference board. Identity does not depend on timing, so these
