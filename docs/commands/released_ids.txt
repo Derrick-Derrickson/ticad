@@ -38,6 +38,7 @@ edit.repeat
 edit.rip_net
 edit.undo
 export.altium
+export.dsn
 fab.export
 fab.exporters
 fab.preset_list
