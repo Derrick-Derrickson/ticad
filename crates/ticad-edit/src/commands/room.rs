@@ -1,7 +1,10 @@
-//! Room command family: `room.move` (T2.444, REQ_BRD_141).
+//! Room command family: `room.move` (T2.444, REQ_BRD_141) and `place.rooms_generate`
+//! (T3.027, REQ_BRD_143).
 
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_engine::command::Value;
+use ticad_engine::place_auto::rooms::{generate_rooms, parse_rooms_by};
 use ticad_engine::room_move::move_room;
 use ticad_engine::transform::{parse_move_target_with_unit, MoveTarget};
 
@@ -41,6 +44,42 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let outcome = move_room(&snap, room_key, delta)?;
                 let msg = outcome.describe();
                 e.apply(outcome.ops)?;
+                Ok(msg)
+            })();
+            reply(res)
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("place.rooms_generate", "Generate Rooms");
+    s.description = "Create or update one room per schematic sheet path or component class, bound to its components and sized to their courtyards plus the margin; rooms of unplaced components go beside the board.".into();
+    s.keywords = vec![
+        "room".into(),
+        "generate".into(),
+        "sheet".into(),
+        "class".into(),
+        "placement".into(),
+    ];
+    s.menu = Some("Place/Generate Rooms".into());
+    s.mcp_name = Some("place_rooms_generate".into());
+    s.example = Some("place.rooms_generate sheet 1mm".into());
+    s.params = vec![
+        ParamSpec::required("by", ParamType::Text).doc("One room per 'sheet' path or per component 'class'."),
+        ParamSpec::optional("margin", ParamType::Length, Value::Length(1_000_000))
+            .unit("mm")
+            .doc("Space between the courtyards and the room outline (default 1 mm)."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let by = parse_rooms_by(p.str("by").unwrap_or(""))?;
+                let margin = p.length("margin").unwrap_or(1_000_000);
+                let snap = e.snapshot()?;
+                let outcome = generate_rooms(&snap, by, margin)?;
+                let msg = outcome.describe();
+                if !outcome.ops.is_empty() {
+                    e.apply(outcome.ops)?;
+                }
                 Ok(msg)
             })();
             reply(res)

@@ -113,7 +113,7 @@ fn rects_too_close(a: Rect, b: Rect, spacing: Nm) -> bool {
         && b.min.y < a.max.y.saturating_add(spacing)
 }
 
-fn footprint_extent(board: &Board, f: &Footprint) -> Rect {
+pub(super) fn footprint_extent(board: &Board, f: &Footprint) -> Rect {
     let cy = courtyard(f);
     if !cy.is_empty() {
         return cy;
