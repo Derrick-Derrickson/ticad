@@ -751,8 +751,9 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
         (adjacency, tie, class_padded)
     })?;
 
-    // Labels, dangling items and ratsnest: small nets run one task per net; big nets split via `ctx`.
-    let fins: Vec<NetFinal> = if ctx.scheduled() {
+    // Labels, dangling items and ratsnest: small nets run one task per net; big nets run
+    // afterwards so their internal parallel steps get the whole pool.
+    let fins: Vec<NetFinal> = if ctx.scheduled() || nets.iter().any(|(_, m)| m.len() >= scope.par_min) {
         let small: Vec<usize> = (0..nets.len()).filter(|&k| nets[k].1.len() < scope.par_min).collect();
         let small_fins = par_items(&small, ctx, |_, &k, _| {
             let (net, members) = &nets[k];
@@ -857,8 +858,10 @@ pub fn compute_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, par_m
     let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min });
     let n = idx.items.len();
     let mut cluster: Vec<u32> = (0..n as u32).collect();
-    let mut ratsnest = Vec::new();
-    let mut dangling = Vec::new();
+    let total_rats: usize = j.nets.iter().map(|(_, _, f)| f.ratsnest.len()).sum();
+    let total_dang: usize = j.nets.iter().map(|(_, _, f)| f.dangling.len()).sum::<usize>() + j.netless_dangling.len();
+    let mut ratsnest = Vec::with_capacity(total_rats);
+    let mut dangling = Vec::with_capacity(total_dang);
     for (_, members, f) in j.nets {
         for (&i, l) in members.iter().zip(f.labels) {
             cluster[i as usize] = l;
