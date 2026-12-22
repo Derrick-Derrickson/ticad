@@ -30,6 +30,8 @@ pub const MARKUP_PATTERN: StrokePattern = StrokePattern::Dashed { dash_px: 14.0,
 const OVERLAY_WIDTH_PX: f32 = 2.0;
 const OVERLAY_GLYPH_PX: f32 = 12.0;
 const ARC_ERROR_NM: f64 = 10_000.0;
+/// Furthest a markup point may be from the origin on either axis (1 km).
+const MAX_COORDINATE_MM: f64 = 1_000_000.0;
 /// Default length of an arrow head; a short arrow gets a head of half its length.
 const ARROW_HEAD_NM: Nm = 2_000_000;
 /// Cosine and sine of the angle (25 degrees) between the shaft and each head stroke.
@@ -159,9 +161,14 @@ fn graphics(e: &mut Engine, appearance: &AppearanceHandle, width: Option<Nm>, wh
 }
 
 fn point(e: &Engine, p: &Params, name: &str) -> Result<Point, String> {
-    let (x, y) = parse_xy_for(e, p.str(name).unwrap_or_default().trim(), name)?;
-    if !x.is_finite() || !y.is_finite() {
-        return Err(format!("{name}: expected finite coordinates"));
+    coordinate(e, p.str(name).unwrap_or_default().trim(), name)
+}
+
+fn coordinate(e: &Engine, s: &str, label: &str) -> Result<Point, String> {
+    let (x, y) = parse_xy_for(e, s, label)?;
+    // `Point::mm` would turn NaN into 0 and saturate a huge value.
+    if [x, y].iter().any(|v| !v.is_finite() || v.abs() > MAX_COORDINATE_MM) {
+        return Err(format!("{label}: coordinates must be within {MAX_COORDINATE_MM} mm"));
     }
     Ok(Point::mm(x, y))
 }
@@ -218,7 +225,7 @@ fn geometry(e: &Engine, p: &Params, id: &str) -> Result<Vec<GraphicGeom>, String
                 .str("points")
                 .unwrap_or_default()
                 .split_whitespace()
-                .map(|s| parse_xy_for(e, s, "points").map(|(x, y)| Point::mm(x, y)))
+                .map(|s| coordinate(e, s, "points"))
                 .collect::<Result<Vec<_>, _>>()?;
             if points.len() < 3 {
                 return Err("a polygon needs at least three points".into());

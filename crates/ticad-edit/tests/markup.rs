@@ -173,6 +173,9 @@ fn markup_refuses_bad_input() {
         ("markup.line", Params::new().text("start", "nowhere").text("end", "1,1")),
         ("markup.circle", Params::new().text("center", "1,1").with("radius", Value::Length(0))),
         ("markup.polygon", Params::new().text("points", "1,1 2,2")),
+        ("markup.polygon", Params::new().text("points", "1,1 nan,2 3,4")),
+        ("markup.line", Params::new().text("start", "nan,0").text("end", "1,1")),
+        ("markup.arrow", Params::new().text("start", "-1e300,0").text("end", "1e300,0")),
         ("markup.text", Params::new().text("text", "")),
     ] {
         assert!(reg.invoke(&mut e, id, params).is_error, "{id} accepted bad input");
@@ -221,6 +224,8 @@ fn markup_layer_absent_from_every_fabrication_output() {
 
     let with = all_outputs(&marked, &[layer]);
     let without = all_outputs(&plain, &[layer]);
+    let failed: Vec<&String> = with.iter().map(|f| &f.0).filter(|n| n.contains(":gerber") && n.ends_with(":error")).collect();
+    assert!(failed.is_empty(), "a Gerber run compared nothing: {failed:?}");
     assert!(with.len() > 10, "{}", with.len());
     assert_eq!(with.iter().map(|f| &f.0).collect::<Vec<_>>(), without.iter().map(|f| &f.0).collect::<Vec<_>>());
     for (a, b) in with.iter().zip(&without) {
