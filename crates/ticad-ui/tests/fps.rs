@@ -65,6 +65,7 @@ fn req_ui_253_pan_zoom_30_fps_on_large_board() {
             zoom_frames: 6,
             prefer_adapter: Some("software".into()),
             capture_keyframes: false,
+            ..FpsConfig::default()
         };
         let res = run_tour(&board_path, &cfg).expect("run software tour");
         assert_eq!(res.report.kind, DeviceKind::Software.to_string());
@@ -90,6 +91,7 @@ fn req_ui_253_pan_zoom_30_fps_on_large_board() {
             zoom_frames: 30,
             prefer_adapter: Some(adapter.physical_key.clone()),
             capture_keyframes: false,
+            ..FpsConfig::default()
         };
         let res = run_tour(&board_path, &cfg)
             .unwrap_or_else(|e| panic!("run tour on hardware adapter '{}' ({}): {e}", adapter.name, adapter.physical_key));
@@ -168,6 +170,7 @@ fn fps_tour_images_match_reference() {
         zoom_frames: 10,
         prefer_adapter: Some("software".into()),
         capture_keyframes: true,
+        ..FpsConfig::default()
     };
 
     let run_a = run_tour(&board_path, &cfg).expect("first lavapipe tour");
@@ -200,4 +203,108 @@ fn fps_tour_images_match_reference() {
     let mid_zoom = &run_a.keyframes[2].1;
     assert_ne!(initial, mid_pan, "panning must change the rendered image");
     assert_ne!(mid_pan, mid_zoom, "zooming must change the rendered image");
+}
+
+#[test]
+fn fps_sequence_crosses_cache_levels() {
+    let dir = Scratch::new("cross-cache");
+    let board_path = dir.path("small_ref.kicad_pcb");
+    let spec = RefSpec {
+        components: 120,
+        tracks: 800,
+        layers: 8,
+        seed: 3,
+    };
+    refboard::write(&spec, &board_path).expect("write small reference board");
+
+    let cfg = FpsConfig {
+        size: [960, 640],
+        pan_frames: 4,
+        zoom_frames: 4,
+        rerender_steps: 6,
+        prefer_adapter: Some("software".into()),
+        capture_keyframes: false,
+    };
+
+    let res = run_tour(&board_path, &cfg).expect("run cache-crossing tour");
+    assert_eq!(
+        res.report.geometry_passes, 0,
+        "pan/zoom frames must keep 0 geometry passes on the UI thread"
+    );
+    assert_eq!(res.report.rerender_samples, 6);
+    assert!(
+        res.cached_layer_count > 0,
+        "expected non-zero cached layers on reference board"
+    );
+    assert!(
+        res.max_step_geometry_passes >= res.cached_layer_count as u64,
+        "expected at least one zoom step to invalidate every cached layer (got max_step_geometry_passes={}, cached_layer_count={})",
+        res.max_step_geometry_passes,
+        res.cached_layer_count
+    );
+    assert!(
+        res.report.rerender_geometry_passes >= res.cached_layer_count as u64,
+        "expected rerender_geometry_passes ({}) >= cached_layer_count ({})",
+        res.report.rerender_geometry_passes,
+        res.cached_layer_count
+    );
+    for (i, &dt) in res.rerender_frame_times_ms.iter().enumerate() {
+        assert!(dt.is_finite() && dt >= 0.0, "zoom-cross frame {i} time invalid: {dt}");
+    }
+}
+
+#[test]
+fn rerender_time_reported_and_bounded() {
+    let dir = Scratch::new("rerender-bound");
+    let board_path = dir.path("small_ref.kicad_pcb");
+    let spec = RefSpec {
+        components: 120,
+        tracks: 800,
+        layers: 8,
+        seed: 3,
+    };
+    refboard::write(&spec, &board_path).expect("write small reference board");
+
+    let cfg = FpsConfig {
+        size: [960, 640],
+        pan_frames: 4,
+        zoom_frames: 4,
+        rerender_steps: 6,
+        prefer_adapter: Some("software".into()),
+        capture_keyframes: false,
+    };
+
+    let res = run_tour(&board_path, &cfg).expect("run tour for rerender metrics");
+    assert_eq!(res.report.rerender_samples, 6);
+    assert!(res.report.rerender_p95_ms > 0.0, "rerender_p95_ms must be > 0");
+    assert!(
+        res.report.rerender_max_ms >= res.report.rerender_p95_ms,
+        "rerender_max_ms ({}) must be >= rerender_p95_ms ({})",
+        res.report.rerender_max_ms,
+        res.report.rerender_p95_ms
+    );
+    assert!(
+        res.report.rerender_bound_ms > 0.0,
+        "rerender_bound_ms must be recorded and > 0"
+    );
+
+    // Report round-trip and summary include rerender metrics.
+    let text = res.report.to_text();
+    assert!(text.contains("rerender_p95_ms "), "{text}");
+    assert!(text.contains("rerender_max_ms "), "{text}");
+    assert!(text.contains("rerender_bound_ms "), "{text}");
+    let parsed = FpsReport::parse(&text).expect("parse fps report with rerender fields");
+    assert_eq!(parsed, res.report);
+    let summary = res.report.summary();
+    assert!(summary.contains("rerender"), "{summary}");
+
+    // FpsReport::check() must fail if rerender_max_ms exceeds rerender_bound_ms.
+    let mut over_bound = res.report.clone();
+    over_bound.p99_ms = 10.0;
+    over_bound.fps = 100.0;
+    over_bound.rerender_max_ms = over_bound.rerender_bound_ms + 1.0;
+    assert!(
+        over_bound.check().is_err(),
+        "FpsReport::check() must fail when rerender_max_ms exceeds rerender_bound_ms"
+    );
 }

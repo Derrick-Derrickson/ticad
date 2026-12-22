@@ -760,6 +760,7 @@ fn bench_fps(args: &[String]) {
         zoom_frames,
         prefer_adapter,
         capture_keyframes: false,
+        ..ticad_ui::fps::FpsConfig::default()
     };
     let (res, quiet_summary) = with_quiet_checked(&wait_args, || match ticad_ui::fps::run_tour(std::path::Path::new(board), &cfg) {
         Ok(r) => {

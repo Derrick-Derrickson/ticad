@@ -12,6 +12,9 @@ use crate::app::HeadlessShell;
 /// Maximum 99th-percentile frame time in milliseconds for 30 fps (REQ_UI_253).
 pub const MAX_P99_FRAME_MS: f64 = 33.3;
 
+/// Maximum time in milliseconds from a cache-crossing zoom to the sharp re-rendered image (T3.196, UIG-108).
+pub const MAX_RERENDER_MS: f64 = 250.0;
+
 /// Smallest board the REQ_UI_253 gate measures on: components, track segments, layers.
 pub const REFERENCE_MIN: (usize, usize, usize) = (20_000, 200_000, 50);
 
@@ -21,6 +24,7 @@ pub struct FpsConfig {
     pub size: [u32; 2],
     pub pan_frames: usize,
     pub zoom_frames: usize,
+    pub rerender_steps: usize,
     pub prefer_adapter: Option<String>,
     pub capture_keyframes: bool,
 }
@@ -31,6 +35,7 @@ impl Default for FpsConfig {
             size: [1280, 720],
             pan_frames: 30,
             zoom_frames: 30,
+            rerender_steps: 10,
             prefer_adapter: std::env::var("TICAD_GPU").ok(),
             capture_keyframes: false,
         }
@@ -53,6 +58,11 @@ pub struct FpsReport {
     pub fps: f64,
     pub geometry_passes: u64,
     pub composite_passes: u64,
+    pub rerender_samples: usize,
+    pub rerender_p95_ms: f64,
+    pub rerender_max_ms: f64,
+    pub rerender_bound_ms: f64,
+    pub rerender_geometry_passes: u64,
 }
 
 impl FpsReport {
@@ -72,7 +82,12 @@ impl FpsReport {
              max_ms {:.3}\n\
              fps {:.2}\n\
              geometry_passes {}\n\
-             composite_passes {}\n",
+             composite_passes {}\n\
+             rerender_samples {}\n\
+             rerender_p95_ms {:.3}\n\
+             rerender_max_ms {:.3}\n\
+             rerender_bound_ms {:.3}\n\
+             rerender_geometry_passes {}\n",
             self.adapter,
             self.kind,
             self.frames,
@@ -86,6 +101,11 @@ impl FpsReport {
             self.fps,
             self.geometry_passes,
             self.composite_passes,
+            self.rerender_samples,
+            self.rerender_p95_ms,
+            self.rerender_max_ms,
+            self.rerender_bound_ms,
+            self.rerender_geometry_passes,
         )
     }
 
@@ -108,6 +128,26 @@ impl FpsReport {
         let fps = lines.next()?.strip_prefix("fps ")?.parse().ok()?;
         let geometry_passes = lines.next()?.strip_prefix("geometry_passes ")?.parse().ok()?;
         let composite_passes = lines.next()?.strip_prefix("composite_passes ")?.parse().ok()?;
+        let rerender_samples = match lines.next() {
+            Some(line) => line.strip_prefix("rerender_samples ")?.parse().ok()?,
+            None => 0,
+        };
+        let rerender_p95_ms = match lines.next() {
+            Some(line) => line.strip_prefix("rerender_p95_ms ")?.parse().ok()?,
+            None => 0.0,
+        };
+        let rerender_max_ms = match lines.next() {
+            Some(line) => line.strip_prefix("rerender_max_ms ")?.parse().ok()?,
+            None => 0.0,
+        };
+        let rerender_bound_ms = match lines.next() {
+            Some(line) => line.strip_prefix("rerender_bound_ms ")?.parse().ok()?,
+            None => MAX_RERENDER_MS,
+        };
+        let rerender_geometry_passes = match lines.next() {
+            Some(line) => line.strip_prefix("rerender_geometry_passes ")?.parse().ok()?,
+            None => 0,
+        };
         Some(Self {
             adapter,
             kind,
@@ -122,13 +162,18 @@ impl FpsReport {
             fps,
             geometry_passes,
             composite_passes,
+            rerender_samples,
+            rerender_p95_ms,
+            rerender_max_ms,
+            rerender_bound_ms,
+            rerender_geometry_passes,
         })
     }
 
     /// One-line human summary printed after the report.
     pub fn summary(&self) -> String {
         format!(
-            "{} ({}) | {} frames | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms ({:.1} fps) | max {:.2} ms | geom {} comp {}",
+            "{} ({}) | {} frames | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms ({:.1} fps) | max {:.2} ms | geom {} comp {} | rerender ({}x) p95 {:.2} ms max {:.2} ms (bound {:.1} ms)",
             self.adapter,
             self.kind,
             self.frames,
@@ -139,10 +184,15 @@ impl FpsReport {
             self.max_ms,
             self.geometry_passes,
             self.composite_passes,
+            self.rerender_samples,
+            self.rerender_p95_ms,
+            self.rerender_max_ms,
+            self.rerender_bound_ms,
         )
     }
 
-    /// Verify that no tour frame redrew geometry and 99th-percentile frame time is <= 33.3 ms (30 fps).
+    /// Verify that no tour frame redrew geometry, 99th-percentile frame time is <= 33.3 ms (30 fps),
+    /// and cache-crossing zoom re-render times stay within the recorded bound.
     pub fn check(&self) -> Result<(), String> {
         if self.frames == 0 {
             return Err("no frames recorded".into());
@@ -158,6 +208,19 @@ impl FpsReport {
                 "p99 frame time {:.2} ms exceeds {:.1} ms ({:.1} fps < 30.0 fps)",
                 self.p99_ms, MAX_P99_FRAME_MS, self.fps
             ));
+        }
+        if self.rerender_samples > 0 {
+            if self.rerender_geometry_passes == 0 {
+                return Err(
+                    "cache-crossing zoom sequence did not invalidate/redraw any layer caches".into(),
+                );
+            }
+            if self.rerender_max_ms > self.rerender_bound_ms {
+                return Err(format!(
+                    "rerender max time {:.2} ms exceeds bound {:.1} ms",
+                    self.rerender_max_ms, self.rerender_bound_ms
+                ));
+            }
         }
         Ok(())
     }
@@ -182,6 +245,10 @@ impl FpsReport {
 pub struct FpsTourResult {
     pub report: FpsReport,
     pub frame_times_ms: Vec<f64>,
+    pub rerender_frame_times_ms: Vec<f64>,
+    pub rerender_times_ms: Vec<f64>,
+    pub cached_layer_count: usize,
+    pub max_step_geometry_passes: u64,
     pub keyframes: Vec<(String, Vec<u8>)>,
 }
 
@@ -349,6 +416,68 @@ pub fn run_tour(
         keyframes.push(("end".to_owned(), shell.screenshot_rgba()));
     }
 
+    // Cache-level-crossing zoom + settle sequence (T3.196, UIG-108):
+    // Each step zooms far enough to cross a layer cache level (zoom_ratio outside 0.85..=1.18),
+    // asserts 0 geometry passes on the zoom frame itself, and measures time until the settled
+    // sharp image replaces the scaled preview.
+    let cached_layer_count = shell.cached_layer_count();
+    let mut rerender_frame_times_ms = Vec::with_capacity(cfg.rerender_steps);
+    let mut rerender_times_ms = Vec::with_capacity(cfg.rerender_steps);
+    let mut rerender_geometry_passes = 0u64;
+    let mut max_step_geometry_passes = 0u64;
+
+    if cfg.rerender_steps > 0 {
+        // Settle any pending rerender from the pan/zoom tour before starting the probe steps.
+        for _ in 0..16 {
+            if !shell.is_canvas_rerender_pending() {
+                break;
+            }
+            t_ms += 16;
+            if shell.step_idle(Duration::from_millis(t_ms)) {
+                shell.wait_gpu();
+            }
+        }
+
+        for step in 0..cfg.rerender_steps {
+            t_ms += 16;
+            let dy = if step % 2 == 0 { 120.0 } else { -120.0 };
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, dy),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+            };
+
+            let t_zoom = Instant::now();
+            let presented = shell.step_inputs(vec![wheel], Duration::from_millis(t_ms));
+            shell.wait_gpu();
+            let zoom_dt_ms = t_zoom.elapsed().as_secs_f64() * 1_000.0;
+            if !presented {
+                return Err(format!("cache-crossing zoom step {step} did not present").into());
+            }
+            let zoom_stats = shell.last_canvas_stats();
+            geometry_passes += zoom_stats.geometry_passes;
+            rerender_frame_times_ms.push(zoom_dt_ms);
+
+            let mut step_geom = 0u64;
+            for _ in 0..16 {
+                if !shell.is_canvas_rerender_pending() {
+                    break;
+                }
+                t_ms += 16;
+                if shell.step_idle(Duration::from_millis(t_ms)) {
+                    shell.wait_gpu();
+                    step_geom += shell.last_canvas_stats().geometry_passes;
+                }
+            }
+            let rerender_ms = t_zoom.elapsed().as_secs_f64() * 1_000.0;
+            rerender_geometry_passes += step_geom;
+            max_step_geometry_passes = max_step_geometry_passes.max(step_geom);
+            rerender_times_ms.push(rerender_ms);
+        }
+    }
+
     let mut sorted = frame_times_ms.clone();
     sorted.sort_by(f64::total_cmp);
     let round3 = |v: f64| (v * 1_000.0).round() / 1_000.0;
@@ -358,6 +487,11 @@ pub fn run_tour(
     let p99_ms = round3(percentile_ms(&sorted, 0.99));
     let max_ms = round3(sorted.last().copied().unwrap_or(0.0));
     let fps = round2(if p99_ms > 0.0 { 1_000.0 / p99_ms } else { 0.0 });
+
+    let mut sorted_rerender = rerender_times_ms.clone();
+    sorted_rerender.sort_by(f64::total_cmp);
+    let rerender_p95_ms = round3(percentile_ms(&sorted_rerender, 0.95));
+    let rerender_max_ms = round3(sorted_rerender.last().copied().unwrap_or(0.0));
 
     let report = FpsReport {
         adapter: shell.adapter_name().to_owned(),
@@ -373,11 +507,20 @@ pub fn run_tour(
         fps,
         geometry_passes,
         composite_passes,
+        rerender_samples: rerender_times_ms.len(),
+        rerender_p95_ms,
+        rerender_max_ms,
+        rerender_bound_ms: MAX_RERENDER_MS,
+        rerender_geometry_passes,
     };
 
     Ok(FpsTourResult {
         report,
         frame_times_ms,
+        rerender_frame_times_ms,
+        rerender_times_ms,
+        cached_layer_count,
+        max_step_geometry_passes,
         keyframes,
     })
 }
@@ -401,6 +544,11 @@ mod tests {
             fps: 40.0,
             geometry_passes: 0,
             composite_passes: 60,
+            rerender_samples: 10,
+            rerender_p95_ms: 40.0,
+            rerender_max_ms: 45.0,
+            rerender_bound_ms: MAX_RERENDER_MS,
+            rerender_geometry_passes: 500,
         }
     }
 
