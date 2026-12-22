@@ -91,9 +91,10 @@ impl ScreenCatalogue {
             deactivate: |_| {},
         });
 
-        // Registered dockable panels (stage 2a)
+        // Registered dockable panels (stage 2a + stage 3)
         let panel_specs: &[(&str, &str)] = &[
             ("console", "Console"),
+            ("constraints", "Constraints"),
             ("design_status", "Design Status"),
             ("history", "History"),
             ("versions", "Versions"),
@@ -116,6 +117,7 @@ impl ScreenCatalogue {
                 title,
                 activate: match id {
                     "console" => |s| { s.shell.workspace.show_panel("console"); },
+                    "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
@@ -2996,6 +2998,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
                 && matches!(t.len(), 7 | 9)
                 && t[1..].chars().all(|c| c.is_ascii_hexdigit()))
         }
+        // Fixture netclass name in Constraints panel.
+        "constraints" => t == "Default",
         _ => false,
     }
 }
@@ -3051,7 +3055,7 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
         && prefix.starts_with('[')
         && prefix.ends_with(']')
         && let Some(inner) = suffix.strip_suffix(')')
-        && (matches!(inner, "mm" | "mil" | "in" | "B")
+        && (matches!(inner, "mm" | "mil" | "in" | "um" | "Ω" | "B")
             || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()))
             || inner
                 .split(", ")
