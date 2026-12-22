@@ -1159,6 +1159,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.drc_config, text))
         }
+        // Simulation setup records (ARCH_SIG_005), as JSON text, replaced as a whole.
+        "sim.setup" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.sim_setup, text))
+        }
         // Per-violation-type severities (REQ_RUL_014), as JSON text (`{kind: "error"|"warning"|"ignore"}`).
         "rules.severities" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
@@ -1266,6 +1271,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
     matches!(
         path,
         "sheet.size"
+            | "sim.setup"
             | "board.extents"
             | "rules.pad_to_mask"
             | "rules.min_mask_web"

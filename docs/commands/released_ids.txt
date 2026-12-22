@@ -462,3 +462,9 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+sim.set_port
+sim.set_source
+sim.set_sink
+sim.set_model
+sim.set_power
+sim.set_current
