@@ -125,6 +125,14 @@ fn hostile_models_are_rejected_without_unbounded_work() {
     }
     assert!(wrl(&chain).unwrap_err().message.contains("deeply"));
 
+    // Many children and no coordinates, used many times: the search itself must be counted.
+    let children = "USE G ".repeat(20_000);
+    let uses = "USE S ".repeat(20_000);
+    let wide = format!(
+        "DEF S Shape {{ geometry IndexedFaceSet {{ x [ DEF G Group {{}} {children}] }} }}\nGroup {{ children [ {uses}] }}"
+    );
+    assert!(wrl(&wide).unwrap_err().message.contains("too complex"));
+
     // A node cannot use itself.
     assert!(wrl("DEF A Group { children USE A }").is_err());
     assert!(vrml::load(WRL.as_bytes(), &LoadOptions { scale: f64::NAN }).is_err());
@@ -136,6 +144,16 @@ fn hostile_models_are_rejected_without_unbounded_work() {
     for end in 0..X3D.len() {
         let _ = x3d::load(&X3D.as_bytes()[..end], &LoadOptions::default());
     }
+}
+
+#[test]
+fn skipped_content_does_not_stop_a_load() {
+    let shape = "Shape { geometry IndexedFaceSet { coord Coordinate { point [0 0 0, 1 0 0, 0 1 0] } coordIndex [0 1 2] } }";
+    // An SFImage field holds hexadecimal values.
+    let textured = wrl(&format!("PixelTexture {{ image 2 1 3 0xFF0000 0x00FF00 }}\n{shape}")).unwrap();
+    assert_eq!(textured.triangles.len(), 1);
+    // A carriage return alone ends a comment.
+    assert_eq!(wrl(&format!("# note\r{shape}")).unwrap().triangles.len(), 1);
 }
 
 #[test]

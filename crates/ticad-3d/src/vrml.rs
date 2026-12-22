@@ -47,7 +47,10 @@ pub struct ModelError {
 
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}: {}", self.line, self.message)
+        match self.line {
+            0 => f.write_str(&self.message),
+            line => write!(f, "line {line}: {}", self.message),
+        }
     }
 }
 
@@ -217,7 +220,7 @@ impl<'a> Lexer<'a> {
             let c = self.rest.chars().next();
             match c {
                 Some('#') => {
-                    let end = self.rest.find('\n').unwrap_or(self.rest.len());
+                    let end = self.rest.find(['\n', '\r']).unwrap_or(self.rest.len());
                     self.rest = &self.rest[end..];
                 }
                 Some(c) if is_separator(c) => {
@@ -360,9 +363,8 @@ impl<'a> Parser<'a> {
                     (Token::ListClose, _) => break,
                     (Token::Str, _) => {}
                     (Token::Word(w), line) if is_number(w) => {
-                        let v = number(w, line)?;
                         if known.is_some() {
-                            numbers.push(v);
+                            numbers.push(number(w, line)?);
                         }
                     }
                     (Token::Word(w), line) => {
@@ -379,9 +381,8 @@ impl<'a> Parser<'a> {
             (Token::Word(w), line) if is_number(w) => {
                 let mut next = Some((w, line));
                 while let Some((w, line)) = next {
-                    let v = number(w, line)?;
                     if known.is_some() {
-                        numbers.push(v);
+                        numbers.push(number(w, line)?);
                     }
                     next = match self.peek()? {
                         (Token::Word(w), line) if is_number(w) => {
@@ -565,6 +566,8 @@ impl Builder<'_> {
         let kinds = [Kind::IndexedFaceSet, Kind::IndexedTriangleSet, Kind::TriangleSet];
         let Some(geometry) = scene.child(shape, &kinds) else { return Ok(()) };
         let node = &scene.nodes[geometry];
+        // Charged before the search: a long child list may hold no coordinates and be used often.
+        self.charge(node.children.len(), node.line)?;
         let Some(coordinate) = scene.child(geometry, &[Kind::Coordinate]) else { return Ok(()) };
         let (point_line, points) = scene.values(coordinate, "point").unwrap_or((node.line, &[]));
         if points.len() % 3 != 0 {
@@ -573,7 +576,7 @@ impl Builder<'_> {
         let count = points.len() / 3;
         let index_field = if node.kind == Kind::IndexedFaceSet { "coordIndex" } else { "index" };
         let (line, indices) = scene.values(geometry, index_field).unwrap_or((node.line, &[]));
-        self.charge(count + indices.len() + node.children.len(), line)?;
+        self.charge(count + indices.len(), line)?;
 
         let checked = |v: f64| -> Result<usize, ModelError> {
             if v >= 0.0 && v.fract() == 0.0 && v < count as f64 {
