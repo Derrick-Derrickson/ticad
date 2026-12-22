@@ -23,7 +23,9 @@
 //! `{footprint}` (Lib:Name), `{footprint_name}`, `{lib}`, `{field:NAME}` / `{field:NAME|default}`
 //! (empty when missing), `{board}`; placement only: `{x}`, `{y}` (mm, y down), `{y_up}` (mm, y up
 //! as KiCad pos files), `{rot}` (0..360), `{rot180}` (-180..180], `{side}` (top/bottom),
-//! `{side:Top|Bottom}`. Numbers take a precision, `{x:.4}`. `{{` and `}}` are literal braces.
+//! `{side:Top|Bottom}`. `{type}` is `global_fiducial` or `local_fiducial` for a fiducial and
+//! empty otherwise. Numbers take a precision, `{x:.4}`. `{{` and `}}` are literal braces.
+//! `skip` also takes `fiducial` (leave fiducials out) and `not_fiducial` (list only them).
 //!
 //! The board is read as the active variant resolves it (`Board::resolved`): a part's fitted
 //! state (for `dnp` in `skip` and `{qty}`) and its field values (`{value}`, `{field:NAME}`) come
@@ -41,6 +43,7 @@
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use ticad_model::units::Point;
+use ticad_model::pad::FabProperty;
 use ticad_model::{Board, Footprint, LayerId};
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -115,7 +118,7 @@ pub struct OutputSpec {
     #[serde(default)]
     pub group_by: Vec<String>,
     /// Footprint attributes that leave a part out (dnp, exclude_from_bom, exclude_from_pos_files,
-    /// smd, through_hole, board_only).
+    /// smd, through_hole, board_only), `fiducial` or `not_fiducial`.
     #[serde(default)]
     pub skip: Vec<String>,
     /// Row order (natural order of this template; default "{ref}").
@@ -152,6 +155,26 @@ pub fn project_config_path(board: &Path) -> Option<PathBuf> {
     board.parent().map(|d| d.join("ticad.toml")).filter(|p| p.exists())
 }
 
+/// The `{type}` of a part: `global_fiducial` or `local_fiducial` when a pad carries that
+/// fabrication property, else empty.
+pub(crate) fn fiducial_type(f: &Footprint) -> &'static str {
+    f.pads
+        .iter()
+        .map(|p| p.fab_property)
+        .find(|p| matches!(p, FabProperty::GlobalFiducial | FabProperty::LocalFiducial))
+        .map_or("", FabProperty::label)
+}
+
+/// Does the `skip` word `word` leave `f` out? A footprint attribute, `fiducial` (every
+/// fiducial) or `not_fiducial` (everything else, so the output lists the fiducials).
+pub(crate) fn skips(f: &Footprint, word: &str) -> bool {
+    match word {
+        "fiducial" => !fiducial_type(f).is_empty(),
+        "not_fiducial" => fiducial_type(f).is_empty(),
+        _ => f.has_attr(word),
+    }
+}
+
 /// One template, parsed.
 pub(crate) enum Seg {
     Lit(String),
@@ -183,7 +206,7 @@ pub(crate) fn parse(t: &str) -> Result<Vec<Seg>, String> {
                     Some((k, a)) => (k.to_owned(), Some(a.to_owned())),
                     None => (inner.clone(), None),
                 };
-                const KEYS: [&str; 18] = ["ref", "refs", "qty", "value", "footprint", "footprint_name", "lib", "field", "board", "x", "y", "y_up", "rot", "rot180", "side", "layer", "fitted", "dnp"];
+                const KEYS: [&str; 19] = ["ref", "refs", "qty", "value", "footprint", "footprint_name", "lib", "field", "board", "x", "y", "y_up", "rot", "rot180", "side", "layer", "fitted", "dnp", "type"];
                 if !KEYS.contains(&key.as_str()) {
                     return Err(format!("unknown placeholder {{{key}}} in \"{t}\""));
                 }
@@ -251,6 +274,7 @@ pub(crate) fn render(segs: &[Seg], c: &Ctx) -> String {
                     "qty" => c.parts.iter().filter(|p| !p.has_attr("dnp")).count().to_string(),
                     "value" => f.value.clone(),
                     "footprint" => f.lib_id.clone(),
+                    "type" => fiducial_type(f).to_owned(),
                     "footprint_name" => f.lib_id.rsplit(':').next().unwrap_or("").to_owned(),
                     "lib" => f.lib_id.split_once(':').map_or("", |x| x.0).to_owned(),
                     "field" => {
@@ -358,7 +382,7 @@ fn render_output_from_components(
         .iter()
         .map(|c| &c.footprint)
         .filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#'))
-        .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))
+        .filter(|f| !spec.skip.iter().any(|a| skips(f, a)))
         .collect();
     let sep = spec.separator.as_str();
     let mut rows: Vec<(Vec<(String, u64)>, String)> = Vec::new();

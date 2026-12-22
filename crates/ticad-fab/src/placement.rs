@@ -7,7 +7,7 @@
 //! [`position_csv`] and [`position_csv_with_origin`].
 
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
-use crate::outputs::{run_template_output, template_schema};
+use crate::outputs::{fiducial_type, run_template_output, template_schema};
 use crate::natural_key;
 use crate::origin::{relative_point, resolve_placement_origin, OutputOrigin};
 use crate::placement_options::PlacementOptions;
@@ -117,6 +117,7 @@ pub enum PlacementColumn {
     Rot,
     Side,
     Fitted,
+    Type,
 }
 
 impl PlacementColumn {
@@ -131,8 +132,9 @@ impl PlacementColumn {
             "rot" | "rotation" => Ok(Self::Rot),
             "side" | "layer" => Ok(Self::Side),
             "fitted" => Ok(Self::Fitted),
+            "type" => Ok(Self::Type),
             other => Err(format!(
-                "unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, or fitted)"
+                "unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, fitted, or type)"
             )),
         }
     }
@@ -148,6 +150,7 @@ impl PlacementColumn {
             Self::Rot => "Rot",
             Self::Side => "Side",
             Self::Fitted => "Fitted",
+            Self::Type => "Type",
         }
     }
 
@@ -157,6 +160,14 @@ impl PlacementColumn {
 
     fn is_quoted_text(self) -> bool {
         matches!(self, Self::Ref | Self::Val | Self::Package)
+    }
+}
+
+/// The default columns gain `type` when a listed part is a fiducial (REQ_BRD_215), so a board
+/// without fiducials gives the same file as before.
+fn flag_fiducials(columns: &mut Vec<PlacementColumn>, components: &[OutputComponent], options: &PlacementOptions) {
+    if components.iter().any(|c| options.filters.includes(c) && !fiducial_type(&c.footprint).is_empty()) {
+        columns.push(PlacementColumn::Type);
     }
 }
 
@@ -278,7 +289,7 @@ impl Generator for PositionGenerator {
                 .field(
                     "columns",
                     SettingKind::TextList,
-                    "Ordered list of columns: ref, val, package, x, y, rot, side, fitted",
+                    "Ordered list of columns: ref, val, package, x, y, rot, side, fitted, type",
                 )
                 .field("name", SettingKind::Text, "Optional output label"),
         ))
@@ -290,9 +301,12 @@ impl Generator for PositionGenerator {
         settings: &Settings,
         sink: &mut OutputSink,
     ) -> Result<(), String> {
-        let parsed = PlacementSettings::from_settings(settings)?;
+        let mut parsed = PlacementSettings::from_settings(settings)?;
         let origin = resolve_placement_origin(&snapshot.board, parsed.origin);
         let components = components_for_output(snapshot, settings)?;
+        if settings.get_str_list("columns").is_none() {
+            flag_fiducials(&mut parsed.columns, &components, &parsed.options);
+        }
         let ext = parsed.format.extension();
         let name = &snapshot.name;
 
@@ -361,10 +375,11 @@ pub(crate) fn position_csv_for_components(
     origin: Point,
     include_fitted_col: bool,
 ) -> String {
-    let settings = PlacementSettings {
+    let mut settings = PlacementSettings {
         columns: default_columns(include_fitted_col),
         ..PlacementSettings::default()
     };
+    flag_fiducials(&mut settings.columns, components, &settings.options);
     render_placement(components, origin, &settings, None, "All")
 }
 
@@ -408,6 +423,7 @@ fn cell_value(
                 "top".to_owned()
             }
         }
+        PlacementColumn::Type => fiducial_type(f).to_owned(),
         PlacementColumn::Fitted => {
             if comp.fitted {
                 "yes".to_owned()

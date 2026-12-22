@@ -462,3 +462,4 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+place.fiducial

@@ -30,6 +30,7 @@ pub mod edit;
 pub mod export;
 pub mod fab_preset;
 pub mod fence;
+pub mod fiducial;
 pub mod file_history;
 pub mod find_text;
 pub mod findings;
@@ -215,6 +216,7 @@ pub(crate) fn build_registry_with_macro(
     route_layers::register(&mut reg).expect("route layers commands");
     route_mode::register(&mut reg).expect("route mode commands");
     fence::register(&mut reg).expect("via fence command");
+    fiducial::register(&mut reg).expect("fiducial command");
     stitch::register(&mut reg).expect("via stitch commands");
     query::register(&mut reg).expect("query family registers");
     group::register(&mut reg).expect("group command family");

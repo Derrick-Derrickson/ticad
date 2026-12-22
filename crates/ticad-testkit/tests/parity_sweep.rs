@@ -102,6 +102,7 @@ const CASES: &[Case] = &[
     Case { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
     Case { id: "query.delete", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
     Case { id: "query.run", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
+    Case { id: "place.fiducial", pre: &[], line: Some("place.fiducial local 25,25 for=U1") },
     Case { id: "place.find", pre: &[], line: Some("place.find U1 x=25 y=25") },
     Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     Case { id: "place.pick", pre: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: Some("place.pick UP1 x=25 y=25") },
