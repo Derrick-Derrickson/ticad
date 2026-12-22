@@ -610,6 +610,10 @@ impl Registry {
                 });
                 return Reply::error(msg);
             };
+            // The repeat is an invocation of its own, besides that of the command it runs.
+            if opted_in(&self.prefs) {
+                self.usage.count(&e.spec.id, ticad_engine::invocation::current().unwrap_or_default());
+            }
             return self.invoke(engine, &last.id, last.params);
         }
         let _invoke_guard = self.macro_rec.enter_invoke();

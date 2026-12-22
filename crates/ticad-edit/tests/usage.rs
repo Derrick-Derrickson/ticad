@@ -159,6 +159,21 @@ fn req_ui_275_record_holds_only_ids_and_counts() {
 }
 
 #[test]
+fn usage_repeat_counts_itself_and_the_repeated_command() {
+    let dir = TempDir::new("repeat");
+    let reg = recording(&dir.0.join("usage.json"));
+    opt_in(&reg, true);
+    let mut engine = Engine::new();
+    engine.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb")).unwrap();
+    let to = Params::new().text("reference", "R1").text("x", "140").text("y", "60");
+    let r = run(&reg, &mut engine, "place.move", to);
+    assert!(!r.is_error, "{}", r.text);
+    let r = run(&reg, &mut engine, "edit.repeat", Params::new());
+    assert!(!r.is_error, "{}", r.text);
+    assert_eq!(counts(&reg.usage().records()), [one("edit.repeat", "gui", 1), one("place.move", "gui", 2)]);
+}
+
+#[test]
 fn usage_record_counts_each_origin() {
     let dir = TempDir::new("origins");
     let reg = std::sync::Arc::new(recording(&dir.0.join("usage.json")));
