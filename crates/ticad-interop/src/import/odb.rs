@@ -25,6 +25,8 @@ pub const NO_NET: &str = "$NONE$";
 /// Largest accepted magnitude of any length (10 km), so later arithmetic cannot overflow.
 const MAX_NM: i128 = 10_000_000_000_000;
 const MAX_DEPTH: usize = 16;
+/// Longest layer name accepted; names are repeated in feature references and the report.
+const MAX_NAME: usize = 256;
 
 /// Attributes whose value in a record is an index into the file's text table.
 const TEXT_ATTRIBUTES: [&str; 5] = [".bit", ".customer", ".geometry", ".net_name", ".string"];
@@ -577,7 +579,9 @@ impl Files {
                 data = unlzw(&data, limit)?;
                 total += data.len() as u64;
             }
-            out.insert(path, data);
+            if out.insert(path.clone(), data).is_some() {
+                return err(format!("{path}: present more than once"));
+            }
         }
         Ok(out)
     }
@@ -678,7 +682,7 @@ fn scaled(text: &str, scale: i128) -> Option<i64> {
         value = value * 10 + i128::from(b - b'0');
     }
     let divisor = 10i128.pow(fraction.len() as u32);
-    let result = (value.checked_mul(scale)? + divisor / 2) / divisor;
+    let result = value.checked_mul(scale)?.checked_add(divisor / 2)? / divisor;
     if result > MAX_NM {
         return None;
     }
@@ -892,6 +896,9 @@ struct Reader<'a> {
     units: Units,
     names: BTreeMap<String, String>,
     texts: BTreeMap<String, String>,
+    /// Bytes of attribute names and values that records may still copy out of the two tables, so
+    /// that a long entry used by many records cannot exhaust memory.
+    room: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -903,6 +910,7 @@ impl<'a> Reader<'a> {
             units,
             names: BTreeMap::new(),
             texts: BTreeMap::new(),
+            room: text.len().saturating_mul(16).saturating_add(1 << 20),
         }
     }
 
@@ -959,6 +967,14 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// A rotation or factor: `nan` and `inf` are refused.
+    fn real(&self, words: &[&str], i: usize) -> Result<f64, ImportError> {
+        match self.number::<f64>(words, i)? {
+            v if v.is_finite() => Ok(v),
+            _ => self.fail("not a number"),
+        }
+    }
+
     fn number<T: std::str::FromStr>(&self, words: &[&str], i: usize) -> Result<T, ImportError> {
         match self.word(words, i)?.parse() {
             Ok(v) => Ok(v),
@@ -971,13 +987,13 @@ impl<'a> Reader<'a> {
     fn orientation(&self, words: &[&str], i: usize) -> Result<(f64, bool, usize), ImportError> {
         match self.number::<u8>(words, i)? {
             n @ 0..=7 => Ok((f64::from(n % 4) * 90.0, n >= 4, 1)),
-            n @ (8 | 9) => Ok((self.number(words, i + 1)?, n == 9, 2)),
+            n @ (8 | 9) => Ok((self.real(words, i + 1)?, n == 9, 2)),
             _ => self.fail("unknown orientation"),
         }
     }
 
     /// Decode the `;0=1,2;ID=7` tail of a record.
-    fn attributes(&self, tail: &str) -> Attributes {
+    fn attributes(&mut self, tail: &str) -> Result<Attributes, ImportError> {
         let list = tail.split(';').next().unwrap_or("");
         let mut out = Attributes::new();
         for item in list.split(',').map(str::trim) {
@@ -985,18 +1001,23 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let (index, value) = item.split_once('=').unwrap_or((item, ""));
-            let name = self.names.get(index).cloned().unwrap_or_else(|| index.to_string());
-            let text = TEXT_ATTRIBUTES.contains(&name.as_str()).then(|| self.texts.get(value));
-            let value = text.flatten().map_or(value, String::as_str).to_string();
+            let name = self.names.get(index).map_or(index, String::as_str);
+            let text = TEXT_ATTRIBUTES.contains(&name).then(|| self.texts.get(value));
+            let value = text.flatten().map_or(value, String::as_str);
+            let Some(room) = self.room.checked_sub(name.len() + value.len()) else {
+                return self.fail("attributes expand to more than the file's size allows");
+            };
+            let (name, value) = (name.to_string(), value.to_string());
+            self.room = room;
             out.insert(name, value);
         }
-        out
+        Ok(out)
     }
 
     /// Split a record into its words and its decoded attributes.
-    fn split(&self, record: &'a str) -> (Vec<&'a str>, Attributes) {
+    fn split(&mut self, record: &'a str) -> Result<(Vec<&'a str>, Attributes), ImportError> {
         let (head, tail) = record.split_once(';').unwrap_or((record, ""));
-        (head.split_whitespace().collect(), self.attributes(tail))
+        Ok((head.split_whitespace().collect(), self.attributes(tail)?))
     }
 
     /// Read the rest of a contour that begins with the `OB` record in `words`.
@@ -1062,7 +1083,7 @@ fn parse_features(
         if record.starts_with("ID=") {
             continue;
         }
-        let (w, attributes) = r.split(record);
+        let (w, attributes) = r.split(record)?;
         let Some(&tag) = w.first() else { continue };
         let (kind, polarity) = match tag {
             "F" => {
@@ -1080,7 +1101,7 @@ fn parse_features(
             "P" => {
                 // `-1 <symbol> <factor>` in place of the symbol number resizes it.
                 let (number, resize, at) = if r.word(&w, 3)? == "-1" {
-                    (r.number(&w, 4)?, r.number(&w, 5)?, 6)
+                    (r.number(&w, 4)?, r.real(&w, 5)?, 6)
                 } else {
                     (r.number(&w, 3)?, 1.0, 4)
                 };
@@ -1127,7 +1148,7 @@ fn parse_features(
                 features.push(Feature {
                     kind,
                     positive: w.get(4) != Some(&"N"),
-                    attributes: r.attributes(tail),
+                    attributes: r.attributes(tail)?,
                 });
                 continue;
             }
@@ -1213,14 +1234,14 @@ fn parse_components(
     let first = out.len();
     let file = r.file;
     while let Some(record) = r.record() {
-        let (w, attributes) = r.split(record);
+        let (w, attributes) = r.split(record)?;
         let Some(&tag) = w.first() else { continue };
         let current = out[first..].last_mut();
         match (tag, current) {
             ("CMP", _) => out.push(Component {
                 package: r.number(&w, 1)?,
                 at: r.point(&w, 2)?,
-                rotation: r.number(&w, 4)?,
+                rotation: r.real(&w, 4)?,
                 mirrored: r.word(&w, 5)? == "M",
                 name: r.word(&w, 6)?.to_string(),
                 part: w.get(7..).map_or_else(String::new, |p| p.join(" ")),
@@ -1238,7 +1259,7 @@ fn parse_components(
             ("TOP", Some(component)) => component.pins.push(Toeprint {
                 number: r.number(&w, 1)?,
                 at: r.point(&w, 2)?,
-                rotation: r.number(&w, 4)?,
+                rotation: r.real(&w, 4)?,
                 mirrored: r.word(&w, 5)? == "M",
                 net: usize::try_from(r.number::<i64>(&w, 6)?).ok(),
                 subnet: usize::try_from(r.number::<i64>(&w, 7)?).ok(),
@@ -1262,13 +1283,23 @@ fn parse_eda(
     let mut layers: Vec<String> = Vec::new();
     // Set once a `PKG` record is seen: later `PRP` and outline records belong to packages.
     let mut in_package = false;
+    // Set by `FGR`: the `FID` records of a feature group belong to no subnet.
+    let mut in_group = false;
     let file = r.file;
     while let Some(record) = r.record() {
-        let (w, attributes) = r.split(record);
+        let (w, attributes) = r.split(record)?;
         let Some(&tag) = w.first() else { continue };
         let outline = match tag {
             "HDR" | "PRP" => continue,
+            "FGR" => {
+                in_group = true;
+                losses.drop(file, r.line, "FGR record", "unsupported eda record");
+                continue;
+            }
             "LYR" => {
+                if w.iter().any(|s| s.len() > MAX_NAME) {
+                    return r.fail("layer name is too long");
+                }
                 layers = w[1..].iter().map(|s| s.to_string()).collect();
                 continue;
             }
@@ -1278,7 +1309,7 @@ fn parse_eda(
                     attributes,
                     subnets: Vec::new(),
                 });
-                in_package = false;
+                (in_package, in_group) = (false, false);
                 continue;
             }
             "SNT" => {
@@ -1299,6 +1330,7 @@ fn parse_eda(
                 net.subnets.push(Subnet { kind, features: Vec::new() });
                 continue;
             }
+            "FID" if in_group => continue,
             "FID" => {
                 let layer: usize = r.number(&w, 2)?;
                 let Some(layer) = layers.get(layer).cloned() else {
@@ -1316,7 +1348,7 @@ fn parse_eda(
                 continue;
             }
             "PKG" => {
-                in_package = true;
+                (in_package, in_group) = (true, false);
                 job.packages.push(Package {
                     name: r.word(&w, 1)?.to_string(),
                     pitch: r.length(&w, 2)?,
@@ -1394,7 +1426,7 @@ fn parse_job(files: BTreeMap<String, Vec<u8>>) -> Result<Job, ImportError> {
         let value = |key| keys.get(key).map_or("", |v| *v);
         let name = value("NAME").to_string();
         // Names become path components below, so a name with a separator is refused.
-        if name.contains(['/', '\\']) || name == ".." {
+        if name.contains(['/', '\\']) || name == ".." || name.len() > MAX_NAME {
             return err(format!("matrix/matrix:{line}: unsafe name {name:?}"));
         }
         let span = |key| Some(value(key).to_string()).filter(|s| !s.is_empty());
@@ -1414,6 +1446,12 @@ fn parse_job(files: BTreeMap<String, Vec<u8>>) -> Result<Job, ImportError> {
         }
     }
     job.layers.sort_by_key(|l| l.row);
+    // Each row is read from the folder of its name, so a repeated name would copy that folder's
+    // contents once per row.
+    let mut names = BTreeSet::new();
+    if let Some(layer) = job.layers.iter().find(|l| !names.insert(l.name.to_lowercase())) {
+        return err(format!("matrix/matrix: layer {:?} is listed twice", layer.name));
+    }
 
     let chosen = steps.iter().position(|s| s.eq_ignore_ascii_case("pcb")).unwrap_or(0);
     let Some(step) = steps.get(chosen) else {

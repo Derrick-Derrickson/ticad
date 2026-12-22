@@ -274,6 +274,38 @@ fn odb_reader_reads_archive_and_directory_identically() {
     }
 }
 
+/// A `.Z` stream of nine-bit literal codes, which holds for fewer than 255 bytes.
+fn compress(data: &[u8]) -> Vec<u8> {
+    assert!(data.len() < 255);
+    let mut out = vec![0x1f, 0x9d, 0x90];
+    let (mut acc, mut have) = (0u32, 0);
+    for &byte in data {
+        acc |= u32::from(byte) << have;
+        have += 9;
+        while have >= 8 {
+            out.push(acc as u8);
+            acc >>= 8;
+            have -= 8;
+        }
+    }
+    out.push(acc as u8);
+    out
+}
+
+#[test]
+fn odb_reader_expands_compressed_files_inside_a_job() {
+    let d = Scratch::new("lzw");
+    let dir = d.0.join("job");
+    write_dir(&dir, &job_files());
+    let plain = read_job(&dir).unwrap();
+    std::fs::remove_file(dir.join("steps/pcb/profile")).unwrap();
+    std::fs::write(dir.join("steps/pcb/profile.Z"), compress(PROFILE.as_bytes())).unwrap();
+    assert_eq!(read_job(&dir).unwrap(), plain);
+    // The plain and the compressed file together are ambiguous.
+    std::fs::write(dir.join("steps/pcb/profile"), PROFILE).unwrap();
+    assert!(read_job(&dir).unwrap_err().to_string().contains("more than once"));
+}
+
 #[test]
 fn odb_reader_rejects_archive_path_escape() {
     let d = Scratch::new("escape");
@@ -314,6 +346,44 @@ fn odb_reader_bounds_sizes() {
     ] {
         assert!(read_job_with(&path, &limits).is_err(), "{limits:?}");
     }
+}
+
+/// Inputs that are small on disk but would take unbounded memory or give unusable values.
+#[test]
+fn odb_reader_rejects_hostile_records() {
+    let long = "x".repeat(10_000);
+    let repeated = format!("@0 .string\n&0 {long}\n$0 r10\n{}", "P 0 0 0 P 0 0;0=0\n".repeat(2_000));
+    let twice = format!("{MATRIX}LAYER {{\n ROW=5\n NAME=f.cu\n}}\n");
+    for (file, content, expected) in [
+        ("steps/pcb/layers/f.cu/features", repeated.as_str(), "expand"),
+        ("steps/pcb/layers/f.cu/features", "$0 r10\nP 0 0 0 P 0 8 nan\n", "not a number"),
+        ("steps/pcb/layers/f.cu/features", "$0 r10\nP 0 0 -1 0 inf P 0 0\n", "not a number"),
+        ("steps/pcb/layers/comp_+_top/components", "CMP 0 0 0 NaN N R1 P\n", "not a number"),
+        ("matrix/matrix", twice.as_str(), "listed twice"),
+    ] {
+        let d = Scratch::new("hostile");
+        let mut files = job_files();
+        files.retain(|f| f.0 != file);
+        files.push((file, content));
+        write_dir(&d.0, &files);
+        let error = read_job(&d.0).unwrap_err().to_string();
+        assert!(error.contains(expected), "{file}: {error}");
+    }
+}
+
+#[test]
+fn odb_reader_leaves_feature_groups_out_of_nets() {
+    let d = Scratch::new("group");
+    let mut files = job_files();
+    files.retain(|f| f.0 != "steps/pcb/eda/data");
+    let eda = format!("{EDA}FGR TEXT\nFID C 0 2\n");
+    files.push(("steps/pcb/eda/data", &eda));
+    write_dir(&d.0, &files);
+    let job = read_job(&d.0).unwrap();
+    let ids: usize = job.nets.iter().flat_map(|n| &n.subnets).map(|s| s.features.len()).sum();
+    assert_eq!(ids, 2);
+    let items: Vec<&str> = job.report.entries().iter().map(|e| e.item.as_str()).collect();
+    assert_eq!(items, ["FGR record"]);
 }
 
 #[test]
