@@ -301,31 +301,3 @@ fn replace_all_allows_unrelated_existing_duplicate_references() {
         err.0
     );
 }
-
-#[test]
-fn find_replace_never_touches_the_library_revision() {
-    let (_dir, mut e) = new_engine("revision");
-    with_uuid_sequence((0x7432_3433_3400_0300, 0), || {
-        let mut r1 = make_footprint("R1", "10k", 10.0, 10.0, vec![("MPN", "REV-ok")]);
-        r1.set_revision(Some("REV-3"));
-        e.apply(vec![Op::Add(Item::Footprint(r1))]).unwrap();
-    });
-    let snap = e.snapshot().unwrap();
-    let found = find_text(&snap, "REV", FindScope::All).unwrap();
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].property, "MPN");
-
-    let outcome = replace_all(&snap, "REV", FindScope::All, "X").unwrap();
-    assert_eq!(outcome.replaced, 1);
-    e.apply(outcome.ops).unwrap();
-    let b = e.board().unwrap();
-    let fp = b.footprint("R1").unwrap();
-    assert_eq!(fp.revision(), Some("REV-3"));
-    assert_eq!(fp.prop("MPN"), Some("X-ok"));
-
-    // Neither property setter reaches the revision either.
-    let mut fp = fp.clone();
-    fp.set_prop("ticad:revision", "9");
-    assert!(!fp.remove_prop("ticad:revision"));
-    assert_eq!(fp.revision(), Some("REV-3"));
-}

@@ -64,7 +64,6 @@ fn make_footprint(reference: &str, x_mm: f64, y_mm: f64, half_w_mm: f64, half_h_
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: FabProperty::None,
         uuid: new_uuid(),
     };

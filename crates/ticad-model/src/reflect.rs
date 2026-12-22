@@ -1006,19 +1006,10 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 27] = [
+        static P: [Property<Footprint>; 26] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
-            // The library identity is set by one function when a footprint is placed from a library
-            // (T3.087), so the panel shows it and the revision but does not edit them.
-            Property { name: "Library_Id", ty: ValueType::Str, unit: Unit::None, get: |t| Value::Str(t.lib_id.clone()), set: None },
-            Property {
-                name: "Library_Revision",
-                ty: ValueType::Str,
-                unit: Unit::None,
-                get: |t| Value::Str(t.revision().unwrap_or("").to_owned()),
-                set: None,
-            },
+            rw!("Library_Id", Str, None, lib_id),
             rw!("Position", Point, Length, pos),
             rw!("Orientation", Angle, Degrees, angle),
             rw!("Layer", Layer, None, layer),

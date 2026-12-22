@@ -4,7 +4,6 @@
 //! * `model`: `Rule`, `MinOptMax`, `LayerSel`.
 //! * `scope`: the condition-expression language and its evaluator.
 //! * `areas`: rule areas as scopes: item membership and the areas at a point.
-//! * `assembly`: the assembly spacing matrix by package class, side and orientation (REQ_RUL_055).
 //! * `file`: the `.kicad_dru` reader and writer.
 //! * `exchange`: export of a rule set or a subset, and the plan for importing it into a board.
 //! * `diffpair`: differential pairs, inferred from names or defined by the user.
@@ -18,7 +17,6 @@
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
 
 pub mod areas;
-pub mod assembly;
 pub mod compclass;
 pub mod diffpair;
 pub mod exchange;

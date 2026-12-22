@@ -101,7 +101,6 @@ route.arc_radius
 route.auto
 route.auto_layers
 route.begin
-route.bus
 route.commit
 route.finish
 route.fillet
@@ -450,9 +449,7 @@ place.arrange
 place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
-lib.table_add
-lib.table_edit
-lib.table_list
-lib.table_remove
-place.reannotate
-lib.search
+route.bundle_add
+route.bundle_edit
+route.bundle_remove
+route.bundle_route

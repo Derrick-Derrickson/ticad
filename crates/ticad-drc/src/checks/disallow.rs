@@ -205,13 +205,17 @@ pub(crate) fn disallow_in(
         .iter()
         .filter(|a| a.area.keep_in == Some(KeepIn::Routing))
         .collect();
+    let placement_keep_ins: Vec<&AreaEntry> = areas
+        .iter()
+        .filter(|a| a.area.keep_in == Some(KeepIn::Placement))
+        .collect();
 
     let in_scope = |pos: Point| scope.is_none_or(|r| r.contains(pos));
     let mut out = Vec::new();
 
     check_tracks(b, &areas, &routing_keep_ins, &disallow_rules, &in_scope, &mut out);
     check_vias(b, &areas, &routing_keep_ins, &disallow_rules, &in_scope, &mut out);
-    check_footprints(b, &disallow_rules, &in_scope, &mut out);
+    check_footprints(b, &areas, &placement_keep_ins, &disallow_rules, &in_scope, &mut out);
     check_pads(b, &areas, &disallow_rules, &in_scope, &mut out);
     check_zones(b, &areas, &disallow_rules, &in_scope, &mut out);
     check_texts_and_graphics(b, &disallow_rules, &in_scope, &mut out);
@@ -395,11 +399,10 @@ fn check_vias(
     }
 }
 
-/// Footprints against `disallow footprint` custom rules. A footprint inside a rule area that
-/// forbids footprints, or outside a placement keep-in, is reported once by the placement checks
-/// `component_in_keepout` and `component_outside_keepin` (REQ_BRD_209), not here.
 fn check_footprints(
     b: &Board,
+    areas: &[AreaEntry],
+    placement_keep_ins: &[&AreaEntry],
     rules: &[DisallowRule<'_>],
     in_scope: &impl Fn(Point) -> bool,
     out: &mut Vec<Violation>,
@@ -409,6 +412,65 @@ fn check_footprints(
             continue;
         }
         let (rings, basis) = footprint_shapes(fp);
+
+        for entry in areas {
+            if entry.parent_fp == Some(fi) {
+                continue;
+            }
+            if entry.area.forbids.footprint
+                && rings
+                    .iter()
+                    .any(|r| entry.forbids_shape(r, fp.layer))
+            {
+                let mut v = Violation::new(
+                    b,
+                    "items_not_allowed",
+                    format!(
+                        "footprint ({basis}) forbidden in {}",
+                        area_desc(entry)
+                    ),
+                    Vec::new(),
+                    fp.pos,
+                    Some(fp.layer),
+                    None,
+                    None,
+                );
+                if !fp.uuid.is_empty() {
+                    v.item_uuids.push(fp.uuid.clone());
+                }
+                out.push(v);
+            }
+        }
+
+        let layer_keep_ins: Vec<&&AreaEntry> = placement_keep_ins
+            .iter()
+            .filter(|a| a.parent_fp != Some(fi) && a.area.layers.contains(fp.layer))
+            .collect();
+        if !layer_keep_ins.is_empty()
+            && !layer_keep_ins.iter().any(|a| {
+                rings
+                    .iter()
+                    .all(|r| a.area.permits(ObjectKind::Footprint, r, fp.layer))
+            })
+        {
+            let mut v = Violation::new(
+                b,
+                "items_not_allowed",
+                format!(
+                    "footprint ({basis}) outside placement {}",
+                    area_desc(layer_keep_ins[0])
+                ),
+                Vec::new(),
+                fp.pos,
+                Some(fp.layer),
+                None,
+                None,
+            );
+            if !fp.uuid.is_empty() {
+                v.item_uuids.push(fp.uuid.clone());
+            }
+            out.push(v);
+        }
 
         let prims: Vec<Prim> = rings
             .iter()

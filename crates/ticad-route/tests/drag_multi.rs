@@ -120,7 +120,6 @@ fn pad(pos: Point, net: NetId, layer: LayerId, number: &str, uuid: &str) -> Pad 
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: uuid.to_string(),
     }

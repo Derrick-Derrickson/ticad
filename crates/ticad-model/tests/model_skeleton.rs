@@ -38,7 +38,6 @@ fn pad() -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "p-1".into(),
     }
@@ -155,8 +154,7 @@ fn transfer<T: Reflect + Clone>(src: &T, dst: &T) {
                 assert_eq!(d.get(p.name).unwrap(), want, "{}", p.name);
             }
             None => {
-                // Only UUID and the library identity (set by stamp_identity alone) are read-only.
-                assert!(matches!(p.name, "UUID" | "Library_Id" | "Library_Revision"), "unexpected read-only {}", p.name);
+                assert_eq!(p.name, "UUID");
                 assert_eq!(d.set(p.name, want), Err(ValueError::ReadOnly(p.name)));
                 assert_eq!(d.get(p.name).unwrap(), before);
             }

@@ -138,11 +138,6 @@ that returns a commit, and each is a command (:need:`ARCH_UI_003`).
    **Design.** Placement from a table and a ratsnest-based placement score exist, and the GUI
    draws a placement density heat map. Automatic placement is a job that minimises the same
    score under the placement checks, on a branch the user accepts or discards.
-   Many candidate placements are scored as one batch, a ``Stage`` (:need:`ARCH_REND_006`): per
-   candidate the per-net bounding lengths and the courtyard box overlap pairs are computed on the
-   GPU in integers (the same integers as the CPU path), the CPU decides each pair with the
-   courtyard outlines, ranks by overlaps, then length, then candidate index, and re-scores the
-   chosen candidates exactly.
 
 .. arch:: Layout reuse and design blocks
    :id: ARCH_PLACE_003

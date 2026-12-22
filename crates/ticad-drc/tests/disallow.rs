@@ -45,12 +45,10 @@ fn run_drc(b: &Board) -> Vec<Violation> {
     ticad_drc::run(b, &idx, &DrcOptions::default())
 }
 
-/// What KiCad reports as `items_not_allowed`: ticad's own check, plus the footprint keep-out and
-/// placement keep-in findings of the placement checks (REQ_BRD_209), which report them once.
 fn disallow_viols(b: &Board) -> Vec<Violation> {
     run_drc(b)
         .into_iter()
-        .filter(|v| matches!(v.kind, "items_not_allowed" | "component_in_keepout" | "component_outside_keepin"))
+        .filter(|v| v.kind == "items_not_allowed")
         .collect()
 }
 
@@ -375,7 +373,7 @@ fn kicad_agrees_on_disallow_and_keepout_fixtures() {
         .map(|v| {
             let mut u = v.item_uuids.clone();
             u.sort();
-            ("items_not_allowed".to_owned(), u)
+            (v.kind.to_owned(), u)
         })
         .collect();
     ours.sort();

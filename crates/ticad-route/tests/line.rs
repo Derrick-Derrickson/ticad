@@ -91,7 +91,6 @@ fn line_assembles_and_splits_back_to_same_tracks() {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "pad-1".to_string(),
     };

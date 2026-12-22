@@ -952,23 +952,6 @@ impl CopperIndex {
         ids
     }
 
-    /// Whether [`query_items`](Self::query_items) returns non-fill item `id` for `(layer, r)`:
-    /// the item is on `layer`, one of its primitives shares a grid cell with `r`, and its box
-    /// meets `r`. The exact integer test a stage that only found candidates confirms them with.
-    pub fn item_in_query(&self, id: u32, layer: LayerId, r: &Rect) -> bool {
-        let it = &self.items[id as usize];
-        if it.fill.is_some() || !it.layers.contains(layer) || !it.bbox.intersects(r) {
-            return false;
-        }
-        let c = self.cell;
-        let span = |b: &Rect| ((b.min.x.div_euclid(c) as i32, b.max.x.div_euclid(c) as i32), (b.min.y.div_euclid(c) as i32, b.max.y.div_euclid(c) as i32));
-        let ((rx0, rx1), (ry0, ry1)) = span(r);
-        it.prims.iter().any(|p| {
-            let ((x0, x1), (y0, y1)) = span(&p.bbox());
-            x0 <= rx1 && rx0 <= x1 && y0 <= ry1 && ry0 <= y1
-        })
-    }
-
     /// Fill items of net `net` on `layer` that contain point p.
     pub fn net_fills_containing(&self, layer: LayerId, net: NetId, p: P) -> impl Iterator<Item = u32> + '_ {
         let pt = Point::new(p.x as i64, p.y as i64);

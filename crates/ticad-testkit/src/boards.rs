@@ -417,7 +417,6 @@ fn smd_pad(number: &str, pos: Point, size: (f64, f64), shape: PadShape, fab_prop
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property,
         uuid: new_uuid(),
     }
@@ -452,7 +451,6 @@ fn th_pad(number: &str, pos: Point, diameter: f64, drill: f64, shape: PadShape, 
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: FabProperty::None,
         uuid: new_uuid(),
     }

@@ -70,7 +70,6 @@ fn try_presentation(kind: ItemKind, name: &str) -> Option<(&'static str, &'stati
         "Value" => ("Value", "General", 20),
         "Number" => ("Pad Number", "General", 10),
         "Library_Id" => ("Library ID", "General", 30),
-        "Library_Revision" => ("Library Revision", "General", 31),
         "Pad_Type" => ("Pad Type", "General", 20),
         "Fab_Property" => ("Fabrication Property", "General", 30),
         "Kind" => ("Kind", "General", 10),

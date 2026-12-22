@@ -134,13 +134,6 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
-        "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
-        "lib.table_edit" | "lib.table_remove" => {
-            let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
-            assert!(!r.is_error, "setup lib.table_add: {}", r.text);
-            let p = Params::new().text("nickname", "Mine");
-            if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
-        }
         "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.pick" => {
             let r = e.invoke(
@@ -804,10 +797,19 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let g_uuid = e.board().unwrap().graphics.iter().next().expect("board graphic").uuid.clone();
             Params::new().text("reference", "U1").text("items", &g_uuid)
         }
-        "route.bus" => Params::new().text("from", "R15.1,R16.1").text("to", "RV1.1,RV1.3"),
         "route.drag" => {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
+        }
+        "route.bundle_add" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            Params::new().text("name", "bus").text("points", "0,0 10,0").with("width", EValue::Length(3_000_000)).text("nets", &net)
+        }
+        "route.bundle_edit" | "route.bundle_remove" | "route.bundle_route" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r = e.invoke("route.bundle_add", Params::new().text("name", "bus").text("points", "0,0 10,0").with("width", EValue::Length(3_000_000)).text("nets", &net));
+            assert!(!r.is_error, "setup route.bundle_add: {}", r.text);
+            Params::new().text("name", "bus")
         }
         "route.fillet" => {
             let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();

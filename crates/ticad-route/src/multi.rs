@@ -110,37 +110,6 @@ impl MultiRoute {
         Ok(())
     }
 
-    /// Change the member offsets and extend the centre line to `to` in one step, as the taper
-    /// between two bus spacings. The members leave their current heads (no mitre at the change)
-    /// and arrive at their new offsets. On a reject the offsets and corner state are restored.
-    pub fn change_offsets(&mut self, b: &Board, idx: &CopperIndex, offsets: Vec<Nm>, to: Point) -> Outcome {
-        if offsets.len() != self.routes.len() {
-            return Outcome::Rejected {
-                blocker: Blocker {
-                    item: None,
-                    what: format!("offsets count ({}) does not match routes count ({})", offsets.len(), self.routes.len()),
-                    required: 0,
-                    actual: 0,
-                    at: self.centre,
-                },
-                furthest: self.centre,
-            };
-        }
-        let old_offsets = std::mem::replace(&mut self.offsets, offsets);
-        let old_dir = self.prev_dir.take();
-        let steps = self.history.len();
-        let out = self.to(b, idx, to);
-        if matches!(out, Outcome::Rejected { .. }) || self.history.len() == steps {
-            self.offsets = old_offsets;
-            self.prev_dir = old_dir;
-        } else if let Some(rec) = self.history.last_mut() {
-            // Undoing the taper restores the spacing and corner state from before it.
-            rec.prev_offsets = old_offsets;
-            rec.prev_dir = old_dir;
-        }
-        out
-    }
-
     /// Current head of the centre line.
     pub fn head(&self) -> Point {
         self.centre

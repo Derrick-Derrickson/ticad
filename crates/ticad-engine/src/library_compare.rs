@@ -203,7 +203,6 @@ fn compare_pad(idx: usize, p: &Pad, lp: &Pad) -> Option<String> {
         || p.thermal_bridge_width != lp.thermal_bridge_width
         || p.thermal_bridge_angle != lp.thermal_bridge_angle
         || p.pad_to_die != lp.pad_to_die
-        || p.pad_to_die_delay != lp.pad_to_die_delay
         || p.fab_property != lp.fab_property
     {
         return Some(format!("pad {label} properties differ"));

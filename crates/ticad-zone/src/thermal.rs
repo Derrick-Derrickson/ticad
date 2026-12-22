@@ -7,13 +7,11 @@
 use ticad_geom::poly::{self, End, Join, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::CopperItem;
-use ticad_gpu::Dispatch;
 use ticad_model::board::{Board, Zone, ZoneConnection};
 use ticad_model::layer::LayerId;
 use ticad_rules::scope::Subject;
 use ticad_rules::Resolver;
 
-use crate::gpu_stage::{RingBox, SpokeCrop, SpokeInput};
 use crate::{prim_shape, shape_prims, zone_subject, KnockSet};
 
 /// One candidate thermal spoke with its outer tip endpoint.
@@ -146,64 +144,11 @@ impl IndexedRings {
             .filter(|(lx, hx, ly, hy, _)| *hx >= x0 && *lx <= x1 && *hy >= y0 && *ly <= y1)
             .map(|(_, _, _, _, r)| r.clone())
             .collect();
-        Self::clip(near, box_poly)
-    }
-
-    /// [`crop`](Self::crop) over the rings `ids` (ascending indices the spoke stage found for the
-    /// box): the same rings in the same order, so the same boolean input.
-    fn crop_ids(&self, box_poly: &Polys, ids: &[u32]) -> Polys {
-        Self::clip(ids.iter().map(|&i| self.rings[i as usize].4.clone()).collect(), box_poly)
-    }
-
-    fn clip(near: Vec<Vec<P>>, box_poly: &Polys) -> Polys {
         if near.is_empty() {
             return Polys::new();
         }
         poly::intersection(Polys::from(near), box_poly.clone(), Rule::NonZero)
     }
-
-    fn boxes(&self) -> impl Iterator<Item = RingBox> + '_ {
-        self.rings.iter().map(|(lx, hx, ly, hy, _)| [*lx, *hx, *ly, *hy])
-    }
-}
-
-/// The ring indices of the region, fill and knockout sets that the spoke stage found for one pad.
-struct PadCrops {
-    region: Vec<u32>,
-    fill: Vec<u32>,
-    knock: Vec<u32>,
-}
-
-/// Find, for every pad with spokes, the rings of the three sets that meet its spoke box, with the
-/// [`SpokeCrop`] stage run through `gpu` (one run for the unit).
-fn pad_crops(gpu: Option<&Dispatch>, boxes: &[Option<(f64, f64, f64, f64)>], region: &IndexedRings, fill: &IndexedRings, knock: &IndexedRings) -> Vec<Option<PadCrops>> {
-    let mut input = SpokeInput::default();
-    let live: Vec<usize> = (0..boxes.len()).filter(|&k| boxes[k].is_some()).collect();
-    for &k in &live {
-        let (x0, x1, y0, y1) = boxes[k].expect("live");
-        input.pads.push([x0, x1, y0, y1]);
-    }
-    let (nr, nf) = (region.rings.len(), fill.rings.len());
-    input.rings.extend(region.boxes());
-    input.rings.extend(fill.boxes());
-    input.rings.extend(knock.boxes());
-    let found = SpokeCrop::rings(gpu, &input);
-    let mut out: Vec<Option<PadCrops>> = (0..boxes.len()).map(|_| None).collect();
-    for (k, ids) in live.into_iter().zip(found) {
-        let mut c = PadCrops { region: Vec::new(), fill: Vec::new(), knock: Vec::new() };
-        for i in ids {
-            let i = i as usize;
-            if i < nr {
-                c.region.push(i as u32);
-            } else if i < nr + nf {
-                c.fill.push((i - nr) as u32);
-            } else {
-                c.knock.push((i - nr - nf) as u32);
-            }
-        }
-        out[k] = Some(c);
-    }
-    out
 }
 
 fn spokes_bbox(spokes: &[CandidateSpoke]) -> Option<(f64, f64, f64, f64)> {
@@ -277,7 +222,6 @@ pub(crate) fn apply_spokes(
     region: &Polys,
     knock: &Polys,
     mut fill: Polys,
-    gpu: Option<&Dispatch>,
 ) -> (Polys, SpokeCounts) {
     if pad_spokes.is_empty() || region.is_empty() {
         let counts = pad_spokes.into_iter().map(|ps| ((ps.fp, ps.pad), 0)).collect();
@@ -288,29 +232,20 @@ pub(crate) fn apply_spokes(
     let region_idx = IndexedRings::from_polys(region);
     let knock_idx = IndexedRings::from_polys(knock);
 
-    // With a dispatch, the rings near each pad come from the spoke stage (one run for the unit).
-    let spoke_boxes: Vec<Option<(f64, f64, f64, f64)>> = pad_spokes.iter().map(|ps| spokes_bbox(&ps.spokes)).collect();
-    let mut crops = gpu.map(|_| pad_crops(gpu, &spoke_boxes, &region_idx, &fill_idx, &knock_idx));
     let mut clipped_pads = Vec::with_capacity(pad_spokes.len());
-    for (pi, ps) in pad_spokes.into_iter().enumerate() {
-        let crop = crops.as_mut().and_then(|c| c[pi].take());
-        let Some((x0, x1, y0, y1)) = spoke_boxes[pi] else {
+    for ps in pad_spokes {
+        let Some((x0, x1, y0, y1)) = spokes_bbox(&ps.spokes) else {
             clipped_pads.push(ClippedPad { fp: ps.fp, pad: ps.pad, bbox: None, spokes: Vec::new() });
             continue;
         };
         let box_poly = Polys::ring(&[P::new(x0, y0), P::new(x1, y0), P::new(x1, y1), P::new(x0, y1)]);
-        let local_region = match &crop {
-            Some(c) => region_idx.crop_ids(&box_poly, &c.region),
-            None => region_idx.crop(&box_poly, x0, x1, y0, y1),
-        };
+        let local_region = region_idx.crop(&box_poly, x0, x1, y0, y1);
         if local_region.is_empty() {
             clipped_pads.push(ClippedPad { fp: ps.fp, pad: ps.pad, bbox: None, spokes: Vec::new() });
             continue;
         }
-        let (local_fill, local_knock) = match &crop {
-            Some(c) => (fill_idx.crop_ids(&box_poly, &c.fill), knock_idx.crop_ids(&box_poly, &c.knock)),
-            None => (fill_idx.crop(&box_poly, x0, x1, y0, y1), knock_idx.crop(&box_poly, x0, x1, y0, y1)),
-        };
+        let local_fill = fill_idx.crop(&box_poly, x0, x1, y0, y1);
+        let local_knock = knock_idx.crop(&box_poly, x0, x1, y0, y1);
 
         let mut spokes = Vec::with_capacity(ps.spokes.len());
         for sp in ps.spokes {

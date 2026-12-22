@@ -19,12 +19,10 @@ use ticad_geom::{CopperIndex, ItemRef, P};
 use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
 
 mod dynamic;
-pub mod gpu_stage;
 mod mst;
 mod unused_layers;
 mod update;
 
-use gpu_stage::PairTable;
 use mst::{mst_edges, mst_edges_in};
 
 pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
@@ -140,10 +138,8 @@ pub(crate) enum Dir {
 
 /// Contacts of item `i` on the layers in `filter`, as `(i, j)` pairs. Forward: each later item
 /// `j` it touches, and each fill of its own net that contains its anchor. Reverse: each earlier
-/// netted item `j` whose forward search would reach `i`. Reads the index only. With a `touch` table
-/// (forward only) the candidates of an item come from the table instead of the item grid; the
-/// contacts, and their order, are the same (see `gpu_stage`).
-fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet, dir: Dir, touch: Option<&PairTable>) -> Vec<(u32, u32)> {
+/// netted item `j` whose forward search would reach `i`. Reads the index only.
+fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet, dir: Dir) -> Vec<(u32, u32)> {
     let it = &idx.items[i];
     let forward = dir == Dir::Forward;
     let mut out = Vec::new();
@@ -154,20 +150,7 @@ fn contacts_of(idx: &CopperIndex, i: usize, filter: LayerSet, dir: Dir, touch: O
     let mut cand = Vec::new();
     for l in it.layers.intersect(filter).iter() {
         cand.clear();
-        if let (Some(t), true) = (touch, forward) {
-            // The later items whose box meets this one's on a shared layer: for a fill, only
-            // fills come later; for another item, every later item except the fills of nets it
-            // does not carry (the grid path adds only those fills).
-            cand.extend(
-                t.later(i as u32)
-                    .iter()
-                    .filter(|&&j| {
-                        let jt = &idx.items[j as usize];
-                        jt.layers.contains(l) && (it.fill.is_some() || jt.fill.is_none() || it.has_net(jt.net))
-                    })
-                    .map(|&j| (j, 0)),
-            );
-        } else if it.fill.is_some() {
+        if it.fill.is_some() {
             if forward {
                 // Items before the fills find their own contacts with fills; a fill only
                 // needs the other fills (all of which come after the non-fill items).
@@ -225,11 +208,11 @@ struct Unit {
 }
 
 /// The contacts of one unit as `(member index, contact item)` pairs, in member order.
-fn unit_contacts(idx: &CopperIndex, members: &[u32], u: &Unit, dirs: &[Dir], touch: Option<&PairTable>) -> Vec<(u32, u32)> {
+fn unit_contacts(idx: &CopperIndex, members: &[u32], u: &Unit, dirs: &[Dir]) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
     for &li in &u.lis {
         for &dir in dirs {
-            for (_, c) in contacts_of(idx, members[li as usize] as usize, u.filter, dir, touch) {
+            for (_, c) in contacts_of(idx, members[li as usize] as usize, u.filter, dir) {
                 out.push((li, c));
             }
         }
@@ -524,8 +507,6 @@ pub(crate) struct Scope<'a> {
     pub par_min: usize,
     /// Net-less items whose contacts with netted items are computed (with `reverse`).
     pub netless: &'a [u32],
-    /// The touching pairs found by the GPU stage for a full rebuild (forward contacts only).
-    pub touch: Option<&'a PairTable>,
 }
 
 /// The result of one run of the join.
@@ -680,12 +661,12 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
         }
         (nets, net_ids, units, net_units)
     };
-    let unit_out = par_items(&units, ctx, |_, u, _| unit_contacts(idx, &nets[u.net].1, u, dirs, scope.touch))?;
+    let unit_out = par_items(&units, ctx, |_, u, _| unit_contacts(idx, &nets[u.net].1, u, dirs))?;
 
     // Contacts of the net-less items with the netted items (reverse runs only). Each is routed to
     // its netted member's net when that net is joined; the pair of nets is recorded either way.
     let found = if scope.reverse {
-        par_items(scope.netless, ctx, |_, &x, _| contacts_of(idx, x as usize, LayerSet(u128::MAX), Dir::Reverse, None))?
+        par_items(scope.netless, ctx, |_, &x, _| contacts_of(idx, x as usize, LayerSet(u128::MAX), Dir::Reverse))?
     } else {
         Vec::new()
     };
@@ -819,12 +800,7 @@ pub fn compute_in(b: &Board, idx: &CopperIndex, ctx: &dyn TaskCtx) -> Result<Con
 
 /// [`compute_with_limits`] whose tasks run through `ctx` (T1.158).
 pub fn compute_in_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize, ctx: &dyn TaskCtx) -> Result<Connectivity, Cancelled> {
-    compute_in_touch(b, idx, split_min, par_min, None, ctx)
-}
-
-/// [`compute_in_with_limits`] with the touching pairs of a GPU stage, when there are any.
-fn compute_in_touch(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize, touch: Option<&PairTable>, ctx: &dyn TaskCtx) -> Result<Connectivity, Cancelled> {
-    let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min, touch }, ctx)?;
+    let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min }, ctx)?;
     one_task(ctx, move || {
         let n = idx.items.len();
         let mut cluster: Vec<u32> = (0..n as u32).collect();
@@ -858,7 +834,7 @@ fn compute_in_touch(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usi
 
 /// Ratsnest edges of `b`, running its tasks through `ctx` (T1.158).
 pub fn ratsnest_in(b: &Board, idx: &CopperIndex, ctx: &dyn TaskCtx) -> Result<Vec<RatsnestEdge>, Cancelled> {
-    let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN, touch: None }, ctx)?;
+    let j = run_in(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN }, ctx)?;
     one_task(ctx, move || {
         let total: usize = j.nets.iter().map(|(_, _, f)| f.ratsnest.len()).sum();
         let mut ratsnest = Vec::with_capacity(total);
@@ -878,12 +854,7 @@ pub fn compute_with_split(b: &Board, idx: &CopperIndex, split_min: usize) -> Con
 /// [`compute_with_split`] with the size from which a net uses the parallel steps of its join and
 /// final pass given as well. The result depends on neither; tests compare the two paths.
 pub fn compute_with_limits(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize) -> Connectivity {
-    compute_touch(b, idx, split_min, par_min, None)
-}
-
-/// [`compute_with_limits`] with the touching pairs of a GPU stage, when there are any.
-fn compute_touch(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize, touch: Option<&PairTable>) -> Connectivity {
-    let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min, touch });
+    let j = run(b, idx, &Scope { nets: None, reverse: false, netless: &[], split_min, par_min });
     let n = idx.items.len();
     let mut cluster: Vec<u32> = (0..n as u32).collect();
     let mut ratsnest = Vec::new();
@@ -905,21 +876,6 @@ fn compute_touch(b: &Board, idx: &CopperIndex, split_min: usize, par_min: usize,
     let item_layers = unused_layers::compute_item_layers(b, idx);
     let memo = update::Memo::of(b, idx, j.adjacency);
     Connectivity { cluster, ratsnest, dangling, item_layers, memo }
-}
-
-/// [`compute`] with the touching-pair stage routed through `dispatch`: on a board the dispatch
-/// sends to the GPU, the GPU finds the candidate pairs and the CPU confirms them; otherwise this
-/// is [`compute`]. The result, cluster labels and ratsnest edges included, is the same either way
-/// (REQ_UI_297).
-pub fn compute_dispatch(b: &Board, idx: &CopperIndex, dispatch: &ticad_gpu::Dispatch) -> Connectivity {
-    let touch = gpu_stage::touch_table(idx, dispatch);
-    compute_touch(b, idx, SPLIT_MIN_ITEMS, PAR_NET_MIN, touch.as_ref())
-}
-
-/// [`compute_dispatch`] whose tasks run through `ctx`, as [`compute_in`] is for [`compute`].
-pub fn compute_in_dispatch(b: &Board, idx: &CopperIndex, ctx: &dyn TaskCtx, dispatch: &ticad_gpu::Dispatch) -> Result<Connectivity, Cancelled> {
-    let touch = gpu_stage::touch_table(idx, dispatch);
-    compute_in_touch(b, idx, SPLIT_MIN_ITEMS, PAR_NET_MIN, touch.as_ref(), ctx)
 }
 
 /// Convenience: ratsnest for a board.

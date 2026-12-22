@@ -720,11 +720,7 @@ impl Engine {
             }
         }
 
-        let mut already_placed = std::collections::BTreeSet::new();
-        if at.is_some() {
-            already_placed.insert(target_uuid.clone());
-        }
-        sub_eco.apply_with_placed(self, &already_placed)?;
+        sub_eco.apply(self)?;
 
         let mut remaining = (*arc_eco).clone();
         remaining.changes.retain(|c| !applied_ids.contains(&c.id));

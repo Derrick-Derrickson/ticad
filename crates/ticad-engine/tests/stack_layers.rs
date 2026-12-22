@@ -308,7 +308,6 @@ fn smd_pads_on_1_layer_board_stay_on_f_cu_when_count_raised() {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: FabProperty::None,
         uuid: ticad_core::new_uuid(),
     };

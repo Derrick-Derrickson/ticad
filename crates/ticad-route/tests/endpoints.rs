@@ -37,7 +37,6 @@ fn make_pad(num: &str, pos: Point, net: NetId, layers: LayerSet) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: format!("pad-{num}-{}", pos.x),
     }

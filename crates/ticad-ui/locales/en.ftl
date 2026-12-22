@@ -1116,12 +1116,6 @@ drc-check-track-segment-length = Track Segment Length
 drc-check-track-not-centered-on-via = Track Not Centered on Via
 drc-check-smd-entry = SMD Entry
 drc-check-smd-fanout = SMD Fanout
-drc-check-assembly-spacing = Assembly Spacing
-drc-check-component-outside-board = Component Outside Board
-drc-check-component-over-cutout = Component Over Cut-out
-drc-check-component-in-keepout = Component in Keep-out
-drc-check-component-outside-keepin = Component Outside Placement Area
-drc-check-component-outside-room = Component Outside Room
 drc-check-text-height = Text Height
 drc-check-text-thickness = Text Thickness
 drc-check-text-on-edge-cuts = Text on Edge.Cuts
@@ -1454,13 +1448,3 @@ constraints-empty-groups = No net groups defined.
 constraints-commit-set = Set constraint
 constraints-commit-clear = Clear constraint
 constraints-batch-disconnected = Failed to apply constraint update.
-
-# Unplaced Components panel (T3.026)
-panel-unplaced-title = Unplaced Components
-panel-unplaced-no-board = Open a board to view unplaced components.
-unplaced-loading = Scanning unplaced components…
-unplaced-empty = All components are placed.
-unplaced-col-reference = Reference
-unplaced-col-value = Value
-unplaced-col-footprint = Footprint
-unplaced-col-sheet = Sheet

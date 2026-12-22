@@ -1142,7 +1142,6 @@ mod grow_tests {
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
-            pad_to_die_delay: None,
             fab_property: Default::default(),
             uuid: "p".into(),
         }

@@ -1001,7 +1001,6 @@ mod tests {
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
-            pad_to_die_delay: None,
             fab_property: FabProperty::None,
             uuid: "pad-u1-1".to_owned(),
         });

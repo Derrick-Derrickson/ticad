@@ -98,7 +98,6 @@ fn four_layer_board_with_spans() -> Board {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "pad-pth".into(),
     };

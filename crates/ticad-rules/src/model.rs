@@ -67,10 +67,6 @@ pub enum RuleKind {
     ParallelLength,
     /// Spacing enforced once parallel length exceeds `ParallelLength` (`parallel_clearance`), in nanometres.
     ParallelClearance,
-    /// Assembly spacing matrix (`assembly_spacing`): minimum body-to-body spacing by package class
-    /// pair, board side and relative orientation. The matrix cells are the `choices` words, see
-    /// `crate::assembly` (REQ_RUL_055).
-    AssemblySpacing,
     Other(String),
 }
 
@@ -105,7 +101,6 @@ impl RuleKind {
             RuleKind::ViaCount => "via_count",
             RuleKind::ParallelLength => "parallel_length",
             RuleKind::ParallelClearance => "parallel_clearance",
-            RuleKind::AssemblySpacing => "assembly_spacing",
             RuleKind::Other(s) => s,
         }
     }
@@ -143,7 +138,6 @@ impl std::str::FromStr for RuleKind {
             "via_count" => RuleKind::ViaCount,
             "parallel_length" => RuleKind::ParallelLength,
             "parallel_clearance" => RuleKind::ParallelClearance,
-            "assembly_spacing" => RuleKind::AssemblySpacing,
             o => RuleKind::Other(o.to_owned()),
         })
     }

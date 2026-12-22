@@ -8,7 +8,6 @@
 pub mod antipad;
 pub mod cleanup;
 pub mod exclude;
-pub mod gpu_stage;
 pub mod hatch;
 pub mod job;
 pub mod pattern;
@@ -182,29 +181,11 @@ pub fn fill_all_in_with_span(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Resu
     fill_all_core(orig, span, ctx)
 }
 
-/// `fill_all` with the candidate stages of the fill (obstacle cull, spoke cropping, island probe)
-/// routed through `dispatch`, which may run them on the GPU. The fill has the same vertices as
-/// [`fill_all`] whichever path each stage takes (REQ_UI_297).
-pub fn fill_all_dispatch(orig: &Board, dispatch: &ticad_gpu::Dispatch) -> (ZoneFills, FillStats) {
-    fill_selected_core(orig, None, STRIP_SPAN, &NoCtx, Some(dispatch)).expect("no cancellation")
-}
-
-/// [`fill_all_dispatch`] through a task context, as [`fill_all_in`] is for [`fill_all`].
-pub fn fill_all_in_dispatch(orig: &Board, ctx: &dyn TaskCtx, dispatch: &ticad_gpu::Dispatch) -> Result<(ZoneFills, FillStats), Cancelled> {
-    fill_selected_core(orig, None, STRIP_SPAN, ctx, Some(dispatch))
-}
-
 fn fill_all_core(orig: &Board, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
-    fill_selected_core(orig, None, span, ctx, None)
+    fill_selected_core(orig, None, span, ctx)
 }
 
-pub(crate) fn fill_selected_core(
-    orig: &Board,
-    selected: Option<&std::collections::BTreeSet<&str>>,
-    span: i64,
-    ctx: &dyn TaskCtx,
-    gpu: Option<&ticad_gpu::Dispatch>,
-) -> Result<(ZoneFills, FillStats), Cancelled> {
+pub(crate) fn fill_selected_core(orig: &Board, selected: Option<&std::collections::BTreeSet<&str>>, span: i64, ctx: &dyn TaskCtx) -> Result<(ZoneFills, FillStats), Cancelled> {
     // Footprint keep-outs take part as zones of a board view (REQ_LIB_045); the view's extra
     // entries have no fill of their own here, so the output is cut back to the board's zones.
     // Limitation (follow-up): copper zones inside a footprint are read and kept but not filled;
@@ -270,7 +251,7 @@ pub(crate) fn fill_selected_core(
         }
         // Temporaries (Clipper paths, point vectors) use the global allocator, not the worker's
         // `Scratch`: that holds integer points and bytes only (see T1.052 in the stage plan).
-        let results = fill_wave(b, &idx, &res, conn.as_ref(), &units, board_inset.as_ref(), &done, span, ctx, gpu)?;
+        let results = fill_wave(b, &idx, &res, conn.as_ref(), &units, board_inset.as_ref(), &done, span, ctx)?;
         for ((p, counts, unit_warnings), &(zi, l)) in results.into_iter().zip(&units) {
             for ((fp, pad), cnt) in counts {
                 spoke_counts.insert((zi, l, fp, pad), cnt);
@@ -410,15 +391,9 @@ fn stage(units: Vec<Unit>, ctx: &dyn TaskCtx, f: impl Fn(Unit) -> Unit + Sync) -
 /// small ones: the knockout build, a knockout strip, a union, the difference, an opening strip.
 /// The strip pieces are joined in strip order, so the result does not depend on task timing.
 #[allow(clippy::too_many_arguments)]
-fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx, gpu: Option<&ticad_gpu::Dispatch>) -> Result<Vec<(Polys, thermal::SpokeCounts, Vec<String>)>, Cancelled> {
-    // 0. The obstacles that can affect each unit, found for the whole wave in one stage when a
-    // dispatch is given (the CPU path asks the index inside each unit instead).
-    let culls: Option<Vec<Vec<u32>>> = match gpu {
-        Some(_) => Some(one_task(ctx, || cull_wave(b, idx, res, pairs, gpu))?),
-        None => None,
-    };
+fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, pairs: &[(usize, LayerId)], board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, ctx: &dyn TaskCtx) -> Result<Vec<(Polys, thermal::SpokeCounts, Vec<String>)>, Cancelled> {
     // 1. The knockouts, gaps and spokes of each unit (the strips of a tall zone are cut here).
-    let units: Vec<Unit> = par_items(pairs, ctx, |k, &(zi, l), _| prepare_unit(b, idx, res, conn, zi, l, board, done, span, culls.as_ref().map(|c| c[k].as_slice())))?;
+    let units: Vec<Unit> = par_items(pairs, ctx, |_, &(zi, l), _| prepare_unit(b, idx, res, conn, zi, l, board, done, span))?;
     // 2. Knockout strips of the tall zones, chunked so no single clip task takes thousands of rings.
     let mut tasks: Vec<(usize, usize, Vec<usize>)> = Vec::new();
     for (i, u) in units.iter().enumerate() {
@@ -600,7 +575,6 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_c
                 &std::mem::take(&mut u.region),
                 &std::mem::take(&mut u.knock),
                 std::mem::take(&mut u.fill),
-                gpu,
             );
             u.fill = fill;
             u.spoke_counts = counts;
@@ -610,50 +584,16 @@ fn fill_wave(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_c
     // 7. Islands.
     let units = stage(units, ctx, |mut u| {
         if !u.skip {
-            u.fill = cleanup::remove_islands_with(idx, &b.zones[u.zi], u.l, std::mem::take(&mut u.fill), gpu);
+            u.fill = cleanup::remove_islands(idx, &b.zones[u.zi], u.l, std::mem::take(&mut u.fill));
         }
         u
     })?;
     Ok(units.into_iter().map(|u| (u.fill, u.spoke_counts, u.warnings)).collect())
 }
 
-/// The box of a zone's outline rings (empty for a zone with no outline).
-fn zone_bounds(z: &Zone) -> Rect {
-    let mut zb = Rect::EMPTY;
-    for r in &z.outline {
-        for p in r {
-            zb.add_point(*p);
-        }
-    }
-    zb
-}
-
-/// The obstacle ids of every unit of a wave, one list per unit in unit order: the items on the
-/// unit's layer that can affect the zone (box meets the zone box grown by the largest clearance),
-/// found by the [`gpu_stage::ObstacleCull`] stage. A unit with no outline gets an empty list.
-fn cull_wave(b: &Board, idx: &CopperIndex, res: &Resolver, pairs: &[(usize, LayerId)], gpu: Option<&ticad_gpu::Dispatch>) -> Vec<Vec<u32>> {
-    let max_clear = res.max_clearance(b).max(5_000_000);
-    let mut live = Vec::new();
-    let mut queries = Vec::new();
-    for (k, &(zi, l)) in pairs.iter().enumerate() {
-        let z = &b.zones[zi];
-        if z.outline.is_empty() {
-            continue;
-        }
-        live.push(k);
-        queries.push(gpu_stage::CullQuery { layer: l, rect: zone_bounds(z).inflate(max_clear) });
-    }
-    let found = gpu_stage::ObstacleCull { idx }.obstacles(gpu, &queries);
-    let mut out = vec![Vec::new(); pairs.len()];
-    for (k, ids) in live.into_iter().zip(found) {
-        out[k] = ids;
-    }
-    out
-}
-
 /// The first stage of a unit's fill: the outline region and the knockouts, gaps and spokes.
 #[allow(clippy::too_many_arguments)]
-fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64, cull: Option<&[u32]>) -> Unit {
+fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&ticad_conn::Connectivity>, zi: usize, l: LayerId, board: Option<&Polys>, done: &[(usize, LayerId, Polys)], span: i64) -> Unit {
     let z = &b.zones[zi];
     let mut unit = Unit {
         zi,
@@ -683,7 +623,12 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
     if let Some(bd) = board {
         region = poly::intersection(region, bd.clone(), Rule::NonZero);
     }
-    let zb = zone_bounds(z);
+    let mut zb = Rect::EMPTY;
+    for r in &z.outline {
+        for p in r {
+            zb.add_point(*p);
+        }
+    }
     let max_clear = res.max_clearance(b).max(5_000_000);
     let via_pairs = antipad::via_pairs(b);
     let mut emitted_pairs = std::collections::BTreeSet::new();
@@ -696,11 +641,7 @@ fn prepare_unit(b: &Board, idx: &CopperIndex, res: &Resolver, conn: Option<&tica
     let degas_margin = pattern::degassing_style(b, z).map(|d| d.size as f64);
     let mut pad_spokes = Vec::new();
     let zs = zone_subject(zi, z);
-    let cull_ids: std::borrow::Cow<[u32]> = match cull {
-        Some(c) => std::borrow::Cow::Borrowed(c),
-        None => std::borrow::Cow::Owned(idx.query_items(l, &zb.inflate(max_clear))),
-    };
-    for &j in cull_ids.iter() {
+    for j in idx.query_items(l, &zb.inflate(max_clear)) {
         let it = &idx.items[j as usize];
         if it.fill.is_some() {
             continue;

@@ -554,6 +554,8 @@ pub struct Board {
     pub grids: crate::grid::GridList,
     /// Named guide lines and snap/reference points (REQ_UI_060, REQ_UI_061, REQ_BRD_231).
     pub guides: crate::guides::GuideSet,
+    /// Routing bundles (REQ_RTE_055): planned channels for groups of nets, never fabricated.
+    pub bundles: Vec<crate::bundle::Bundle>,
     /// Named reusable via structures (T2.543, groundwork for REQ_RTE_115).
     pub via_structures: crate::via_structure::ViaStructureSet,
     /// Drawing sheet size (KiCad `(paper ...)`).
@@ -581,8 +583,6 @@ pub struct Board {
     pub zone_cutouts: std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>,
     /// Recorded library text poses (`ticad:lib_texts`), keyed by footprint uuid.
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
-    /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
-    pub never_moved: std::collections::BTreeSet<String>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,

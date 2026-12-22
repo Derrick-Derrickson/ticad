@@ -47,7 +47,6 @@ fn clean_board() -> Board {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: format!("p-{num}"),
     };
@@ -261,7 +260,6 @@ fn arc_corner_clearance_is_exact_on_arc() {
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
-            pad_to_die_delay: None,
             fab_property: Default::default(),
             uuid: "obs".into(),
         }],

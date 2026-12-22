@@ -289,7 +289,6 @@ fn bad_choice(kind: &RuleKind, words: &[String]) -> Option<String> {
         RuleKind::AllowedRotation => {
             words.iter().find(|w| w.parse::<f64>().is_err()).map(|w| format!("allowed rotation {w:?} is not a number"))
         }
-        RuleKind::AssemblySpacing => words.iter().find_map(|w| crate::assembly::Entry::parse(w).err()),
         RuleKind::ZoneConnection => words
             .iter()
             .find(|w| !matches!(w.as_str(), "solid" | "full" | "thermal" | "none" | "thru_hole_only" | "tht_thermal"))

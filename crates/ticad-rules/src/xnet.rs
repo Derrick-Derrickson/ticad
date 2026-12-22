@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ticad_model::netclass::pattern_matches;
-use ticad_model::{Board, Footprint, NetId};
+use ticad_model::{Board, NetId};
 
 /// Which two-pin components are series elements, by reference designator (a glob or regular
 /// expression over `Footprint::reference`, such as `R*`).
@@ -74,24 +74,12 @@ impl XNets {
     /// only explicit definitions apply). Errors when an explicit definition names an unknown
     /// net, or a net that another explicit definition already names.
     pub fn derive(b: &Board, series: Option<&SeriesRule>, explicit: &[ExplicitXNet]) -> Result<XNets, String> {
-        match series {
-            Some(rule) => XNets::derive_by(b, &|_, f| pattern_matches(&rule.pattern, &f.reference), explicit),
-            None => XNets::derive_by(b, &|_, _| false, explicit),
-        }
-    }
-
-    /// As [`XNets::derive`], with the series elements chosen by `is_series` instead of a
-    /// reference pattern (T3.044: by component class, never across a power net). `is_series` is
-    /// asked only about two-pad footprints whose pads sit on two different nets; everything else
-    /// is refused before it is called.
-    pub fn derive_by(
-        b: &Board,
-        is_series: &dyn Fn(&Board, &Footprint) -> bool,
-        explicit: &[ExplicitXNet],
-    ) -> Result<XNets, String> {
         let n = b.nets.len();
         // Series elements as (net, net, footprint index).
-        let edges = series_edges(b, is_series);
+        let edges = match series {
+            Some(rule) => series_edges(b, &rule.pattern),
+            None => Vec::new(),
+        };
 
         // Edge indices at each net, and pad counts over every footprint.
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -198,16 +186,16 @@ impl XNets {
     }
 }
 
-/// Two-pin footprints chosen by `is_series` whose pads sit on two different nets, as
-/// `(net, net, footprint index)`, in footprint order.
-pub fn series_edges(b: &Board, is_series: &dyn Fn(&Board, &Footprint) -> bool) -> Vec<(NetId, NetId, usize)> {
+/// Two-pin footprints whose reference matches `pattern` and whose pads sit on two different
+/// nets, as `(net, net, footprint index)`, in footprint order.
+fn series_edges(b: &Board, pattern: &str) -> Vec<(NetId, NetId, usize)> {
     let mut out = Vec::new();
     for (i, f) in b.footprints.iter().enumerate() {
-        if f.pads.len() != 2 {
+        if f.pads.len() != 2 || !pattern_matches(pattern, &f.reference) {
             continue;
         }
         let (a, c) = (f.pads[0].net, f.pads[1].net);
-        if a == NetId::NONE || c == NetId::NONE || a == c || !is_series(b, f) {
+        if a == NetId::NONE || c == NetId::NONE || a == c {
             continue;
         }
         out.push((a, c, i));

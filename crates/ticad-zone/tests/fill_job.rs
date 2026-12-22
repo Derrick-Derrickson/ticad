@@ -533,7 +533,6 @@ fn req_rul_101_widened_dependencies_mark_zone_out_of_date() {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
-        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "npth-1".into(),
     };

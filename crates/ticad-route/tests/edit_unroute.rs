@@ -87,7 +87,6 @@ fn smd_footprint(reference: &str, pos: Point, pad_offsets: &[(Point, &str, NetId
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
-            pad_to_die_delay: None,
             fab_property: Default::default(),
             uuid: new_uuid(),
         })

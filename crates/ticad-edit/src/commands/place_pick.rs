@@ -117,12 +117,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 .iter()
                 .map(|entry| {
                     format!(
-                        "{}\t{}\t{}\t{}\t{}",
+                        "{}\t{}\t{}",
                         entry.reference,
-                        entry.value,
-                        entry.footprint,
-                        entry.sheet,
-                        entry.reason.label()
+                        entry.lib_id,
+                        entry.kind.label()
                     )
                 })
                 .collect();

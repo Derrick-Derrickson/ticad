@@ -90,7 +90,6 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_auto;
 pub mod place_region;
-pub mod reuse;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
@@ -1534,14 +1533,7 @@ impl Engine {
         }
     }
 
-    fn clear_never_moved_for_ops(&self, ops: &mut Vec<Op>) {
-        if let Some(s) = &self.session {
-            crate::place_auto::unplaced::clear_never_moved_for_placed_ops(&s.board, ops);
-        }
-    }
-
-    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
-        self.clear_never_moved_for_ops(&mut ops);
+    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
@@ -1575,8 +1567,7 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn apply_ops_with_thieving_regen(&mut self, mut ops: Vec<Op>) -> R<()> {
-        self.clear_never_moved_for_ops(&mut ops);
+    pub(crate) fn apply_ops_with_thieving_regen(&mut self, ops: Vec<Op>) -> R<()> {
         let affected_thiev = self.affected_thieving(&ops);
         if affected_thiev.is_empty() {
             self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
@@ -2172,8 +2163,7 @@ impl Engine {
 
     /// Apply operations with an explicit lock override (for authorized system commands such as
     /// netlist updates).
-    pub fn apply_with_lock_override(&mut self, mut ops: Vec<Op>) -> R<()> {
-        self.clear_never_moved_for_ops(&mut ops);
+    pub fn apply_with_lock_override(&mut self, ops: Vec<Op>) -> R<()> {
         self.s_mut()?.apply_with_lock_override(ops).map_err(|e| EngineError(e.0))?;
         self.sync_route_sizes();
         Ok(())
@@ -2587,6 +2577,51 @@ impl Engine {
                     return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
                 }
                 text_reply(e.finish_apply(f, took))
+            },
+        )
+    }
+
+    /// `route.bundle_route` as a command reply: the members of the bundle are routed through its
+    /// channel off the commit thread, and applied as one undoable change.
+    pub fn route_bundle_reply(&mut self, name: &str) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        let name = name.to_owned();
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || (route_job_uuids(caller, rev, || ticad_route::bundle::route(&board, &name)), name),
+            move |e, (routed, name)| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.route.is_some() {
+                    return Reply::error("the board changed while route.bundle_route ran, so nothing was changed: run it again");
+                }
+                let done = match routed {
+                    Ok(done) => done,
+                    Err(why) => return Reply::error(why),
+                };
+                if !done.ops.is_empty()
+                    && let Err(err) = e.apply(done.ops)
+                {
+                    return Reply::error(err.0);
+                }
+                let mut o = format!(
+                    "BUNDLE {name}: {} routed, {} already connected, {} did not fit",
+                    done.routed.len(),
+                    done.connected.len(),
+                    done.unrouted.len()
+                );
+                for net in &done.routed {
+                    let _ = write!(o, "\n  {net}: routed");
+                }
+                for (net, why) in &done.unrouted {
+                    let _ = write!(o, "\n  {net}: not routed: {why}");
+                }
+                Reply::text(o)
             },
         )
     }

@@ -114,8 +114,8 @@ pub enum BoardPart {
     Guides(ticad_model::guides::GuideSet),
     /// Named reusable via structures (T2.543).
     ViaStructures(ticad_model::via_structure::ViaStructureSet),
-    /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
-    NeverMoved(std::collections::BTreeSet<String>),
+    /// Routing bundles (REQ_RTE_055).
+    Bundles(Vec<ticad_model::bundle::Bundle>),
 }
 
 impl BoardPart {
@@ -141,7 +141,7 @@ impl BoardPart {
             BoardPart::Waivers(_) => "waivers",
             BoardPart::Guides(_) => "guides",
             BoardPart::ViaStructures(_) => "via_structures",
-            BoardPart::NeverMoved(_) => "never_moved",
+            BoardPart::Bundles(_) => "bundles",
         }
     }
 }
@@ -167,7 +167,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Waivers(w) => BoardPart::Waivers(std::mem::replace(&mut b.waivers, w)),
         BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
-        BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
+        BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
     }
 }
 

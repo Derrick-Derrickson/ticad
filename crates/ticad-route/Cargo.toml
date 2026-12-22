@@ -15,7 +15,6 @@ ticad-rules = { path = "../ticad-rules" }
 ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-zone = { path = "../ticad-zone" }
-ticad-gpu = { path = "../ticad-gpu" }
 
 [dev-dependencies]
 ticad-engine = { path = "../ticad-engine" }
@@ -23,5 +22,3 @@ ticad-conn = { path = "../ticad-conn" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-sexpr = { path = "../ticad-sexpr" }
-ticad-testkit = { path = "../ticad-testkit" }
-ticad-edit = { path = "../ticad-edit" }
