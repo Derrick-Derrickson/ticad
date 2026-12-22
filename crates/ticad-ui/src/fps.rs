@@ -63,6 +63,7 @@ pub struct FpsReport {
     pub rerender_max_ms: f64,
     pub rerender_bound_ms: f64,
     pub rerender_geometry_passes: u64,
+    pub rerender_frame_p99_ms: f64,
 }
 
 impl FpsReport {
@@ -87,7 +88,8 @@ impl FpsReport {
              rerender_p95_ms {:.3}\n\
              rerender_max_ms {:.3}\n\
              rerender_bound_ms {:.3}\n\
-             rerender_geometry_passes {}\n",
+             rerender_geometry_passes {}\n\
+             rerender_frame_p99_ms {:.3}\n",
             self.adapter,
             self.kind,
             self.frames,
@@ -106,6 +108,7 @@ impl FpsReport {
             self.rerender_max_ms,
             self.rerender_bound_ms,
             self.rerender_geometry_passes,
+            self.rerender_frame_p99_ms,
         )
     }
 
@@ -148,6 +151,10 @@ impl FpsReport {
             Some(line) => line.strip_prefix("rerender_geometry_passes ")?.parse().ok()?,
             None => 0,
         };
+        let rerender_frame_p99_ms = match lines.next() {
+            Some(line) => line.strip_prefix("rerender_frame_p99_ms ")?.parse().ok()?,
+            None => 0.0,
+        };
         Some(Self {
             adapter,
             kind,
@@ -167,13 +174,14 @@ impl FpsReport {
             rerender_max_ms,
             rerender_bound_ms,
             rerender_geometry_passes,
+            rerender_frame_p99_ms,
         })
     }
 
     /// One-line human summary printed after the report.
     pub fn summary(&self) -> String {
         format!(
-            "{} ({}) | {} frames | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms ({:.1} fps) | max {:.2} ms | geom {} comp {} | rerender ({}x) p95 {:.2} ms max {:.2} ms (bound {:.1} ms)",
+            "{} ({}) | {} frames | p50 {:.2} ms | p95 {:.2} ms | p99 {:.2} ms ({:.1} fps) | max {:.2} ms | geom {} comp {} | rerender ({}x) frame_p99 {:.2} ms p95 {:.2} ms max {:.2} ms (bound {:.1} ms)",
             self.adapter,
             self.kind,
             self.frames,
@@ -185,6 +193,7 @@ impl FpsReport {
             self.geometry_passes,
             self.composite_passes,
             self.rerender_samples,
+            self.rerender_frame_p99_ms,
             self.rerender_p95_ms,
             self.rerender_max_ms,
             self.rerender_bound_ms,
@@ -210,6 +219,12 @@ impl FpsReport {
             ));
         }
         if self.rerender_samples > 0 {
+            if self.rerender_frame_p99_ms > MAX_P99_FRAME_MS {
+                return Err(format!(
+                    "cache-crossing zoom frame p99 {:.2} ms exceeds {:.1} ms (< 30.0 fps)",
+                    self.rerender_frame_p99_ms, MAX_P99_FRAME_MS
+                ));
+            }
             if self.rerender_geometry_passes == 0 {
                 return Err(
                     "cache-crossing zoom sequence did not invalidate/redraw any layer caches".into(),
@@ -258,6 +273,24 @@ fn percentile_ms(sorted: &[f64], q: f64) -> f64 {
     }
     let idx = (((sorted.len() - 1) as f64) * q).round() as usize;
     sorted[idx.min(sorted.len() - 1)]
+}
+
+fn settle_rerender(shell: &mut HeadlessShell, t_ms: &mut u64) -> Result<u64, String> {
+    let mut geom = 0u64;
+    for _ in 0..16 {
+        if !shell.is_canvas_rerender_pending() {
+            return Ok(geom);
+        }
+        *t_ms += 16;
+        if shell.step_idle(Duration::from_millis(*t_ms)) {
+            shell.wait_gpu();
+            geom += shell.last_canvas_stats().geometry_passes;
+        }
+    }
+    if shell.is_canvas_rerender_pending() {
+        return Err("canvas rerender still pending after 16 idle steps".into());
+    }
+    Ok(geom)
 }
 
 /// Run the scripted pan and zoom tour on `board` in [`HeadlessShell`].
@@ -428,15 +461,8 @@ pub fn run_tour(
 
     if cfg.rerender_steps > 0 {
         // Settle any pending rerender from the pan/zoom tour before starting the probe steps.
-        for _ in 0..16 {
-            if !shell.is_canvas_rerender_pending() {
-                break;
-            }
-            t_ms += 16;
-            if shell.step_idle(Duration::from_millis(t_ms)) {
-                shell.wait_gpu();
-            }
-        }
+        settle_rerender(&mut shell, &mut t_ms)
+            .map_err(|e| format!("pre-sequence settle failed: {e}"))?;
 
         for step in 0..cfg.rerender_steps {
             t_ms += 16;
@@ -460,17 +486,8 @@ pub fn run_tour(
             geometry_passes += zoom_stats.geometry_passes;
             rerender_frame_times_ms.push(zoom_dt_ms);
 
-            let mut step_geom = 0u64;
-            for _ in 0..16 {
-                if !shell.is_canvas_rerender_pending() {
-                    break;
-                }
-                t_ms += 16;
-                if shell.step_idle(Duration::from_millis(t_ms)) {
-                    shell.wait_gpu();
-                    step_geom += shell.last_canvas_stats().geometry_passes;
-                }
-            }
+            let step_geom = settle_rerender(&mut shell, &mut t_ms)
+                .map_err(|e| format!("step {step} settle failed: {e}"))?;
             let rerender_ms = t_zoom.elapsed().as_secs_f64() * 1_000.0;
             rerender_geometry_passes += step_geom;
             max_step_geometry_passes = max_step_geometry_passes.max(step_geom);
@@ -493,6 +510,10 @@ pub fn run_tour(
     let rerender_p95_ms = round3(percentile_ms(&sorted_rerender, 0.95));
     let rerender_max_ms = round3(sorted_rerender.last().copied().unwrap_or(0.0));
 
+    let mut sorted_rerender_frames = rerender_frame_times_ms.clone();
+    sorted_rerender_frames.sort_by(f64::total_cmp);
+    let rerender_frame_p99_ms = round3(percentile_ms(&sorted_rerender_frames, 0.99));
+
     let report = FpsReport {
         adapter: shell.adapter_name().to_owned(),
         kind: shell.adapter_kind().to_string(),
@@ -512,6 +533,7 @@ pub fn run_tour(
         rerender_max_ms,
         rerender_bound_ms: MAX_RERENDER_MS,
         rerender_geometry_passes,
+        rerender_frame_p99_ms,
     };
 
     Ok(FpsTourResult {
@@ -549,6 +571,7 @@ mod tests {
             rerender_max_ms: 45.0,
             rerender_bound_ms: MAX_RERENDER_MS,
             rerender_geometry_passes: 500,
+            rerender_frame_p99_ms: 25.0,
         }
     }
 
@@ -558,5 +581,13 @@ mod tests {
         assert!(report(20_000, 200_000, 45).check_reference_size().is_err());
         assert!(report(19_999, 200_000, 50).check_reference_size().is_err());
         assert!(report(20_000, 199_999, 50).check_reference_size().is_err());
+    }
+
+    #[test]
+    fn fps_check_rejects_slow_cache_crossing_zoom_frames() {
+        let mut r = report(20_000, 200_000, 50);
+        assert!(r.check().is_ok());
+        r.rerender_frame_p99_ms = MAX_P99_FRAME_MS + 1.0;
+        assert!(r.check().is_err());
     }
 }

@@ -251,6 +251,20 @@ fn fps_sequence_crosses_cache_levels() {
     for (i, &dt) in res.rerender_frame_times_ms.iter().enumerate() {
         assert!(dt.is_finite() && dt >= 0.0, "zoom-cross frame {i} time invalid: {dt}");
     }
+    assert!(
+        res.report.rerender_frame_p99_ms.is_finite() && res.report.rerender_frame_p99_ms > 0.0,
+        "rerender_frame_p99_ms must be finite and > 0, got {}",
+        res.report.rerender_frame_p99_ms
+    );
+
+    let mut slow_zoom = res.report.clone();
+    slow_zoom.p99_ms = 10.0;
+    slow_zoom.fps = 100.0;
+    slow_zoom.rerender_frame_p99_ms = ticad_ui::fps::MAX_P99_FRAME_MS + 1.0;
+    assert!(
+        slow_zoom.check().is_err(),
+        "FpsReport::check() must fail when rerender_frame_p99_ms exceeds MAX_P99_FRAME_MS"
+    );
 }
 
 #[test]
@@ -293,6 +307,7 @@ fn rerender_time_reported_and_bounded() {
     assert!(text.contains("rerender_p95_ms "), "{text}");
     assert!(text.contains("rerender_max_ms "), "{text}");
     assert!(text.contains("rerender_bound_ms "), "{text}");
+    assert!(text.contains("rerender_frame_p99_ms "), "{text}");
     let parsed = FpsReport::parse(&text).expect("parse fps report with rerender fields");
     assert_eq!(parsed, res.report);
     let summary = res.report.summary();
