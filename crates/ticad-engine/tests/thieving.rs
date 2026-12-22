@@ -132,6 +132,7 @@ fn add_smd_footprint_on_back(e: &mut Engine, reference: &str, x_mm: f64, y_mm: f
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
+            pad_to_die_delay: None,
             fab_property: FabProperty::None,
             uuid: ticad_core::new_uuid(),
         }],

@@ -1123,6 +1123,7 @@ drc-check-component-outside-board = [Çømþøñēñŧ Øŭŧşīđē Bøåřđ 
 drc-check-component-over-cutout = [Çømþøñēñŧ Øvēř Çŭŧ-øŭŧ ·····]
 drc-check-component-in-keepout = [Çømþøñēñŧ īñ Ķēēþ-øŭŧ ·····]
 drc-check-component-outside-keepin = [Çømþøñēñŧ Øŭŧşīđē Þłåčēmēñŧ Åřēå ········]
+drc-check-component-outside-room = [Çømþøñēñŧ Øŭŧşīđē Řøøm ·····]
 drc-check-text-height = [Ŧēxŧ Ħēīğŧħ ···]
 drc-check-text-thickness = [Ŧēxŧ Ŧħīčķñēşş ····]
 drc-check-text-on-edge-cuts = [Ŧēxŧ øñ Ēđğē.Čŭŧş ·····]
