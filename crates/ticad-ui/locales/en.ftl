@@ -196,6 +196,7 @@ menu-edit = Edit
 menu-view = View
 menu-place = Place
 menu-route = Route
+menu-route-accessible = Route menu
 menu-inspect = Inspect
 menu-tools = Tools
 menu-settings = Settings

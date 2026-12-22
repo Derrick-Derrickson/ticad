@@ -8,6 +8,8 @@ use std::time::Duration;
 use egui::accesskit::{Node, NodeId, Role, TreeUpdate};
 pub use ticad_render::gpu::DeviceKind;
 
+pub mod a11y;
+
 use crate::app::{HeadlessShell, RegionRects, Shell};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);

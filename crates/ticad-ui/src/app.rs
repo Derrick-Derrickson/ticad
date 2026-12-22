@@ -3212,6 +3212,8 @@ impl Shell {
         // 7. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
         let r = egui::Panel::left("toolbox")
             .exact_size(38.0)
+            // A fixed width has nothing to resize: publish no resize handle.
+            .resizable(false)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 ui.set_clip_rect(ui.max_rect());
@@ -3702,6 +3704,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 if self.documents.is_empty() {
                     let rect = ui.available_rect_before_wrap();
                     let resp = ui.allocate_rect(rect, egui::Sense::click());
+                    crate::a11y::label_canvas(&resp, &self.state.active_tool, 0);
                     ui.painter().rect_filled(rect, 0.0, self.state.ui_tokens.bg_view);
                     if let Some(act) =
                         self.documents
