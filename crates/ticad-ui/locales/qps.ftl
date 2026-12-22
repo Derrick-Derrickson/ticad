@@ -1443,4 +1443,7 @@ dialog-cleanup-col-layer = [Łåŷēř ··]
 dialog-cleanup-empty = [Ñø řēđŭñđåñŧ ŧřåčķş øř vīåş føŭñđ. ···········]
 dialog-cleanup-action = [Čŀēåñ Ŭp ···]
 dialog-cleanup-close = [Čŀøşē ··]
-dialog-cleanup-count = [{ $count } īŧēm(ş) ŧø čŀēåñ ŭp ·······]
+dialog-cleanup-count = { $count ->
+    [one] [1 īŧēm ŧø čŀēåñ ŭp ······]
+   *[other] [{ $count } īŧēmş ŧø čŀēåñ ŭp ·······]
+}

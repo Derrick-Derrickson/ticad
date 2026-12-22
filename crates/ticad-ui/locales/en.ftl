@@ -1441,4 +1441,7 @@ dialog-cleanup-col-layer = Layer
 dialog-cleanup-empty = No redundant tracks or vias found.
 dialog-cleanup-action = Clean Up
 dialog-cleanup-close = Close
-dialog-cleanup-count = { $count } item(s) to clean up
+dialog-cleanup-count = { $count ->
+    [one] 1 item to clean up
+   *[other] { $count } items to clean up
+}
