@@ -225,6 +225,34 @@ fn req_lib_174_pcad_ascii_export_contains_all_components_nets_and_tracks() {
             assert!(pins[comp_ref[n.arg(0)]].contains(n.arg(1)), "{name}: pin {n:?}");
         }
 
+        // Each net connects the components that the board connects it to, once for each pad.
+        let mut in_file: Vec<(&str, &str)> = netlist
+            .all("net")
+            .flat_map(|net| net.all("node").map(move |n| (net.arg(0), n.arg(0))))
+            .collect();
+        let mut on_board: Vec<(&str, &str)> = board
+            .footprints
+            .iter()
+            .flat_map(|f| f.pads.iter().map(move |p| (f, p)))
+            .filter(|(_, p)| !p.net.is_none() && p.kind != PadKind::Aperture)
+            .map(|(f, p)| (board.nets[p.net.0 as usize].as_str(), f.reference.as_str()))
+            .collect();
+        in_file.sort_unstable();
+        on_board.sort_unstable();
+        assert_eq!(in_file, on_board, "{name}: net membership");
+
+        // Every visible reference designator is on the board as text.
+        let texts: BTreeSet<&str> = design
+            .all("layerContents")
+            .flat_map(|c| c.all("text"))
+            .map(|t| t.arg(1))
+            .collect();
+        for fp in board.footprints.iter() {
+            if fp.field("Reference").is_some_and(|f| f.visible) {
+                assert!(texts.contains(fp.reference.as_str()), "{name}: {} text", fp.reference);
+            }
+        }
+
         // Tracks and vias.
         let lines = routed(design);
         assert_eq!(lines.len(), board.tracks.len() + copper_graphic_segments(&board), "{name}: tracks");
@@ -304,6 +332,8 @@ fn small_board() -> Board {
     fp.graphics.clear();
     fp.zones.clear();
     b.footprints.push(fp.clone());
+    fp.set_prop("MPN", "X-1");
+    fp.attrs.dnp = true;
     b.footprints.push(fp);
     b.dimensions.push(ticad_model::annot::Dimension::radial(
         "d1",
@@ -367,7 +397,7 @@ fn pcad_export_numbers_layers_and_reports_what_it_cannot_write() {
     let insts: Vec<&str> = root.one("netlist").all("compInst").map(|c| c.arg(0)).collect();
     assert_eq!(insts, ["R1", "R1_2"]);
     let text = report.to_text();
-    for what in ["dimension:d1", "zone:z1", "component:R1_2"] {
+    for what in ["dimension:d1", "zone:z1", "component:R1_2", "component fields (", "do-not-populate components (1)"] {
         assert!(text.contains(what), "{what} not reported:\n{text}");
     }
 }

@@ -676,6 +676,16 @@ impl Writer<'_> {
         whole(b.regions.iter().count(), "board regions", "board regions are not written");
         whole(b.bend_lines.len(), "bend lines", "bend lines are not written");
         whole(b.variants.iter().count(), "variants", "only the base design is written");
+        whole(
+            b.footprints.iter().filter(|f| f.user_fields().next().is_some()).count(),
+            "component fields",
+            "user fields of components are not written as attributes",
+        );
+        whole(
+            b.footprints.iter().filter(|f| f.attrs.dnp).count(),
+            "do-not-populate components",
+            "the do-not-populate mark is not written",
+        );
         let locked = b.tracks.iter().filter(|t| t.locked).count()
             + b.vias.iter().filter(|v| v.locked).count()
             + b.footprints.iter().filter(|f| f.locked).count();
