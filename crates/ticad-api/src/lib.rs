@@ -62,9 +62,9 @@
 //!
 //! # Threads
 //!
-//! Each connection has a service thread, which does all of its socket reads and writes. A command
-//! that changes the board is queued to the board's commit thread, and the service thread waits for
-//! the reply; a read-only command is answered from the newest snapshot without entering the queue.
+//! Each connection has a service thread, which does all of its socket reads and writes. Every
+//! command, query or modification, is queued to the board's commit thread as from tl, and the
+//! service thread waits for the reply; the commit thread never waits for a socket.
 
 mod json;
 mod server;

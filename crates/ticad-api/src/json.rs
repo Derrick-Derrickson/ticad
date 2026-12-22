@@ -85,11 +85,10 @@ pub fn answer(handle: &EngineHandle, line: &[u8]) -> Json {
         Ok(p) => p,
         Err(m) => return error(&id, format!("{command}: {m}")),
     };
-    let reply = match spec {
-        Some(s) if answers_from_snapshot(s) => handle.invoke_read(&s.id, params),
-        // Route-step images off, as for tl: a client that wants a picture asks for one.
-        _ => handle.invoke_tl(command, params).recv().unwrap_or_else(|_| Reply::error("commit thread stopped")),
-    };
+    // Every command goes to the commit thread, as from tl: some that are declared read-only, such as
+    // `route.width`, set state of the live engine, which a snapshot reader would drop. Route-step
+    // images are off, as for tl: a client that wants a picture asks for one.
+    let reply = handle.invoke_tl(command, params).recv().unwrap_or_else(|_| Reply::error("commit thread stopped"));
     encode(&id, reply)
 }
 
@@ -102,12 +101,6 @@ fn encode(id: &Json, reply: Reply) -> Json {
         out["png"] = json!(base64::engine::general_purpose::STANDARD.encode(png));
     }
     out
-}
-
-/// Whether the command can be answered from a snapshot, by the same rule as the MCP server: it is
-/// declared read-only and needs nothing of the live engine but the board.
-fn answers_from_snapshot(spec: &CommandSpec) -> bool {
-    spec.read_only && !matches!(spec.id.as_str(), "view.render" | "plugin.reload" | "netlist.plan")
 }
 
 /// JSON parameters as the registry's. `spec` is absent for an unknown command, which the registry
@@ -128,6 +121,8 @@ fn to_params(spec: Option<&CommandSpec>, given: &Map<String, Json>) -> Result<Pa
                 Some(i) => Value::Int(i),
                 None => Value::Num(n.as_f64().ok_or_else(|| format!("parameter '{name}' is out of range"))?),
             },
+            // No type: the command or the name is unknown, which the registry reports.
+            Json::Array(_) if ty.is_none() => Value::Text(String::new()),
             Json::Array(items) => Value::Text(
                 ty.and_then(|t| list_text(t, items)).ok_or_else(|| format!("parameter '{name}' must be a list of the right kind"))?,
             ),

@@ -235,6 +235,12 @@ fn malformed_requests_get_an_error_reply_on_an_open_connection() {
         assert!(reply["error"].as_str().is_some_and(|e| !e.is_empty()), "{request}: {reply}");
     }
 
+    // A list for a name the registry does not know is reported as the unknown name.
+    let reply = c.send(r#"{"command":"no.such_command","params":{"a":[1]}}"#);
+    assert!(reply["error"].as_str().is_some_and(|e| e.contains("unknown command")), "{reply}");
+    let reply = c.send(r#"{"command":"board.info","params":{"a":[1]}}"#);
+    assert!(reply["error"].as_str().is_some_and(|e| e.contains("unknown parameter")), "{reply}");
+
     c.out.write_all(b"{\"id\":\xff}\n").expect("send");
     assert_eq!(c.reply()["ok"], false);
     c.out.write_all(&vec![b' '; ticad_api::MAX_REQUEST_BYTES + 1]).expect("send");
@@ -243,6 +249,21 @@ fn malformed_requests_get_an_error_reply_on_an_open_connection() {
 
     let ok = c.send(r#"{"id":3,"command":"board.info"}"#);
     assert_eq!((ok["id"].as_i64(), ok["ok"].as_bool()), (Some(3), Some(true)), "{ok}");
+}
+
+// `route.width` is declared read-only but sets the engine's routing settings, so it has to reach the
+// engine that the next command, in either encoding, will use.
+#[test]
+fn a_setting_made_over_json_is_kept() {
+    let dir = TempDir::new();
+    let port = start(open_board(&dir.0));
+    let mut c = Client::authenticated(port);
+    let set = c.send(r#"{"command":"route.width","params":{"value":"0.5"}}"#);
+    assert_eq!(set["ok"], true, "{set}");
+    let read = c.send(r#"{"command":"route.width"}"#);
+    assert!(read["text"].as_str().is_some_and(|t| t.contains("0.5") && t.contains("override")), "{read}");
+    let tl = serve::request(&port.to_string(), "route.width\n").expect("tl reply");
+    assert!(tl.contains("0.5") && tl.contains("override"), "{tl}");
 }
 
 #[test]
