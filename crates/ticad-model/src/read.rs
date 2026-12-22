@@ -510,6 +510,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::waivers::read(&mut b, root);
     crate::annot::dimension::read(&mut b, root);
     crate::annot::leader::read(&mut b, root);
+    crate::wire_bond::read(&mut b, root);
     Ok(b)
 }
 

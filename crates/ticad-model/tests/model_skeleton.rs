@@ -357,6 +357,7 @@ fn item_enum_covers_every_board_field() {
         callout: Default::default(),
         last: Default::default(),
     });
+    b.wire_bonds.push(Default::default());
     let mut seen = std::collections::HashSet::new();
     for kind in ItemKind::ALL {
         let ids = b.item_ids(kind);

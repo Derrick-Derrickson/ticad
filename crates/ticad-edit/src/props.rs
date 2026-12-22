@@ -162,6 +162,15 @@ fn try_presentation(kind: ItemKind, name: &str) -> Option<(&'static str, &'stati
         "Prefix" => ("Prefix", "Text", 70),
         "Suffix" => ("Suffix", "Text", 75),
 
+        // Wire Bond
+        "Die_Pad" => ("Die Pad", "Geometry", 10),
+        "Finger_Pad" => ("Finger Pad", "Geometry", 20),
+        "Material" => ("Material", "Manufacturing", 25),
+        "Loop_Profile" => ("Loop Profile", "Geometry", 40),
+        "Loop_Kind" => ("Loop Kind", "Geometry", 45),
+        "Loop_Height" => ("Loop Height", "Geometry", 50),
+        "Loop_Points" => ("Loop Points", "Geometry", 55),
+
         _ => return None,
     })
 }
