@@ -1,0 +1,8 @@
+[package]
+name = "ticad-collab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dev-dependencies]
+ticad-project = { path = "../ticad-project" }

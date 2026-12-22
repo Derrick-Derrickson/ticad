@@ -3708,6 +3708,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-collab"
+version = "0.3.0"
+dependencies = [
+ "ticad-project",
+]
+
+[[package]]
 name = "ticad-conn"
 version = "0.3.0"
 dependencies = [
