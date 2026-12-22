@@ -752,13 +752,16 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
     })?;
 
     // Labels, dangling items and ratsnest: small nets run one task per net; big nets run
-    // afterwards so their internal parallel steps get the whole pool.
-    let fins: Vec<NetFinal> = if ctx.scheduled() || nets.iter().any(|(_, m)| m.len() >= scope.par_min) {
+    // afterwards so their internal parallel steps get the whole pool. When unscheduled, big nets
+    // still run concurrently with each other so their serial steps (tree build, dedup, Prim)
+    // overlap across nets.
+    let run_net = |k: usize| {
+        let (net, members) = &nets[k];
+        net_final(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min)
+    };
+    let fins: Vec<NetFinal> = if ctx.scheduled() {
         let small: Vec<usize> = (0..nets.len()).filter(|&k| nets[k].1.len() < scope.par_min).collect();
-        let small_fins = par_items(&small, ctx, |_, &k, _| {
-            let (net, members) = &nets[k];
-            net_final(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min)
-        })?;
+        let small_fins = par_items(&small, ctx, |_, &k, _| run_net(k))?;
         let mut out: Vec<Option<NetFinal>> = (0..nets.len()).map(|_| None).collect();
         for (k, f) in small.into_iter().zip(small_fins) {
             out[k] = Some(f);
@@ -768,6 +771,15 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
                 let (net, members) = &nets[k];
                 out[k] = Some(net_final_in(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min, ctx)?);
             }
+        }
+        out.into_iter().map(|o| o.expect("every net finished")).collect()
+    } else if nets.iter().any(|(_, m)| m.len() >= scope.par_min) {
+        let (small, big): (Vec<usize>, Vec<usize>) = (0..nets.len()).partition(|&k| nets[k].1.len() < scope.par_min);
+        let small_fins = par_items(&small, ctx, |_, &k, _| run_net(k))?;
+        let big_fins = par_items(&big, ctx, |_, &k, _| run_net(k))?;
+        let mut out: Vec<Option<NetFinal>> = (0..nets.len()).map(|_| None).collect();
+        for (k, f) in small.into_iter().zip(small_fins).chain(big.into_iter().zip(big_fins)) {
+            out[k] = Some(f);
         }
         out.into_iter().map(|o| o.expect("every net finished")).collect()
     } else {
