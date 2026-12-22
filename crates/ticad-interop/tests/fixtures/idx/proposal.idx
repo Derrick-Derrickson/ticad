@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by hand for these tests, with other prefixes than usual. Not an export of any tool. -->
+<f:EDMDDataSet xmlns:f="http://www.prostep.org/EDMD/Foundation" xmlns:p="http://www.prostep.org/EDMD/PDM" xmlns="http://www.prostep.org/EDMD/Computational" xmlns:v="urn:example:other" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <f:ProcessInstruction id="PI1" i:type="EDMDProcessInstructionSendChanges">
+    <Changes>
+      <Change id="CH1">
+        <NewItem>I10</NewItem>
+        <PreviousItem>I2</PreviousItem>
+        <v:Note v:by="a &quot;b&quot;&#10;c">  spaces kept  </v:Note>
+      </Change>
+      <Change id="CH2">
+        <DeletedInstanceName>
+          <f:SystemScope>MCAD</f:SystemScope>
+          <f:Number>J1</f:Number>
+        </DeletedInstanceName>
+      </Change>
+    </Changes>
+  </f:ProcessInstruction>
+  <f:Header>
+    <f:GlobalUnitLength>UNIT_MM</f:GlobalUnitLength>
+    <f:Description><![CDATA[<moved> connector]]></f:Description>
+  </f:Header>
+  <f:Body>
+    <f:Item i:type="p:EDMDItem" id="I10" geometryType="COMPONENT">
+      <p:Identifier><f:Number>J1</f:Number><f:SystemScope>ECAD</f:SystemScope></p:Identifier>
+      <p:ItemType>single</p:ItemType>
+      <v:Extra><v:Inner/></v:Extra>
+      <p:Shape>K1</p:Shape>
+      <p:Shape>K2</p:Shape>
+    </f:Item>
+  </f:Body>
+</f:EDMDDataSet>

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by hand for these tests. Not an export of any tool. -->
+<foundation:EDMDDataSet xmlns:foundation="http://www.prostep.org/EDMD/Foundation" xmlns:pdm="http://www.prostep.org/EDMD/PDM" xmlns:d2="http://www.prostep.org/EDMD/2D" xmlns:property="http://www.prostep.org/EDMD/Property" xmlns:computational="http://www.prostep.org/EDMD/Computational" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <foundation:Header xsi:type="foundation:EDMDHeader">
+    <foundation:Description>Baseline &amp; first issue</foundation:Description>
+    <foundation:CreatorName></foundation:CreatorName>
+    <foundation:CreatorSystem>hand written</foundation:CreatorSystem>
+    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
+    <foundation:CreationDateTime>2026-01-02T03:04:05Z</foundation:CreationDateTime>
+  </foundation:Header>
+  <foundation:Body xsi:type="foundation:EDMDDataSetBody">
+    <foundation:CartesianPoint id="P1" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X><property:Value>0.000</property:Value></d2:X>
+      <d2:Y><property:Value>0</property:Value></d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="P2" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X><property:Value>80.5</property:Value></d2:X>
+      <d2:Y><property:Value>-1.25e1</property:Value></d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:PolyLine id="L1" xsi:type="d2:EDMDPolyLine">
+      <d2:Point>P1</d2:Point>
+      <d2:Point>P2</d2:Point>
+      <d2:Point>P1</d2:Point>
+    </foundation:PolyLine>
+    <foundation:CircleCenter id="C1" xsi:type="d2:EDMDCircleCenter">
+      <d2:CenterPoint>P2</d2:CenterPoint>
+      <d2:Diameter><property:Value>3.2</property:Value></d2:Diameter>
+    </foundation:CircleCenter>
+    <foundation:CurveSet2d id="CS1" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound><property:Value>0</property:Value></d2:LowerBound>
+      <d2:UpperBound><property:Value>1.6</property:Value></d2:UpperBound>
+      <d2:DetailedGeometricModelElement>L1</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:ShapeElement id="SE1" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>false</pdm:Inverted>
+      <pdm:DefiningShape>CS1</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:InterStratumFeature id="F1" xsi:type="pdm:EDMDInterStratumFeature">
+      <pdm:InterStratumFeatureType>PlatedPassthrough</pdm:InterStratumFeatureType>
+      <pdm:ShapeElement>SE1</pdm:ShapeElement>
+      <pdm:Stratum>S1</pdm:Stratum>
+    </foundation:InterStratumFeature>
+    <foundation:KeepOut id="K1" xsi:type="pdm:EDMDKeepOut">
+      <pdm:Purpose>ComponentPlacement</pdm:Purpose>
+      <pdm:ShapeElement>SE1</pdm:ShapeElement>
+    </foundation:KeepOut>
+    <foundation:AssemblyComponent id="A1" xsi:type="pdm:EDMDAssemblyComponent">
+      <pdm:AssemblyComponentType>Physical</pdm:AssemblyComponentType>
+      <pdm:ShapeElement>SE1</pdm:ShapeElement>
+    </foundation:AssemblyComponent>
+    <foundation:Item id="I4" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Shape>K1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="I1" geometryType="BOARD_OUTLINE" xsi:type="pdm:EDMDItem">
+      <foundation:Name>Board</foundation:Name>
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier>
+        <foundation:SystemScope>ECAD</foundation:SystemScope>
+        <foundation:Number>7f3a</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>SE1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="I2" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:PackageName>
+        <foundation:SystemScope>ECAD</foundation:SystemScope>
+        <foundation:ObjectName>SOIC-8 &lt;tall&gt;</foundation:ObjectName>
+      </pdm:PackageName>
+      <pdm:Shape>A1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="I3" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:ItemInstance id="II1">
+        <pdm:InstanceName>J1</pdm:InstanceName>
+        <pdm:Item>I2</pdm:Item>
+        <pdm:Transformation>
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>1</pdm:yy>
+          <pdm:tx><property:Value>12.7</property:Value></pdm:tx>
+          <pdm:ty><property:Value>5</property:Value></pdm:ty>
+        </pdm:Transformation>
+      </pdm:ItemInstance>
+    </foundation:Item>
+  </foundation:Body>
+  <foundation:ProcessInstruction id="PI1" xsi:type="computational:EDMDProcessInstructionSendInformation"/>
+</foundation:EDMDDataSet>
