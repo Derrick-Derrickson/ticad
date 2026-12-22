@@ -133,6 +133,8 @@ fn req_lib_157_native_netlist_imports_documented_format() {
     assert_eq!(b.footprints.len(), 2);
     let r1 = b.footprint("R1").unwrap();
     assert_eq!(r1.value, "10k");
+    // A footprint placed by a netlist update records its library (T3.087).
+    assert_eq!(ticad_lib::identity_of(r1), Some((ticad_lib::LibId::new("Custom", "FP"), None)));
     assert_eq!(r1.prop("LCSC"), Some("C25804"));
     assert_eq!(r1.prop("Manufacturer"), Some("Yageo"));
     assert_eq!(r1.symbol_path(), "/00001000/00001001");

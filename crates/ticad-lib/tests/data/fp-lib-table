@@ -1,0 +1,7 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "Audio_Module") (type "KiCad") (uri "${KICAD10_FOOTPRINT_DIR}/Audio_Module.pretty") (options "") (descr "Audio Module footprints"))
+	(lib (name "Battery") (type "KiCad") (uri "${KICAD10_FOOTPRINT_DIR}/Battery.pretty") (options "") (descr "Battery and battery holder footprints"))
+	(lib (name "Mine") (type "KiCad") (uri "${KIPRJMOD}/mine.pretty") (options "") (descr "Project \"special\" parts") (disabled))
+	(lib (name "Vendor") (type "Altium") (uri "/opt/vendor/parts.PcbLib") (options "layer=top;scale=2") (descr "") (hidden) (future_field "kept" 3))
+)

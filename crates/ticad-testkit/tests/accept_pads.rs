@@ -341,6 +341,7 @@ fn reflect_covers_every_pad_and_footprint_field() {
         pin_function: _,
         pin_type: _,
         pad_to_die: _,
+        pad_to_die_delay: _,
         fab_property: _,
         uuid: _,
     } = &pad;
@@ -366,10 +367,11 @@ fn reflect_covers_every_pad_and_footprint_field() {
         ("pin_function", Cover::Exempt("read from the netlist, not set by the user")),
         ("pin_type", Cover::Exempt("read from the netlist, not set by the user")),
         ("pad_to_die", Cover::Exempt("its own extension property, not in this stage")),
+        ("pad_to_die_delay", Cover::Exempt("a KiCad die_delay node, not in this stage")),
         ("fab_property", Cover::Prop("Fab_Property")),
         ("uuid", Cover::Prop("UUID")),
     ];
-    assert_eq!(pad_fields.len(), 23, "every Pad field is listed");
+    assert_eq!(pad_fields.len(), 24, "every Pad field is listed");
     for (field, cover) in pad_fields {
         match cover {
             Cover::Prop(p) => assert!(Pad::property(p).is_some(), "Pad field {field}: no property {p}"),

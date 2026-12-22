@@ -449,5 +449,9 @@ place.arrange
 place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
+lib.table_add
+lib.table_edit
+lib.table_list
+lib.table_remove
 place.reannotate
 place.rooms_generate
