@@ -203,6 +203,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("id", "latest")
         }
         "place.flip" => Params::new().text("ref", "U3"),
+        "place.alternate" => Params::new().text("ref", "R1").text("of", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
         "script.run" => {
             // Two operations of one script: still one history entry.
