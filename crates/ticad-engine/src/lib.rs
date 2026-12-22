@@ -890,7 +890,9 @@ impl Engine {
     fn apply_whole_board_replacement(&mut self, title: &str, mut board: Board, mark_saved: bool) -> R<()> {
         ticad_model::annot::table_gen::refresh_all(&mut board);
         let s = self.s_mut()?;
-        s.replace_board_undoable(title, board);
+        if !s.replace_board_undoable(title, board) {
+            return err(ticad_core::READ_ONLY_REASON);
+        }
         if mark_saved {
             s.mark_saved();
         }
@@ -1186,6 +1188,10 @@ impl Engine {
             self.online_drc,
         );
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
+        // A read-only engine stays read-only: opening another board does not clear the flag.
+        if self.session.as_ref().is_some_and(Session::read_only) {
+            s.set_read_only();
+        }
         s.set_pipeline(p.clone());
         self.pipeline = Some(p);
         self.session = Some(s);
