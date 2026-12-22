@@ -83,6 +83,9 @@ pub struct Session {
     log_foreign: bool,
     /// Only review commits are accepted (see [`Session::set_read_only`]).
     read_only: bool,
+    /// On a session over a snapshot, which has no history: the undo and redo answers of the
+    /// session the snapshot came from.
+    snapshot_moves: Option<(bool, bool)>,
     /// History entries made of review commits only: a read-only session may undo and redo them.
     review_entries: BTreeSet<EntryId>,
 }
@@ -317,6 +320,7 @@ impl Session {
             ck_logs: BTreeMap::new(),
             log_foreign: false,
             read_only: false,
+            snapshot_moves: None,
             review_entries: BTreeSet::new(),
         })
     }
@@ -381,6 +385,7 @@ impl Session {
             ck_logs: BTreeMap::new(),
             log_foreign: false,
             read_only: false,
+            snapshot_moves: None,
             review_entries: BTreeSet::new(),
         }
     }
@@ -429,6 +434,7 @@ impl Session {
             ck_logs: self.checkpoints.keys().map(|k| (k.clone(), None)).collect(),
             log_foreign: false,
             read_only: self.read_only,
+            snapshot_moves: None,
             review_entries: BTreeSet::new(),
         }
     }
@@ -487,7 +493,8 @@ impl Session {
             log: None,
             ck_logs: BTreeMap::new(),
             log_foreign: false,
-            read_only: false,
+            read_only: snap.read_only.is_some(),
+            snapshot_moves: snap.read_only,
             review_entries: BTreeSet::new(),
         }
     }
@@ -610,6 +617,14 @@ impl Session {
     /// back: an editable session is a new one, so no command can clear the flag.
     pub fn set_read_only(&mut self) {
         self.read_only = true;
+        self.publish_read_only();
+    }
+
+    /// Readers on other threads ask the registry over the snapshot, so it carries the flag.
+    fn publish_read_only(&self) {
+        if self.read_only {
+            self.latest.set_read_only((self.undo_allowed(), self.redo_allowed()));
+        }
     }
 
     /// Whether only review commits are accepted.
@@ -619,11 +634,17 @@ impl Session {
 
     /// May [`Session::undo`] move the history? On a read-only session only over a review entry.
     pub fn undo_allowed(&self) -> bool {
+        if let Some((undo, _)) = self.snapshot_moves {
+            return undo;
+        }
         !self.read_only || self.hist.applied().checked_sub(1).is_some_and(|i| self.is_review_entry(i))
     }
 
     /// May [`Session::redo`] move the history? On a read-only session only over a review entry.
     pub fn redo_allowed(&self) -> bool {
+        if let Some((_, redo)) = self.snapshot_moves {
+            return redo;
+        }
         !self.read_only || (self.hist.redo_len() > 0 && self.is_review_entry(self.hist.applied()))
     }
 
@@ -985,6 +1006,7 @@ impl Session {
         if review {
             self.review_entries.insert(id);
         }
+        self.publish_read_only();
     }
 
     /// Close a scope opened by [`Session::begin_scope`] whose command failed: the commits made
@@ -1262,7 +1284,9 @@ impl Session {
         self.rev += 1;
         changes.rev = self.rev;
         self.dirty.push((self.rev, changes.area));
-        self.latest.store(Arc::new(Snapshot::new(self.rev, Arc::new(self.board.clone()))));
+        let mut snap = Snapshot::new(self.rev, Arc::new(self.board.clone()));
+        snap.read_only = self.read_only.then(|| (self.undo_allowed(), self.redo_allowed()));
+        self.latest.store(Arc::new(snap));
         if self.dirty.len() > 4096 {
             let cut = self.dirty.len() - 2048;
             self.dirty_floor = self.dirty[cut - 1].0;

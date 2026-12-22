@@ -109,6 +109,9 @@ fn read_only_session_accepts_review_commits() {
         s.apply_review("Add review mark", vec![op]).unwrap();
     }
     s.end_scope("Two marks");
+    // A reader over the snapshot knows the flag, and that the scope's entry can be undone.
+    let reader = Session::from_snapshot(&s.snapshot(), None);
+    assert!(reader.read_only() && reader.undo_allowed() && !reader.redo_allowed());
     assert!(s.undo());
     assert_eq!(s.board.tracks.len(), tracks + 1);
     assert!(s.redo());

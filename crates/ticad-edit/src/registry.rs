@@ -93,14 +93,15 @@ struct Entry {
     enabled: Option<Enabled>,
 }
 
-/// Commands not declared read-only that leave the board alone: they write files or editor
-/// state, or (`edit.repeat`, `macro.play`, `script.run`) run edits that are refused one by one.
+/// Commands not declared read-only that leave the board alone: they answer queries, write files
+/// or editor state, or (`edit.repeat`, `macro.play`, `script.run`) run edits that are refused one by one.
 /// They stay enabled on a read-only board. `board.new` and `import.board` are not here.
 const NOT_EDITS: &[&str] = &[
     "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
-    "check.integrity", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
+    "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
-    "history.list", "macro.play", "rules.export", "script.run", "tool.back", "zone.list",
+    "history.list", "macro.play", "route.arc_radius", "route.auto_layers", "route.options",
+    "rules.export", "script.run", "tool.back", "zone.list",
 ];
 
 /// `Err` with the reason when the board is read-only and the command would edit it. This only
