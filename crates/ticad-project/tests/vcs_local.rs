@@ -156,3 +156,68 @@ fn vcs_open_reports_a_directory_without_a_repository() {
     std::fs::create_dir(&nested).unwrap();
     assert_eq!(VcsRepo::open(&nested).unwrap().root().canonicalize().unwrap(), dir.0.canonicalize().unwrap());
 }
+
+/// A repository with an identity, and `files` written and committed.
+fn committed(tag: &str, files: &[(&str, &str)]) -> (TempDir, VcsRepo) {
+    let dir = TempDir::new(tag);
+    let mut repo = VcsRepo::init(&dir.0).unwrap();
+    identity(&dir.0);
+    for (name, text) in files {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    repo.stage(&[Path::new(".")]).unwrap();
+    repo.commit("Start").unwrap();
+    (dir, repo)
+}
+
+fn staged_names(dir: &Path) -> String {
+    git(dir, &["diff", "--cached", "--no-renames", "--name-status"])
+}
+
+#[test]
+fn vcs_a_file_and_a_directory_can_change_places() {
+    let (dir, mut repo) = committed("swap", &[("a", "file"), ("d/x", "in dir")]);
+    std::fs::remove_file(dir.0.join("a")).unwrap();
+    std::fs::create_dir(dir.0.join("a")).unwrap();
+    std::fs::write(dir.0.join("a/b"), "new").unwrap();
+    std::fs::remove_dir_all(dir.0.join("d")).unwrap();
+    std::fs::write(dir.0.join("d"), "now a file").unwrap();
+
+    repo.stage(&[Path::new(".")]).unwrap();
+    assert_eq!(staged_names(&dir.0), "D\ta\nA\ta/b\nA\td\nD\td/x\n");
+    repo.unstage(&[Path::new(".")]).unwrap();
+    assert_eq!(staged_names(&dir.0), "");
+    assert_eq!(git(&dir.0, &["ls-files", "--stage"]), git(&dir.0, &["ls-tree", "-r", "--format=%(objectmode) %(objectname) 0%x09%(path)", "HEAD"]));
+}
+
+#[test]
+fn vcs_stages_a_submodule_at_its_new_commit() {
+    let (library, mut lib) = committed("sublib", &[("part.txt", "1")]);
+    let (dir, mut repo) = committed("super", &[("board.txt", "b")]);
+    git(&dir.0, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.0.to_str().unwrap(), "lib"]);
+    git(&dir.0, &["commit", "-qm", "Add the library"]);
+    std::fs::write(library.0.join("part.txt"), "2").unwrap();
+    lib.stage(&[Path::new(".")]).unwrap();
+    let next = lib.commit("Change the part").unwrap().id;
+    git(&dir.0.join("lib"), &["pull", "-q"]);
+    std::fs::write(dir.0.join("board.txt"), "c").unwrap();
+
+    assert_eq!(repo.stage(&[Path::new(".")]).unwrap(), 2);
+    assert_eq!(staged_names(&dir.0), "M\tboard.txt\nM\tlib\n");
+    assert!(git(&dir.0, &["ls-files", "--stage", "lib"]).contains(&next));
+    assert_eq!(repo.unstage(&[Path::new("lib")]).unwrap(), 1);
+    assert_eq!(staged_names(&dir.0), "M\tboard.txt\n");
+}
+
+#[test]
+fn vcs_commit_warns_about_hooks_wherever_they_are() {
+    let (dir, mut repo) = committed("hooks", &[("one", "1")]);
+    std::fs::create_dir(dir.0.join("githooks")).unwrap();
+    std::fs::write(dir.0.join("githooks/pre-commit"), "#!/bin/sh\nexit 1\n").unwrap();
+    git(&dir.0, &["config", "core.hooksPath", "githooks"]);
+    repo.stage(&[Path::new(".")]).unwrap();
+    let done = repo.commit("Add a hook").unwrap();
+    assert!(done.warnings.iter().any(|w| w.contains("hooks")), "{:?}", done.warnings);
+}

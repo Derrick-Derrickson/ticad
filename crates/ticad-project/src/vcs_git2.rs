@@ -1,8 +1,9 @@
 //! [`Vcs`] on libgit2. This is the only module that names `git2` types.
 
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{ErrorCode, IndexEntry, IndexTime, Repository, RepositoryState, Sort, Status, StatusOptions};
+use git2::{ErrorCode, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions};
 
 use crate::vcs::{Change, CommitInfo, Committed, FileStatus, Vcs, VcsError, VcsResult};
 
@@ -69,9 +70,14 @@ impl VcsRepo {
         let outside = || VcsError::OutsideRepository(path.to_path_buf());
         let inside = if path.is_absolute() {
             // The file may be deleted, and either side may go through a symbolic link.
-            let real = path.canonicalize().ok().or_else(|| Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?)));
-            let real = real.unwrap_or_else(|| path.to_path_buf());
+            // A symbolic link is a file of its own to Git, so only its parent is resolved.
             let root = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
+            let link = path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
+            let real = match path.canonicalize() {
+                Ok(whole) if !link || whole == root => Some(whole),
+                _ => path.parent().and_then(|p| p.canonicalize().ok()).zip(path.file_name()).map(|(p, n)| p.join(n)),
+            };
+            let real = real.unwrap_or_else(|| path.to_path_buf());
             real.strip_prefix(root).map_err(|_| outside())?.to_path_buf()
         } else {
             path.to_path_buf()
@@ -121,7 +127,9 @@ impl VcsRepo {
         if self.repo.config().and_then(|c| c.get_bool("commit.gpgsign")).unwrap_or(false) {
             out.push("commit.gpgsign is set, but ticad does not sign commits: this commit is unsigned".to_owned());
         }
-        let hooks = self.repo.path().join("hooks");
+        // `core.hooksPath` is relative to the working tree; linked worktrees share one `hooks`.
+        let configured = self.repo.config().and_then(|c| c.get_path("core.hooksPath"));
+        let hooks = configured.map_or_else(|_| self.repo.commondir().join("hooks"), |p| self.root.join(p));
         if ["pre-commit", "commit-msg", "prepare-commit-msg", "post-commit"].iter().any(|h| hooks.join(h).is_file()) {
             out.push("ticad does not run Git hooks".to_owned());
         }
@@ -167,6 +175,7 @@ impl Vcs for VcsRepo {
     fn stage(&mut self, paths: &[&Path]) -> VcsResult<usize> {
         let files = self.selected(paths, |f| f.unstaged)?;
         let mut index = self.repo.index().map_err(git)?;
+        index.read(false).map_err(git)?;
         let mut staged = 0;
         for file in &files {
             let path = Path::new(file);
@@ -175,17 +184,25 @@ impl Vcs for VcsRepo {
                 continue;
             }
             match self.root.join(path).symlink_metadata() {
-                Ok(m) if m.is_dir() => {
-                    let mut sub = self.repo.find_submodule(file).map_err(git)?;
-                    sub.add_to_index(false).map_err(git)?;
-                    index.read(true).map_err(git)?;
-                }
+                Ok(m) if m.is_dir() => match self.repo.find_submodule(file) {
+                    // The submodule shares `index`, which is written once below.
+                    Ok(mut sub) => sub.add_to_index(false).map_err(git)?,
+                    // A tracked file that has become a directory.
+                    Err(_) => index.remove_path(path).map_err(git)?,
+                },
                 Ok(_) => index.add_path(path).map_err(git)?,
-                Err(_) => index.remove_path(path).map_err(git)?,
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                    // A name that is not UTF-8 was altered by `status`, and is not really absent.
+                    if file.contains(char::REPLACEMENT_CHARACTER) {
+                        return Err(VcsError::Git(format!("cannot stage {file}: its name is not UTF-8")));
+                    }
+                    index.remove_path(path).map_err(git)?;
+                }
+                Err(e) => return Err(VcsError::Git(format!("{file}: {e}"))),
             }
-            index.write().map_err(git)?;
             staged += 1;
         }
+        index.write().map_err(git)?;
         Ok(staged)
     }
 
@@ -193,10 +210,13 @@ impl Vcs for VcsRepo {
         let files = self.selected(paths, |f| f.staged)?;
         let tree = self.head_commit()?.map(|c| c.tree()).transpose().map_err(git)?;
         let mut index = self.repo.index().map_err(git)?;
+        index.read(false).map_err(git)?;
         for file in &files {
             let path = Path::new(file);
             index.remove_path(path).map_err(git)?;
-            let Some(entry) = tree.as_ref().and_then(|t| t.get_path(path).ok()) else { continue };
+            // HEAD may have a directory where the index has a file; its files are listed apart.
+            let entry = tree.as_ref().and_then(|t| t.get_path(path).ok()).filter(|e| e.kind() != Some(ObjectType::Tree));
+            let Some(entry) = entry else { continue };
             let zero = IndexTime::new(0, 0);
             index
                 .add(&IndexEntry {

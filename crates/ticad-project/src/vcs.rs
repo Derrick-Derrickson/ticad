@@ -37,7 +37,7 @@ pub struct CommitInfo {
     pub email: String,
     /// Commit time in seconds since the Unix epoch.
     pub time: i64,
-    /// The author's offset from UTC in minutes.
+    /// The committer's offset from UTC in minutes.
     pub offset_minutes: i32,
     /// The first line of the message.
     pub summary: String,
