@@ -517,8 +517,8 @@ query-builder-bool-false = [fåŀşē ··]
 
 ## Hover pre-highlight & hover card (T2.110)
 
-hover-status-short = [{ $kind } · { $layer } · { $dim } ·····]
-hover-status-full = [{ $kind }: { $refnet } · { $layer } · { $dim } ·····]
+hover-status-short = { $kind } · { $layer } · { $dim }
+hover-status-full = { $kind }: { $refnet } · { $layer } · { $dim }
 hover-card-layer = [Ŀåŷēř: { $layer } ····]
 hover-card-dim = [Şīžē: { $dim } ···]
 hover-rule-clearance = [Čŀēåřåñċē: { $clearance } ·····]
@@ -1260,6 +1260,11 @@ tool-hint-click-start = [Čŀīčķ şŧåřŧ ······]
 tool-hint-click-corner = [Čŀīčķ čøřñēř ·······]
 tool-hint-backspace-back = [Þåčķşpåčē þåčķ ·······]
 tool-hint-enter-confirm = [Ēñŧēř čøñfīřm ·······]
+tool-hint-esc-clear = [Ēşč čŀēåř ····]
+tool-hint-click-second-point = [Čŀīčķ şēčøñđ pøīñŧ ·······]
+tool-hint-measure-click-first-point = [Mēåşŭřē: čŀīčķ fīřşŧ pøīñŧ ···········]
+tool-hint-measure-click-second-object = [Mēåşŭřē: čŀīčķ şēčøñđ øþĵēčŧ ·············]
+tool-hint-measure-click-first-object = [Mēåşŭřē: čŀīčķ fīřşŧ øþĵēčŧ ············]
 
 # Preferences pages and Display settings (T2.601)
 prefs-page-selection = [Şēŀēčŧīøñ ····]
@@ -1284,8 +1289,8 @@ pref-display-antialiasing-opt-high = [Ħīğħ ···]
 pref-display-cursor-readout-title = [Ćŭřśøř řēåđøŭŧ øvēřŀåŷ: ···········]
 
 # Violation marker status (T2.601)
-violation-marker-status = [{ $label } ···]
-violation-marker-status-detail = [{ $label } — { $detail } ···]
+violation-marker-status = { $label }
+violation-marker-status-detail = { $label } · { $detail }
 pref-display-clearance-outlines-title = [Čŀēåřåñčē øŭŧŀīñēş: ·········]
 pref-display-clearance-outlines-opt-never = [Ñēvēř ···]
 pref-display-clearance-outlines-opt-while-routing = [Ŵħīŀē Řøŭŧīñğ ······]

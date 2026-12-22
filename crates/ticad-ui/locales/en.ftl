@@ -1258,6 +1258,11 @@ tool-hint-click-start = Click start
 tool-hint-click-corner = Click corner
 tool-hint-backspace-back = Backspace back
 tool-hint-enter-confirm = Enter confirm
+tool-hint-esc-clear = Esc clear
+tool-hint-click-second-point = Click second point
+tool-hint-measure-click-first-point = Measure: click first point
+tool-hint-measure-click-second-object = Measure: click second object
+tool-hint-measure-click-first-object = Measure: click first object
 
 # Preferences pages and Display settings (T2.601)
 prefs-page-selection = Selection
@@ -1283,7 +1288,7 @@ pref-display-cursor-readout-title = Cursor readout overlay:
 
 # Violation marker status (T2.601)
 violation-marker-status = { $label }
-violation-marker-status-detail = { $label } — { $detail }
+violation-marker-status-detail = { $label } · { $detail }
 pref-display-clearance-outlines-title = Clearance outlines:
 pref-display-clearance-outlines-opt-never = Never
 pref-display-clearance-outlines-opt-while-routing = While Routing

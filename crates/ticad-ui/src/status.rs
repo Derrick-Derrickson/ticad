@@ -454,16 +454,29 @@ impl StatusBarState {
             }
         }
 
-        // If a tool hint is active and its first part doesn't fit:
+        // If a transient message, tool hint, or hover summary is active and its first part doesn't fit:
         // 1. Drop non-UIG-015 indicators (right-side indicators and priority <= 2 left cells)
-        //    so the hint gets room instead of disappearing.
+        //    so the message gets room instead of disappearing or being cut to one word.
         // 2. If still needed, drop the non-UIG-015 DRC indicator (priority <= 3) ONLY if doing so
-        //    makes the first hint part fit whole (never for a hint that stays elided, and never
+        //    makes the first part fit whole (never for a message that stays elided, and never
         //    drop UIG-015 cells such as PendingKeys/delta/Grid).
-        if self.transient.is_none()
-            && let Some(hint) = &self.tool_hint
+        let middle_message: Option<&str> = if let Some(msg) = &self.transient
+            && !msg.text.is_empty()
+        {
+            Some(msg.text.as_str())
+        } else if let Some(hint) = &self.tool_hint
             && !hint.is_empty()
-            && let Some(&first_part) = crate::status_fields::split_hint_parts(hint).first()
+        {
+            Some(hint.as_str())
+        } else if let Some(hover) = &self.hover_info
+            && !hover.is_empty()
+        {
+            Some(hover.as_str())
+        } else {
+            None
+        };
+        if let Some(msg) = middle_message
+            && let Some(&first_part) = crate::status_fields::split_hint_parts(msg).first()
         {
             let first_w = measure_small_width(ui, tokens, first_part).ceil();
             loop {
@@ -667,9 +680,10 @@ impl StatusBarState {
                         if !remaining.is_zero() {
                             ui.ctx().request_repaint_after(remaining);
                         }
+                        let display_msg = fit_hint_parts(ui, tokens, &msg.text, middle_width);
                         ui.add(
                             egui::Label::new(
-                                RichText::new(&msg.text)
+                                RichText::new(&display_msg)
                                     .font(tokens.text_small.clone())
                                     .color(tokens.fg_text),
                             )
@@ -696,9 +710,10 @@ impl StatusBarState {
                         && !hover.is_empty()
                     {
                         // Hovered object readout (UIG-053)
+                        let display_hover = fit_hint_parts(ui, tokens, hover, middle_width);
                         let resp = ui.add(
                             egui::Label::new(
-                                RichText::new(hover)
+                                RichText::new(&display_hover)
                                     .font(tokens.text_small.clone())
                                     .color(tokens.fg_text),
                             )

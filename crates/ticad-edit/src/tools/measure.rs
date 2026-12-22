@@ -550,23 +550,23 @@ impl Tool for MeasureTool {
         match self.mode {
             MeasureMode::Point => {
                 if let Some(m) = self.point_measurement() {
-                    Some(format!("{}  |  Esc clear", m.format_readout(unit)))
+                    Some(format!("Esc clear · {}", m.format_readout(unit)))
                 } else if let Some(m) = self.live_point_measurement() {
                     Some(format!(
-                        "{}  |  Click second point  |  Esc clear",
+                        "Click second point · {} · Esc clear",
                         m.format_readout(unit)
                     ))
                 } else {
-                    Some("Measure: click first point  |  Esc cancel".into())
+                    Some("Measure: click first point · Esc cancel".into())
                 }
             }
             MeasureMode::Object => {
                 if let Some(om) = &self.object_measurement {
-                    Some(format!("{}  |  Esc clear", om.format_readout(unit)))
+                    Some(format!("Esc clear · {}", om.format_readout(unit)))
                 } else if self.first_object.is_some() {
-                    Some("Measure: click second object  |  Esc clear".into())
+                    Some("Measure: click second object · Esc clear".into())
                 } else {
-                    Some("Measure: click first object  |  Esc cancel".into())
+                    Some("Measure: click first object · Esc cancel".into())
                 }
             }
         }
