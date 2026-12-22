@@ -123,6 +123,10 @@ fn parameters_are_validated_against_the_generator_schema() {
     let list = parse_job_param(ParamKind::TextList, "F.Cu, B.Cu").unwrap();
     assert_eq!(list, parse_job_param(ParamKind::TextList, "[\"F.Cu\", \"B.Cu\"]").unwrap());
     assert!(parse_job_param(ParamKind::Any, "[[\"Ref\", \"{refs}\"]]").unwrap().is_array());
+    // A list or table that lost its double quotes is refused, not stored as a text.
+    for broken in ["[[Ref,{refs}]]", "{F.Cu=yes}", "[1,"] {
+        assert!(parse_job_param(ParamKind::Any, broken).is_err(), "{broken}");
+    }
     for (kind, bad) in [(ParamKind::Bool, "yes"), (ParamKind::Int, "1.5"), (ParamKind::Float, "nan"), (ParamKind::TextList, "[1]")] {
         assert!(parse_job_param(kind, bad).is_err(), "{bad}");
     }
@@ -232,6 +236,24 @@ fn steps_keep_their_place_among_other_tables() {
     let mut job = Job::parse("o", "[a]\n").unwrap();
     job.add_step(step("plot", &[]), None, &Schemas).unwrap();
     assert_eq!(headers(&job), ["[a]", "[[step]]"]);
+}
+
+#[test]
+fn a_value_change_leaves_the_layout_alone() {
+    // Tables of other tools between the steps, and a table without its parent's header.
+    let text = "[meta.info]\na = 1\n\n[[step]]\ngenerator = \"plot\"\n\n[tail]\nz = 1\n\n[[step]]\ngenerator = \"plot\"\n\n[step.params]\ndigits = 6\n";
+    let mut job = Job::parse("l", text).unwrap();
+    job.set_param(2, "digits", Some(5.into()), &Schemas).unwrap();
+    assert_eq!(job.to_text(), text.replace("digits = 6", "digits = 5"));
+
+    let mut job = Job::parse("l", text).unwrap();
+    job.set_param(1, "digits", Some(4.into()), &Schemas).unwrap();
+    assert_eq!(job.to_text(), text.replacen("\"plot\"\n", "\"plot\"\n\n[step.params]\ndigits = 4\n", 1));
+
+    let mut job = Job::parse("l", text).unwrap();
+    job.add_step(step("plot", &[]), None, &Schemas).unwrap();
+    let after = job.to_text();
+    assert!(after.starts_with("[meta.info]\na = 1\n\n[[step]]"), "{after}");
 }
 
 #[test]

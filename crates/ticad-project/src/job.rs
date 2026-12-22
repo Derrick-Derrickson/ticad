@@ -148,6 +148,9 @@ pub fn parse_job_param(kind: ParamKind, text: &str) -> Result<toml::Value, JobEr
         ParamKind::TextList => Some(toml::Value::Array(
             text.split(',').map(str::trim).filter(|w| !w.is_empty()).map(|w| toml::Value::String(w.to_owned())).collect(),
         )),
+        // A broken list or table must not be stored as a text: a command line that drops the
+        // double quotes of `[["Ref", "{refs}"]]` would otherwise pass unnoticed.
+        ParamKind::Any if text.trim_start().starts_with(['[', '{']) => toml_literal(text),
         ParamKind::Any => Some(toml_literal(text).unwrap_or_else(|| toml::Value::String(text.to_owned()))),
     };
     value.ok_or_else(|| JobError::Param(format!("`{text}` is not {}", kind.label())))
@@ -207,20 +210,23 @@ fn put(table: &mut dyn TableLike, key: &str, mut value: toml_edit::Value) {
     }
 }
 
+/// The place of the first table in `item`. An implicit table (`[a.b]` without `[a]`) has no place of
+/// its own: it is where its first child is.
+fn first_place(item: &Item) -> usize {
+    match item {
+        Item::Table(t) => t.position().unwrap_or_else(|| t.iter().map(|(_, i)| first_place(i)).min().unwrap_or(usize::MAX)),
+        Item::ArrayOfTables(a) => a.iter().filter_map(Table::position).min().unwrap_or(usize::MAX),
+        _ => usize::MAX,
+    }
+}
+
 /// Give every table its place in the file, following the order of the document tree: the writer
 /// orders tables by these places, not by their order in an array.
 fn renumber(table: &mut Table, next: &mut usize) {
-    fn first(item: &Item) -> usize {
-        match item {
-            Item::Table(t) => t.position().unwrap_or(usize::MAX),
-            Item::ArrayOfTables(a) => a.iter().filter_map(Table::position).min().unwrap_or(usize::MAX),
-            _ => usize::MAX,
-        }
-    }
     let mut children: Vec<(usize, String)> = table
         .iter()
         .filter(|(_, i)| i.is_table() || i.is_array_of_tables())
-        .map(|(k, i)| (first(i), k.to_owned()))
+        .map(|(k, i)| (first_place(i), k.to_owned()))
         .collect();
     children.sort_by_key(|c| c.0);
     for (_, key) in children {
@@ -396,15 +402,14 @@ impl Job {
     /// Note a change: the text is written from the document from now on.
     fn changed(&mut self) {
         self.original = None;
-        renumber(self.doc.as_table_mut(), &mut 0);
     }
 
     /// Replace the list of steps with `tables`, in this order.
     fn set_tables(&mut self, tables: Vec<Table>) {
-        // The first table of a file has no blank line above it; every other table has one.
-        let at_top = !self.doc.iter().any(|(_, i)| i.is_value());
         // The array keeps its place among the other top level tables; a new one goes at the end.
         let place = self.tables().filter_map(Table::position).min().unwrap_or(usize::MAX / 2);
+        // The first table of a file has no blank line above it; every other table has one.
+        let at_top = !self.doc.iter().any(|(k, i)| i.is_value() || (k != "step" && first_place(i) < place));
         let mut array = ArrayOfTables::new();
         for (i, mut t) in tables.into_iter().enumerate() {
             let prefix = t.decor().prefix().and_then(|p| p.as_str()).map(str::to_owned);
@@ -417,6 +422,8 @@ impl Job {
             array.push(t);
         }
         self.doc.insert("step", Item::ArrayOfTables(array));
+        // Only a change to the list moves tables; other changes leave the layout as it is.
+        renumber(self.doc.as_table_mut(), &mut 0);
         self.changed();
     }
 

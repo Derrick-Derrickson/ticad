@@ -110,7 +110,8 @@ fn change(e: &Engine, p: &Params, f: impl FnOnce(&mut Job) -> Result<String, Str
 /// value before it, so a value may hold spaces.
 fn pairs(words: &str) -> Result<Vec<(String, String)>, String> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for w in words.split_whitespace() {
+    // Split at single spaces so that a run of spaces inside a value is kept.
+    for w in words.trim().split(' ') {
         let new = w.split_once('=').filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
         match (new, out.last_mut()) {
             (Some((k, v)), _) => out.push((k.to_owned(), v.to_owned())),
@@ -118,8 +119,12 @@ fn pairs(words: &str) -> Result<Vec<(String, String)>, String> {
                 v.push(' ');
                 v.push_str(w);
             }
+            (None, None) if w.is_empty() => {}
             (None, None) => return Err(format!("'{w}' is not key=value")),
         }
+    }
+    for (_, v) in &mut out {
+        v.truncate(v.trim_end().len());
     }
     Ok(out)
 }
@@ -214,7 +219,7 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
                 ParamSpec::required("generator", ParamType::Text).doc("Generator ID, for example gerber or excellon."),
                 ParamSpec::optional("settings", ParamType::Text, Value::Text(String::new()))
                     .rest()
-                    .doc("Generator settings as key=value words."),
+                    .doc("Generator settings as key=value words. A list is comma-separated words or a TOML array; write texts inside it in single quotes."),
                 ParamSpec::optional("variant", ParamType::Text, Value::Text(String::new()))
                     .doc("Assembly variant, or base; empty leaves the active variant of the run."),
                 ParamSpec::optional("source", ParamType::Text, Value::Text("board".into()))
@@ -275,7 +280,7 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
                 ParamSpec::required("key", ParamType::Text).doc("variant, source or a setting of the step's generator."),
                 ParamSpec::optional("value", ParamType::Text, Value::Text(String::new()))
                     .rest()
-                    .doc("New value; empty removes the variant or parameter."),
+                    .doc("New value; empty removes the variant or parameter. A list is comma-separated words or a TOML array; write texts inside it in single quotes."),
             ],
             "job.set release 1 units inch",
         ),

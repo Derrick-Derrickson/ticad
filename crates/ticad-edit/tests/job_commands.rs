@@ -44,6 +44,7 @@ fn job_commands_write_a_checked_job_beside_the_board() {
         "job.set release 2 merge_pth_npth",
         "job.set release 2 variant base",
         "job.set release 2 source drawing",
+        "job.add_step release bom file=bom.csv columns=[['Ref','{refs}']] name=\"Parts  list\"",
     ] {
         let r = run(&reg, &mut e, line);
         assert!(!r.is_error, "{line}: {}", r.text);
@@ -51,7 +52,9 @@ fn job_commands_write_a_checked_job_beside_the_board() {
 
     let job = Job::load(&dir.0, "release").unwrap();
     let steps = job.steps();
-    assert_eq!(steps.len(), 2);
+    assert_eq!(steps.len(), 3);
+    assert!(steps[2].params["columns"].is_array(), "{:?}", steps[2].params);
+    assert_eq!(steps[2].params["name"].as_str(), Some("Parts  list"));
     assert_eq!((steps[0].generator.as_str(), steps[0].source, steps[0].variant.as_deref()), ("gerber", JobSource::Panel, Some("Lite")));
     assert_eq!(steps[0].params["layers"].as_array().map(Vec::len), Some(2));
     assert_eq!(steps[0].params["name"].as_str(), Some("Top and bottom"));
@@ -65,6 +68,8 @@ fn job_commands_write_a_checked_job_beside_the_board() {
         "job.new ../x",
         "job.add_step absent gerber",
         "job.add_step release plotter",
+        "job.add_step release bom file=bom.csv columns=[[\"Ref\",\"{refs}\"]]",
+        "job.set release 3 columns [[\"Ref\",\"{refs}\"]]",
         "job.add_step release gerber colour=red",
         "job.add_step release excellon merge_pth_npth=maybe",
         "job.add_step release gerber variant=Nope",
