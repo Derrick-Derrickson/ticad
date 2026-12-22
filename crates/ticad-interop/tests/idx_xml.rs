@@ -1,10 +1,10 @@
-//! IDX (EDMD) reading and writing. The sample files are written by hand: the ProSTEP examples
-//! are not freely downloadable.
+//! IDX (EDMD) reading and writing. The sample files are written by hand after the EDMD 4.0 XSD
+//! and validate against it. The prostep ivip samples are copyrighted, so none is in the tree.
 
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
 use quick_xml::{NsReader, XmlVersion};
-use ticad_interop::idx::{Document, ItemCategory, MessageKind, Object};
+use ticad_interop::idx::{Document, ItemCategory, Measure, MessageKind, Object};
 
 const BASELINE: &str = include_str!("fixtures/idx/baseline.idx");
 const PROPOSAL: &str = include_str!("fixtures/idx/proposal.idx");
@@ -74,64 +74,126 @@ fn canonical(xml: &str) -> Vec<String> {
     }
 }
 
+/// The categories by item `id`, without the items that have none.
+fn categories(document: &Document) -> Vec<(&str, ItemCategory)> {
+    document.item_categories().into_iter().filter_map(|(item, c)| Some((item.id.as_deref()?, c?))).collect()
+}
+
+fn round_trips(sample: &str) -> Document {
+    let document = read(sample);
+    let written = document.write();
+    let text = std::str::from_utf8(&written).unwrap();
+    assert_eq!(canonical(sample), canonical(text), "{text}");
+    let again = Document::read(&written).unwrap();
+    assert_eq!(again, document);
+    assert_eq!(again.write(), written);
+    document
+}
+
 #[test]
 fn idx_xml_round_trip_baseline_and_proposal() {
-    for sample in [BASELINE, PROPOSAL] {
-        let document = read(sample);
-        let written = document.write();
-        let text = std::str::from_utf8(&written).unwrap();
-        assert_eq!(canonical(sample), canonical(text), "{text}");
-        let again = Document::read(&written).unwrap();
-        assert_eq!(again, document);
-        assert_eq!(again.write(), written);
-    }
-
-    let baseline = read(BASELINE);
+    let baseline = round_trips(BASELINE);
     assert_eq!(baseline.kind(), Some(MessageKind::Baseline));
     assert_eq!(baseline.header.as_ref().unwrap().global_unit_length.as_deref(), Some("UNIT_MM"));
-    let categories: Vec<_> = baseline.item_categories().into_iter().map(|(_, c)| c).collect();
+    use ItemCategory::*;
     assert_eq!(
-        categories,
+        categories(&baseline),
         [
-            Some(ItemCategory::KeepOut),
-            Some(ItemCategory::BoardOutline),
-            Some(ItemCategory::Component),
-            Some(ItemCategory::Component)
+            ("BOARD", BoardOutline),
+            ("BOARD-A", BoardOutline),
+            ("CUTOUT", Cutout),
+            ("HOLE", Hole),
+            ("HOLE-A", Hole),
+            ("KEEPOUT", KeepOut),
+            ("KEEPIN", KeepIn),
+            ("KEEPIN-A", KeepIn),
+            ("PART", Component),
+            ("PART-A", Component),
+            ("COPPER", Copper),
+            ("COPPER-A", Copper),
+            ("BEND", BendArea),
         ]
     );
-    let board = baseline.items().nth(1).unwrap();
-    let id = board.identifier.as_ref().unwrap();
-    assert_eq!((id.system_scope.as_deref(), id.number.as_deref()), (Some("ECAD"), Some("7f3a")));
-    let placed = &baseline.items().nth(3).unwrap().instances[0];
-    assert_eq!(placed.transformation.as_ref().unwrap().tx.as_ref().unwrap().value(), Some(12.7));
-    let curves = baseline.objects.iter().find_map(|o| match &o.object {
-        Object::CurveSet(c) => Some(c),
-        _ => None,
-    });
-    assert_eq!(curves.unwrap().curves, ["L1"]);
     assert!(baseline.unknown_items().is_empty(), "{:?}", baseline.unknown_items());
+    let part = baseline.items().find(|i| i.id.as_deref() == Some("PART-A")).unwrap();
+    let id = part.identifier.as_ref().unwrap();
+    assert_eq!((id.system_scope.as_deref(), id.number.as_deref()), (Some("ECADSYSTEM"), Some("PART-A")));
+    let placed = &part.instances[0];
+    assert_eq!(placed.name.as_ref().unwrap().object_name.as_deref(), Some("U1"));
+    assert_eq!(placed.transformation.as_ref().unwrap().tx.as_ref().and_then(Measure::number), Some(12.7));
+    let (mut points, mut arcs, mut circles, mut curve_sets) = (0, 0, 0, 0);
+    for object in &baseline.objects {
+        match &object.object {
+            Object::Point(p) => points += usize::from(p.x.as_ref().and_then(Measure::number).is_some()),
+            Object::Arc(a) => arcs += usize::from(a.include_angle.as_ref().and_then(Measure::number) == Some(-90.0)),
+            Object::Circle(c) => circles += usize::from(c.center.as_deref() == Some("P2") && c.diameter.is_some()),
+            Object::CurveSet(c) => curve_sets += usize::from(c.upper_bound.is_some() && c.curves.len() == 1),
+            _ => {}
+        }
+    }
+    assert_eq!((points, arcs, circles, curve_sets), (3, 1, 1, 2));
 
-    let proposal = read(PROPOSAL);
+    let proposal = round_trips(PROPOSAL);
     assert_eq!(proposal.kind(), Some(MessageKind::ChangeProposal));
-    let changes = &proposal.instructions[0].changes.as_ref().unwrap().changes;
-    assert_eq!((changes[0].new_item.as_deref(), changes[0].previous_item.as_deref()), (Some("I10"), Some("I2")));
-    assert_eq!(changes[1].deleted_instance.as_ref().unwrap().number.as_deref(), Some("J1"));
-    assert_eq!(proposal.items().next().unwrap().shapes, ["K1", "K2"]);
+    let changes = &proposal.instructions[0].changes[0].changes;
+    // A change names its items by identifier, and the new one is in the body.
+    let new = changes[0].new_item.as_ref().unwrap();
+    assert_eq!(proposal.items().next().unwrap().identifier.as_ref(), Some(new));
+    assert_eq!(changes[0].predecessor_item.as_ref().unwrap().sequence.as_deref(), Some("0"));
+    assert_eq!(changes[1].deleted_instances[0].object_name.as_deref(), Some("J1"));
+}
+
+#[test]
+fn idx_response_and_clearance_messages_are_told_apart() {
+    let with = |annotation: &str| {
+        let sample =
+            PROPOSAL.replace("<p:ItemType>assembly</p:ItemType>", &format!("<p:ItemType>assembly</p:ItemType>{annotation}"));
+        round_trips(&sample)
+    };
+    for (value, accepted) in [("true", true), ("<q:Value>false</q:Value>", false)] {
+        let response = with(&format!("<p:Accept>{value}</p:Accept>"));
+        assert_eq!(response.kind(), Some(MessageKind::Response));
+        assert_eq!(response.items().next().unwrap().accepted(), Some(accepted));
+    }
+    let clearance = with("<p:ClearanceState><p:StateName/><p:Accept>true</p:Accept></p:ClearanceState>");
+    assert_eq!(clearance.kind(), Some(MessageKind::Clearance));
+}
+
+#[test]
+fn idx_namespaces_of_other_versions_and_vendors_do_not_hide_fields() {
+    // An older version with other prefixes, a foreign namespace that claims an EDMD prefix and
+    // the `3dpart` prefix of an official sample.
+    let sample = BASELINE
+        .replace("edmd/4.0/", "edmd/3.0/")
+        .replace("d2:", "g:")
+        .replace("xmlns:d2=", "xmlns:g=")
+        .replace("xmlns:xsi=", "xmlns:3dpart=\"http://www.prostep.org/ecad-mcad/edmd/3.0/3dpart\" xmlns:xsi=")
+        .replace("<foundation:Header ", "<foundation:Header xmlns:d2=\"urn:example:vendor\" d2:note=\"a &quot;b&quot;&#10;c\" ");
+    let document = round_trips(&sample);
+    assert_eq!(categories(&document), categories(&read(BASELINE)));
+    let points = document.objects.iter().filter(|o| matches!(&o.object, Object::Point(p) if p.x.is_some()));
+    assert_eq!(points.count(), 3);
+    // The guidelines' spelling of the geometry type.
+    let lower = read(&BASELINE.replace("GeometryType=", "geometryType="));
+    assert_eq!(categories(&lower), categories(&read(BASELINE)));
 }
 
 #[test]
 fn idx_edited_and_new_documents_are_written() {
     let mut document = read(BASELINE);
-    let Object::Point(point) = &mut document.objects[0].object else { panic!() };
-    point.x = Some(ticad_interop::idx::Number("4".into()));
+    let point = document.objects.iter_mut().find_map(|o| match &mut o.object {
+        Object::Point(p) => Some(p),
+        _ => None,
+    });
+    point.unwrap().x.as_mut().unwrap().value = Some("4".into());
     let header = document.header.as_mut().unwrap();
-    header.creator_company = Some("Example".into());
+    header.creator = Some("someone".into());
     let written = document.write();
-    assert_eq!(Document::read(&written).unwrap().header.unwrap().creator_company.as_deref(), Some("Example"));
+    assert_eq!(Document::read(&written).unwrap().header.unwrap().creator.as_deref(), Some("someone"));
     // A field set after reading goes where the schema order puts it.
     let text = String::from_utf8(written).unwrap();
     let at = |s: &str| text.find(s).unwrap();
-    assert!(at("CreatorName") < at("CreatorCompany") && at("CreatorCompany") < at("CreatorSystem"));
+    assert!(at("PostProcessorVersion>") < at("Creator>") && at("Creator>") < at("CreationDateTime>"));
 
     let mut new = Document::new();
     new.header = document.header;
@@ -145,19 +207,19 @@ fn idx_edited_and_new_documents_are_written() {
 #[test]
 fn idx_reader_reports_unknown_item_types() {
     let sample = BASELINE
-        .replace("geometryType=\"BOARD_OUTLINE\"", "geometryType=\"HEATSINK_ZONE\"")
+        .replace("GeometryType=\"HOLE_NON_PLATED\"", "GeometryType=\"HEATSINK_ZONE\"")
         .replace(
             "  </foundation:Body>",
             "<foundation:Widget id=\"W1\" xsi:type=\"pdm:EDMDWidget\"><pdm:Size>2</pdm:Size></foundation:Widget></foundation:Body>",
         );
-    let document = read(&sample);
+    let document = round_trips(&sample);
     let unknown: Vec<_> = document.unknown_items().into_iter().map(|u| (u.id.unwrap(), u.type_name)).collect();
-    assert_eq!(
-        unknown,
-        [("W1".to_string(), "pdm:EDMDWidget".to_string()), ("I1".to_string(), "HEATSINK_ZONE".to_string())]
-    );
-    let written = document.write();
-    assert_eq!(canonical(&sample), canonical(std::str::from_utf8(&written).unwrap()));
+    // The single item is a bare shape, so without its assembly's type it is unknown too.
+    let expected = [("W1", "pdm:EDMDWidget"), ("HOLE", "pdm:EDMDItem"), ("HOLE-A", "HEATSINK_ZONE")];
+    assert_eq!(unknown, expected.map(|(id, t)| (id.to_string(), t.to_string())));
+    // Types of the XSD that are not board items are not unknown.
+    let layer = BASELINE.replace("GeometryType=\"HOLE_NON_PLATED\"", "GeometryType=\"LAYER_DIELECTRIC\"");
+    assert!(read(&layer).unknown_items().iter().all(|u| u.id.as_deref() != Some("HOLE-A")));
 }
 
 /// Read `input`; whatever is accepted must be written as a file that reads back the same.
@@ -173,7 +235,7 @@ fn check(input: &[u8]) {
 
 #[test]
 fn idx_reader_never_panics_on_malformed_xml() {
-    let root = "<f:EDMDDataSet xmlns:f=\"http://www.prostep.org/EDMD/Foundation\">";
+    let root = "<f:EDMDDataSet xmlns:f=\"http://www.prostep.org/ecad-mcad/edmd/4.0/foundation\">";
     let end = "</f:EDMDDataSet>";
     let refused = [
         String::new(),
@@ -190,6 +252,7 @@ fn idx_reader_never_panics_on_malformed_xml() {
         format!("{root}<f:Header a=\"1\" a=\"2\"/>{end}"),
         format!("{root}&#0;{end}"),
         format!("{root}{}{}{end}", "<f:a>".repeat(100_000), "</f:a>".repeat(100_000)),
+        format!("{root}<f:Header {}/>{end}", (0..100_000).map(|i| format!("a{i}=\"\" ")).collect::<String>()),
         // Entity expansion: a DTD is refused outright.
         format!("<!DOCTYPE d [<!ENTITY a \"aaaa\"><!ENTITY b \"&a;&a;\">]>{root}&b;{end}"),
         format!("<!DOCTYPE d SYSTEM \"file:///etc/passwd\">{root}{end}"),

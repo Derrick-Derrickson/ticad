@@ -15,6 +15,8 @@ use quick_xml::{Reader, XmlVersion};
 const MAX_DEPTH: usize = 64;
 /// Most distinct namespaces accepted in one file.
 const MAX_NAMESPACES: usize = 64;
+/// Most attributes accepted on one element. Checking them for repeats is quadratic.
+const MAX_ATTRIBUTES: usize = 256;
 
 const XSI: &str = "http://www.w3.org/2001/XMLSchema-instance";
 const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
@@ -61,25 +63,37 @@ impl Element {
 /// A namespace declaration of the root element. An empty prefix never occurs.
 pub type Namespace = (String, String);
 
-/// The EDMD prefix for a ProSTEP namespace, from the last segment of its URI.
+/// The prefixes the tree keeps for the XSI and EDMD namespaces.
+const PREFIXES: [&str; 13] = [
+    "xsi",
+    "foundation",
+    "pdm",
+    "d2",
+    "property",
+    "computational",
+    "administration",
+    "external",
+    "annotation",
+    "grouping",
+    "material",
+    "text",
+    "d3part",
+];
+
+/// The prefix for the XSI or a ProSTEP namespace, from the last segment of its URI, such as
+/// `http://www.prostep.org/ecad-mcad/edmd/4.0/geometry.d2`. Every EDMD version has the same ones.
 fn usual_prefix(uri: &str) -> Option<&'static str> {
     if uri == XSI {
         return Some("xsi");
     }
     let path = uri.strip_prefix("http://www.prostep.org/").or_else(|| uri.strip_prefix("https://www.prostep.org/"))?;
-    let last = path.trim_end_matches(['/', '#']).rsplit('/').next()?.to_ascii_lowercase();
-    Some(match last.as_str() {
-        "foundation" => "foundation",
-        "pdm" => "pdm",
-        "d2" | "2d" => "d2",
-        "property" => "property",
-        "computational" => "computational",
-        "administration" => "administration",
-        "external" => "external",
-        "grouping" => "grouping",
-        "material" => "material",
-        _ => return None,
-    })
+    let last = path.trim_end_matches(['/', '#']).rsplit('/').next()?;
+    let last = match last {
+        "geometry.d2" => "d2",
+        "3dpart" => "d3part",
+        name => name,
+    };
+    PREFIXES.iter().find(|p| **p == last).copied()
 }
 
 fn is_name_part(s: &str) -> bool {
@@ -113,16 +127,16 @@ struct Parser {
 
 impl Parser {
     fn register(&mut self, prefix: &str, uri: &str) -> Result<(), String> {
-        if !prefix.is_empty() && !is_name_part(prefix) {
-            return Err(format!("invalid namespace prefix {prefix:?}"));
-        }
         if uri.is_empty() || uri == XML_NS || self.namespaces.iter().any(|(_, u)| u == uri) {
             return Ok(());
         }
         if self.namespaces.len() >= MAX_NAMESPACES {
             return Err(format!("more than {MAX_NAMESPACES} namespaces"));
         }
-        let own = if matches!(prefix, "" | "xml" | "xmlns" | "xsi") { "ns" } else { prefix };
+        // An official ProSTEP sample declares the prefix `3dpart`, which is not a name, so a bad
+        // prefix is only an error where a name uses it.
+        let taken = !is_name_part(prefix) || matches!(prefix, "xml" | "xmlns") || PREFIXES.contains(&prefix);
+        let own = if taken { "ns" } else { prefix };
         let wanted = usual_prefix(uri).unwrap_or(own);
         let mut chosen = wanted.to_string();
         let mut n = 1;
@@ -165,7 +179,10 @@ impl Parser {
         let utf8 = |b: &[u8]| std::str::from_utf8(b).map(str::to_string).map_err(|e| e.to_string());
         let mark = self.scope.len();
         let mut attributes = Vec::new();
-        for a in start.attributes() {
+        for (i, a) in start.attributes().enumerate() {
+            if i >= MAX_ATTRIBUTES {
+                return Err(format!("more than {MAX_ATTRIBUTES} attributes on one element"));
+            }
             let a = a.map_err(|e| format!("bad attribute: {e}"))?;
             let key = utf8(a.key.as_ref())?;
             let value = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| format!("bad attribute value: {e}"))?;

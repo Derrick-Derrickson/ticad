@@ -1,6 +1,9 @@
 //! IDX, the ProSTEP EDMD exchange files between PCB and mechanical CAD (ARCH_MCAD_001): typed
 //! documents with a reader and a deterministic writer. Mapping to board objects is not done here.
 //!
+//! Element names follow the XSD files of the prostep ivip IDX 4.5 release (PSI 5). The names are
+//! the same in the 3.0 to 4.0 namespaces, and a file keeps the namespaces it came with.
+//!
 //! Every typed object keeps what it does not model (attributes, child elements and the order of
 //! the children) in its [`Raw`] part, so reading and writing a file loses no element. Numbers stay
 //! as the text in the file, so writing does not change them.
@@ -58,12 +61,6 @@ fn is_plain(e: &Element) -> bool {
     e.attributes.is_empty() && e.children.is_empty()
 }
 
-/// The text of `<x><property:Value>text</property:Value></x>`.
-fn is_measure(e: &Element) -> bool {
-    e.attributes.is_empty()
-        && matches!(e.children.as_slice(), [v] if v.name == "property:Value" && is_plain(v))
-}
-
 impl Fields {
     fn new(element: Element) -> Fields {
         let mut raw = Raw { attributes: element.attributes, ..Raw::default() };
@@ -108,10 +105,6 @@ impl Fields {
 
     fn texts(&mut self, name: &str) -> Vec<String> {
         self.take_all(name, is_plain).into_iter().map(|e| e.text).collect()
-    }
-
-    fn measure(&mut self, name: &str) -> Option<Number> {
-        self.take(name, is_measure).and_then(|mut e| e.children.pop()).map(|v| Number(v.text))
     }
 
     fn node<T: Node>(&mut self, name: &str) -> Option<T> {
@@ -162,14 +155,6 @@ impl Out {
         self.children.extend(values.iter().map(|v| Element::leaf(name, v.clone())));
     }
 
-    fn measure(&mut self, name: &str, value: &Option<Number>) {
-        if let Some(v) = value {
-            let mut e = Element::new(name);
-            e.children.push(Element::leaf("property:Value", v.0.clone()));
-            self.children.push(e);
-        }
-    }
-
     fn node<T: Node>(&mut self, name: &str, value: &Option<T>) {
         self.children.extend(value.iter().map(|v| write_node(name, v)));
     }
@@ -210,17 +195,6 @@ fn write_node<T: Node>(name: &str, node: &T) -> Element {
     Element { name: name.into(), attributes: out.attributes, children, text: String::new() }
 }
 
-/// A number as written in the file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Number(pub String);
-
-impl Number {
-    /// The value, if the text is a finite number.
-    pub fn value(&self) -> Option<f64> {
-        self.0.trim().parse().ok().filter(|v: &f64| v.is_finite())
-    }
-}
-
 /// A structure whose typed fields are each read and written by one [`Fields`] and [`Out`] method.
 macro_rules! node {
     ($(#[$doc:meta])* $name:ident { $($(#[$fdoc:meta])* $field:ident: $ty:ty = $how:ident($xml:literal),)* }) => {
@@ -255,9 +229,31 @@ node! {
         creator_company: Option<String> = text("foundation:CreatorCompany"),
         creator_system: Option<String> = text("foundation:CreatorSystem"),
         post_processor: Option<String> = text("foundation:PostProcessor"),
-        global_unit_length: Option<String> = text("foundation:GlobalUnitLength"),
+        post_processor_version: Option<String> = text("foundation:PostProcessorVersion"),
+        creator: Option<String> = text("foundation:Creator"),
         creation_date_time: Option<String> = text("foundation:CreationDateTime"),
         modified_date_time: Option<String> = text("foundation:ModifiedDateTime"),
+        global_unit_length: Option<String> = text("foundation:GlobalUnitLength"),
+    }
+}
+
+node! {
+    /// A length or angle. The number stays as the text in the file.
+    Measure {
+        value: Option<String> = text("property:Value"),
+        /// The `id` of the unit, where it is not the header's.
+        unit: Option<String> = text("property:Unit"),
+    }
+}
+
+impl Measure {
+    pub fn new(value: impl Into<String>) -> Measure {
+        Measure { value: Some(value.into()), ..Measure::default() }
+    }
+
+    /// The value, if the text is a finite number.
+    pub fn number(&self) -> Option<f64> {
+        self.value.as_deref()?.trim().parse().ok().filter(|v: &f64| v.is_finite())
     }
 }
 
@@ -273,60 +269,114 @@ node! {
 }
 
 node! {
-    PackageName {
+    /// The name of a package or an item instance.
+    Name {
         system_scope: Option<String> = text("foundation:SystemScope"),
         object_name: Option<String> = text("foundation:ObjectName"),
     }
 }
 
 node! {
-    /// The placement of an item instance: a 2D matrix and a translation.
+    /// The placement of an item instance: a matrix and a translation, in 2D or 3D.
     Transformation {
         transformation_type: Option<String> = text("pdm:TransformationType"),
         xx: Option<String> = text("pdm:xx"),
         xy: Option<String> = text("pdm:xy"),
+        xz: Option<String> = text("pdm:xz"),
         yx: Option<String> = text("pdm:yx"),
         yy: Option<String> = text("pdm:yy"),
-        tx: Option<Number> = measure("pdm:tx"),
-        ty: Option<Number> = measure("pdm:ty"),
+        yz: Option<String> = text("pdm:yz"),
+        zx: Option<String> = text("pdm:zx"),
+        zy: Option<String> = text("pdm:zy"),
+        zz: Option<String> = text("pdm:zz"),
+        tx: Option<Measure> = node("pdm:tx"),
+        ty: Option<Measure> = node("pdm:ty"),
+        tz: Option<Measure> = node("pdm:tz"),
     }
 }
 
 node! {
     ItemInstance {
         id: Option<String> = attribute("id"),
-        name: Option<String> = text("pdm:InstanceName"),
+        name: Option<Name> = node("pdm:InstanceName"),
+        transformation: Option<Transformation> = node("pdm:Transformation"),
         /// The `id` of the item placed.
         item: Option<String> = text("pdm:Item"),
-        transformation: Option<Transformation> = node("pdm:Transformation"),
     }
 }
 
 node! {
     Item {
         id: Option<String> = attribute("id"),
-        geometry_type: Option<String> = attribute("geometryType"),
         name: Option<String> = text("foundation:Name"),
+        description: Option<String> = text("foundation:Description"),
         item_type: Option<String> = text("pdm:ItemType"),
         identifier: Option<Identifier> = node("pdm:Identifier"),
-        package_name: Option<PackageName> = node("pdm:PackageName"),
+        package_name: Option<Name> = node("pdm:PackageName"),
         instances: Vec<ItemInstance> = nodes("pdm:ItemInstance"),
-        /// The `id`s of the features that give the item its shape.
+        /// The `id`s of the features or shape elements that give the item its shape.
         shapes: Vec<String> = texts("pdm:Shape"),
+        reference_name: Option<String> = text("pdm:ReferenceName"),
+        /// The layer or surface the item is placed on.
+        assemble_to_name: Option<String> = text("pdm:AssembleToName"),
+    }
+}
+
+/// The value of a simple user property of `raw`, by its key.
+fn user_property<'a>(raw: &'a Raw, key: &str) -> Option<&'a str> {
+    fn child<'a>(e: &'a Element, name: &str) -> Option<&'a Element> {
+        e.children.iter().find(|c| c.name == name)
+    }
+    raw.extra.iter().filter(|e| e.name == "foundation:UserProperty").find_map(|p| {
+        let name = child(child(p, "property:Key")?, "foundation:ObjectName")?;
+        (name.text.trim() == key).then_some(child(p, "property:Value")?.text.trim())
+    })
+}
+
+/// A logical value such as `pdm:Accept`: text, or a `Value` child in any namespace.
+fn logic(e: &Element) -> Option<bool> {
+    let value = e.children.iter().find(|c| c.name == "Value" || c.name.ends_with(":Value"));
+    match value.unwrap_or(e).text.trim() {
+        "true" | "1" => Some(true),
+        "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+impl Item {
+    /// The `GeometryType` attribute. The XSD spells it so, and the implementation guidelines
+    /// `geometryType`.
+    pub fn geometry_type(&self) -> Option<&str> {
+        self.raw.attribute("GeometryType").or_else(|| self.raw.attribute("geometryType"))
+    }
+
+    /// In a response, whether the change to this item or one of its instances was accepted.
+    pub fn accepted(&self) -> Option<bool> {
+        let raws = std::iter::once(&self.raw).chain(self.instances.iter().map(|i| &i.raw));
+        raws.flat_map(|r| &r.extra).filter(|e| e.name == "pdm:Accept").find_map(logic)
+    }
+
+    /// Whether this is an item of a clearance message.
+    fn has_clearance_state(&self) -> bool {
+        let raws = std::iter::once(&self.raw).chain(self.instances.iter().map(|i| &i.raw));
+        raws.flat_map(|r| &r.extra).any(|e| e.name == "pdm:ClearanceState")
     }
 }
 
 node! {
     CartesianPoint {
         id: Option<String> = attribute("id"),
-        x: Option<Number> = measure("d2:X"),
-        y: Option<Number> = measure("d2:Y"),
+        x: Option<Measure> = node("d2:X"),
+        y: Option<Measure> = node("d2:Y"),
+        z: Option<Measure> = node("d2:Z"),
     }
 }
 
 node! {
     PolyLine {
         id: Option<String> = attribute("id"),
+        /// The width, for a line that is not a closed polygon.
+        thickness: Option<Measure> = node("d2:Thickness"),
         points: Vec<String> = texts("d2:Point"),
     }
 }
@@ -334,17 +384,18 @@ node! {
 node! {
     CircleCenter {
         id: Option<String> = attribute("id"),
-        center: Option<String> = text("d2:CenterPoint"),
-        diameter: Option<Number> = measure("d2:Diameter"),
+        center: Option<String> = text("d2:Center"),
+        diameter: Option<Measure> = node("d2:Diameter"),
     }
 }
 
 node! {
-    Arc3Point {
+    /// An arc between two points.
+    Arc {
         id: Option<String> = attribute("id"),
         start: Option<String> = text("d2:StartPoint"),
-        mid: Option<String> = text("d2:MidPoint"),
         end: Option<String> = text("d2:EndPoint"),
+        include_angle: Option<Measure> = node("d2:IncludeAngle"),
     }
 }
 
@@ -360,8 +411,8 @@ node! {
     CurveSet {
         id: Option<String> = attribute("id"),
         shape_description_type: Option<String> = text("pdm:ShapeDescriptionType"),
-        lower_bound: Option<Number> = measure("d2:LowerBound"),
-        upper_bound: Option<Number> = measure("d2:UpperBound"),
+        lower_bound: Option<Measure> = node("d2:LowerBound"),
+        upper_bound: Option<Measure> = node("d2:UpperBound"),
         curves: Vec<String> = texts("d2:DetailedGeometricModelElement"),
     }
 }
@@ -400,15 +451,16 @@ impl FeatureKind {
         })
     }
 
-    /// The element that says which sort of feature of this kind it is.
-    fn purpose_name(self) -> &'static str {
-        match self {
+    /// The element that says which sort of feature of this kind it is. A bend's `BendType` is a
+    /// structure and stays unmodelled.
+    fn purpose_name(self) -> Option<&'static str> {
+        Some(match self {
             FeatureKind::Stratum => "pdm:StratumType",
             FeatureKind::InterStratumFeature => "pdm:InterStratumFeatureType",
             FeatureKind::KeepOut | FeatureKind::KeepIn => "pdm:Purpose",
             FeatureKind::AssemblyComponent => "pdm:AssemblyComponentType",
-            FeatureKind::Bend => "pdm:BendType",
-        }
+            FeatureKind::Bend => return None,
+        })
     }
 }
 
@@ -420,6 +472,8 @@ pub struct Feature {
     pub purpose: Option<String>,
     /// The `id`s of its shape elements.
     pub shape_elements: Vec<String>,
+    /// A stratum's `StratumSurfaceDesignation`.
+    pub surface: Option<String>,
     pub raw: Raw,
 }
 
@@ -428,13 +482,19 @@ impl Node for Feature {
         let kind = fields.raw.type_name().and_then(FeatureKind::from_name);
         self.kind = kind.or_else(|| FeatureKind::from_name(short_name(&fields.name))).unwrap_or_default();
         self.id = fields.id();
-        self.purpose = fields.text(self.kind.purpose_name());
         self.shape_elements = fields.texts("pdm:ShapeElement");
+        self.purpose = self.kind.purpose_name().and_then(|name| fields.text(name));
+        if self.kind == FeatureKind::Stratum {
+            self.surface = fields.text("pdm:StratumSurfaceDesignation");
+        }
     }
     fn write(&self, out: &mut Out) {
         out.id(&self.id);
-        out.text(self.kind.purpose_name(), &self.purpose);
         out.texts("pdm:ShapeElement", &self.shape_elements);
+        if let Some(name) = self.kind.purpose_name() {
+            out.text(name, &self.purpose);
+        }
+        out.text("pdm:StratumSurfaceDesignation", &self.surface);
     }
     fn raw(&self) -> &Raw {
         &self.raw
@@ -450,7 +510,7 @@ pub enum Object {
     Point(CartesianPoint),
     PolyLine(PolyLine),
     Circle(CircleCenter),
-    Arc(Arc3Point),
+    Arc(Arc),
     CompositeCurve(CompositeCurve),
     CurveSet(CurveSet),
     ShapeElement(ShapeElement),
@@ -477,11 +537,11 @@ impl BodyObject {
             "CartesianPoint" => Object::Point(read_node(element)),
             "PolyLine" => Object::PolyLine(read_node(element)),
             "CircleCenter" => Object::Circle(read_node(element)),
-            "Arc3Point" => Object::Arc(read_node(element)),
+            "Arc" => Object::Arc(read_node(element)),
             "CompositeCurve" => Object::CompositeCurve(read_node(element)),
             "CurveSet2d" => Object::CurveSet(read_node(element)),
             "ShapeElement" => Object::ShapeElement(read_node(element)),
-            "Item" | "ItemSingle" | "ItemAssembly" => Object::Item(Box::new(read_node(element))),
+            "Item" => Object::Item(Box::new(read_node(element))),
             name if FeatureKind::from_name(name).is_some() => Object::Feature(read_node(element)),
             _ => Object::Other(element),
         };
@@ -521,21 +581,16 @@ impl BodyObject {
 }
 
 node! {
-    /// One entry of a change proposal or a response.
+    /// One entry of a change proposal or a response: a `Change`, or a transaction that holds
+    /// several in `changes`.
     Change {
         id: Option<String> = attribute("id"),
-        /// The `id` of the item as it is proposed.
-        new_item: Option<String> = text("computational:NewItem"),
-        /// The `id` of the item it replaces.
-        previous_item: Option<String> = text("computational:PreviousItem"),
-        deleted_instance: Option<Identifier> = node("computational:DeletedInstanceName"),
-        /// In a response, whether the change was accepted.
-        accept: Option<String> = text("computational:Accept"),
-    }
-}
-
-node! {
-    Changes {
+        actor: Option<String> = text("computational:Actor"),
+        /// The identifier of the item as proposed, which is in the body.
+        new_item: Option<Identifier> = node("computational:NewItem"),
+        /// The identifier of the item it replaces.
+        predecessor_item: Option<Identifier> = node("computational:PredecessorItem"),
+        deleted_instances: Vec<Name> = nodes("computational:DeletedInstanceName"),
         changes: Vec<Change> = nodes("computational:Change"),
     }
 }
@@ -543,32 +598,21 @@ node! {
 node! {
     ProcessInstruction {
         id: Option<String> = attribute("id"),
-        changes: Option<Changes> = node("computational:Changes"),
+        actor: Option<String> = text("computational:Actor"),
+        changes: Vec<Change> = nodes("computational:Changes"),
     }
 }
 
-/// The sort of message, from the type of its process instruction.
+/// The sort of message. A response and a clearance are `SendChanges` messages whose items carry
+/// `pdm:Accept` or `pdm:ClearanceState`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MessageKind {
     Baseline,
     ChangeProposal,
     Response,
     Clearance,
-    /// Another instruction type, by its `xsi:type` without prefix.
+    /// Another instruction type, by its `xsi:type` without prefix and `EDMD`.
     Unknown(String),
-}
-
-impl ProcessInstruction {
-    pub fn kind(&self) -> MessageKind {
-        let name = self.raw.type_name().unwrap_or_default();
-        match name {
-            "ProcessInstructionSendInformation" => MessageKind::Baseline,
-            "ProcessInstructionSendChanges" => MessageKind::ChangeProposal,
-            "ProcessInstructionSendResponse" => MessageKind::Response,
-            "ProcessInstructionSendClearance" => MessageKind::Clearance,
-            _ => MessageKind::Unknown(name.to_string()),
-        }
-    }
 }
 
 /// What an item stands for on the board.
@@ -584,37 +628,110 @@ pub enum ItemCategory {
     BendArea,
 }
 
+/// Geometry types of the XSD that are none of the categories.
+const OTHER_GEOMETRY_TYPES: [&str; 9] = [
+    "PLACEMENT_GROUP_AREA",
+    "OTHER_OUTLINE",
+    "BOARD_AREA_FLEXIBLE",
+    "BOARD_AREA_RIGID",
+    "BOARD_AREA_STIFFENER",
+    "SOLDERMASK",
+    "SILKSCREEN",
+    "LAYER_",
+    "PADSTACK",
+];
+
 fn category_of_geometry_type(name: &str) -> Option<ItemCategory> {
     Some(match name {
         "BOARD_OUTLINE" => ItemCategory::BoardOutline,
-        "CUTOUT" => ItemCategory::Cutout,
-        "VIA" | "HOLE_PLATED" | "HOLE_NON_PLATED" => ItemCategory::Hole,
+        "VIA" | "FILLED_VIA" => ItemCategory::Hole,
         "COMPONENT" | "COMPONENT_MECHANICAL" => ItemCategory::Component,
-        "FILLEDAREA" => ItemCategory::Copper,
+        "COPPER_PAD" | "COPPER_TRACE" | "COPPER_AREA" => ItemCategory::Copper,
         "BEND" => ItemCategory::BendArea,
+        // The XSD and the guidelines spell the endings differently (`HOLE_NON_PLATED`,
+        // `HOLE_NONPLATED`, `KEEPOUT_AREA_ROUTE`, `KEEPOUT_AREA_ROUTING`).
+        _ if name.starts_with("HOLE_") => ItemCategory::Hole,
         _ if name.starts_with("KEEPOUT_AREA_") => ItemCategory::KeepOut,
         _ if name.starts_with("KEEPIN_AREA_") => ItemCategory::KeepIn,
         _ => return None,
     })
 }
 
-fn category_of_feature(feature: &Feature) -> Option<ItemCategory> {
-    let purpose = feature.purpose.as_deref();
+fn is_known_geometry_type(name: &str) -> bool {
+    category_of_geometry_type(name).is_some()
+        || OTHER_GEOMETRY_TYPES.iter().any(|t| *t == name || (t.ends_with('_') && name.starts_with(t)))
+}
+
+/// `on_layer` says whether the item is placed on a named layer, which tells the copper of a layer
+/// from the board itself: both are design-layer strata.
+fn category_of_feature(feature: &Feature, on_layer: bool) -> Option<ItemCategory> {
+    let purpose = feature.purpose.as_deref().map(str::trim);
     match feature.kind {
         FeatureKind::KeepOut => Some(ItemCategory::KeepOut),
         FeatureKind::KeepIn => Some(ItemCategory::KeepIn),
         FeatureKind::AssemblyComponent => Some(ItemCategory::Component),
         FeatureKind::Bend => Some(ItemCategory::BendArea),
-        FeatureKind::Stratum => (purpose == Some("DesignLayerStratum")).then_some(ItemCategory::Copper),
+        FeatureKind::Stratum if purpose != Some("DesignLayerStratum") => None,
+        FeatureKind::Stratum => Some(match feature.surface.as_deref().map(str::trim) {
+            Some("PrimarySurface") if !on_layer => ItemCategory::BoardOutline,
+            _ => ItemCategory::Copper,
+        }),
+        // In the guidelines a plated cut-out is a plated hole.
         FeatureKind::InterStratumFeature => match purpose? {
-            "Cutout" | "PlatedCutout" => Some(ItemCategory::Cutout),
-            "Via" | "PlatedPassthrough" | "NonPlatedPassthrough" => Some(ItemCategory::Hole),
+            "Cutout" | "MilledCutout" | "BoardCutout" | "PartiallyPlatedCutout"
+            | "PhysicalConnectivityInterruptingCutout" => Some(ItemCategory::Cutout),
+            "Via" | "FilledVia" | "PlatedCutout" | "PlatedPassage" | "ComponentTerminationPassage" => {
+                Some(ItemCategory::Hole)
+            }
+            "MechanicalComponent" => Some(ItemCategory::Component),
             _ => None,
         },
     }
 }
 
-/// An item or body object the reader cannot place.
+/// Body objects of the XSD that have no typed structure here.
+const OTHER_BODY_TYPES: [&str; 38] = [
+    "3DMasterModelType",
+    "3DModel",
+    "AngleProperty",
+    "Annotation",
+    "BSplineCurve",
+    "Circle3Point",
+    "Ellipse",
+    "ExternalGeometricModel",
+    "ExternalSource",
+    "FunctionalItemShape",
+    "GeneralClassification",
+    "History",
+    "HistoryEntry",
+    "Hyperbola",
+    "ItemConstraint",
+    "Line",
+    "Material",
+    "NonFeatureItemShape",
+    "OffsetCurve",
+    "Organisation",
+    "Parabola",
+    "Person",
+    "PointOnCurveDistance",
+    "PointOnCurveIntersection",
+    "RoleInOrganisation",
+    "RoleOnItem",
+    "RoleOnItemInstance",
+    "SimpleText",
+    "StratumTechnology",
+    "System",
+    "TrimmedCurve",
+    "UnitAmperage",
+    "UnitLength",
+    "UnitPower",
+    "UnitResistance",
+    "UnitVoltage",
+    "UnitWeight",
+    "UnitWork",
+];
+
+/// An item or body object of a type the reader does not know.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownItem {
     pub id: Option<String>,
@@ -643,16 +760,16 @@ const BODY: &str = "foundation:Body";
 const INSTRUCTION: &str = "foundation:ProcessInstruction";
 
 impl Document {
-    /// An empty document that declares the EDMD namespaces.
+    /// An empty document that declares the EDMD 4.0 namespaces.
     pub fn new() -> Document {
-        let edmd = |prefix: &str, name: &str| (prefix.to_string(), format!("http://www.prostep.org/EDMD/{name}"));
+        let edmd = |prefix: &str, name: &str| (prefix.to_string(), format!("http://www.prostep.org/ecad-mcad/edmd/4.0/{name}"));
         Document {
             namespaces: vec![
-                edmd("foundation", "Foundation"),
-                edmd("pdm", "PDM"),
-                edmd("d2", "2D"),
-                edmd("property", "Property"),
-                edmd("computational", "Computational"),
+                edmd("foundation", "foundation"),
+                edmd("pdm", "pdm"),
+                edmd("d2", "geometry.d2"),
+                edmd("property", "property"),
+                edmd("computational", "computational"),
                 ("xsi".into(), "http://www.w3.org/2001/XMLSchema-instance".into()),
             ],
             ..Document::default()
@@ -707,7 +824,14 @@ impl Document {
 
     /// The sort of message, from the first process instruction.
     pub fn kind(&self) -> Option<MessageKind> {
-        self.instructions.first().map(ProcessInstruction::kind)
+        let name = self.instructions.first()?.raw.type_name().unwrap_or_default();
+        Some(match name {
+            "ProcessInstructionSendInformation" => MessageKind::Baseline,
+            "ProcessInstructionSendChanges" if self.items().any(Item::has_clearance_state) => MessageKind::Clearance,
+            "ProcessInstructionSendChanges" if self.items().any(|i| i.accepted().is_some()) => MessageKind::Response,
+            "ProcessInstructionSendChanges" => MessageKind::ChangeProposal,
+            _ => MessageKind::Unknown(name.to_string()),
+        })
     }
 
     pub fn items(&self) -> impl Iterator<Item = &Item> {
@@ -717,58 +841,99 @@ impl Document {
         })
     }
 
-    fn by_id(&self) -> HashMap<&str, &Object> {
-        self.objects.iter().filter_map(|o| Some((o.id()?, &o.object))).collect()
-    }
-
-    /// The category of every item, in file order. `None` is an item of an unknown type.
+    /// The category of every item, in file order. A geometry type decides where there is one,
+    /// then a `TYPE` user property, the item's features, what an assembly places and the assembly
+    /// that places the item. `None` is an item that is none of these things, such as a layer, or
+    /// one of an unknown type.
     pub fn item_categories(&self) -> Vec<(&Item, Option<ItemCategory>)> {
-        let by_id = self.by_id();
-        let from_shapes = |item: &Item| {
-            item.shapes.iter().find_map(|id| match by_id.get(id.as_str()) {
-                Some(Object::Feature(f)) => category_of_feature(f),
-                _ => None,
-            })
-        };
-        // A geometry type decides; without one the item's features do, and an assembly takes
-        // the category of what it places.
-        let own = |item: &Item| match &item.geometry_type {
-            Some(name) => category_of_geometry_type(name),
-            None => from_shapes(item),
-        };
-        self.items()
+        // References may be padded with spaces.
+        let by_id: HashMap<&str, &Object> =
+            self.objects.iter().filter_map(|o| Some((o.id()?.trim(), &o.object))).collect();
+        let items: Vec<&Item> = self.items().collect();
+        let item_at: HashMap<&str, usize> =
+            items.iter().enumerate().filter_map(|(at, i)| Some((i.id.as_deref()?.trim(), at))).collect();
+        let placed: Vec<Vec<usize>> = items
+            .iter()
             .map(|item| {
-                let category = own(item).or_else(|| {
-                    if item.geometry_type.is_some() || !item.shapes.is_empty() {
+                item.instances.iter().filter_map(|i| item_at.get(i.item.as_deref()?.trim()).copied()).collect()
+            })
+            .collect();
+        let mut parents = vec![Vec::new(); items.len()];
+        for (parent, children) in placed.iter().enumerate() {
+            for &child in children {
+                parents[child].push(parent);
+            }
+        }
+        let on_layer = |item: &Item| item.assemble_to_name.as_deref().is_some_and(|n| !n.trim().is_empty());
+        // What the item says without its features.
+        let stated: Vec<Option<ItemCategory>> = items
+            .iter()
+            .map(|item| {
+                if let Some(name) = item.geometry_type() {
+                    return category_of_geometry_type(name);
+                }
+                let raws = std::iter::once(&item.raw).chain(item.instances.iter().map(|i| &i.raw));
+                raws.filter_map(|r| user_property(r, "TYPE"))
+                    .any(|t| t == "BOARDOUTLINE" || t == "BOARD_OUTLINE")
+                    .then_some(ItemCategory::BoardOutline)
+            })
+            .collect();
+        let own: Vec<Option<ItemCategory>> = items
+            .iter()
+            .enumerate()
+            .map(|(at, item)| {
+                if item.geometry_type().is_some() || stated[at].is_some() {
+                    return stated[at];
+                }
+                let layer = on_layer(item) || parents[at].iter().any(|&p| on_layer(items[p]));
+                item.shapes.iter().find_map(|id| match by_id.get(id.trim()) {
+                    Some(Object::Feature(f)) => category_of_feature(f, layer),
+                    _ => None,
+                })
+            })
+            .collect();
+        items
+            .iter()
+            .enumerate()
+            .map(|(at, &item)| {
+                let category = own[at].or_else(|| {
+                    if item.geometry_type().is_some() {
                         return None;
                     }
-                    item.instances.iter().find_map(|i| match by_id.get(i.item.as_deref()?) {
-                        Some(Object::Item(placed)) => own(placed),
-                        _ => None,
-                    })
+                    // An assembly of like things is one of them; a board of layers is not.
+                    let first = placed[at].first().and_then(|&c| own[c]);
+                    if first.is_some() && placed[at].iter().all(|&c| own[c] == first) {
+                        return first;
+                    }
+                    parents[at].iter().find_map(|&p| stated[p])
                 });
                 (item, category)
             })
             .collect()
     }
 
-    /// The items and body objects whose type is not known. They are kept and written back.
+    /// The items and body objects whose type is not known: a body object that the XSD does not
+    /// name, an item with an unknown geometry type, or a shaped item that nothing places in a
+    /// category. All are kept and written back.
     pub fn unknown_items(&self) -> Vec<UnknownItem> {
         let others = self.objects.iter().filter_map(|o| match &o.object {
-            Object::Other(e) => Some(UnknownItem {
-                id: e.attribute("id").map(str::to_string),
-                type_name: e.attribute("xsi:type").unwrap_or(&e.name).to_string(),
-            }),
+            Object::Other(e) => {
+                let full = e.attribute("xsi:type").unwrap_or(&e.name);
+                (!OTHER_BODY_TYPES.contains(&short_name(full)))
+                    .then(|| UnknownItem { id: e.attribute("id").map(str::to_string), type_name: full.to_string() })
+            }
             _ => None,
         });
-        let items = self.item_categories().into_iter().filter(|(_, c)| c.is_none()).map(|(item, _)| UnknownItem {
-            id: item.id.clone(),
-            type_name: item
-                .geometry_type
-                .as_deref()
-                .or(item.raw.attribute("xsi:type"))
-                .unwrap_or("Item")
-                .to_string(),
+        let items = self.item_categories().into_iter().filter_map(|(item, category)| {
+            let type_name = match item.geometry_type() {
+                Some(name) if !is_known_geometry_type(name) => name,
+                Some(_) => return None,
+                None if category.is_none() && !item.shapes.is_empty() => {
+                    item.raw.attribute("xsi:type").unwrap_or("Item")
+                }
+                None => return None,
+            };
+            Some(UnknownItem { id: item.id.clone(), type_name: type_name.to_string() })
         });
         others.chain(items).collect()
     }

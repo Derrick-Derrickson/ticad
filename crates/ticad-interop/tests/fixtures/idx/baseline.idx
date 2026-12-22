@@ -1,94 +1,318 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Written by hand for these tests. Not an export of any tool. -->
-<foundation:EDMDDataSet xmlns:foundation="http://www.prostep.org/EDMD/Foundation" xmlns:pdm="http://www.prostep.org/EDMD/PDM" xmlns:d2="http://www.prostep.org/EDMD/2D" xmlns:property="http://www.prostep.org/EDMD/Property" xmlns:computational="http://www.prostep.org/EDMD/Computational" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<!-- Written by hand for these tests after the EDMD 4.0 XSD. Not an export of any tool. -->
+<foundation:EDMDDataSet xmlns:foundation="http://www.prostep.org/ecad-mcad/edmd/4.0/foundation" xmlns:pdm="http://www.prostep.org/ecad-mcad/edmd/4.0/pdm" xmlns:d2="http://www.prostep.org/ecad-mcad/edmd/4.0/geometry.d2" xmlns:property="http://www.prostep.org/ecad-mcad/edmd/4.0/property" xmlns:computational="http://www.prostep.org/ecad-mcad/edmd/4.0/computational" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <foundation:Header xsi:type="foundation:EDMDHeader">
     <foundation:Description>Baseline &amp; first issue</foundation:Description>
     <foundation:CreatorName></foundation:CreatorName>
+    <foundation:CreatorCompany>Example</foundation:CreatorCompany>
     <foundation:CreatorSystem>hand written</foundation:CreatorSystem>
-    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
+    <foundation:PostProcessor>none</foundation:PostProcessor>
+    <foundation:PostProcessorVersion>0</foundation:PostProcessorVersion>
     <foundation:CreationDateTime>2026-01-02T03:04:05Z</foundation:CreationDateTime>
+    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>
   </foundation:Header>
   <foundation:Body xsi:type="foundation:EDMDDataSetBody">
+    <foundation:UnitLength id="UNIT_MM" xsi:type="property:EDMDUnitLength">
+      <property:Fundamental>mm</property:Fundamental>
+    </foundation:UnitLength>
     <foundation:CartesianPoint id="P1" xsi:type="d2:EDMDCartesianPoint">
-      <d2:X><property:Value>0.000</property:Value></d2:X>
-      <d2:Y><property:Value>0</property:Value></d2:Y>
+      <d2:X xsi:type="property:EDMDLengthProperty"><property:Value>0.000</property:Value></d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty"><property:Value>0</property:Value></d2:Y>
     </foundation:CartesianPoint>
     <foundation:CartesianPoint id="P2" xsi:type="d2:EDMDCartesianPoint">
-      <d2:X><property:Value>80.5</property:Value></d2:X>
-      <d2:Y><property:Value>-1.25e1</property:Value></d2:Y>
+      <d2:X xsi:type="property:EDMDLengthProperty"><property:Value>80.5</property:Value></d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty"><property:Value>0</property:Value></d2:Y>
+    </foundation:CartesianPoint>
+    <foundation:CartesianPoint id="P3" xsi:type="d2:EDMDCartesianPoint">
+      <d2:X xsi:type="property:EDMDLengthProperty"><property:Value>80.5</property:Value></d2:X>
+      <d2:Y xsi:type="property:EDMDLengthProperty"><property:Value>-1.25e1</property:Value></d2:Y>
     </foundation:CartesianPoint>
     <foundation:PolyLine id="L1" xsi:type="d2:EDMDPolyLine">
       <d2:Point>P1</d2:Point>
       <d2:Point>P2</d2:Point>
-      <d2:Point>P1</d2:Point>
+      <d2:Point>P3</d2:Point>
     </foundation:PolyLine>
+    <foundation:Arc id="R1" xsi:type="d2:EDMDArc">
+      <d2:StartPoint>P3</d2:StartPoint>
+      <d2:EndPoint>P1</d2:EndPoint>
+      <d2:IncludeAngle xsi:type="property:EDMDAngleProperty"><property:Value>-90</property:Value></d2:IncludeAngle>
+    </foundation:Arc>
+    <foundation:CompositeCurve id="CC1" xsi:type="d2:EDMDCompositeCurve">
+      <d2:Curve>L1</d2:Curve>
+      <d2:Curve>R1</d2:Curve>
+    </foundation:CompositeCurve>
     <foundation:CircleCenter id="C1" xsi:type="d2:EDMDCircleCenter">
-      <d2:CenterPoint>P2</d2:CenterPoint>
-      <d2:Diameter><property:Value>3.2</property:Value></d2:Diameter>
+      <d2:Center>P2</d2:Center>
+      <d2:Diameter xsi:type="property:EDMDLengthProperty"><property:Value>3.2</property:Value></d2:Diameter>
     </foundation:CircleCenter>
     <foundation:CurveSet2d id="CS1" xsi:type="d2:EDMDCurveSet2d">
       <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
-      <d2:LowerBound><property:Value>0</property:Value></d2:LowerBound>
-      <d2:UpperBound><property:Value>1.6</property:Value></d2:UpperBound>
-      <d2:DetailedGeometricModelElement>L1</d2:DetailedGeometricModelElement>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty"><property:Value>0</property:Value></d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty"><property:Value>1.6</property:Value></d2:UpperBound>
+      <d2:DetailedGeometricModelElement>CC1</d2:DetailedGeometricModelElement>
+    </foundation:CurveSet2d>
+    <foundation:CurveSet2d id="CS2" xsi:type="d2:EDMDCurveSet2d">
+      <pdm:ShapeDescriptionType>GeometricModel</pdm:ShapeDescriptionType>
+      <d2:LowerBound xsi:type="property:EDMDLengthProperty"><property:Value>0</property:Value></d2:LowerBound>
+      <d2:UpperBound xsi:type="property:EDMDLengthProperty"><property:Value>1.6</property:Value></d2:UpperBound>
+      <d2:DetailedGeometricModelElement>C1</d2:DetailedGeometricModelElement>
     </foundation:CurveSet2d>
     <foundation:ShapeElement id="SE1" xsi:type="pdm:EDMDShapeElement">
       <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
       <pdm:Inverted>false</pdm:Inverted>
       <pdm:DefiningShape>CS1</pdm:DefiningShape>
     </foundation:ShapeElement>
-    <foundation:InterStratumFeature id="F1" xsi:type="pdm:EDMDInterStratumFeature">
-      <pdm:InterStratumFeatureType>PlatedPassthrough</pdm:InterStratumFeatureType>
+    <foundation:ShapeElement id="SE2" xsi:type="pdm:EDMDShapeElement">
+      <pdm:ShapeElementType>FeatureShapeElement</pdm:ShapeElementType>
+      <pdm:Inverted>true</pdm:Inverted>
+      <pdm:DefiningShape>CS2</pdm:DefiningShape>
+    </foundation:ShapeElement>
+    <foundation:Stratum id="STR1" xsi:type="pdm:EDMDStratum">
       <pdm:ShapeElement>SE1</pdm:ShapeElement>
-      <pdm:Stratum>S1</pdm:Stratum>
+      <pdm:StratumType>DesignLayerStratum</pdm:StratumType>
+      <pdm:StratumSurfaceDesignation>PrimarySurface</pdm:StratumSurfaceDesignation>
+    </foundation:Stratum>
+    <foundation:Stratum id="STR2" xsi:type="pdm:EDMDStratum">
+      <pdm:ShapeElement>SE1</pdm:ShapeElement>
+      <pdm:StratumType>DesignLayerStratum</pdm:StratumType>
+      <pdm:StratumSurfaceDesignation>PrimarySurface</pdm:StratumSurfaceDesignation>
+    </foundation:Stratum>
+    <foundation:InterStratumFeature id="F1" xsi:type="pdm:EDMDInterStratumFeature">
+      <pdm:ShapeElement>SE2</pdm:ShapeElement>
+      <pdm:InterStratumFeatureType>MilledCutout</pdm:InterStratumFeatureType>
+      <pdm:Stratum>STR1</pdm:Stratum>
     </foundation:InterStratumFeature>
     <foundation:KeepOut id="K1" xsi:type="pdm:EDMDKeepOut">
-      <pdm:Purpose>ComponentPlacement</pdm:Purpose>
       <pdm:ShapeElement>SE1</pdm:ShapeElement>
+      <pdm:Purpose>Route</pdm:Purpose>
     </foundation:KeepOut>
     <foundation:AssemblyComponent id="A1" xsi:type="pdm:EDMDAssemblyComponent">
-      <pdm:AssemblyComponentType>Physical</pdm:AssemblyComponentType>
       <pdm:ShapeElement>SE1</pdm:ShapeElement>
+      <pdm:AssemblyComponentType>Physical</pdm:AssemblyComponentType>
     </foundation:AssemblyComponent>
-    <foundation:Item id="I4" xsi:type="pdm:EDMDItem">
+    <foundation:Bend id="B1" xsi:type="pdm:EDMDBend">
+      <pdm:ShapeElement>SE1</pdm:ShapeElement>
+      <pdm:BendType xsi:type="pdm:EDMDCircularBendType"><pdm:BendLine>L1</pdm:BendLine><pdm:InnerSide>Top</pdm:InnerSide><pdm:InnerRadius>1</pdm:InnerRadius><pdm:InnerAngle>90</pdm:InnerAngle></pdm:BendType>
+    </foundation:Bend>
+    <foundation:Item id="BOARD" xsi:type="pdm:EDMDItem">
       <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>BOARD</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>STR1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="BOARD-A" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>BOARD-A</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance id="BOARD-A-1">
+        <foundation:UserProperty xsi:type="property:EDMDUserSimpleProperty">
+          <property:Key xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>TYPE</foundation:ObjectName></property:Key>
+          <property:Value>BOARDOUTLINE</property:Value>
+        </foundation:UserProperty>
+        <pdm:InstanceName xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>BOARD:1</foundation:ObjectName></pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty"><property:Value>12.7</property:Value></pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty"><property:Value>5</property:Value></pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>BOARD</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:Item id="CUTOUT" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>CUTOUT</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>F1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="HOLE" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>HOLE</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>SE2</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="HOLE-A" GeometryType="HOLE_NON_PLATED" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>HOLE-A</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance id="HOLE-A-1">
+        <pdm:InstanceName xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>HOLE:1</foundation:ObjectName></pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty"><property:Value>12.7</property:Value></pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty"><property:Value>5</property:Value></pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>HOLE</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:Item id="KEEPOUT" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>KEEPOUT</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
       <pdm:Shape>K1</pdm:Shape>
     </foundation:Item>
-    <foundation:Item id="I1" geometryType="BOARD_OUTLINE" xsi:type="pdm:EDMDItem">
-      <foundation:Name>Board</foundation:Name>
+    <foundation:Item id="KEEPIN" xsi:type="pdm:EDMDItem">
       <pdm:ItemType>single</pdm:ItemType>
-      <pdm:Identifier>
-        <foundation:SystemScope>ECAD</foundation:SystemScope>
-        <foundation:Number>7f3a</foundation:Number>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>KEEPIN</foundation:Number>
         <foundation:Version>1</foundation:Version>
         <foundation:Revision>0</foundation:Revision>
         <foundation:Sequence>0</foundation:Sequence>
       </pdm:Identifier>
       <pdm:Shape>SE1</pdm:Shape>
     </foundation:Item>
-    <foundation:Item id="I2" xsi:type="pdm:EDMDItem">
-      <pdm:ItemType>single</pdm:ItemType>
-      <pdm:PackageName>
-        <foundation:SystemScope>ECAD</foundation:SystemScope>
-        <foundation:ObjectName>SOIC-8 &lt;tall&gt;</foundation:ObjectName>
-      </pdm:PackageName>
-      <pdm:Shape>A1</pdm:Shape>
-    </foundation:Item>
-    <foundation:Item id="I3" xsi:type="pdm:EDMDItem">
+    <foundation:Item id="KEEPIN-A" GeometryType="KEEPIN_AREA_ROUTING" xsi:type="pdm:EDMDItem">
       <pdm:ItemType>assembly</pdm:ItemType>
-      <pdm:ItemInstance id="II1">
-        <pdm:InstanceName>J1</pdm:InstanceName>
-        <pdm:Item>I2</pdm:Item>
-        <pdm:Transformation>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>KEEPIN-A</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance id="KEEPIN-A-1">
+        <pdm:InstanceName xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>KEEPIN:1</foundation:ObjectName></pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
           <pdm:TransformationType>d2</pdm:TransformationType>
           <pdm:xx>1</pdm:xx>
           <pdm:xy>0</pdm:xy>
           <pdm:yx>0</pdm:yx>
           <pdm:yy>1</pdm:yy>
-          <pdm:tx><property:Value>12.7</property:Value></pdm:tx>
-          <pdm:ty><property:Value>5</property:Value></pdm:ty>
+          <pdm:tx xsi:type="property:EDMDLengthProperty"><property:Value>12.7</property:Value></pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty"><property:Value>5</property:Value></pdm:ty>
         </pdm:Transformation>
+        <pdm:Item>KEEPIN</pdm:Item>
       </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:Item id="PART" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>PART</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:PackageName xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>SOIC-8 &lt;tall&gt;</foundation:ObjectName></pdm:PackageName>
+      <pdm:Shape>A1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="PART-A" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>PART-A</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance id="PART-A-1">
+        <pdm:InstanceName xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>U1</foundation:ObjectName></pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty"><property:Value>12.7</property:Value></pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty"><property:Value>5</property:Value></pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>PART</pdm:Item>
+      </pdm:ItemInstance>
+    </foundation:Item>
+    <foundation:Item id="COPPER" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>COPPER</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>STR2</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="COPPER-A" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>COPPER-A</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ItemInstance id="COPPER-A-1">
+        <pdm:InstanceName xsi:type="foundation:EDMDName"><foundation:SystemScope>ECADSYSTEM</foundation:SystemScope><foundation:ObjectName>COPPER:1</foundation:ObjectName></pdm:InstanceName>
+        <pdm:Transformation xsi:type="pdm:EDMDTransformation">
+          <pdm:TransformationType>d2</pdm:TransformationType>
+          <pdm:xx>1</pdm:xx>
+          <pdm:xy>0</pdm:xy>
+          <pdm:yx>0</pdm:yx>
+          <pdm:yy>1</pdm:yy>
+          <pdm:tx xsi:type="property:EDMDLengthProperty"><property:Value>12.7</property:Value></pdm:tx>
+          <pdm:ty xsi:type="property:EDMDLengthProperty"><property:Value>5</property:Value></pdm:ty>
+        </pdm:Transformation>
+        <pdm:Item>COPPER</pdm:Item>
+      </pdm:ItemInstance>
+      <pdm:AssembleToName>INNER_1</pdm:AssembleToName>
+    </foundation:Item>
+    <foundation:Item id="BEND" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>single</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>BEND</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:Shape>B1</pdm:Shape>
+    </foundation:Item>
+    <foundation:Item id="LAYER" xsi:type="pdm:EDMDItem">
+      <pdm:ItemType>assembly</pdm:ItemType>
+      <pdm:Identifier xsi:type="foundation:EDMDIdentifier">
+        <foundation:SystemScope>ECADSYSTEM</foundation:SystemScope>
+        <foundation:Number>LAYER</foundation:Number>
+        <foundation:Version>1</foundation:Version>
+        <foundation:Revision>0</foundation:Revision>
+        <foundation:Sequence>0</foundation:Sequence>
+      </pdm:Identifier>
+      <pdm:ReferenceName>TOP</pdm:ReferenceName>
     </foundation:Item>
   </foundation:Body>
   <foundation:ProcessInstruction id="PI1" xsi:type="computational:EDMDProcessInstructionSendInformation"/>
