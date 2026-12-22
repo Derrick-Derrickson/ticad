@@ -3874,6 +3874,7 @@ dependencies = [
  "ticad-geom",
  "ticad-lib",
  "ticad-model",
+ "ticad-platform",
  "ticad-rules",
  "ticad-sexpr",
 ]

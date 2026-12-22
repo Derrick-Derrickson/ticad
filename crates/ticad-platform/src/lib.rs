@@ -156,6 +156,34 @@ pub fn lower_thread_priority() -> bool {
     }
 }
 
+/// Denies the calling thread, and every thread or process it starts, the creation of sockets,
+/// so that any use of the network (name lookups included) fails. The change cannot be undone:
+/// call it on a thread made for the purpose. Tests use it to show that code stays offline.
+/// Returns whether the denial is in force; unsupported platforms return false.
+pub fn deny_networking_on_this_thread() -> bool {
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    // SAFETY: the two prctl calls change only the calling thread. The kernel copies `program`
+    // and `filter` during the second call, while both are still live.
+    unsafe {
+        let op = |code: u32, jt, jf, k| libc::sock_filter { code: code as u16, jt, jf, k };
+        let mut filter = [
+            // The system call number is the first field of the data the filter sees.
+            op(libc::BPF_LD | libc::BPF_W | libc::BPF_ABS, 0, 0, 0),
+            op(libc::BPF_JMP | libc::BPF_JEQ | libc::BPF_K, 0, 1, libc::SYS_socket as u32),
+            op(libc::BPF_RET | libc::BPF_K, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
+            op(libc::BPF_RET | libc::BPF_K, 0, 0, libc::SECCOMP_RET_ALLOW),
+        ];
+        let program = libc::sock_fprog { len: filter.len() as u16, filter: filter.as_mut_ptr() };
+        let zero: libc::c_ulong = 0;
+        libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1 as libc::c_ulong, zero, zero, zero) == 0
+            && libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER as libc::c_ulong, &raw const program) == 0
+    }
+    #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    {
+        false
+    }
+}
+
 /// One logical CPU per physical core, in CPU number order: the first sibling of each
 /// (package, core) pair from the CPU topology. Empty where the topology is not readable.
 pub fn physical_cpus() -> Vec<usize> {

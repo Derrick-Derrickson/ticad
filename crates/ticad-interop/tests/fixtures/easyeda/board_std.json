@@ -1,0 +1,55 @@
+{
+ "head": {
+  "docType": "3",
+  "editorVersion": "6.5.40",
+  "x": 4000,
+  "y": 3000
+ },
+ "canvas": "CA~1000~1000~#000000~yes~#FFFFFF~10~1000~1000~line~1~mm~1~45~visible~0.5~4000~3000",
+ "layers": [
+  "1~TopLayer~#FF0000~true~true~true~",
+  "2~BottomLayer~#0000FF~true~false~true~",
+  "10~BoardOutLine~#FF00FF~true~false~true~",
+  "21~Inner1~#800000~true~false~true~",
+  "22~Inner2~#008000~false~false~false~"
+ ],
+ "shape": [
+  "TRACK~0.4~10~~4000 3000 4200 3000 4200 3120 4000 3120 4000 3000~gge1~0",
+  "LIB~4040~3040~package`R0603`~0~~gl4040~1#@$TEXT~P~4036~3035~0.6~0~0~3~~6~R1~M 0 0~~gt4036R1#@$TEXT~N~4036~3048~0.6~0~0~3~~6~10k~M 0 0~none~gt403610k#@$PAD~RECT~4037~3040~3~3.5~1~VCC~1~0~~0~gp14037~0~~Y~0#@$PAD~RECT~4043~3040~3~3.5~1~SIG~2~0~~0~gp24043~0~~Y~0#@$TRACK~0.6~3~~4035 3037 4045 3037~gge2~0",
+  "LIB~4080~3040~package`R0603`value`1k`~90~~gl4080~1#@$TEXT~P~4076~3035~0.6~0~0~4~~6~R2~M 0 0~~gt4076R2#@$PAD~RECT~4080~3043~3~3.5~2~SIG~1~0~~90~gp14080~0~~Y~0#@$PAD~RECT~4080~3037~3~3.5~2~GND~2~0~~90~gp24080~0~~Y~0",
+  "LIB~4140~3060~package`CONN-2`~0~~gl4140~1#@$TEXT~P~4136~3050~0.6~0~0~3~~6~J1~M 0 0~~gt4136J1#@$PAD~ELLIPSE~4130~3060~6~6~11~VCC~1~1.5~~0~gp14130~0~~Y~0#@$PAD~OVAL~4150~3060~6~10~11~GND~2~1.5~~0~gp24150~7~4150 3058 4150 3062~Y~0#@$CIRCLE~4130~3060~5~0.6~3~gge3~0#@$ARC~0.6~3~~M 4125 3050 A 15 15 0 0 1 4155 3050~~gge4~0#@$SVGNODE~{}",
+  "TRACK~1~1~VCC~4037 3040 4037 3060 4130 3060~gge5~0",
+  "TRACK~1~2~GND~4080 3037 4100 3020~gge6~0",
+  "TRACK~1~21~GND~4100 3020 4150 3060~gge7~0",
+  "ARC~1~1~SIG~M 4043 3040 A 10 10 0 0 0 4053 3030~~gge8~0",
+  "VIA~4100~3020~2.4~GND~0.6~gge9~0",
+  "VIA~4110~3090~2.4~GND~0.6~gge10~0",
+  "HOLE~4015~3105~6~gge11~0",
+  "COPPERAREA~1~2~GND~M 4005 3005 L 4195 3005 L 4195 3115 L 4005 3115 Z~1~solid~gge12~spoke~none~~0",
+  "SOLIDREGION~2~~M 4020 3070 L 4040 3070 L 4040 3090 Z~cutout~gge13~0",
+  "SOLIDREGION~3~~M 4060 3070 L 4070 3070 L 4070 3080 Z~solid~gge14~0",
+  "SOLIDREGION~11~~M 4170 3020 A 8 8 0 1 0 4186 3020 A 8 8 0 1 0 4170 3020 Z~npth~gge15~0",
+  "TEXT~L~4010~3115~0.6~0~0~3~~6~TICAD TEST~M 0 0~~gt4010TICADTEST",
+  "DIMENSION~12~M 4000 2990 L 4200 2990~gge16~0"
+ ],
+ "DRCRULE": {
+  "Default": {
+   "trackWidth": 1,
+   "clearance": 0.6,
+   "viaHoleDiameter": 2.4,
+   "viaHoleD": 1.2
+  },
+  "PWR": {
+   "trackWidth": 2,
+   "clearance": 0.8,
+   "viaHoleDiameter": 3.2,
+   "viaHoleD": 1.6,
+   "nets": [
+    "VCC",
+    "GND"
+   ]
+  },
+  "isRealtime": true,
+  "isDrcOnRoutingOrPlaceVia": false
+ }
+}
