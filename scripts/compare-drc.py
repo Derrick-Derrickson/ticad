@@ -54,6 +54,10 @@ CHECK_MAP = {
     "invalid_outline": ["invalid_outline"],
     "unresolved_variable": ["unresolved_variable"],
     "items_not_allowed": ["items_not_allowed"],
+    # KiCad reports a footprint in a footprint keep-out, or outside a placement keep-in, as
+    # items_not_allowed; ticad reports these two as their own kinds (REQ_BRD_209).
+    "component_in_keepout": ["items_not_allowed"],
+    "component_outside_keepin": ["items_not_allowed"],
     "copper_sliver": ["copper_sliver"],
     "track_not_centered_on_via": ["track_not_centered_on_via"],
     "track_angle": ["track_angle"],
@@ -93,8 +97,6 @@ KICAD_LACKS = {
     "assembly_spacing": "KiCad has courtyard clearance only, no assembly spacing matrix",
     "component_outside_board": "KiCad lacks a component-outside-board check",
     "component_over_cutout": "KiCad lacks a component-over-cut-out check",
-    "component_in_keepout": "KiCad reports footprint keep-outs as items_not_allowed",
-    "component_outside_keepin": "KiCad lacks a placement keep-in check",
     "via_style": "KiCad lacks a via-style DRC check",
     "via_span": "KiCad lacks a via-span DRC check",
     "microvia_stack": "KiCad lacks a microvia-stack DRC check",

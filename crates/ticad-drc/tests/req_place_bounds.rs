@@ -248,6 +248,20 @@ fn req_brd_209_component_in_keepout_and_outside_keepin() {
         flagged(&b, "component_outside_keepin"),
         strs(&["ALLOWED", "CROSS", "FAR", "IN", "LEAVES", "TOUCH"])
     );
+    // Each finding is reported once: the stage 1 disallow check leaves footprints in a keep-out
+    // or outside a keep-in to these two checks.
+    let idx = CopperIndex::build(&b);
+    let all = ticad_drc::run(&b, &idx, &DrcOptions::default());
+    assert_eq!(all.iter().filter(|v| v.kind == "items_not_allowed").count(), 0, "{all:?}");
+    let for_in: Vec<&Violation> = all.iter().filter(|v| refs_of(&b, v) == "IN").collect();
+    assert_eq!(for_in.len(), 2, "IN: one keep-out and one keep-in finding: {for_in:?}");
+}
+
+fn refs_of(b: &Board, v: &Violation) -> String {
+    match v.items.as_slice() {
+        [ticad_geom::ItemRef::Footprint(i)] => b.footprints.nth(*i as usize).unwrap().reference.clone(),
+        _ => String::new(),
+    }
 }
 
 // req: REQ_BRD_209

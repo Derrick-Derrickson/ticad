@@ -46,24 +46,26 @@ pub fn overhang_allowed(f: &Footprint) -> bool {
 struct Shape {
     rings: Vec<Vec<Point>>,
     rect: Rect,
+    /// What the rings are, for the message: `courtyard`, `fabrication outline` or `pads' bounds`.
+    basis: &'static str,
 }
 
 fn shape_of(f: &Footprint) -> Option<Shape> {
     let (crtyd, fab) = if f.layer == LayerId::B_CU { (LayerId::B_CRTYD, LayerId::B_FAB) } else { (LayerId::F_CRTYD, LayerId::F_FAB) };
     let closed = |side: LayerId| f.courtyard(side).map(|p| p.rings).filter(|r| !r.is_empty());
-    let rings = closed(crtyd).or_else(|| closed(fab)).unwrap_or_else(|| {
+    let (rings, basis) = if let Some(r) = closed(crtyd) {
+        (r, "courtyard")
+    } else if let Some(r) = closed(fab) {
+        (r, "fabrication outline")
+    } else {
         let pads: Vec<Vec<Point>> = f.pads.iter().map(|p| pad_polygon(p, ARC_ERR)).filter(|p| !p.is_empty()).collect();
-        if pads.is_empty() {
-            vec![vec![f.pos]]
-        } else {
-            pads
-        }
-    });
+        (if pads.is_empty() { vec![vec![f.pos]] } else { pads }, "pads' bounds")
+    };
     let mut rect = Rect::EMPTY;
     for p in rings.iter().flatten() {
         rect.add_point(*p);
     }
-    (!rect.is_empty()).then_some(Shape { rings, rect })
+    (!rect.is_empty()).then_some(Shape { rings, rect, basis })
 }
 
 /// The shapes of the footprints that meet `scope`, by footprint index.
@@ -259,7 +261,7 @@ pub fn in_keepout(board: &Board, scope: Region) -> Vec<Violation> {
             .iter()
             .filter(|a| a.owner != Some(*i) && a.area.layers.contains(f.layer))
             .filter(|a| s.rings.iter().any(|r| interior_overlaps(&a.area.outline, r)))
-            .map(|a| violation(board, "component_in_keepout", format!("component in keep-out {}", label(&a.area)), *i))
+            .map(|a| violation(board, "component_in_keepout", format!("component ({}) in keep-out {}", s.basis, label(&a.area)), *i))
             .collect()
     })
 }
@@ -278,7 +280,7 @@ pub fn outside_keepin(board: &Board, scope: Region) -> Vec<Violation> {
         if applying.iter().any(|a| s.rings.iter().all(|r| within(&a.area.outline, r))) {
             Vec::new()
         } else {
-            vec![violation(board, "component_outside_keepin", format!("component outside placement keep-in {}", label(&first.area)), *i)]
+            vec![violation(board, "component_outside_keepin", format!("component ({}) outside placement keep-in {}", s.basis, label(&first.area)), *i)]
         }
     })
 }
