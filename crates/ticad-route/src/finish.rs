@@ -8,6 +8,7 @@
 //! the zones refilled (a new track can cut a pour in two).
 
 use crate::auto::{self, AutoOptions, RipUp, Step};
+use crate::scope::{self, Clusters, RouteScope, Targets};
 use crate::{Route, Start};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -29,11 +30,15 @@ pub struct FinishOptions {
     pub max_ripped: usize,
     /// Copper layers tracks may use (None: the board's routing layers, i.e. not `power` planes).
     pub layers: Option<Vec<LayerId>>,
+    /// Only these connections are attempted.
+    pub scope: RouteScope,
+    /// Let rip-up cross the copper of nets outside `scope` too.
+    pub rip_outside: bool,
 }
 
 impl Default for FinishOptions {
     fn default() -> Self {
-        FinishOptions { budget: Duration::from_secs(120), rip: true, rip_cost: 400_000.0, max_ripped: 12, layers: None }
+        FinishOptions { budget: Duration::from_secs(120), rip: true, rip_cost: 400_000.0, max_ripped: 12, layers: None, scope: RouteScope::All, rip_outside: false }
     }
 }
 
@@ -54,6 +59,8 @@ pub struct Finished {
     /// Connections routed directly / by ripping something up.
     pub routed: usize,
     pub routed_by_rip: usize,
+    /// Connections in scope still missing at the end.
+    pub failed: usize,
     /// One line per connection attempted.
     pub log: Vec<String>,
 }
@@ -68,13 +75,16 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
     // Connections already given up on (net + end points), so each is tried once per state.
     let mut tried: HashSet<(NetId, Point, Point)> = HashSet::new();
     let rules = stored::stored_rules(b);
+    let targets = scope::resolve(&work, &o.scope, &rules).unwrap_or_else(|why| {
+        done.log.push(why);
+        Targets::Lines(Vec::new())
+    });
     loop {
         if t0.elapsed() > o.budget {
             done.log.push("time budget used up".into());
             break;
         }
-        let mut edges = ticad_conn::ratsnest(&work);
-        order(&mut edges, &work, &rules);
+        let edges = targets.missing(&work, &rules);
         let Some(e) = edges.into_iter().find(|e| !tried.contains(&key(e))) else { break };
         tried.insert(key(&e));
         let name = work.net_name(e.net).to_owned();
@@ -115,7 +125,7 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
             Err(_) => {}
         }
         let deadline = t0 + o.budget;
-        match rip_and_route(&work, &idx, &e, o, &rules, 2, &HashSet::new(), deadline) {
+        match rip_and_route(&work, &idx, &e, o, &targets, &rules, 2, &HashSet::new(), deadline) {
             Ok((nb, note)) => {
                 let starved_now = ticad_drc::starved_thermals(&nb).len();
                 if starved_now <= starved {
@@ -133,8 +143,9 @@ pub fn finish(b: &Board, o: &FinishOptions) -> Finished {
             Err(why) => done.log.push(format!("[{name}] {} -> {}: {why}", e.a, e.b)),
         }
     }
-    cleanup_vias(b, &mut work);
+    cleanup_vias(b, &mut work, |net| o.rip_outside || targets.holds_net(net));
     done.after = unrouted(&work);
+    done.failed = targets.missing(&work, &rules).len();
     let (ot, ov): (HashSet<&str>, HashSet<&str>) = (b.tracks.iter().map(|t| t.uuid.as_str()).collect(), b.vias.iter().map(|v| v.uuid.as_str()).collect());
     let (nt, nv): (HashSet<&str>, HashSet<&str>) = (work.tracks.iter().map(|t| t.uuid.as_str()).collect(), work.vias.iter().map(|v| v.uuid.as_str()).collect());
     done.removed_tracks = b.tracks.iter().filter(|t| !nt.contains(t.uuid.as_str())).map(|t| t.uuid.clone()).collect();
@@ -181,7 +192,7 @@ fn key(e: &RatsnestEdge) -> (NetId, Point, Point) {
 /// Connections in routing order: by routing priority (a lower number first; see
 /// `ticad_rules::stored`, which states the convention), then shortest first. With no priority
 /// rules this is shortest first.
-fn order(edges: &mut Vec<RatsnestEdge>, b: &Board, rules: &[StoredRule]) {
+pub(crate) fn order(edges: &mut Vec<RatsnestEdge>, b: &Board, rules: &[StoredRule]) {
     let mut keyed: Vec<(i64, RatsnestEdge)> = edges.drain(..).map(|e| (stored::routing_priority(rules, b, e.net).unwrap_or(i64::MAX), e)).collect();
     keyed.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.length.total_cmp(&y.1.length)));
     edges.extend(keyed.into_iter().map(|(_, e)| e));
@@ -512,7 +523,7 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
 
 /// Remove vias left joining tracks on a single layer (their other side was ripped and the
 /// re-route came back on the same layer), with any stub that leaves, near what changed.
-fn cleanup_vias(orig: &Board, work: &mut Board) {
+fn cleanup_vias(orig: &Board, work: &mut Board, may_touch: impl Fn(NetId) -> bool) {
     let old: HashSet<&str> = orig.tracks.iter().map(|t| t.uuid.as_str()).collect();
     let new: HashSet<&str> = work.tracks.iter().map(|t| t.uuid.as_str()).collect();
     let mut changed: Vec<Point> = Vec::new();
@@ -524,6 +535,7 @@ fn cleanup_vias(orig: &Board, work: &mut Board) {
     let useless: HashSet<String> = work
         .vias
         .iter()
+        .filter(|v| may_touch(v.net))
         .filter(|v| changed.iter().any(|p| p.dist(v.pos) <= (v.size / 2) as f64))
         .filter(|v| {
             let r = (v.size / 2) as f64;
@@ -579,14 +591,14 @@ fn touches_inside(o: &Track, p: Point) -> bool {
 /// (ripping up again, `depth` levels deep, without touching `protected` items or the new route).
 /// Returns the new board if fewer connections are unrouted than before.
 #[allow(clippy::too_many_arguments)]
-fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, rules: &[StoredRule], depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
+fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, targets: &Targets, rules: &[StoredRule], depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
     let mut why = String::from("no path even through other nets");
     // A cheap rip cost finds short paths that rip more; a dear one rips less.
     for cost in [o.rip_cost, o.rip_cost * 4.0] {
         if Instant::now() > deadline {
             return Err("time budget used up".into());
         }
-        match rip_and_route_at(b, idx, e, o, rules, cost, depth, protected, deadline) {
+        match rip_and_route_at(b, idx, e, o, targets, rules, cost, depth, protected, deadline) {
             Ok(x) => return Ok(x),
             Err(w) => why = w,
         }
@@ -595,9 +607,10 @@ fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptio
 }
 
 #[allow(clippy::too_many_arguments)]
-fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, rules: &[StoredRule], cost: f64, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
+fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, targets: &Targets, rules: &[StoredRule], cost: f64, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
     let before = unrouted(b);
-    let filter = |it: &CopperItem| rippable(it, b, e.net, protected);
+    let may_rip = |it: &CopperItem| rippable(it, b, e.net, protected) && (o.rip_outside || targets.holds_net(it.net));
+    let filter = |it: &CopperItem| may_rip(it);
     let ripup = RipUp { rippable: &filter, cost };
     let ao = auto_opts_for(o, b, rules, e.net);
     // Plan through rippable items.
@@ -621,7 +634,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         let it = &idx.items[j as usize];
         // Fixed items near the path (the planner frees the cells around the ends) are left to
         // the exact checker when the connection is routed for real.
-        if !rippable(it, b, e.net, protected) {
+        if !may_rip(it) {
             continue;
         }
         match it.item {
@@ -647,12 +660,18 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     let mut keep = protected.clone();
     keep.extend(r.tracks.iter().map(|t| t.uuid.clone()));
     keep.extend(r.vias.iter().map(|v| v.uuid.clone()));
+    // In a narrowed scope, a ripped net's connections that were already missing stay missing.
+    let narrowed = (!targets.is_all()).then(|| Clusters::new(b));
     // Re-route the connections the rip-up broke, shortest first, without ripping further.
     let mut rerouted = 0;
     let mut failed = 0;
     let mut given_up: HashSet<(NetId, Point, Point)> = HashSet::new();
     loop {
         let mut edges: Vec<RatsnestEdge> = ticad_conn::ratsnest(&work).into_iter().filter(|x| ripped_nets.contains(&x.net) && !given_up.contains(&key(x))).collect();
+        if let Some(before) = &narrowed {
+            let now = Clusters::new(&work);
+            edges.retain(|x| now.restores(before, x.a_item, x.b_item));
+        }
         order(&mut edges, &work, rules);
         let Some(x) = edges.into_iter().next() else { break };
         // A re-route that joins nothing leaves a new missing connection, so only the clock ends
@@ -669,7 +688,7 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
                 keep.extend(r.vias.iter().map(|v| v.uuid.clone()));
                 rerouted += 1;
             }
-            Err(_) if depth > 0 && Instant::now() < deadline => match rip_and_route(&work, &idx3, &x, o, rules, depth - 1, &keep, deadline) {
+            Err(_) if depth > 0 && Instant::now() < deadline => match rip_and_route(&work, &idx3, &x, o, targets, rules, depth - 1, &keep, deadline) {
                 Ok((nb, _)) => {
                     work = nb;
                     rerouted += 1;
@@ -687,6 +706,9 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
     }
     refill(&mut work);
     let after = unrouted(&work);
+    if narrowed.is_some_and(|before| !Clusters::new(&work).keeps(&before)) {
+        return Err(format!("ripping {} items left a connection broken; undone", rt.len() + rv.len()));
+    }
     if after >= before {
         return Err(format!("ripping {} items left {after} unrouted (was {before}); undone", rt.len() + rv.len()));
     }
