@@ -39,10 +39,11 @@ fn main() {
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=TICAD_COMMIT={commit}");
 
-    // Rebuild when HEAD moves. A path that does not exist would make cargo rebuild every time.
+    // Rebuild when HEAD moves: `logs/HEAD` grows on every commit, also when the branch ref was
+    // only in `packed-refs` at the last build. A path that does not exist would make cargo rebuild every time.
     if tracked {
         let branch = git(&["symbolic-ref", "-q", "HEAD"]);
-        for name in [Some("HEAD".to_string()), Some("packed-refs".to_string()), branch].into_iter().flatten() {
+        for name in [Some("HEAD".to_string()), Some("logs/HEAD".to_string()), Some("packed-refs".to_string()), branch].into_iter().flatten() {
             if let Some(path) = git(&["rev-parse", "--git-path", &name]) {
                 let full = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default()).join(&path);
                 if full.exists() {

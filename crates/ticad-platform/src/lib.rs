@@ -312,7 +312,13 @@ pub fn os_info() -> OsInfo {
 pub fn private_names() -> Vec<String> {
     let mut names: Vec<String> = ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"].iter().filter_map(|v| std::env::var(v).ok()).collect();
     names.extend(home().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())));
-    names.extend(std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()));
+    // macOS has no `/proc` and does not export `HOSTNAME`, so ask `hostname` there.
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).or_else(|| output_line("hostname", &[]));
+    if let Some(host) = host {
+        // Also the short form of `name.domain`.
+        names.extend(host.split_once('.').map(|(short, _)| short.to_string()));
+        names.push(host);
+    }
     names.retain(|n| !n.is_empty());
     names.sort();
     names.dedup();
