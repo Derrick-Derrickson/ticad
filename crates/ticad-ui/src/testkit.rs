@@ -10,6 +10,8 @@ pub use ticad_render::gpu::DeviceKind;
 
 use crate::app::{HeadlessShell, RegionRects, Shell};
 
+pub mod catalogue;
+
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
 /// A snapshot of an RGBA8 region or full window.
