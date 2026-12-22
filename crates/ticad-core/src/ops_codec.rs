@@ -57,6 +57,9 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
 pub const CODEC_VERSION: u16 = 5;
+/// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
+/// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
+pub const MAX_NESTING: u32 = 32;
 
 /// Decoded commit payload carrying operations and the commit's net-table delta.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,7 +155,17 @@ pub fn encode_commit(
 
 /// Decode a commit payload (accepting both `TCOC` commit payloads and legacy `TCOP` op lists).
 pub fn decode_commit(bytes: &[u8]) -> Result<DecodedCommit, CodecError> {
+    decode_commit_bounded(bytes, &mut { usize::MAX })
+}
+
+/// [`decode_commit`] for untrusted bytes: at most `ops_left` operations, nested ones included,
+/// which is reduced by the number decoded. A `TCOP` op list is not bounded.
+pub fn decode_commit_bounded(
+    bytes: &[u8],
+    ops_left: &mut usize,
+) -> Result<DecodedCommit, CodecError> {
     let mut dec = Decoder::new(bytes);
+    dec.ops_left = *ops_left;
     let magic = dec.take(4)?;
     if magic == CODEC_MAGIC {
         let ops = decode_ops(bytes)?;
@@ -183,6 +196,7 @@ pub fn decode_commit(bytes: &[u8]) -> Result<DecodedCommit, CodecError> {
     if dec.remaining() != 0 {
         return Err(err(format!("{} trailing bytes in ops_codec payload", dec.remaining())));
     }
+    *ops_left = dec.ops_left;
     Ok(DecodedCommit {
         ops,
         added_nets,
@@ -211,11 +225,13 @@ impl Encoder {
 struct Decoder<'a> {
     bytes: &'a [u8],
     pos: usize,
+    depth: u32,
+    ops_left: usize,
 }
 
 impl<'a> Decoder<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, pos: 0 }
+        Self { bytes, pos: 0, depth: 0, ops_left: usize::MAX }
     }
 
     fn remaining(&self) -> usize {
@@ -234,6 +250,17 @@ impl<'a> Decoder<'a> {
 
     fn u8(&mut self) -> Result<u8, CodecError> {
         Ok(self.take(1)?[0])
+    }
+
+    /// Decode a list that is one level of nesting down.
+    fn nested<T: Codec>(&mut self) -> Result<Vec<T>, CodecError> {
+        if self.depth == MAX_NESTING {
+            return Err(err("ops_codec payload nested too deeply"));
+        }
+        self.depth += 1;
+        let out = Vec::decode(self);
+        self.depth -= 1;
+        out
     }
 }
 
@@ -578,6 +605,18 @@ impl Codec for ItemKind {
     }
 }
 
+/// The byte that stands for `kind` in this codec.
+pub fn item_kind_tag(kind: ItemKind) -> u8 {
+    let mut enc = Encoder::new();
+    kind.encode(&mut enc);
+    enc.buf[0]
+}
+
+/// The kind an [`item_kind_tag`] byte stands for.
+pub fn item_kind_from_tag(tag: u8) -> Result<ItemKind, CodecError> {
+    ItemKind::decode(&mut Decoder::new(&[tag]))
+}
+
 impl Codec for ItemRef {
     fn encode(&self, enc: &mut Encoder) {
         self.kind.encode(enc);
@@ -703,6 +742,8 @@ impl Codec for Op {
     }
 
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        dec.ops_left =
+            dec.ops_left.checked_sub(1).ok_or_else(|| err("too many operations in payload"))?;
         match dec.u8()? {
             0 => Ok(Op::AddTrack(Track::decode(dec)?)),
             1 => Ok(Op::RemoveTrack { uuid: String::decode(dec)? }),
@@ -761,7 +802,7 @@ impl Codec for Op {
                 path: String::decode(dec)?,
                 value: Value::decode(dec)?,
             }),
-            17 => Ok(Op::Group(Vec::<Op>::decode(dec)?)),
+            17 => Ok(Op::Group(dec.nested()?)),
             18 => Ok(Op::SetNetGroups(NetGroups::decode(dec)?)),
             19 => Ok(Op::SetPairs {
                 diff_pairs: Vec::<DiffPair>::decode(dec)?,
@@ -2098,7 +2139,7 @@ impl Codec for ticad_sexpr::Sexpr {
         match dec.u8()? {
             0 => Ok(ticad_sexpr::Sexpr::Atom(String::decode(dec)?)),
             1 => Ok(ticad_sexpr::Sexpr::Str(String::decode(dec)?)),
-            2 => Ok(ticad_sexpr::Sexpr::List(Vec::decode(dec)?)),
+            2 => Ok(ticad_sexpr::Sexpr::List(dec.nested()?)),
             v => Err(err(format!("invalid Sexpr tag {v}"))),
         }
     }
@@ -3581,6 +3622,16 @@ mod tests {
 
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());
+    }
+
+    #[test]
+    fn ops_codec_bounds_nesting() {
+        let nest = |levels| {
+            (0..levels).fold(Op::RemoveTrack { uuid: "a".into() }, |op, _| Op::Group(vec![op]))
+        };
+        let ok = vec![nest(MAX_NESTING)];
+        assert_eq!(decode_ops(&encode_ops(&ok).unwrap()).unwrap(), ok);
+        assert!(decode_ops(&encode_ops(&[nest(MAX_NESTING + 1)]).unwrap()).is_err());
     }
 
     #[test]
