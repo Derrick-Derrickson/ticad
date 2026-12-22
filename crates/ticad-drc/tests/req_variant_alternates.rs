@@ -165,3 +165,46 @@ fn req_brd_200_short_between_alternates_is_reported() {
     // The nets are swapped, so the airwires between them are reported too.
     assert_eq!(kinds(&between(&b, "R1", "R2")), ["shorting_items", "unconnected_items"]);
 }
+
+// req: REQ_BRD_200
+#[test]
+fn req_brd_200_alternates_are_excluded_from_every_pair_check() {
+    // A silkscreen line across the pads, and rules that switch on the optional pair checks. The
+    // offsets bring out the checks that need overlapping pads or a gap between them.
+    let at = |x: f64, attr: &str| {
+        let mut b = board(
+            &[footprint(1, "R1", 0.0, FITTED, (1, 2)), footprint(2, "R2", x, attr, (1, 2))]
+                .map(|f| f.replace("-1.2) (end 1.5 -1.2)", "0) (end 1.5 0)")),
+        );
+        b.custom_rules = r#"(version 1)
+(rule "c" (constraint creepage (min 3mm)) (condition "A.NetName == 'A' && B.NetName == 'B'"))
+(rule "p" (constraint physical_clearance (min 0.5mm)))
+(rule "s" (constraint same_net_spacing (min 0.5mm)))
+"#
+        .into();
+        b
+    };
+    let mut seen = Vec::new();
+    for x in [0.0, 0.2, 0.9] {
+        seen.extend(between(&at(x, FITTED), "R1", "R2").iter().map(|v| v.kind));
+        let mut b = at(x, DNP);
+        variant(&mut b, "alt", &[("R1", false), ("R2", true)]);
+        let mut found = between(&b, "R1", "R2");
+        // Pads of one net that do not touch still have an airwire between them.
+        found.retain(|v| v.kind != "unconnected_items");
+        assert!(found.is_empty(), "offset {x}: {:?}", kinds(&found));
+    }
+    for kind in [
+        "clearance",
+        "creepage",
+        "hole_to_hole",
+        "holes_co_located",
+        "physical_clearance",
+        "same_net_spacing",
+        "silk_over_copper",
+        "silk_overlap",
+        "solder_mask_bridge",
+    ] {
+        assert!(seen.contains(&kind), "{kind} is not exercised: {seen:?}");
+    }
+}

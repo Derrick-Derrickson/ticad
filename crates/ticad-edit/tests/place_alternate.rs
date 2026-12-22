@@ -7,14 +7,16 @@ use ticad_model::variant::resolve_footprint;
 
 const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
   (general (thickness 1.6))
-  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user) (46 "B.CrtYd" user) (47 "F.CrtYd" user))
   (net 0 "")
   (footprint "R" (layer "F.Cu") (uuid "00000000-0000-0000-0000-000000000001") (at 10 10 90)
     (property "Reference" "R1" (at 0 0 0) (layer "F.Fab") (uuid "00000000-0000-0000-0000-000000000002"))
-    (pad "1" smd rect (at -1 0 90) (size 0.8 0.8) (layers "F.Cu") (uuid "00000000-0000-0000-0000-000000000003")))
+    (pad "1" smd rect (at -1 0 90) (size 0.8 0.8) (layers "F.Cu") (uuid "00000000-0000-0000-0000-000000000003"))
+    (fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd") (uuid "00000000-0000-0000-0000-000000000004")))
   (footprint "R" (layer "B.Cu") (uuid "00000000-0000-0000-0000-000000000011") (at 20 20)
     (property "Reference" "R2" (at 0 0 0) (layer "B.Fab") (uuid "00000000-0000-0000-0000-000000000012"))
-    (pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "B.Cu") (uuid "00000000-0000-0000-0000-000000000013")))
+    (pad "1" smd rect (at -1 0) (size 0.8 0.8) (layers "B.Cu") (uuid "00000000-0000-0000-0000-000000000013"))
+    (fp_rect (start -2 -1) (end 2 1) (stroke (width 0.05) (type solid)) (fill no) (layer "B.CrtYd") (uuid "00000000-0000-0000-0000-000000000014")))
 )
 "#;
 
@@ -76,6 +78,7 @@ fn req_brd_200_place_alternate_moves_it_and_fits_exactly_one() {
     let (r1, r2) = (b.footprint("R1").unwrap(), b.footprint("R2").unwrap());
     assert_eq!((r2.pos, r2.angle, r2.layer), (r1.pos, r1.angle, r1.layer));
     assert_eq!(r2.pads[0].pos, r1.pads[0].pos);
+    assert!(ticad_engine::courtyard_overlaps(b).is_empty(), "alternates share a courtyard");
 
     // One undo step puts the position and every fitted state back.
     run(&reg, &mut e, "edit.undo", &[]);
@@ -104,4 +107,19 @@ fn req_brd_200_place_alternate_without_variants_adds_one_for_the_alternate() {
     run(&reg, &mut e, "place.alternate", &[("ref", "R2"), ("of", "R1")]);
     assert_eq!(names(&e), ["Alternate_R2"]);
     assert_eq!(fitted(&e), [(true, false), (false, true)]);
+}
+
+// req: REQ_BRD_200
+#[test]
+fn req_brd_200_place_alternate_does_not_move_a_locked_component() {
+    let reg = ticad_edit::commands::registry();
+    let (dir, mut e) = open("locked");
+    let path = dir.0.join("a.kicad_pcb");
+    std::fs::write(&path, BOARD.replace("(footprint \"R\" (layer \"B.Cu\")", "(footprint \"R\" (locked yes) (layer \"B.Cu\")")).unwrap();
+    e.open(&path).unwrap();
+    assert!(e.board().unwrap().footprint("R2").unwrap().locked);
+    let r = reg.invoke(&mut e, "place.alternate", Params::new().text("ref", "R2").text("of", "R1"));
+    assert!(r.is_error && r.text.contains("locked"), "{}", r.text);
+    assert!(e.board().unwrap().variants.is_empty());
+    assert_eq!(fitted(&e), [(true, true)]);
 }

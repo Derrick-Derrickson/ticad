@@ -4,6 +4,7 @@
 
 use crate::{Engine, EngineError, R};
 use ticad_core::ops::{flip_footprint_in_place, place_footprint_in_place, FlipAxis, ItemRef};
+use ticad_core::lock::{describe_item, is_locked};
 use ticad_core::Op;
 use ticad_model::variant::Variant;
 use ticad_model::{Item, ItemKind};
@@ -111,7 +112,8 @@ impl Engine {
     /// board and in every variant. `of` is the one fitted, except where it is already not fitted
     /// or `reference` is already set to fitted. When that would leave one of the two fitted
     /// nowhere, a variant `Alternate_REF` that fits it is added, so that both have a use (a part
-    /// fitted nowhere is no alternate, see `ticad_drc::variant_filter`). One commit.
+    /// fitted nowhere is no alternate, see `ticad_drc::variant_filter`). One commit. A locked
+    /// `reference` is not moved: the command is refused unless it is already in place.
     pub fn place_alternate(&mut self, reference: &str, of: &str) -> R<String> {
         let b = self.board()?;
         let find = |r: &str| b.footprint(r).ok_or_else(|| EngineError(format!("no component '{r}' on the board")));
@@ -166,6 +168,10 @@ impl Engine {
             flip_footprint_in_place(&mut moved, FlipAxis::TopBottom, &b.layer_pairs);
         }
         place_footprint_in_place(&mut moved, main.pos, main.angle);
+        let displaced = (moved.pos, moved.angle, moved.layer) != (alt.pos, alt.angle, alt.layer);
+        if displaced && is_locked(b, &alt.uuid) {
+            return Err(EngineError(format!("{} is locked", describe_item(b, Some(ItemKind::Footprint), &alt.uuid))));
+        }
         moved.attrs.dnp = !alt_base;
         ops.push(Op::Replace(Item::Footprint(moved)));
         self.apply(ops)?;
