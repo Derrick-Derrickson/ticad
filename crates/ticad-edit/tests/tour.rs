@@ -227,3 +227,24 @@ fn help_commands_start_and_end_the_tour() {
         assert_eq!(spec.menu.as_deref(), Some("Help"));
     }
 }
+
+#[test]
+fn plugin_reload_keeps_the_tour() {
+    let dir = StateDir::new("reload");
+    let reg = registry();
+    let tour = reg.tour();
+    tour.attach(&dir.0);
+    let mut engine = Engine::new();
+    engine.set_dispatch(std::sync::Arc::new(reg));
+    tour.start();
+    tour.next();
+
+    let reply = engine.invoke("plugin.reload", Params::new());
+    assert!(!reply.is_error, "{}", reply.text);
+    assert_eq!(tour.current(), Some(&TOUR_STEPS[1]), "the running tour carries on");
+
+    // The new registry's commands act on the tour the UI already holds.
+    let reply = engine.invoke("help.tour_skip", Params::new());
+    assert_eq!(reply.text, "tour ended");
+    assert_eq!(tour.state(), TourState::Skipped);
+}

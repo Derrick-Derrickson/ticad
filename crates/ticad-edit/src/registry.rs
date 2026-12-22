@@ -455,6 +455,11 @@ impl Registry {
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
+
+    /// Keep the tour of an earlier registry; call before the `help.*` commands are registered.
+    pub(crate) fn set_tour(&mut self, handle: TourHandle) {
+        self.tour = handle;
+    }
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
         self.register_with(spec, handler, None)
