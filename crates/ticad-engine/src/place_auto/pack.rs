@@ -100,9 +100,16 @@ struct PackItem {
     room_idx: Option<usize>,
 }
 
-struct LockedObstacle {
+struct Obstacle {
     layer: LayerId,
     rect: Rect,
+}
+
+fn rects_too_close(a: Rect, b: Rect, spacing: Nm) -> bool {
+    a.min.x < b.max.x.saturating_add(spacing)
+        && b.min.x < a.max.x.saturating_add(spacing)
+        && a.min.y < b.max.y.saturating_add(spacing)
+        && b.min.y < a.max.y.saturating_add(spacing)
 }
 
 fn footprint_extent(board: &Board, f: &Footprint) -> Rect {
@@ -170,7 +177,7 @@ fn pack_into_region(
     bounds: Rect,
     polygon: Option<&[Vec<Point>]>,
     spacing: Nm,
-    obstacles: &[LockedObstacle],
+    obstacles: &[Obstacle],
     state: &mut PackState,
 ) {
     items.sort_by(|a, b| {
@@ -197,11 +204,17 @@ fn pack_into_region(
 
         let mut placed_pos: Option<Point> = None;
         let step_x = (item.w / 4).max(500_000);
+        let step_y = (item.h / 4).max(500_000);
 
         loop {
             if cursor_x > bounds.min.x && cursor_x.saturating_add(item.w) > bounds.max.x {
                 cursor_x = bounds.min.x;
-                cursor_y = cursor_y.saturating_add(shelf_h).saturating_add(spacing);
+                let dy = if shelf_h > 0 {
+                    shelf_h.saturating_add(spacing)
+                } else {
+                    spacing.max(step_y).max(1)
+                };
+                cursor_y = cursor_y.saturating_add(dy);
                 shelf_h = 0;
             }
             if cursor_y.saturating_add(item.h) > bounds.max.y {
@@ -218,7 +231,7 @@ fn pack_into_region(
 
             if let Some(hit) = obstacles
                 .iter()
-                .find(|ob| ob.layer == item.layer && ob.rect.intersects(&cand))
+                .find(|ob| ob.layer == item.layer && rects_too_close(cand, ob.rect, spacing))
             {
                 cursor_x = hit.rect.max.x.saturating_add(spacing).max(cursor_x + 1);
                 continue;
@@ -327,11 +340,12 @@ pub fn arrange_components(
         });
     }
 
-    let obstacles: Vec<LockedObstacle> = board
+    let arranged_uuids: HashSet<&str> = items.iter().map(|it| it.uuid.as_str()).collect();
+    let obstacles: Vec<Obstacle> = board
         .footprints
         .iter()
-        .filter(|f| is_locked(board, &f.uuid))
-        .map(|f| LockedObstacle {
+        .filter(|f| !arranged_uuids.contains(f.uuid.as_str()))
+        .map(|f| Obstacle {
             layer: f.layer,
             rect: footprint_extent(board, f),
         })

@@ -80,7 +80,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .doc("Grouping key: 'auto', 'sheet', 'room', 'value', or 'none'."),
         ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
             .rest()
-            .doc("Optional space-separated footprint references or UUIDs (defaults to the current selection)."),
+            .doc("Optional comma- or space-separated footprint references or UUIDs (defaults to the current selection)."),
     ];
     r.register(
         s,

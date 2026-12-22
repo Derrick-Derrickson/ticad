@@ -233,6 +233,21 @@ fn req_brd_124_arrange_in_rectangle_no_overlap() {
             true,
         ),
     );
+    let u_locked_in_rect = add_fp(
+        &mut e,
+        make_footprint(
+            "U_LOCK_IN",
+            "fp-lock-in",
+            "REG",
+            "/Power/",
+            Point::new(mm_f64(22.0), mm_f64(21.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.0),
+            mm_f64(1.0),
+            true,
+        ),
+    );
     let u_huge = add_fp(
         &mut e,
         make_footprint(
@@ -303,6 +318,8 @@ fn req_brd_124_arrange_in_rectangle_no_overlap() {
 
     let locked_fp = &b.footprints[b.footprints.by_uuid(&u_locked).unwrap()];
     assert_eq!(locked_fp.pos, Point::new(mm_f64(80.0), mm_f64(80.0)));
+    let locked_in_fp = &b.footprints[b.footprints.by_uuid(&u_locked_in_rect).unwrap()];
+    assert_eq!(locked_in_fp.pos, Point::new(mm_f64(22.0), mm_f64(21.0)));
 
     let huge_fp = &b.footprints[b.footprints.by_uuid(&u_huge).unwrap()];
     assert_eq!(huge_fp.pos, Point::new(mm_f64(150.0), mm_f64(150.0)));
@@ -566,4 +583,270 @@ fn arrange_is_deterministic_and_one_undo_step() {
 
     e.redo().unwrap();
     assert_eq!(e.s().unwrap().to_kicad_string(), after);
+}
+
+#[test]
+fn arrange_spacing_zero_rounded_room_and_blocking_obstacle() {
+    // (a) Rounded room whose bbox top-left corner lies outside the polygon, with spacing=0.
+    let (_dir, mut e) = new_engine("zero_spacing_room");
+    let z = ticad_engine::structure::ZoneSettings {
+        name: Some("RoundedRoom".into()),
+        allow_footprints: Some(true),
+        ..Default::default()
+    };
+    let mark = ticad_engine::structure::AreaMark {
+        room: Some(RoomBinding::Sheet("/Rounded/".into())),
+        ..Default::default()
+    };
+    let outline = ticad_engine::structure::Outline::Rect {
+        x0: 10.0,
+        y0: 10.0,
+        x1: 30.0,
+        y1: 30.0,
+        r: 6.0,
+    };
+    e.add_area(&["F.Cu".into()], Some(outline), &z, &mark).unwrap();
+
+    let u1 = add_fp(
+        &mut e,
+        make_footprint(
+            "R1",
+            "fp-zr1",
+            "10k",
+            "/Rounded/",
+            Point::new(mm_f64(50.0), mm_f64(50.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.0),
+            mm_f64(1.5),
+            false,
+        ),
+    );
+    let u2 = add_fp(
+        &mut e,
+        make_footprint(
+            "R2",
+            "fp-zr2",
+            "10k",
+            "/Rounded/",
+            Point::new(mm_f64(60.0), mm_f64(50.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.0),
+            mm_f64(1.5),
+            false,
+        ),
+    );
+
+    let snap = e.snapshot().unwrap();
+    let outcome = arrange_components(
+        &snap,
+        &[u1.clone(), u2.clone()],
+        ArrangeOptions {
+            target: ArrangeTarget::Room,
+            spacing: 0,
+            group_by: ArrangeGroupBy::Auto,
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome.moved.len(), 2);
+    e.apply(outcome.ops).unwrap();
+    let b = e.board().unwrap();
+    let c1 = courtyard(&b.footprints[b.footprints.by_uuid(&u1).unwrap()]);
+    let c2 = courtyard(&b.footprints[b.footprints.by_uuid(&u2).unwrap()]);
+    assert!(
+        c1.max.x <= c2.min.x || c2.max.x <= c1.min.x || c1.max.y <= c2.min.y || c2.max.y <= c1.min.y,
+        "spacing=0 must not overlap interiors: {c1:?} vs {c2:?}"
+    );
+    let room = b.areas().into_iter().find(|a| a.name == "RoundedRoom").unwrap();
+    for u in [&u1, &u2] {
+        let f = &b.footprints[b.footprints.by_uuid(u).unwrap()];
+        assert!(within(&room.outline, &rect_corners(courtyard(f))));
+    }
+
+    // (b) Target rect with a locked part spanning the entire first row, with spacing=0.
+    let (_dir2, mut e2) = new_engine("zero_spacing_blocked");
+    let _blocker = add_fp(
+        &mut e2,
+        make_footprint(
+            "U_BLOCK",
+            "fp-block",
+            "HDR",
+            "",
+            Point::new(mm_f64(27.5), mm_f64(22.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(7.5),
+            mm_f64(2.0),
+            true,
+        ),
+    );
+    let u3 = add_fp(
+        &mut e2,
+        make_footprint(
+            "R3",
+            "fp-zr3",
+            "10k",
+            "",
+            Point::new(mm_f64(5.0), mm_f64(5.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.0),
+            mm_f64(1.5),
+            false,
+        ),
+    );
+    let rect = Rect::from_points(
+        Point::new(mm_f64(20.0), mm_f64(20.0)),
+        Point::new(mm_f64(35.0), mm_f64(35.0)),
+    );
+    let snap2 = e2.snapshot().unwrap();
+    let out2 = arrange_components(
+        &snap2,
+        std::slice::from_ref(&u3),
+        ArrangeOptions {
+            target: ArrangeTarget::Rect(rect),
+            spacing: 0,
+            group_by: ArrangeGroupBy::None,
+        },
+    )
+    .unwrap();
+    assert_eq!(out2.moved, vec!["R3".to_string()]);
+    e2.apply(out2.ops).unwrap();
+    let b2 = e2.board().unwrap();
+    let cy3 = courtyard(&b2.footprints[b2.footprints.by_uuid(&u3).unwrap()]);
+    let cy_block = courtyard(&b2.footprints[b2.footprints.by_uuid(&_blocker).unwrap()]);
+    assert!(
+        cy3.max.x <= cy_block.min.x
+            || cy_block.max.x <= cy3.min.x
+            || cy3.max.y <= cy_block.min.y
+            || cy_block.max.y <= cy3.min.y,
+        "spacing=0 must not overlap blocker interior: {cy3:?} vs {cy_block:?}"
+    );
+    assert!(rect.contains(cy3.min) && rect.contains(cy3.max));
+}
+
+// req: REQ_BRD_124
+#[test]
+fn req_brd_124_arrange_avoids_unselected_and_respects_spacing() {
+    let (_dir, mut e) = new_engine("unselected_obstacle");
+    e.set_outline(ticad_engine::structure::Outline::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 50.0,
+        y1: 50.0,
+        r: 0.0,
+    })
+    .unwrap();
+
+    // Unlocked, unselected footprint sitting inside target_rect near top-left.
+    let u_stay = add_fp(
+        &mut e,
+        make_footprint(
+            "U_STAY",
+            "fp-stay",
+            "IC",
+            "",
+            Point::new(mm_f64(25.0), mm_f64(22.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.5),
+            mm_f64(2.0),
+            false,
+        ),
+    );
+    let u1 = add_fp(
+        &mut e,
+        make_footprint(
+            "R1",
+            "fp-r1",
+            "10k",
+            "",
+            Point::new(mm_f64(5.0), mm_f64(5.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.0),
+            mm_f64(1.0),
+            false,
+        ),
+    );
+    let u2 = add_fp(
+        &mut e,
+        make_footprint(
+            "R2",
+            "fp-r2",
+            "10k",
+            "",
+            Point::new(mm_f64(5.0), mm_f64(10.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.0),
+            mm_f64(1.0),
+            false,
+        ),
+    );
+
+    let spacing = mm_f64(1.0);
+    let target_rect = Rect::from_points(
+        Point::new(mm_f64(20.0), mm_f64(20.0)),
+        Point::new(mm_f64(40.0), mm_f64(40.0)),
+    );
+    let snap = e.snapshot().unwrap();
+    let outcome = arrange_components(
+        &snap,
+        &[u1.clone(), u2.clone()],
+        ArrangeOptions {
+            target: ArrangeTarget::Rect(target_rect),
+            spacing,
+            group_by: ArrangeGroupBy::None,
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome.moved.len(), 2);
+    e.apply(outcome.ops).unwrap();
+
+    let b = e.board().unwrap();
+    assert!(
+        courtyard_overlaps(b).is_empty(),
+        "courtyard_overlaps must be empty when unselected part is inside rect"
+    );
+    let stay_cy = courtyard(&b.footprints[b.footprints.by_uuid(&u_stay).unwrap()]);
+    for u in [&u1, &u2] {
+        let cy = courtyard(&b.footprints[b.footprints.by_uuid(u).unwrap()]);
+        let separated = cy.max.x + spacing <= stay_cy.min.x
+            || stay_cy.max.x + spacing <= cy.min.x
+            || cy.max.y + spacing <= stay_cy.min.y
+            || stay_cy.max.y + spacing <= cy.min.y;
+        assert!(separated, "arranged courtyard {cy:?} too close to unselected {stay_cy:?}");
+    }
+
+    // Also verify target=outside avoids unselected parts already parked to the right of outline.
+    let _parked = add_fp(
+        &mut e,
+        make_footprint(
+            "U_PARKED",
+            "fp-parked",
+            "CONN",
+            "",
+            Point::new(mm_f64(54.0), mm_f64(2.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(3.0),
+            mm_f64(3.0),
+            false,
+        ),
+    );
+    let snap2 = e.snapshot().unwrap();
+    let out_outside = arrange_components(
+        &snap2,
+        &[u1, u2],
+        ArrangeOptions {
+            target: ArrangeTarget::Outside,
+            spacing,
+            group_by: ArrangeGroupBy::None,
+        },
+    )
+    .unwrap();
+    e.apply(out_outside.ops).unwrap();
+    assert!(courtyard_overlaps(e.board().unwrap()).is_empty());
 }
