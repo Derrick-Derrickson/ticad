@@ -3,7 +3,7 @@
 
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use ticad_engine::{Engine, Reply};
@@ -18,6 +18,11 @@ pub fn keep_in_user_state() {
     KEEP_IN_USER_STATE.store(true, Ordering::Relaxed);
 }
 
+/// Where the list is kept: the `ticad` directory of the user's data directory.
+pub fn user_state_dir() -> Option<PathBuf> {
+    ticad_platform::data_dir().map(|d| d.join("ticad"))
+}
+
 /// The registry's recent-projects list.
 #[derive(Clone, Debug)]
 pub struct RecentHandle(Arc<Mutex<RecentProjects>>);
@@ -26,10 +31,10 @@ impl Default for RecentHandle {
     fn default() -> Self {
         let state = KEEP_IN_USER_STATE
             .load(Ordering::Relaxed)
-            .then(ticad_platform::data_dir)
+            .then(user_state_dir)
             .flatten();
         let list = match state {
-            Some(dir) => RecentProjects::in_dir(&dir.join("ticad")),
+            Some(dir) => RecentProjects::in_dir(&dir),
             None => RecentProjects::in_memory(),
         };
         RecentHandle(Arc::new(Mutex::new(list)))

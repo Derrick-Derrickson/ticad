@@ -130,12 +130,10 @@ fn main() {
         return;
     }
     let cmd = args.first().map(String::as_str);
-    // Sessions a user works in keep the recent-projects list; batch verbs (and `run` of anything
-    // but the `project.*` commands) leave it alone.
+    // Sessions a user works in keep the recent-projects list; batch verbs leave it alone.
     let session = match cmd {
         Some("mcp" | "serve") => true,
         Some("gui") => !args.iter().any(|a| a == "--snapshot"),
-        Some("run") => args.get(2).is_some_and(|id| id.starts_with("project.")),
         _ => false,
     };
     if session {
@@ -402,6 +400,15 @@ fn run_command(args: &[String], recover: bool) {
         }
     }
     let mut e = open(&args[1], recover);
+    // The `project.*` commands work on the user's recent list. It is attached after BOARD is open:
+    // `run` is a batch verb, and recording BOARD would make it entry 1 of the list it is asked about.
+    if args[2].starts_with("project.")
+        && let Some(dir) = ticad_edit::commands::recent::user_state_dir()
+        && let Some(d) = e.dispatcher()
+        && let Some(reg) = d.as_any().downcast_ref::<ticad_edit::Registry>()
+    {
+        reg.recent().attach(&dir);
+    }
     let r = e.invoke(&args[2], params);
     if r.is_error {
         eprintln!("ticad run: {}", r.text);
