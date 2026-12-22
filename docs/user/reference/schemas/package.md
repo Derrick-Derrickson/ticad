@@ -48,7 +48,8 @@ Each entry of `files` is a relative path with `/` between its parts, at most 240
 - no leading or trailing `/`, and no empty part;
 - no part that ends with a dot or a space (which also excludes `.` and `..`);
 - no part that is a reserved device name;
-- no two paths that differ only in case, in files or folders, and no file that is also a folder.
+- no two paths that differ only in case, in files or folders, and no file that is also a folder;
+- no file or folder at the root named `package.toml`, in any case.
 
 The archive holds `package.toml`, each listed file once, and optionally entries for their
 folders. An archive with anything else, or with a link or a special file, is refused. Nothing in

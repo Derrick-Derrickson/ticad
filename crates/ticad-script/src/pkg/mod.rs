@@ -8,10 +8,18 @@ mod manifest;
 pub use index::{Index, Package, Release};
 pub use manifest::{Kind, Manifest, PackageId, VersionRange};
 
+use serde::Deserialize;
 use std::fmt;
 
 /// The format number of `package.toml` and of the index that this ticad reads.
 pub const FORMAT: u32 = 1;
+
+/// The format number alone. It is read first, because a later format may have keys and values that
+/// would otherwise be reported as mistakes.
+#[derive(Deserialize)]
+struct Header {
+    format: u32,
+}
 
 /// Why a manifest, an index or an archive listing was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]

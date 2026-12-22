@@ -78,6 +78,13 @@ fn req_ui_233_manifest_and_index_parse_and_validate() {
     ] {
         assert!(Manifest::parse(&with(key, line)).is_err(), "accepted {line}");
     }
+    // A later format is reported as such, even where it has keys or kinds unknown here.
+    let later = with("kind", "kind = \"widget\"\nextra = 1").replace("format = 1", "format = 2");
+    let e = Manifest::parse(&later).unwrap_err().to_string();
+    assert!(e.contains("format 2"), "{e}");
+    let later = r#"{"format":2,"packages":[{"id":"a","kind":"widget"}]}"#;
+    let e = Index::parse(later).unwrap_err().to_string();
+    assert!(e.contains("format 2"), "{e}");
 
     let text = index(&[package("example.parts", &[release("1.0.0", ">=0.3"), release("1.1.0", ">=0.4")])]);
     let i = Index::parse(&text).unwrap();
@@ -125,7 +132,7 @@ fn pkg_rejects_path_traversal_in_file_list() {
     for bad in [
         "", "..", "../x", "a/../../x", "a/..", "./x", "a/./b", "/etc/passwd", "a//b", "a/", r"..\x", r"a\b",
         r"\\host\share", "C:/x", "c:x", "file:stream", "a./b", ".. /x", "x ", "CON", "lib/nul.txt", "com1",
-        "a\tb", "a?b", "caf\u{e9}", "package.toml", "Package.TOML",
+        "a\tb", "a?b", "caf\u{e9}", "package.toml", "Package.TOML", "package.toml/x", "Package.Toml/a/b",
     ] {
         assert!(manifest(&[bad]).is_err(), "accepted {bad:?}");
     }

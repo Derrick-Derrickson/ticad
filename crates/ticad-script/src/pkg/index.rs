@@ -1,7 +1,7 @@
 //! The repository index: the JSON list of the packages a repository offers.
 
 use super::manifest::{check_text, is_safe_path, parse_version};
-use super::{Kind, PackageError, PackageId, VersionRange, FORMAT};
+use super::{Header, Kind, PackageError, PackageId, VersionRange, FORMAT};
 use semver::Version;
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -37,7 +37,6 @@ pub struct Release {
 // Unknown keys are ignored, so that a later ticad can add to format 1.
 #[derive(Deserialize)]
 struct RawIndex {
-    format: u32,
     packages: Vec<RawPackage>,
 }
 
@@ -62,10 +61,12 @@ struct RawRelease {
 impl Index {
     /// Parses an index. One bad entry refuses the whole index, naming the package.
     pub fn parse(json: &str) -> Result<Index, PackageError> {
-        let raw: RawIndex = serde_json::from_str(json).map_err(|e| PackageError::new(format!("index: {e}")))?;
-        if raw.format != FORMAT {
-            return Err(PackageError::new(format!("index format {}: this ticad reads format {FORMAT}", raw.format)));
+        let unreadable = |e: serde_json::Error| PackageError::new(format!("index: {e}"));
+        let header: Header = serde_json::from_str(json).map_err(unreadable)?;
+        if header.format != FORMAT {
+            return Err(PackageError::new(format!("index format {}: this ticad reads format {FORMAT}", header.format)));
         }
+        let raw: RawIndex = serde_json::from_str(json).map_err(unreadable)?;
         let mut ids = HashSet::new();
         let mut packages = Vec::with_capacity(raw.packages.len());
         for p in raw.packages {

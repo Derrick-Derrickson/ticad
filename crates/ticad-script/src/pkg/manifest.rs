@@ -1,7 +1,7 @@
 //! `package.toml`: the description of one package, and the rules that keep its files inside the
 //! install directory.
 
-use super::{PackageError, FORMAT};
+use super::{Header, PackageError, FORMAT};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -94,7 +94,9 @@ pub struct Manifest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawManifest {
-    format: u32,
+    // Checked through `Header`; named here because unknown keys are refused.
+    #[serde(rename = "format")]
+    _format: u32,
     id: String,
     name: String,
     version: String,
@@ -106,10 +108,12 @@ struct RawManifest {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Manifest, PackageError> {
-        let raw: RawManifest = toml::from_str(text).map_err(|e| PackageError::new(format!("{MANIFEST_NAME}: {e}")))?;
-        if raw.format != FORMAT {
-            return Err(PackageError::new(format!("format {}: this ticad reads format {FORMAT}", raw.format)));
+        let unreadable = |e: toml::de::Error| PackageError::new(format!("{MANIFEST_NAME}: {e}"));
+        let header: Header = toml::from_str(text).map_err(unreadable)?;
+        if header.format != FORMAT {
+            return Err(PackageError::new(format!("format {}: this ticad reads format {FORMAT}", header.format)));
         }
+        let raw: RawManifest = toml::from_str(text).map_err(unreadable)?;
         check_text("name", &raw.name)?;
         check_text("licence", &raw.licence)?;
         check_files(&raw.files)?;
@@ -193,7 +197,8 @@ fn check_files(files: &[String]) -> Result<(), PackageError> {
     }
     // Lower-cased name to (spelling, is a directory): one spelling and one use for each name, as a
     // case-insensitive file system has.
-    let mut seen: HashMap<String, (&str, bool)> = HashMap::new();
+    // The manifest's own name is taken from the start, so that no folder can have it.
+    let mut seen: HashMap<String, (&str, bool)> = HashMap::from([(MANIFEST_NAME.to_owned(), (MANIFEST_NAME, false))]);
     for file in files {
         if !is_safe_path(file) {
             return Err(PackageError::new(format!("files: {file:?} is not a plain relative path")));
