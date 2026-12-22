@@ -560,6 +560,8 @@ impl Registry {
             });
             return Reply::error(msg);
         };
+        // For crash records (REQ_UI_274): the ID only, and only of a command that exists.
+        ticad_platform::crash::note_command(&e.spec.id);
         let bound = match bind(&e.spec.id, &e.spec.params, &params, &self.units.get()) {
             Ok(b) => b,
             Err(m) => {

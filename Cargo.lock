@@ -3971,6 +3971,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
+ "ticad-platform",
  "ticad-sexpr",
  "wgpu",
 ]
