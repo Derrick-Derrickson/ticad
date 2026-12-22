@@ -1,9 +1,10 @@
 //! The wire messages of a co-editing session and their binary encoding (ARCH_NET_001).
 //!
 //! A message is `TCCP`, the protocol version (`u16`), a tag byte and the body. Integers are
-//! little-endian; byte strings and lists carry a `u32` length. A message has one encoding. The
-//! operations of a commit are a [`ticad_core::ops_codec`] commit payload, the same bytes the
-//! recovery journal holds. Splitting a stream into messages is the transport's job.
+//! little-endian; byte strings and lists carry a `u32` length. Encoding is canonical: equal
+//! messages give equal bytes. The operations of a commit are a [`ticad_core::ops_codec`] commit
+//! payload, the same bytes the recovery journal holds. Splitting a stream into messages is the
+//! transport's job.
 //!
 //! Everything decoded comes from an untrusted peer: every variable field has a limit, checked on
 //! both sides, and [`Message::decode`] returns an error rather than panic.
@@ -912,6 +913,44 @@ mod tests {
         ];
         for message in too_long {
             assert!(matches!(message.encode(), Err(ProtoError::TooLong(_))), "{message:?}");
+        }
+        let object = ItemRef::new(ItemKind::Via, "v1");
+        let over_count = [
+            Message::Rejected {
+                client_seq: 0,
+                reason: RejectReason::Conflict,
+                objects: vec![object; MAX_OBJECTS + 1],
+            },
+            Message::Deltas {
+                commits: vec![
+                    Accepted { ops: commit_ops(Vec::new()), ..accepted(1) };
+                    MAX_COMMITS + 1
+                ],
+            },
+            Message::Presence(Presence {
+                selection: Some(vec![String::new(); MAX_OBJECTS + 1]),
+                ..Presence::default()
+            }),
+        ];
+        for message in over_count {
+            assert!(matches!(message.encode(), Err(ProtoError::TooLong(_))));
+        }
+        // The net table delta, refused by the sender and by the receiver.
+        let nets = |added_nets, removed_nets| CommitOps { ops: Vec::new(), added_nets, removed_nets };
+        for ops in [
+            nets(vec![long(MAX_NET_NAME_BYTES)], 0),
+            nets(vec![String::new(); MAX_NETS + 1], 0),
+            nets(Vec::new(), MAX_NETS + 1),
+        ] {
+            let blob = ops_codec::encode_commit(&ops.ops, &ops.added_nets, ops.removed_nets)
+                .expect("encodes");
+            let message = Message::Commit { author: 1, client_seq: 1, base_seq: 0, ops };
+            assert!(matches!(message.encode(), Err(ProtoError::TooLong(_))));
+            let mut bytes = header(TAG_COMMIT);
+            bytes.extend([0; 20]);
+            bytes.extend((blob.len() as u32).to_le_bytes());
+            bytes.extend(blob);
+            assert!(matches!(Message::decode(&bytes), Err(ProtoError::TooLong(_))));
         }
         // A declared length over the limit is refused before anything is read or reserved.
         let mut bytes = header(TAG_HELLO);
