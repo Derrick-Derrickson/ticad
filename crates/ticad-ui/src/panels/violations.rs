@@ -646,6 +646,7 @@ pub fn drc_check_display_title(id: &str) -> String {
         "component_over_cutout" => tr!("drc-check-component-over-cutout", context: "DRC check display title"),
         "component_in_keepout" => tr!("drc-check-component-in-keepout", context: "DRC check display title"),
         "component_outside_keepin" => tr!("drc-check-component-outside-keepin", context: "DRC check display title"),
+        "component_outside_room" => tr!("drc-check-component-outside-room", context: "DRC check display title"),
         "text_height" => tr!("drc-check-text-height", context: "DRC check display title"),
         "text_thickness" => tr!("drc-check-text-thickness", context: "DRC check display title"),
         "text_on_edge_cuts" => tr!("drc-check-text-on-edge-cuts", context: "DRC check display title"),

@@ -43,14 +43,14 @@ pub fn overhang_allowed(f: &Footprint) -> bool {
 }
 
 /// A component's shape: the rings tested, and their box.
-struct Shape {
-    rings: Vec<Vec<Point>>,
-    rect: Rect,
+pub(crate) struct Shape {
+    pub(crate) rings: Vec<Vec<Point>>,
+    pub(crate) rect: Rect,
     /// What the rings are, for the message: `courtyard`, `fabrication outline` or `pads' bounds`.
-    basis: &'static str,
+    pub(crate) basis: &'static str,
 }
 
-fn shape_of(f: &Footprint) -> Option<Shape> {
+pub(crate) fn shape_of(f: &Footprint) -> Option<Shape> {
     let (crtyd, fab) = if f.layer == LayerId::B_CU { (LayerId::B_CRTYD, LayerId::B_FAB) } else { (LayerId::F_CRTYD, LayerId::F_FAB) };
     let closed = |side: LayerId| f.courtyard(side).map(|p| p.rings).filter(|r| !r.is_empty());
     let (rings, basis) = if let Some(r) = closed(crtyd) {
@@ -79,7 +79,7 @@ fn shapes(board: &Board, scope: Region) -> Vec<(usize, Shape)> {
         .collect()
 }
 
-fn violation(board: &Board, kind: &'static str, rule: String, fi: usize) -> Violation {
+pub(crate) fn violation(board: &Board, kind: &'static str, rule: String, fi: usize) -> Violation {
     let f = board.footprints.nth(fi).expect("footprint index");
     Violation::new(board, kind, rule, vec![ItemRef::Footprint(fi as u32)], f.pos, Some(f.layer), None, None)
 }

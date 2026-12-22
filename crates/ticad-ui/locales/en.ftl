@@ -1121,6 +1121,7 @@ drc-check-component-outside-board = Component Outside Board
 drc-check-component-over-cutout = Component Over Cut-out
 drc-check-component-in-keepout = Component in Keep-out
 drc-check-component-outside-keepin = Component Outside Placement Area
+drc-check-component-outside-room = Component Outside Room
 drc-check-text-height = Text Height
 drc-check-text-thickness = Text Thickness
 drc-check-text-on-edge-cuts = Text on Edge.Cuts
