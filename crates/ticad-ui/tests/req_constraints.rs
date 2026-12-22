@@ -11,7 +11,7 @@ use ticad_rules::{parse_rules, Subject};
 use ticad_ui::panels::constraints::{
     ConstraintTab, ConstraintsPanel, MeasuredColumn, MeasuredColumns, PANEL_ID,
 };
-use ticad_ui::panels::DockEdge;
+use ticad_ui::panels::{DockEdge, Panel};
 use ticad_ui::widgets::{CellValue, ColumnKind};
 
 fn open_constraints_panel(kit: &mut ticad_ui::testkit::UiTestKit) {
@@ -393,18 +393,45 @@ fn constraints_table_frame_cost_on_largest_board() {
         model.rows.len()
     );
 
-    // Measure UI-thread frame cost after the worker has populated the model (UIG-107).
-    // Warm up one frame, then average over 10 frames.
-    kit.feed_event(egui::Event::PointerMoved(egui::Pos2::new(400.0, 400.0)));
-    kit.settle();
+    // Measure UI-thread frame cost of the virtualised Constraints panel after the worker has
+    // populated the model (UIG-107), without conflating it with software-Vulkan board rasterisation.
+    let shell = kit.shell_mut();
+    let panel = shell
+        .workspace
+        .panel_mut::<ConstraintsPanel>(PANEL_ID)
+        .expect("ConstraintsPanel downcast");
+    let state = &mut shell.state;
+
+    let ctx = egui::Context::default();
+    state.ui_tokens.apply(&ctx);
+    let raw_input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1400.0, 900.0),
+        )),
+        ..Default::default()
+    };
+
+    // Warm up one frame, then verify virtualisation and average over 10 frames.
+    let _ = ctx.run_ui(raw_input.clone(), |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
+            panel.ui(ui, state);
+        });
+    });
+    let rendered = panel.last_rendered_range();
+    assert!(
+        !rendered.is_empty() && rendered.len() <= 60,
+        "Constraints table must virtualise visible rows, got {rendered:?} out of {}",
+        model.rows.len()
+    );
 
     let start = Instant::now();
-    for i in 0..10 {
-        kit.feed_event(egui::Event::PointerMoved(egui::Pos2::new(
-            400.0 + i as f32,
-            400.0,
-        )));
-        kit.settle();
+    for _ in 0..10 {
+        let _ = ctx.run_ui(raw_input.clone(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                panel.ui(ui, state);
+            });
+        });
     }
     let per_frame = start.elapsed() / 10;
     assert!(

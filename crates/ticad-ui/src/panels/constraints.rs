@@ -1025,6 +1025,11 @@ impl ConstraintsPanel {
         self.computed.as_ref().map(|c| Arc::clone(&c.model))
     }
 
+    /// Range of table entries laid out in the most recent frame.
+    pub fn last_rendered_range(&self) -> std::ops::Range<usize> {
+        self.table_state.last_rendered_range()
+    }
+
     /// Apply an in-cell edit directly (used by UI and integration tests).
     pub fn apply_cell_edit_for_test(
         &self,
