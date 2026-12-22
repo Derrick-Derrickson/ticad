@@ -124,15 +124,41 @@ class UigMatrixTest(unittest.TestCase):
         self.assertFalse((self.root / uig_matrix.MATRIX).exists())
 
     def test_update_keeps_filled_cells_and_adds_new_screens(self):
-        self.filled()
+        before = self.filled()
+        before[0].update(status="not applicable", reason="no canvas", evidence="shot.png",
+                         task="T5.099")
+        save(self.root, before)
         self.put(uig_matrix.SCREENS, SCREENS + "dialog.new,dialog,new.rs,T5.070\n")
         rc, out = run(self.root)
         self.assertEqual(rc, 0, out)
         rows = matrix(self.root)
         self.assertEqual(len(rows), 280)
-        by_screen = {(r["screen"], r["status"], r["task"]) for r in rows}
-        self.assertEqual(by_screen, {("panel.layers", "pass", "T5.061"),
-                                     ("dialog.new", "", "T5.070")})
+        self.assertEqual(rows[:140], before)
+        added = {(r["screen"], r["status"], r["task"]) for r in rows[140:]}
+        self.assertEqual(added, {("dialog.new", "", "T5.070")})
+
+    def test_update_drops_stale_rows_and_prints_what_was_filled_in(self):
+        rows = self.filled()
+        save(self.root, rows + [dict(rows[0], screen="gone", status="", evidence="old.png")])
+        rc, out = run(self.root)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("dropped UIG-001 gone (old.png)", out)
+        self.assertEqual(matrix(self.root), rows)
+
+    def test_reads_a_matrix_saved_with_a_byte_order_mark(self):
+        self.filled()
+        path = self.root / uig_matrix.MATRIX
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes().replace(b"\n", b"\r\n"))
+        rc, out = run(self.root, "--check")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_file_that_is_not_utf8_is_reported_without_a_traceback(self):
+        self.filled()
+        (self.root / uig_matrix.MATRIX).write_bytes(b"\xff\xfe")
+        for args in ([], ["--check"]):
+            rc, out = run(self.root, *args)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("uig_matrix: ", out)
 
     def test_update_refuses_to_drop_screen_rows_without_a_catalogue(self):
         self.filled()

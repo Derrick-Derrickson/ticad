@@ -10,7 +10,7 @@ python3 scripts/uig_matrix.py --check  # exit 1 on any empty or failing cell; wr
 ```
 
 The script keeps what you have filled in. It drops the rows of a rule or screen that no longer
-exists and names each dropped row that had a status. Run it after the guide or the catalogue
+exists and prints each dropped row that had a status, reason or evidence. Run it after the guide or the catalogue
 changes, then review the diff. Rows are ordered by screen, then by rule.
 
 `screens.csv` is written by the screenshot harness (task T5.018). The script takes the first

@@ -52,7 +52,7 @@ def read_screens(path):
     """Returns {screen ID: owning task}. The ID is the first column of the catalogue."""
     if not path.exists():
         return {}
-    with open(path, newline="", encoding="utf-8") as f:
+    with open(path, newline="", encoding="utf-8-sig") as f:
         rows = [row for row in csv.reader(f) if any(cell.strip() for cell in row)]
     if not rows:
         return {}
@@ -67,7 +67,8 @@ def read_screens(path):
 
 
 def read_matrix(path):
-    with open(path, newline="", encoding="utf-8") as f:
+    # A spreadsheet may save the file with a byte order mark.
+    with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         if tuple(reader.fieldnames or ()) != COLUMNS:
             raise MatrixError(f"{path}: the header must be {','.join(COLUMNS)}")
@@ -100,8 +101,9 @@ def update(rules, screens, path):
         row["task"] = row["task"] or screens.get(screen, "")
         rows.append(row)
     for row in old.values():
-        if row["status"]:
-            print(f"dropped {row['rule']} {row['screen']} ({row['status']}): "
+        filled = [row[c] for c in ("status", "reason", "evidence") if row[c].strip()]
+        if filled:
+            print(f"dropped {row['rule']} {row['screen']} ({'; '.join(filled)}): "
                   "no such rule or screen", file=sys.stderr)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
@@ -165,7 +167,7 @@ def main(argv=None):
             print(f"{MATRIX}: {count} rows, {len(rules)} rules, {len(screens)} screens")
             return 0
         problems = check(rules, screens, args.root / MATRIX)
-    except (MatrixError, OSError, csv.Error) as error:
+    except (MatrixError, OSError, UnicodeError, csv.Error) as error:
         print(f"uig_matrix: {error}", file=sys.stderr)
         return 1
     for problem in problems:
