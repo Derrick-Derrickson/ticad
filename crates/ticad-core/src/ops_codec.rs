@@ -862,6 +862,10 @@ impl Codec for BoardPart {
             BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
             BoardPart::Guides(g) => { enc.u8(17); g.encode(enc); }
             BoardPart::ViaStructures(v) => { enc.u8(18); v.encode(enc); }
+            BoardPart::NeverMoved(n) => {
+                enc.u8(19);
+                n.iter().cloned().collect::<Vec<String>>().encode(enc);
+            }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -885,6 +889,7 @@ impl Codec for BoardPart {
             16 => Ok(BoardPart::ZoneDegassing(BTreeMap::<String, ZoneDegassing>::decode(dec)?)),
             17 => Ok(BoardPart::Guides(GuideSet::decode(dec)?)),
             18 => Ok(BoardPart::ViaStructures(ticad_model::via_structure::ViaStructureSet::decode(dec)?)),
+            19 => Ok(BoardPart::NeverMoved(Vec::<String>::decode(dec)?.into_iter().collect())),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }

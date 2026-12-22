@@ -1448,3 +1448,13 @@ constraints-empty-groups = No net groups defined.
 constraints-commit-set = Set constraint
 constraints-commit-clear = Clear constraint
 constraints-batch-disconnected = Failed to apply constraint update.
+
+# Unplaced Components panel (T3.026)
+panel-unplaced-title = Unplaced Components
+panel-unplaced-no-board = Open a board to view unplaced components.
+unplaced-loading = Scanning unplaced components…
+unplaced-empty = All components are placed.
+unplaced-col-reference = Reference
+unplaced-col-value = Value
+unplaced-col-footprint = Footprint
+unplaced-col-sheet = Sheet

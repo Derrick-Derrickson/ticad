@@ -1450,3 +1450,13 @@ constraints-empty-groups = [Ñø ñēŧ ğřøŭpş đēfīñēđ. ······�
 constraints-commit-set = [Şēŧ čøñşŧřåīñŧ ··]
 constraints-commit-clear = [Čŀēåř čøñşŧřåīñŧ ···]
 constraints-batch-disconnected = [Fåīŀēđ ŧø åppŀŷ čøñşŧřåīñŧ ŭpđåŧē. ·······]
+
+# Unplaced Components panel (T3.026)
+panel-unplaced-title = [Ŭñpŀåčēđ Čømpøñēñŧş ···]
+panel-unplaced-no-board = [Øpēñ å þøåřđ ŧø vīēŵ ŭñpŀåčēđ čømpøñēñŧş. ········]
+unplaced-loading = [Şčåññīñğ ŭñpŀåčēđ čømpøñēñŧş… ······]
+unplaced-empty = [Åŀŀ čømpøñēñŧş åřē pŀåčēđ. ·····]
+unplaced-col-reference = [Řēfēřēñčē ·]
+unplaced-col-value = [Våŀŭē ·]
+unplaced-col-footprint = [Føøŧpřīñŧ ·]
+unplaced-col-sheet = [Şħēēŧ ·]
