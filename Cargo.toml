@@ -25,6 +25,7 @@ members = [
     "crates/ticad-edit",
     "crates/ticad-fab",
     "crates/ticad-platform",
+    "crates/ticad-fetch",
     "crates/ticad-script",
     "crates/ticad-testkit",
     "apps/ticad",
@@ -34,6 +35,7 @@ members = [
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/Derrick-Derrickson/ticad"
 
 # Keep debug builds small: line tables for our crates (backtraces keep file:line),
 # no debug info for dependencies.
