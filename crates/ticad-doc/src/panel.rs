@@ -4,6 +4,7 @@
 //! A panel holds no board geometry of its own. Each [`Instance`] names a source board and where a
 //! copy of it goes; the sources are read when the instance is added and are never written.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -95,6 +96,11 @@ impl Panel {
         Panel { dir: dir.into(), instances: Vec::new(), sources: BTreeMap::new(), extra: Vec::new() }
     }
 
+    /// The directory the source paths are relative to.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn instances(&self) -> &[Instance] {
         &self.instances
     }
@@ -156,6 +162,9 @@ impl Panel {
         let range = 0..=MAX_OFFSET;
         if !range.contains(&spacing.x) || !range.contains(&spacing.y) {
             return Err(PanelError("the spacing is negative or out of range".to_owned()));
+        }
+        if at.x.unsigned_abs().max(at.y.unsigned_abs()) > MAX_OFFSET as u64 {
+            return Err(PanelError("the position is out of range".to_owned()));
         }
         let size = outline_of(&*self.read_source(board)?, &Transform::default());
         if size.is_empty() {
@@ -251,6 +260,24 @@ fn transform_graphics(graphics: Vec<Graphic>, t: &Transform, pairs: &LayerPairs)
     f.graphics
 }
 
+/// Keeps an outline-font text's glyphs, which the plain flip would drop for the stroke font:
+/// mirrored with the text, and marked as belonging to its new shape.
+fn carry_text_outline(was: &TextItem, now: &mut TextItem) {
+    let Some(mut cache) = was.outline.clone().filter(|c| c.key == was.shape_key()) else { return };
+    if now.style.mirrored != was.style.mirrored {
+        cache.angle = norm_angle(-cache.angle);
+        cache.polygons.iter_mut().flatten().for_each(|p| p.x = -p.x);
+    }
+    cache.key = now.shape_key();
+    now.outline = Some(cache);
+}
+
+fn carry_outline(was: &Graphic, now: &mut Graphic) {
+    if let (GraphicGeom::Text { item: was, .. }, GraphicGeom::Text { item: now, .. }) = (&was.geom, &mut now.geom) {
+        carry_text_outline(was, now);
+    }
+}
+
 /// Copies the settings that a board has once, from the first source.
 fn settings(out: &mut Board, first: &Board) {
     out.version = first.version;
@@ -296,6 +323,8 @@ struct Copy<'a> {
     resolve: bool,
     /// Flattened net of each source net.
     nets: Vec<NetId>,
+    /// How often each source UUID has named an item. A source file may repeat one.
+    seen: RefCell<BTreeMap<String, u32>>,
 }
 
 impl<'a> Copy<'a> {
@@ -310,16 +339,21 @@ impl<'a> Copy<'a> {
             pairs.0.extend(copper.iter().take(half).zip(copper.iter().rev()).map(|(a, b)| (*a, *b)));
             pairs.0.extend(source.layer_pairs.0.iter().copied());
         }
-        Copy { id: i.id, t: i.transform, source, pairs, resolve: source.vars != first.vars, nets: Vec::new() }
+        Copy { id: i.id, t: i.transform, source, pairs, resolve: source.vars != first.vars, nets: Vec::new(), seen: RefCell::default() }
     }
 
     fn uuid(&self, old: &str) -> String {
         derive(self.id, old)
     }
 
-    /// The new UUID of an item; one without a UUID is named by its kind and position.
+    /// The new UUID of an item; one without a UUID is named by its kind and position. A repeat of
+    /// a source UUID gets its own; what refers to that UUID refers to the first item.
     fn item(&self, old: &str, kind: &str, index: usize) -> String {
-        if old.is_empty() { self.uuid(&format!("#{kind}/{index}")) } else { self.uuid(old) }
+        let name = if old.is_empty() { format!("#{kind}/{index}") } else { old.to_owned() };
+        let mut seen = self.seen.borrow_mut();
+        let n = seen.entry(name.clone()).or_insert(0);
+        *n += 1;
+        if *n == 1 { self.uuid(&name) } else { self.uuid(&format!("{name}#{n}")) }
     }
 
     fn net_name(&self, name: &str) -> String {
@@ -461,13 +495,36 @@ impl<'a> Copy<'a> {
 
     fn map_zone(&self, z: &mut Zone, point: impl Fn(Point) -> Point) {
         z.outline.iter_mut().flatten().for_each(|p| *p = point(*p));
-        let fills = z.fills.iter().map(|(l, ring)| (self.layer(*l), ring.iter().map(|&p| point(p)).collect())).collect();
-        z.fills = Arc::new(fills);
+        // A mirror turns a ring's winding round, which the copper checks read.
+        let ring = |ring: &[Point]| {
+            let mut out: Vec<Point> = ring.iter().map(|&p| point(p)).collect();
+            if self.t.mirror {
+                out.reverse();
+            }
+            out
+        };
+        z.fills = Arc::new(z.fills.iter().map(|(l, r)| (self.layer(*l), ring(r))).collect());
     }
 
     fn footprints(&self, out: &mut Board) {
         for (n, source) in self.source.footprints.iter().enumerate() {
             let mut f = source.clone();
+            // Keep-upright would turn a turned copy's text about its anchor, so that it no longer
+            // covers what it covers on the source. The copy keeps the direction the source shows.
+            if self.t.mirror || self.t.rotation != 0.0 {
+                for g in &mut f.graphics {
+                    if let GraphicGeom::Text { item, .. } = &mut g.geom
+                        && item.frame.is_none()
+                        && item.style.keep_upright
+                    {
+                        let a = item.angle.rem_euclid(360.0);
+                        if a > 90.0 && a <= 270.0 {
+                            item.angle = norm_angle(item.angle + 180.0);
+                        }
+                        item.style.keep_upright = false;
+                    }
+                }
+            }
             // Zones and barcodes are in the footprint's frame, which a mirror turns over.
             for (i, z) in f.zones.iter_mut().enumerate() {
                 self.zone(z, i);
@@ -532,8 +589,12 @@ impl<'a> Copy<'a> {
                 {
                     item.text.clone_from(&resolved.text);
                 }
+                carry_outline(was, g);
                 self.graphic_fields(g, &format!("{key}/graphic"), i);
             }
+            // The artwork holds the source's designator as a plain text, so the reference field is
+            // hidden: shown, a saved board would print both.
+            f.fields.iter_mut().filter(|f| f.name == "Reference").for_each(|f| f.visible = false);
             f.uuid = key;
             out.footprints.push(f);
         }
@@ -601,8 +662,8 @@ impl<'a> Copy<'a> {
 
     /// A board-level text through the same transform as graphics.
     fn text(&self, item: &TextItem) -> TextItem {
-        let mut item = if self.resolve { resolved_text(self.source, None, item).into_owned() } else { item.clone() };
-        item.outline = if self.t.mirror { None } else { item.outline };
+        let was = item;
+        let item = if self.resolve { resolved_text(self.source, None, item).into_owned() } else { item.clone() };
         let g = Graphic {
             layer: item.layer,
             width: 0,
@@ -612,7 +673,10 @@ impl<'a> Copy<'a> {
             geom: GraphicGeom::Text { item: item.clone(), face: None },
         };
         match transform_graphics(vec![g], &self.t, &self.pairs).pop().map(|g| g.geom) {
-            Some(GraphicGeom::Text { item, .. }) => item,
+            Some(GraphicGeom::Text { item: mut moved, .. }) => {
+                carry_text_outline(was, &mut moved);
+                moved
+            }
             _ => item,
         }
     }
@@ -633,7 +697,8 @@ impl<'a> Copy<'a> {
         let graphics = self.source.graphics.iter().map(|g| {
             if self.resolve { resolved_graphic(self.source, None, g).into_owned() } else { g.clone() }
         });
-        for (n, mut g) in transform_graphics(graphics.collect(), &self.t, &self.pairs).into_iter().enumerate() {
+        for (n, (mut g, was)) in transform_graphics(graphics.collect(), &self.t, &self.pairs).into_iter().zip(&self.source.graphics).enumerate() {
+            carry_outline(was, &mut g);
             self.graphic_fields(&mut g, "graphic", n);
             out.graphics.push(g);
         }

@@ -41,6 +41,7 @@ fn corpus_board(dir: &Dir, rel: &str) -> Option<String> {
 }
 
 const ECC83: &str = "ecc83/ecc83-pp.kicad_pcb";
+const MIXER: &str = "multichannel/multichannel_mixer.kicad_pcb";
 const PIC: &str = "pic_programmer/pic_programmer.kicad_pcb";
 
 /// The box of the board's outline centre lines, computed here rather than by the panel.
@@ -121,6 +122,19 @@ fn req_out_130_panel_step_and_repeat() {
                     .collect::<Vec<_>>()
             };
             assert_eq!(texts(&copy.graphics), texts(&f.graphics));
+            // Each footprint text is drawn where the source draws it, keep-upright or not.
+            for (g, c) in f.graphics.iter().zip(&copy.graphics) {
+                if let (GraphicGeom::Text { item: was, .. }, GraphicGeom::Text { item: now, .. }) = (&g.geom, &c.geom) {
+                    let drawn = |i: &ticad_model::annot::TextItem| {
+                        let item = ticad_model::annot::vars::resolved_text(&source, Some(f), i).into_owned();
+                        item.layout(Point::ZERO, 0.0).bbox
+                    };
+                    let (a, b) = (drawn(was).map(&at), drawn(now));
+                    let middle = |q: [Point; 4]| Point::new(q.iter().map(|p| p.x).sum::<i64>() / 4, q.iter().map(|p| p.y).sum::<i64>() / 4);
+                    let d = middle(a) - middle(b);
+                    assert!(d.x.abs() <= 1_000 && d.y.abs() <= 1_000, "{} text {} is off by {d:?}", copy.reference, was.text);
+                }
+            }
             for (p, q) in f.pads.iter().zip(&copy.pads) {
                 assert_eq!(q.pos, at(p.pos), "pad {}.{}", copy.reference, p.number);
                 let net = source.net_name(p.net);
@@ -268,6 +282,8 @@ fn panel_mirrored_copy_reverses_the_inner_layers() {
   (gr_rect (start 0 0) (end 20 10) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))
   (gr_text "T" (at 2 3) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000002") (effects (font (size 1 1) (thickness 0.15))))
   (segment (start 1 1) (end 5 1) (width 0.2) (layer "In1.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000003"))
+  (gr_text "K" (at 4 4) (layer "F.SilkS") (uuid "00000000-0000-0000-0000-000000000005") (effects (font (face "Absent") (size 1 1) (thickness 0.15)))
+    (render_cache "K" 0 (polygon (pts (xy 4 4) (xy 5 4) (xy 5 3)))))
   (via blind (at 5 1) (size 0.6) (drill 0.3) (layers "F.Cu" "In1.Cu") (net 1) (uuid "00000000-0000-0000-0000-000000000004"))
 )"#;
     std::fs::write(dir.0.join("four.kicad_pcb"), board).unwrap();
@@ -282,4 +298,84 @@ fn panel_mirrored_copy_reverses_the_inner_layers() {
     assert_eq!((via.layers.0.name(), via.layers.1.name()), ("In2.Cu".to_owned(), "B.Cu".to_owned()));
     let text = flat.texts.iter().next().unwrap();
     assert_eq!((text.layer.name(), text.at, text.style.mirrored), ("B.SilkS".to_owned(), Point::mm(-2.0, 3.0), true));
+    let glyphs = flat.texts.iter().find(|t| t.text == "K").unwrap().layout(Point::ZERO, 0.0).outline;
+    assert_eq!(glyphs, vec![vec![Point::mm(-4.0, 4.0), Point::mm(-5.0, 4.0), Point::mm(-5.0, 3.0)]]);
+}
+
+/// What the board prints from its footprints' texts, sorted.
+fn printed(b: &Board) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = b
+        .footprints
+        .iter()
+        .flat_map(|f| {
+            f.graphics.iter().filter_map(|g| match &g.geom {
+                GraphicGeom::Text { item, .. } => Some((g.layer.name(), ticad_model::annot::vars::resolved_text(b, Some(f), item).text.clone())),
+                _ => None,
+            })
+        })
+        // The board writer shows a new footprint's hidden footprint filters on Dwgs.User.
+        .filter(|(layer, _)| layer != "Dwgs.User")
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn panel_flattened_board_saves_and_reads_back() {
+    let dir = Dir::new("save");
+    let Some(name) = corpus_board(&dir, ECC83) else { return };
+    let (source, tree) = load(dir.0.join(&name)).unwrap();
+    let mut panel = Panel::new(&dir.0);
+    let ids = panel.array(&name, 1, 2, Point::new(5_000_000, 5_000_000), Point::ZERO).unwrap();
+    panel.orient(ids[1], 90.0, true).unwrap();
+    let flat = panel.flatten();
+
+    let out = dir.0.join("flat.kicad_pcb");
+    std::fs::write(&out, ticad_sexpr::to_compact(&ticad_core::save::update_tree(&tree, &source, &flat))).unwrap();
+    let again = load(&out).unwrap().0;
+    assert_eq!(again.footprints.len(), flat.footprints.len());
+    assert_eq!(again.tracks.len(), flat.tracks.len());
+    assert_eq!(again.graphics.len(), flat.graphics.len());
+    // Each copy prints what the source prints: no panel reference beside the board's own.
+    let mut twice: Vec<(String, String)> = printed(&source);
+    twice.extend(printed(&source).into_iter().map(|(layer, text)| (layer.replace("F.", "?.").replace("B.", "F.").replace("?.", "B."), text)));
+    twice.sort();
+    assert_eq!(printed(&again), twice);
+    for f in &source.footprints {
+        assert!(again.footprint(&format!("{}_{}", f.reference, ids[1])).is_some());
+    }
+}
+
+#[test]
+fn panel_mirrored_zone_fills_keep_their_connection_widths() {
+    let dir = Dir::new("fills");
+    let Some(name) = corpus_board(&dir, MIXER) else { return };
+    let mut panel = Panel::new(&dir.0);
+    panel.add_instance(&name, Transform { mirror: true, ..Transform::default() }).unwrap();
+    let narrow = |b: &Board| ticad_drc::run_board(b, &ticad_drc::DrcOptions::default()).iter().filter(|v| v.kind == "connection_width").count();
+    assert_eq!(narrow(&panel.flatten()), narrow(&load(dir.0.join(&name)).unwrap().0));
+}
+
+#[test]
+fn panel_gives_repeated_source_uuids_their_own() {
+    let dir = Dir::new("repeat");
+    let line = r#"(gr_line (start 0 0) (end 20 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-0000-0000-000000000001"))"#;
+    let board = format!(r#"(kicad_pcb (version 20241229) (generator "test") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)) (net 0 "") {line} {line})"#);
+    std::fs::write(dir.0.join("twice.kicad_pcb"), board).unwrap();
+    let mut panel = Panel::new(&dir.0);
+    panel.add_instance("twice.kicad_pcb", Transform::default()).unwrap();
+    let flat = panel.flatten();
+    let uuids: HashSet<&str> = flat.graphics.iter().map(|g| g.uuid.as_str()).collect();
+    assert_eq!(uuids.len(), 2);
+}
+
+#[test]
+fn panel_refuses_bad_positions_and_a_file_beside_other_boards() {
+    let dir = Dir::new("place");
+    let elsewhere = Dir::new("elsewhere");
+    let Some(name) = corpus_board(&dir, ECC83) else { return };
+    let mut panel = Panel::new(&dir.0);
+    assert!(panel.array(&name, 2, 2, Point::ZERO, Point::new(i64::MAX, i64::MIN)).is_err());
+    panel.add_instance(&name, Transform::default()).unwrap();
+    assert!(panel_file::save(&panel, &elsewhere.0.join("p.ticad_panel")).is_err());
 }

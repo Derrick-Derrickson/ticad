@@ -102,6 +102,11 @@ pub fn load(path: &Path) -> Result<Panel, PanelError> {
 
 /// Writes a panel file atomically. A file that already holds the same bytes is left alone.
 pub fn save(panel: &Panel, path: &Path) -> Result<(), PanelError> {
+    let real = |dir: &Path| std::fs::canonicalize(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }).ok();
+    let parent = path.parent().unwrap_or(Path::new(""));
+    if panel.instances().iter().any(|i| Path::new(&i.board).is_relative()) && real(parent) != real(panel.dir()) {
+        return Err(PanelError(format!("{}: the panel's board paths are relative to another directory", path.display())));
+    }
     let text = to_text(panel);
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(());
