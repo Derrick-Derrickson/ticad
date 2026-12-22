@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use ticad_core::lock::is_locked;
 use ticad_core::{Op, Snapshot};
+use ticad_model::board::GraphicGeom;
 use ticad_model::footprint::Footprint;
 use ticad_model::item::Item;
 use ticad_model::layer::LayerId;
@@ -177,9 +178,18 @@ fn cmp_axis(a: Nm, b: Nm, asc: bool) -> Ordering {
 }
 
 fn update_footprint_reference(fp: &mut Footprint, new_ref: String) {
+    let old_ref = fp.reference.clone();
     fp.reference = new_ref.clone();
     if let Some(rf) = fp.field_mut("Reference") {
-        rf.text = new_ref;
+        rf.text = new_ref.clone();
+    }
+    for g in &mut fp.graphics {
+        if let GraphicGeom::Text { item, .. } = &mut g.geom
+            && !old_ref.is_empty()
+            && item.text == old_ref
+        {
+            item.text = new_ref.clone();
+        }
     }
 }
 
