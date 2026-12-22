@@ -109,6 +109,11 @@ fn fabmodel_feature_counts_match_gerber_output() {
             let layer = m.layers.iter().find(|l| l.name.replace('.', "_") == stem
                 || (stem == "F_Silkscreen" && l.layer == LayerId::F_SILKS)
                 || (stem == "B_Silkscreen" && l.layer == LayerId::B_SILKS));
+            // A Gerber file with no model layer must draw nothing, lines included.
+            assert!(
+                layer.is_some() || !text.lines().any(|l| l.ends_with("D01*") || l.ends_with("D03*")),
+                "{name} {stem}: the model lacks this layer"
+            );
             let (mut model_flashes, mut model_regions) = (Vec::new(), 0);
             if let Some(layer) = layer {
                 compared += 1;
@@ -282,4 +287,16 @@ fn fabmodel_carries_net_and_component_attributes() {
         ..FabOptions::default()
     };
     assert!(FabModel::from_snapshot(&snap, &unknown).is_err());
+}
+
+#[test]
+fn fabmodel_skips_a_polygon_without_points() {
+    let empty = r#"(gr_poly (pts) (stroke (width 0.1) (type solid)) (fill no) (layer "F.SilkS"))"#;
+    let text = BOARD.trim_end().strip_suffix(')').unwrap();
+    let tree = ticad_model::read::parse_parallel(&format!("{text}{empty})")).unwrap();
+    let b = ticad_model::read::from_sexpr(&tree).unwrap();
+    assert_eq!(b.graphics.len(), board().graphics.len() + 1, "the reader keeps the polygon");
+    let got = model(&Snapshot::new(Arc::new(b), "b"));
+    let want = model(&Snapshot::new(Arc::new(board()), "b"));
+    assert_eq!(got.layers, want.layers);
 }

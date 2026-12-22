@@ -446,7 +446,7 @@ fn layers(b: &Board, map: &NetMap) -> Vec<FabLayer> {
             let mut out = Vec::new();
             let mut ops = Vec::new();
             for w in tile.iter() {
-                if push_arcs(b, w, l, map, &mut out) {
+                if is_empty_polygon(w) || push_arcs(b, w, l, map, &mut out) {
                     continue;
                 }
                 work_ops(w, b, conn.as_ref(), l, &openings, &settings, &mut ops);
@@ -476,6 +476,12 @@ fn layers(b: &Board, map: &NetMap) -> Vec<FabLayer> {
             features,
         })
         .collect()
+}
+
+/// Tells whether `w` is a polygon without points. It draws nothing, and the Gerber conversion
+/// cannot take one with a stroke width.
+fn is_empty_polygon(w: &Work) -> bool {
+    matches!(w, Work::Graphic(g) if matches!(&g.geom, GraphicGeom::Poly(pts) if pts.is_empty()))
 }
 
 /// Returns the attributes for features that `w` draws on layer `l`.
