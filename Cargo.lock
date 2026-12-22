@@ -3777,6 +3777,7 @@ dependencies = [
  "ticad-engine",
  "ticad-fab",
  "ticad-geom",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
