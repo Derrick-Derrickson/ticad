@@ -17,7 +17,7 @@ pub use journal::{
     JournalHeader, RealJournalFs, RecordPayload, board_hash,
 };
 pub use pathvars::{PROJECT_DIR_VAR, PathVarError, PathVars, read_user_vars, vars_from_table};
-pub use project::{Project, ProjectError};
+pub use project::{Project, ProjectError, write_atomic};
 pub use settings::{
     ClearancePairSetting, LayerPreset, Minimums, NetClassSetting, ProDimDefaults, ProLayerClassDefaults,
     ProTextGraphicDefaults, Settings, grid_choices, settings_from_json,
