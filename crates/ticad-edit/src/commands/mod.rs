@@ -281,6 +281,7 @@ pub(crate) fn build_registry_with_macro(
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
+    crate::bug_report::register(&mut reg, plugins.clone()).expect("help command family");
     menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);
     reg

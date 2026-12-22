@@ -40,6 +40,12 @@ impl PluginState {
         })
     }
 
+    /// Name and directory of each plugin the last scan loaded without errors.
+    pub fn loaded(&self) -> Vec<(String, PathBuf)> {
+        let last = self.last.lock().unwrap();
+        last.iter().filter(|p| p.errors.is_empty()).map(|p| (p.name.clone(), p.dir.clone())).collect()
+    }
+
     /// Summary metadata for all Python exporters discovered in the last plugin scan.
     pub fn exporter_infos(&self) -> Vec<ticad_fab::plugin_export::ExporterInfo> {
         let last = self.last.lock().unwrap();

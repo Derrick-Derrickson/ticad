@@ -4128,6 +4128,13 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        // What `help.version_info` reports about this window.
+        let help = shell.state.handle.dispatcher().and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.help()));
+        if let Some(help) = &help {
+            help.set_gpu(&self.gpu.startup_summary());
+            help.set_ui_scale(self.egui_ctx.pixels_per_point());
+            help.attach_clipboard();
+        }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
         let t_input = Instant::now();
         if !shell.palette.is_open()
@@ -4228,6 +4235,10 @@ impl Core {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
+            // `help.report_bug` offers its version block to the clipboard.
+            if let Some(text) = help.as_ref().and_then(|h| h.take_clipboard()) {
+                root.ctx().copy_text(text);
             }
         });
         drop(_host_guard);

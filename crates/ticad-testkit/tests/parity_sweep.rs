@@ -291,6 +291,8 @@ const EXEMPT: &[(&str, &str)] = &[
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
     r.cursor_click().set_handler(|_| true);
+    // help.report_bug must not start a browser from a test.
+    r.help().set_opener(|_| Ok(()));
     r.prefs()
         .register_schema(|schema| {
             schema

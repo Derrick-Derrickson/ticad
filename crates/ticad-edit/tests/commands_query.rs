@@ -763,6 +763,8 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("help.version_info", Params::new()),
+        ("help.report_bug", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -777,6 +779,8 @@ fn commands_query_make_no_commit() {
         }
     }
     r.cursor_click().set_handler(|_| true);
+    // help.report_bug must not start a browser from a test.
+    r.help().set_opener(|_| Ok(()));
     for (id, p) in calls {
         assert!(
             r.get(id).unwrap().read_only,
