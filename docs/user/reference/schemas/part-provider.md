@@ -11,7 +11,7 @@ The smallest useful service answers one request, `POST <base>/v1/search`, with a
 - If you configure a token, requests to the address at `<base>` carry `Authorization: Bearer <token>`.
 - In a reply, an absent field and `null` mean the same, and unknown fields are ignored.
 - `200` is success. `404` for a part means there is no such part. A service that limits requests answers `429`, with `Retry-After` in seconds.
-- Money is an object with an `amount`, a decimal **string** such as `"0.0125"` (never a JSON number: no sign, no exponent, at most 18 digits after the point, trailing zeros not significant), and a `currency`, three capital letters (ISO 4217).
+- Money is an object with an `amount`, a decimal **string** such as `"0.0125"` (never a JSON number: no sign, no exponent, trailing zeros after the point not significant; without them at most 18 digits after the point and 19 digits in all, not counting leading zeros), and a `currency`, three capital letters (ISO 4217).
 
 ## Capabilities
 

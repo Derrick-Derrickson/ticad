@@ -46,6 +46,32 @@ fn req_lib_104_part_record_round_trips_documented_schema() {
     assert_eq!(price.currency.as_str(), "EUR");
     assert!(part.footprints[0].sha256.is_some());
     assert!(part.models[0].sha256.is_some());
+
+    // Every lifecycle state the page lists is read and written by that name.
+    let row = SCHEMA_PAGE
+        .lines()
+        .find(|line| line.starts_with("| `lifecycle` | string |"))
+        .expect("the lifecycle row is in the page");
+    for state in [
+        "preview",
+        "active",
+        "not_recommended",
+        "last_time_buy",
+        "obsolete",
+        "unknown",
+    ] {
+        assert!(row.contains(&format!("`{state}`")), "{state}");
+        let value = serde_json::Value::from(state);
+        let parsed: Lifecycle = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(parsed == Lifecycle::Unknown, state == "unknown", "{state}");
+        assert_eq!(serde_json::to_value(parsed).unwrap(), value);
+    }
+
+    // What ticad adds to a record is kept when the record is written.
+    let mut stamped = part.clone();
+    stamped.stamp("in-house", 1_700_000_000);
+    let written = serde_json::to_string(&stamped).unwrap();
+    assert_eq!(serde_json::from_str::<PartRecord>(&written).unwrap(), stamped);
 }
 
 #[test]
@@ -78,6 +104,18 @@ fn part_record_tolerates_missing_optional_fields() {
     );
     let empty: SearchResponse = serde_json::from_str("{}").unwrap();
     assert!(empty.parts.is_empty());
+    assert_eq!(
+        serde_json::from_str::<SearchResponse>(r#"{"parts":null,"total":null}"#).unwrap(),
+        empty
+    );
+    assert_eq!(
+        serde_json::from_str::<Capabilities>(
+            r#"{"parametric_search":null,"part_detail":null,"lifecycle":null,"offers":null,
+                "footprints":null,"models":null,"max_page_size":null}"#
+        )
+        .unwrap(),
+        Capabilities::default()
+    );
 
     for missing in [r#"{"part_number":"EM-1"}"#, r#"{"manufacturer":"Example Maker"}"#] {
         assert!(serde_json::from_str::<PartRecord>(missing).is_err(), "{missing}");

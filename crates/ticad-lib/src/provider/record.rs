@@ -182,7 +182,7 @@ pub struct Offer {
     pub distributor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stock: Option<u64>,
-    #[serde(default, deserialize_with = "null_as_empty", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
     pub price_breaks: Vec<PriceBreak>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead_time_days: Option<u32>,
@@ -210,18 +210,18 @@ pub struct PartRecord {
     pub id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default, deserialize_with = "null_as_empty", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<Parameter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lifecycle: Option<Lifecycle>,
-    #[serde(default, deserialize_with = "null_as_empty", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
     pub offers: Vec<Offer>,
     /// Address of the data sheet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datasheet: Option<String>,
-    #[serde(default, deserialize_with = "null_as_empty", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
     pub footprints: Vec<Download>,
-    #[serde(default, deserialize_with = "null_as_empty", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<Download>,
     /// Name of the provider the record came from, set by [`Self::stamp`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -255,12 +255,18 @@ impl PartRecord {
 #[serde(default)]
 pub struct Capabilities {
     /// Search honours [`SearchQuery::parameters`].
+    #[serde(deserialize_with = "null_as_default")]
     pub parametric_search: bool,
     /// Single parts can be fetched by identifier.
+    #[serde(deserialize_with = "null_as_default")]
     pub part_detail: bool,
+    #[serde(deserialize_with = "null_as_default")]
     pub lifecycle: bool,
+    #[serde(deserialize_with = "null_as_default")]
     pub offers: bool,
+    #[serde(deserialize_with = "null_as_default")]
     pub footprints: bool,
+    #[serde(deserialize_with = "null_as_default")]
     pub models: bool,
     /// The most parts one search returns.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -271,13 +277,13 @@ pub struct Capabilities {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchQuery {
     /// Free text: part number, manufacturer or words of the description.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub text: String,
     /// Values every result must have.
-    #[serde(default, deserialize_with = "null_as_empty", skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, deserialize_with = "null_as_default", skip_serializing_if = "Vec::is_empty")]
     pub parameters: Vec<Parameter>,
     /// How many matches to skip.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub offset: u64,
     /// The most parts wanted; the provider's choice if absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,17 +293,17 @@ pub struct SearchQuery {
 /// An endpoint's reply to a search.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchResponse {
-    #[serde(default, deserialize_with = "null_as_empty")]
+    #[serde(default, deserialize_with = "null_as_default")]
     pub parts: Vec<PartRecord>,
     /// The number of matches in all pages together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u64>,
 }
 
-fn null_as_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+fn null_as_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
-    T: Deserialize<'de>,
+    T: Deserialize<'de> + Default,
 {
-    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
