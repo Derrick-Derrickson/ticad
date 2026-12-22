@@ -121,7 +121,8 @@ pub trait ManagedLibrary<T>: Library<T> {
     fn checkin(&self, item: &str, message: &str) -> Result<ItemRevision, LibError>;
     /// Release the lock and discard the working copy. A never checked-in item is removed.
     fn undo_checkout(&self, item: &str) -> Result<(), LibError>;
-    /// Make the item's revisions visible to other users and return the newest.
+    /// Make the item's revisions visible to other users and return the newest. An item with no
+    /// revision is refused.
     fn publish(&self, item: &str) -> Result<ItemRevision, LibError>;
     /// The item's lifecycle state, if it has been given one.
     fn lifecycle(&self, item: &str) -> Result<Option<LifecycleState>, LibError>;
@@ -300,7 +301,8 @@ impl<T: Clone> ManagedLibrary<T> for InMemoryLibrary<T> {
 
     /// Check-in is already visible to every client, so this only reports the newest revision.
     fn publish(&self, name: &str) -> Result<ItemRevision, LibError> {
-        self.read(name, |i| i.history.last().map(|(r, _)| r.clone()))?.ok_or_else(|| not_found(name))
+        self.read(name, |i| i.history.last().map(|(r, _)| r.clone()))?
+            .ok_or_else(|| LibError::ReadOnly(format!("`{name}` has no revision to publish")))
     }
 
     fn lifecycle(&self, name: &str) -> Result<Option<LifecycleState>, LibError> {
@@ -366,8 +368,13 @@ mod tests {
         ann.save("R_0603", &"one".to_owned()).unwrap();
         assert!(bob.list().unwrap().is_empty(), "a new item is private until checked in");
         assert!(matches!(bob.load("R_0603"), Err(LibError::NotFound(_))));
+        assert!(read_only(ann.publish("R_0603")).contains("no revision"));
+        assert!(read_only(bob.checkout("R_0603")).contains("ann"));
+        let before = now();
+        assert!(ann.lock_state("R_0603").unwrap().unwrap().since <= before);
         let first = ann.checkin("R_0603", "add").unwrap();
         assert_eq!((first.number, first.author.as_str(), first.message.as_str()), (1, "ann", "add"));
+        assert!((before..=now()).contains(&first.date));
         assert_eq!(first.content_hash, format!("sha256:{}", sha256_hex(b"one")));
         assert_eq!(bob.list().unwrap(), ["R_0603"]);
         assert_eq!(ann.lock_state("R_0603").unwrap(), None);
@@ -410,15 +417,21 @@ mod tests {
         lib.save("new", &"draft".to_owned()).unwrap();
         lib.undo_checkout("new").unwrap();
         assert!(matches!(lib.revisions("new"), Err(LibError::NotFound(_))));
+        lib.save("dropped", &"draft".to_owned()).unwrap();
+        lib.delete("dropped").unwrap();
+        assert!(matches!(lib.lock_state("dropped"), Err(LibError::NotFound(_))));
+        assert!(matches!(lib.save("", &String::new()), Err(LibError::InvalidId(_))));
     }
 
     #[test]
     fn managed_lifecycle_state_is_kept_per_item() {
         let lib = InMemoryLibrary::new("ann", bytes);
         lib.save("a", &String::new()).unwrap();
+        lib.save("other", &String::new()).unwrap();
         assert_eq!(lib.lifecycle("a").unwrap(), None);
         lib.set_lifecycle("a", LifecycleState("released".to_owned())).unwrap();
         assert_eq!(lib.lifecycle("a").unwrap(), Some(LifecycleState("released".to_owned())));
+        assert_eq!(lib.lifecycle("other").unwrap(), None);
         assert!(read_only(lib.client("bob").set_lifecycle("a", LifecycleState("obsolete".to_owned()))).contains("ann"));
         assert!(matches!(lib.lifecycle("b"), Err(LibError::NotFound(_))));
     }
