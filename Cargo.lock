@@ -3864,6 +3864,7 @@ name = "ticad-interop"
 version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "quick-xml",
  "serde_json",
  "ticad-core",
@@ -3981,6 +3982,7 @@ dependencies = [
  "ticad-drc",
  "ticad-engine",
  "ticad-geom",
+ "ticad-gpu",
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",

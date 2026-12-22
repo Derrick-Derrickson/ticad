@@ -533,6 +533,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::footprint::lib_texts_changed(orig_board, b) {
         let _ = ticad_model::footprint::write_lib_texts(b, &mut root);
     }
+    if ticad_model::footprint::never_moved_changed(orig_board, b) {
+        let _ = ticad_model::footprint::write_never_moved(b, &mut root);
+    }
     if ticad_model::defaults::zone_defaults_changed(orig_board, b) {
         let _ = ticad_model::defaults::write_zone_defaults(b, &mut root);
     }

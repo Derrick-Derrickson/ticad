@@ -16,6 +16,7 @@ pub mod edit;
 pub mod endpoints;
 pub mod fence;
 pub mod finish;
+pub mod gpu_stage;
 pub mod hug;
 pub mod layer_change;
 pub mod limits_net;
