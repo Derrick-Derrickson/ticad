@@ -67,7 +67,7 @@ impl TryFrom<ItemRef> for PinId {
 }
 
 /// Exact integer segment length in nanometres, rounded to nearest integer.
-fn integer_seg_len(a: Point, b: Point) -> Nm {
+pub(crate) fn integer_seg_len(a: Point, b: Point) -> Nm {
     let dx = (b.x - a.x).unsigned_abs() as u128;
     let dy = (b.y - a.y).unsigned_abs() as u128;
     let d2 = dx * dx + dy * dy;
@@ -264,7 +264,7 @@ fn dist_sq(a: Point, b: Point) -> u128 {
 }
 
 /// Checks if `p` lies strictly in the interior of segment `a..b` within 1 nm.
-fn interior_projection(a: Point, b: Point, p: Point) -> Option<i128> {
+pub(crate) fn interior_projection(a: Point, b: Point, p: Point) -> Option<i128> {
     if p == a || p == b {
         return None;
     }
