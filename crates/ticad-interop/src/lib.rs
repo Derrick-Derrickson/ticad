@@ -4,4 +4,5 @@
 pub mod cfb;
 pub mod export;
 pub mod import;
+pub mod lib_eagle;
 pub mod loss;
