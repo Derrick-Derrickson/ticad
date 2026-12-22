@@ -3806,7 +3806,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                     None => egui::Button::new(String::new()),
                                                 }
                                                 .min_size(egui::vec2(24.0, 24.0));
-                                                let btn_resp =
+                                                let (btn_resp, menu) =
                                                     egui::containers::menu::MenuButton::from_button(btn)
                                                         .ui(ui, |ui| {
                                                             draw_panel_actions_menu(
@@ -3815,8 +3815,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                                 self.dock_targets,
                                                                 self.pending_action,
                                                             );
-                                                        })
-                                                        .0;
+                                                        });
                                                 let actions_label = crate::tr!(
                                                     "panel-actions-label",
                                                     context: "Accessible name and tooltip for the panel actions menu button",
@@ -3826,6 +3825,10 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                     &btn_resp,
                                                     egui::accesskit::Role::Button,
                                                     &actions_label,
+                                                );
+                                                crate::a11y::label_menu_button(
+                                                    &btn_resp,
+                                                    menu.is_some(),
                                                 );
                                                 btn_resp.on_hover_text(actions_label);
                                             },

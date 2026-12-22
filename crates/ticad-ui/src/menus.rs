@@ -587,6 +587,7 @@ impl MenuChrome {
                             },
                         );
                     });
+                    crate::a11y::label_menu_button(&button.response, button.inner.is_some());
                     // The toolbox has a `Route` tool, and names are unique in a window (UIG-131).
                     if name == "Route" {
                         button.response.accessible_name(crate::tr!(
@@ -684,6 +685,7 @@ impl MenuChrome {
                         egui::accesskit::Role::Button,
                         btn_a11y,
                     );
+                    crate::a11y::label_menu_button(&resp.response, resp.inner.is_some());
                 });
             }
         });

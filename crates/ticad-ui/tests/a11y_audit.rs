@@ -25,6 +25,21 @@ fn req_ui_264_default_window_controls_have_role_name_and_state() {
     );
     assert_clean(&kit, "board open");
 
+    // A menu button only counts as expandable once it says so, so check that it does.
+    let actions = ticad_ui::tr!(
+        "panel-actions-label",
+        context: "Accessible name and tooltip for the panel actions menu button",
+        panel = "History"
+    );
+    for name in ["File", "Route menu", actions.as_str()] {
+        let button = kit.find_by_name(name).expect("menu button is published");
+        assert_eq!(button.expanded, Some(false), "{name}");
+    }
+    kit.click_by_name("File").expect("open the File menu");
+    let file = kit.find_by_name("File").expect("File menu button");
+    assert_eq!(file.expanded, Some(true));
+    assert_clean(&kit, "File menu open");
+
     let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
     assert_clean(&kit, "no board open");

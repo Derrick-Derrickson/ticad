@@ -118,7 +118,8 @@ fn takes_input(node: &Node) -> bool {
 }
 
 impl UiTestKit {
-    /// Audit every interactive node of the current AccessKit tree (UIG-131), in reading order.
+    /// Audit every interactive node of the current AccessKit tree (UIG-131). Findings are in
+    /// tree order, breadth first, with the duplicate names last.
     pub fn audit_accessibility(&self) -> Vec<A11yFinding> {
         match self.tree.root {
             Some(root) => audit(root, &self.tree.nodes),
