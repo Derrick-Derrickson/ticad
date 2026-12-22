@@ -125,6 +125,21 @@ impl Clusters {
     }
 }
 
+/// `b` without its tracks and vias that reach no pad. The ratsnest also runs through such stray
+/// copper, and a scoped line has to join pads.
+fn pad_clusters(b: &Board) -> Clusters {
+    let c = Clusters::new(b);
+    let tracks: HashSet<&str> = b.tracks.iter().enumerate().filter(|&(i, _)| c.pads(ItemRef::Track(i as u32)).is_empty()).map(|(_, t)| t.uuid.as_str()).collect();
+    let vias: HashSet<&str> = b.vias.iter().enumerate().filter(|&(i, _)| c.pads(ItemRef::Via(i as u32)).is_empty()).map(|(_, v)| v.uuid.as_str()).collect();
+    if tracks.is_empty() && vias.is_empty() {
+        return c;
+    }
+    let mut pruned = b.clone();
+    pruned.tracks.retain(|t| !tracks.contains(t.uuid.as_str()));
+    pruned.vias.retain(|v| !vias.contains(v.uuid.as_str()));
+    Clusters::new(&pruned)
+}
+
 /// Does the ratsnest end `item` belong to the set of pads: one of them, or bare copper whose
 /// connected pads are all in the set?
 fn ends_at(c: &Clusters, item: ItemRef, set: &HashSet<ItemRef>) -> bool {
@@ -223,19 +238,19 @@ pub(crate) fn resolve(b: &Board, scope: &RouteScope, rules: &[StoredRule]) -> Re
                 .filter(|(_, f)| &f.reference == reference)
                 .flat_map(|(fi, f)| (0..f.pads.len()).map(move |pi| ItemRef::Pad { fp: fi as u32, pad: pi as u32 }))
                 .collect();
-            let c = Clusters::new(b);
+            let c = pad_clusters(b);
             Ok(Targets::Lines(lines_where(b, &c, rules, |e| ends_at(&c, e.a_item, &set) || ends_at(&c, e.b_item, &set))))
         }
         RouteScope::Area(r) => {
             let inside = |p: Point| p.x >= r.min.x && p.x <= r.max.x && p.y >= r.min.y && p.y <= r.max.y;
-            let c = Clusters::new(b);
+            let c = pad_clusters(b);
             Ok(Targets::Lines(lines_where(b, &c, rules, |e| inside(e.a) && inside(e.b))))
         }
         RouteScope::Selection(items) => {
             if items.is_empty() {
                 return Err("nothing is selected: select pads, or name pads and ratsnest lines".into());
             }
-            let c = Clusters::new(b);
+            let c = pad_clusters(b);
             let mut lines: Vec<Line> = Vec::new();
             for token in items {
                 let pads = pads_named(b, token);

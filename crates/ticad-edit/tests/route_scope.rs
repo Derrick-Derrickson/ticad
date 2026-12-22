@@ -92,3 +92,27 @@ fn route_auto_refuses_an_unclear_request() {
     }
     assert!(track_nets(&e).is_empty());
 }
+
+// req: REQ_RTE_027
+#[test]
+fn req_rte_027_route_selected_passes_over_other_selected_objects() {
+    let mut e = engine();
+    let (net, a, _) = two_pad_net(&e);
+    let reference = a.split('.').next().unwrap();
+    let b = e.board().unwrap();
+    let footprint = b.footprints.iter().find(|f| f.reference == reference).unwrap().uuid.clone();
+    let graphic = b.graphics.iter().next().expect("a board graphic").uuid.clone();
+    let r = e.invoke("select.set", Params::new().text("items", &format!("{graphic} {footprint}")));
+    assert!(!r.is_error, "{}", r.text);
+    let r = line(&mut e, "route.selected");
+    assert!(!r.is_error && !r.text.contains("routed 0,"), "{}", r.text);
+    assert!(track_nets(&e).contains(&net), "{}", r.text);
+}
+
+#[test]
+fn route_auto_takes_a_very_long_time_budget() {
+    let mut e = engine();
+    let (net, _, _) = two_pad_net(&e);
+    let r = e.invoke("route.auto", Params::new().text("scope", &format!("net:{net}")).with("seconds", ticad_engine::command::Value::Num(1e300)));
+    assert!(!r.is_error && r.text.contains("routed 1, failed 0"), "{}", r.text);
+}

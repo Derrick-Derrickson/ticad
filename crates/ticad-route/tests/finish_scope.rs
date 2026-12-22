@@ -242,3 +242,24 @@ fn req_rte_153_rip_up_stays_inside_the_scope() {
     assert_eq!((ripped.routed_by_rip, ripped.failed, ripped.after), (1, 0, 0), "{:?}", ripped.log);
     assert_eq!(violations(&applied(&b, &ripped)), violations(&b));
 }
+
+// req: REQ_RTE_153
+#[test]
+fn req_rte_153_stray_copper_does_not_hide_a_scoped_connection() {
+    // An unconnected via of net A between its pads: both ratsnest lines of the net end on it.
+    let mut b = rows();
+    let net = b.intern_net("A");
+    b.vias.push(Via { pos: Point { x: 5 * MM, y: 0 }, size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: false, unused: Default::default(), padstack: Default::default(), uuid: "stray".into(), drill_info: Default::default() });
+    let scopes = [
+        RouteScope::Component("R1".into()),
+        RouteScope::Area(Rect::from_points(Point { x: -MM, y: -MM }, Point { x: 11 * MM, y: MM })),
+        RouteScope::Selection(vec!["R1.1".into()]),
+    ];
+    for scope in scopes {
+        let f = run(&b, scope.clone());
+        let c = applied(&b, &f);
+        assert_eq!(routed_nets(&b, &f), names(&["A"]), "{scope:?}: {:?}", f.log);
+        assert_eq!((f.routed, f.failed), (1, 0), "{scope:?}: {:?}", f.log);
+        assert!(ticad_conn::ratsnest(&c).iter().all(|e| e.net != net || [e.a, e.b].contains(&Point { x: 5 * MM, y: 0 })), "{scope:?}");
+    }
+}

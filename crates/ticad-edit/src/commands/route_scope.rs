@@ -35,10 +35,11 @@ fn run(e: &mut Engine, p: &Params, command: &'static str, scope: RouteScope, rip
     r
 }
 
-/// The selection without the copper in it (tracks, vias and zones are not connections to route).
+/// The footprints and pads of the selection: nothing else in it (copper, graphics, texts) names a
+/// connection to route.
 fn connections_of(e: &Engine, selection: Vec<String>) -> Vec<String> {
     let Ok(b) = e.board() else { return selection };
-    selection.into_iter().filter(|s| !b.tracks.iter().any(|t| &t.uuid == s) && !b.vias.iter().any(|v| &v.uuid == s) && !b.zones.iter().any(|z| &z.uuid == s)).collect()
+    selection.into_iter().filter(|s| b.footprints.iter().any(|f| &f.uuid == s || f.pads.iter().any(|p| &p.uuid == s)) || b.find_pad(s).is_some()).collect()
 }
 
 /// `route.auto`, registered among the routing commands.
