@@ -185,6 +185,15 @@ pub struct Pin {
     pub rotation: f64,
 }
 
+/// A symbol definition (package) of the board.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SymbolDefinition {
+    pub name: Name,
+    /// The definition's own text, in its own coordinates. Empty for an extract, which lists
+    /// only placed symbols.
+    pub texts: Vec<Text>,
+}
+
 /// A placed symbol.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Symbol {
@@ -228,15 +237,14 @@ pub struct AllegroBoard {
     pub format: SourceFormat,
     pub stack: Vec<StackLayer>,
     pub padstacks: Vec<Padstack>,
-    /// Names of the symbol definitions (packages) of the board.
-    pub symbol_definitions: Vec<Name>,
+    pub symbol_definitions: Vec<SymbolDefinition>,
     pub symbols: Vec<Symbol>,
     pub nets: Vec<Net>,
     pub clines: Vec<Cline>,
     pub vias: Vec<Via>,
     pub shapes: Vec<Shape>,
     pub graphics: Vec<Graphic>,
-    /// Text that belongs to no symbol.
+    /// Text that belongs to no symbol or symbol definition.
     pub texts: Vec<Text>,
     pub constraint_sets: Vec<ConstraintSet>,
     /// Binary form: the number of blocks of each type code. Empty for an extract.

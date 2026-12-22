@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use ticad_interop::import::allegro::{
-    read_board, AllegroBoard, AllegroError, Point, Segment, SourceFormat, Version,
+    read_board, AllegroBoard, AllegroError, Point, Segment, SourceFormat, Symbol, Version,
 };
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -49,7 +49,9 @@ fn check_binary(board: &str, reference: &str, version: Version) -> AllegroBoard 
     assert_eq!(b.symbol_definitions.len(), count(0x2B), "{board} symbol definitions");
     assert_eq!(b.symbols.len(), count(0x2D), "{board} symbols");
     assert_eq!(b.constraint_sets.len(), count(0x1D), "{board} constraint sets");
-    let texts = b.texts.len() + b.symbols.iter().map(|s| s.texts.len()).sum::<usize>();
+    let texts = b.texts.len()
+        + b.symbols.iter().map(|s| s.texts.len()).sum::<usize>()
+        + b.symbol_definitions.iter().map(|d| d.texts.len()).sum::<usize>();
     assert_eq!(texts, count(0x30), "{board} texts");
 
     let stack: Vec<&str> = b.stack.iter().map(|l| &*l.name).collect();
@@ -65,10 +67,69 @@ fn check_binary(board: &str, reference: &str, version: Version) -> AllegroBoard 
     b
 }
 
+/// A point of a symbol on the board: mirrored in X, then turned, then moved.
+fn placed(s: &Symbol, p: Point) -> Point {
+    let x = if s.mirrored { -p.x } else { p.x };
+    let (sin, cos) = s.rotation.to_radians().sin_cos();
+    Point { x: s.at.x + x * cos - p.y * sin, y: s.at.y + x * sin + p.y * cos }
+}
+
+fn ends(s: &Segment) -> [Point; 2] {
+    match *s {
+        Segment::Line { start, end, .. } | Segment::Arc { start, end, .. } => [start, end],
+    }
+}
+
+/// Coordinates, placement and net references agree with each other: clines start and stop on
+/// pins of their own net. Text that belongs to a symbol or a definition is not board text.
+fn check_positions(b: &AllegroBoard) {
+    let mut routed = 0;
+    for s in &b.symbols {
+        for pin in &s.pins {
+            let at = placed(s, pin.at);
+            let ends_here = b.clines.iter().flat_map(|c| {
+                c.segments.iter().flat_map(ends).filter(move |&e| close(e, at)).map(move |_| c.net)
+            });
+            for net in ends_here {
+                assert_eq!(net, pin.net, "{} pin {}", s.refdes, pin.number);
+                routed += 1;
+            }
+        }
+    }
+    assert!(routed >= 8, "only {routed} cline ends on pins");
+    assert!(b.texts.iter().all(|t| !t.value.contains('*')), "definition text on the board");
+    assert!(b.texts.iter().all(|t| &*t.layer.subclass != "PIN_NUMBER"), "pin text on the board");
+    assert!(b.symbol_definitions.iter().any(|d| d.texts.iter().any(|t| t.value.contains('*'))));
+}
+
+/// Figures that follow from the parts: a 20 mm square board and a 2.54 mm pin header.
+fn check_led(b: &AllegroBoard) {
+    let mm = |x, y| Point { x, y };
+    let outline = b.shapes.iter().find(|s| &*s.layer.subclass == "OUTLINE").unwrap();
+    for corner in [mm(0.0, 0.0), mm(20.0, 0.0), mm(20.0, 20.0), mm(0.0, 20.0)] {
+        assert!(outline.outline.iter().any(|s| close(ends(s)[0], corner)), "{corner:?}");
+    }
+    let net = |i: Option<usize>| i.map(|i| &*b.nets[i].name);
+    assert_eq!(b.vias.len(), 1);
+    assert!(close(b.vias[0].at, mm(7.9, 5.8)));
+    assert_eq!(net(b.vias[0].net), Some("GND"));
+    let j1 = b.symbols.iter().find(|s| &*s.refdes == "J1").unwrap();
+    assert!(close(j1.at, mm(12.0, 11.5)) && !j1.pins_on_board);
+    assert!(close(placed(j1, j1.pins[1].at), mm(12.0, 8.96)));
+    assert_eq!(net(j1.pins[1].net), Some("GND"));
+    let d2 = b.symbols.iter().find(|s| &*s.refdes == "D2").unwrap();
+    assert!(d2.mirrored && d2.rotation == 270.0);
+    assert!(close(placed(d2, d2.pins[0].at), mm(16.5, 6.8)));
+    assert!(d2.texts.iter().any(|t| &*t.layer.subclass == "PIN_NUMBER" && &*t.value == "1"));
+}
+
 #[test]
 fn allegro_reader_decodes_sample_boards() {
-    check_binary("TRS80_POWER.brd", "TRS80_POWER_allegro.json", Version::V166);
-    check_binary("led_youtube.brd", "led_youtube_allegro.json", Version::V174);
+    let trs80 = check_binary("TRS80_POWER.brd", "TRS80_POWER_allegro.json", Version::V166);
+    let led = check_binary("led_youtube.brd", "led_youtube_allegro.json", Version::V174);
+    check_positions(&trs80);
+    check_positions(&led);
+    check_led(&led);
 
     // The extract form. The figures are counted from the rows of the file.
     let b = read_board(&fixture("All_Preamp.brd.alg")).unwrap();
@@ -132,6 +193,10 @@ fn allegro_reader_reports_unsupported_version_clearly() {
     let m = message(&newer);
     assert!(m.contains("0x00170000") && m.contains("ASCII extract"), "{m}");
     assert!(!m.contains("before 16.0"), "{m}");
+
+    // An extract with no view of a board is not an empty board.
+    let m = message(b"A!REFDES!COMP_VALUE!\nS!R1!10k!\n");
+    assert!(m.contains("no view of a board"), "{m}");
 
     assert_eq!(read_board(b"(kicad_pcb (version 1))"), Err(AllegroError::NotAllegro));
     assert_eq!(read_board(b""), Err(AllegroError::NotAllegro));

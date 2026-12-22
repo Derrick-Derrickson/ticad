@@ -1498,6 +1498,33 @@ impl Db {
         }))
     }
 
+    /// The key of the symbol or definition at the end of the chain that starts at `key`, or 0.
+    /// `owners` remembers the answers, so that each block is followed once.
+    fn owner(&self, key: u32, owners: &mut HashMap<u32, u32>) -> u32 {
+        let mut path = Vec::new();
+        let mut at = key;
+        let owner = loop {
+            if let Some(&o) = owners.get(&at) {
+                break o;
+            }
+            let Some(b) = self.get(at) else { break 0 };
+            let next = match b.body {
+                Body::Instance(_) | Body::Footprint { .. } => break at,
+                Body::TextWrapper { .. } => b.next,
+                Body::PlacedPad { next_in_footprint, .. } => next_in_footprint,
+                _ => break 0,
+            };
+            // Marked before moving on, so that a loop ends on its own mark.
+            owners.insert(at, 0);
+            path.push(at);
+            at = next;
+        };
+        for k in path {
+            owners.insert(k, owner);
+        }
+        owner
+    }
+
     fn assemble(&self, format: SourceFormat) -> Result<AllegroBoard, AllegroError> {
         let h = &self.header;
         let mut out = AllegroBoard::empty(format);
@@ -1533,14 +1560,22 @@ impl Db {
 
         // Constraint sets, and the names nets use to refer to them.
         let mut set_of = HashMap::new();
+        // Sets can share a field: its name is copied once, however long it is.
+        let mut field_names: HashMap<u32, Option<Name>> = HashMap::new();
         for (_, b) in self.top(h.constraints)? {
             let Body::Constraint { name, field, layers } = &b.body else { continue };
             let mut set = self.strings.get(name).filter(|s| !s.is_empty()).cloned();
             if set.is_none() {
                 // A schematic cross-reference ending `:\NAME\`.
-                if let Some(Body::Field { value: FieldValue::Str(s), .. }) = self.get(*field).map(|b| &b.body) {
-                    set = s.rsplit_once(":\\").map(|(_, n)| n.trim_end_matches('\\').into());
-                }
+                set = field_names
+                    .entry(*field)
+                    .or_insert_with(|| match &self.get(*field)?.body {
+                        Body::Field { value: FieldValue::Str(s), .. } => {
+                            s.rsplit_once(":\\").map(|(_, n)| n.trim_end_matches('\\').into())
+                        }
+                        _ => None,
+                    })
+                    .clone();
             }
             if set.is_none() && self.ver < Version::V172 && name >> 24 == 0x03 {
                 set = set_names.get((name & 0x00FF_FFFF) as usize).cloned();
@@ -1635,10 +1670,13 @@ impl Db {
 
         // Symbols, under their definitions.
         let mut symbol_texts = HashSet::new();
+        let mut symbol_of = HashMap::new();
+        let mut definition_of = HashMap::new();
         for (def_key, def) in self.top(h.footprints)? {
             let Body::Footprint { name, first_instance } = def.body else { continue };
             let name = self.string(name);
-            out.symbol_definitions.push(name.clone());
+            definition_of.insert(def_key, out.symbol_definitions.len());
+            out.symbol_definitions.push(SymbolDefinition { name: name.clone(), texts: Vec::new() });
             for (key, b) in self.walk(first_instance, def_key)? {
                 let Body::Instance(inst) = &b.body else { continue };
                 let refdes = match self.get(inst.component).map(|b| &b.body) {
@@ -1689,18 +1727,31 @@ impl Db {
                         }
                     }
                 }
+                symbol_of.insert(key, out.symbols.len());
                 out.symbols.push(symbol);
             }
         }
 
-        // Board text is on no list of its own: every text no symbol holds.
+        // Board text is on no list of its own: it is what is left after the text of symbols. The
+        // chain of a pin number, or of a definition's text, ends at its symbol or definition.
         let mut free: BTreeMap<usize, u32> = BTreeMap::new();
         for (&key, &i) in &self.keys {
             if matches!(self.blocks[i].body, Body::TextWrapper { .. }) && !symbol_texts.contains(&key) {
                 free.insert(i, key);
             }
         }
-        out.texts = free.keys().filter_map(|&i| self.text(&self.blocks[i], &fonts)).collect();
+        let mut owners = HashMap::new();
+        for (&i, &key) in &free {
+            let Some(text) = self.text(&self.blocks[i], &fonts) else { continue };
+            let owner = self.owner(key, &mut owners);
+            if let Some(&s) = symbol_of.get(&owner) {
+                out.symbols[s].texts.push(text);
+            } else if let Some(&d) = definition_of.get(&owner) {
+                out.symbol_definitions[d].texts.push(text);
+            } else {
+                out.texts.push(text);
+            }
+        }
         Ok(out)
     }
 }
@@ -1765,6 +1816,7 @@ fn subclass_name(class: u8, sub: u8) -> Option<&'static str> {
         (0x09, 0xF5) => "BODY_CENTER",
         (0x09, 0xF6) => "SILKSCREEN_BOTTOM",
         (0x09, 0xF7) => "SILKSCREEN_TOP",
+        (0x09, 0xF9) => "PIN_NUMBER",
         (0x09, 0xFA) => "PLACE_BOUND_BOTTOM",
         (0x09, 0xFB) => "PLACE_BOUND_TOP",
         (0x09, 0xFC) => "ASSEMBLY_BOTTOM",

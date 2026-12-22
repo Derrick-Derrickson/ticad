@@ -521,7 +521,7 @@ impl Builder {
             .symbols
             .iter()
             .filter(|s| definitions.insert(s.name.clone()))
-            .map(|s| s.name.clone())
+            .map(|s| SymbolDefinition { name: s.name.clone(), texts: Vec::new() })
             .collect();
         self.out
     }
@@ -560,6 +560,9 @@ pub(super) fn read(data: &[u8]) -> Result<AllegroBoard, AllegroError> {
         symbols: Drawing::default(),
     };
 
+    // Set when any view holds something of a board.
+    let mut known = false;
+
     // Symbol rows need their instances, so the placement view is read first, and before that
     // the job line for the unit.
     for placement_pass in [true, false] {
@@ -576,7 +579,9 @@ pub(super) fn read(data: &[u8]) -> Result<AllegroBoard, AllegroError> {
                     }
                     let cols: HashMap<String, usize> =
                         vals.iter().enumerate().map(|(i, c)| (c.to_ascii_uppercase(), i)).collect();
-                    view = Some((view_of(&cols), cols));
+                    let kind = view_of(&cols);
+                    known |= !matches!(kind, View::Board | View::Other);
+                    view = Some((kind, cols));
                 }
                 "J" => {
                     if let Some(name) = vals.get(7).filter(|n| !n.is_empty()) {
@@ -607,6 +612,11 @@ pub(super) fn read(data: &[u8]) -> Result<AllegroBoard, AllegroError> {
                 _ => return Err(error("not an extract record (expected A!, J! or S!)")),
             }
         }
+    }
+    if !known {
+        let what = "no view of a board: export the board, layer, net, padstack, geometry and \
+                    symbol views";
+        return Err(AllegroError::Extract { line: 1, what: what.to_owned() });
     }
     Ok(b.finish())
 }
