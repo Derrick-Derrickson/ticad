@@ -186,6 +186,7 @@ const CASES: &[Case] = &[
     Case { id: "route.bundle_edit", setup: &["route.bundle_add bus \"0,0 10,0\" 3 {N0}"], line: "route.bundle_edit bus width=4", setup_may_refuse: true },
     Case { id: "route.bundle_remove", setup: &["route.bundle_add bus \"0,0 10,0\" 3 {N0}"], line: "route.bundle_remove bus", setup_may_refuse: true },
     Case { id: "route.bundle_route", setup: &["route.bundle_add bus \"0,0 10,0\" 3 {N0}"], line: "route.bundle_route bus", setup_may_refuse: true },
+    Case { id: "route.bus", setup: &[], line: "route.bus from=P303.10,P303.9 to=U301.1,U301.2", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },

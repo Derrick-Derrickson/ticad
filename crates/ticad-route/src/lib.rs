@@ -8,6 +8,7 @@
 pub mod arc_corner;
 pub mod auto;
 pub mod bundle;
+pub mod bus;
 pub mod contour;
 pub mod corner;
 pub mod drag;
@@ -45,6 +46,7 @@ pub mod via_structure;
 pub mod walk;
 
 pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
+pub use bus::{route_bus, BusConnection, BusParams, BusResult, BusRoute, BusWaypoint, OpenMember};
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use multi::{drag_set, MultiRoute};
 pub use posture::infer_posture;
