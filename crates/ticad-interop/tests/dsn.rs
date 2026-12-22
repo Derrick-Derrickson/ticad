@@ -415,3 +415,154 @@ fn dsn_marks_locked_wiring_and_quotes_names() {
     assert!(text.contains("a'b"));
     assert!(report.losses.iter().any(|l| l.item.contains("a\"b")));
 }
+
+#[test]
+fn dsn_keeps_names_apart_after_replacing_characters() {
+    let mut board = small_board();
+    Arc::make_mut(&mut board.nets)[1] = "a\"b".into();
+    Arc::make_mut(&mut board.nets).push("a'b".into());
+    let mut pad = board.footprints[0].pads[0].clone();
+    pad.number = "2".into();
+    pad.net = ticad_model::NetId(2);
+    board.footprints[0].pads.push(pad);
+    let pcb = parse(&write_dsn(&board, "x.dsn").unwrap().0);
+    let names: BTreeSet<&str> = pcb.child("network").children("net").map(|n| n.arg(1)).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+/// The pad corners of `ref_des.1` in board coordinates (y up, nanometres), rebuilt from the file.
+fn read_pad(pcb: &Node, ref_des: &str) -> Vec<(f64, f64)> {
+    let library = pcb.child("library");
+    let (component, place) = pcb
+        .child("placement")
+        .children("component")
+        .flat_map(|c| c.children("place").map(move |p| (c, p)))
+        .find(|(_, p)| p.arg(1) == ref_des)
+        .unwrap_or_else(|| panic!("no component {ref_des}"));
+    let image = library.children("image").find(|i| i.arg(1) == component.arg(1)).unwrap();
+    let pin = image.child("pin");
+    let n = pin.items().len();
+    let turn = |(x, y): (f64, f64), a: f64| {
+        let (sin, cos) = a.to_radians().sin_cos();
+        (x * cos - y * sin, x * sin + y * cos)
+    };
+    let rotate = pin.children("rotate").next().map_or(0.0, |r| r.num(1));
+    let stack = library.children("padstack").find(|p| p.arg(1) == pin.arg(1)).unwrap();
+    let shape = &stack.child("shape").items()[1];
+    assert_eq!(shape.head(), "polygon");
+    (3..shape.items().len())
+        .step_by(2)
+        .map(|i| {
+            let (x, y) = turn((shape.num(i), shape.num(i + 1)), rotate);
+            let (mut x, y) = (x + pin.num(n - 2), y + pin.num(n - 1));
+            if place.arg(4) == "back" {
+                x = -x;
+            }
+            let (x, y) = turn((x, y), place.num(5));
+            ((x + place.num(2)) * 1000.0, (y + place.num(3)) * 1000.0)
+        })
+        .collect()
+}
+
+/// An asymmetric pad with a drill offset, on rotated footprints on both sides: every corner the
+/// router reads must be a corner of the pad on the board.
+// req: REQ_RTE_151
+#[test]
+fn req_rte_151_dsn_places_pad_shapes_on_both_sides() {
+    let mut text = String::from(
+        r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (net 0 "") (net 1 "A")"#,
+    );
+    for (name, side, at) in [("U1", "F", "100 100 30"), ("U2", "B", "120 100 75")] {
+        text.push_str(&format!(
+            r#"(footprint "Lib:T" (layer "{side}.Cu") (at {at})
+    (property "Reference" "{name}" (at 0 0) (layer "{side}.SilkS"))
+    (pad "1" thru_hole trapezoid (at 3 1 110) (size 2 1) (rect_delta 0 0.4)
+      (drill 0.5 (offset 0.3 0.2)) (layers "*.Cu") (net 1 "A")))"#
+        ));
+    }
+    text.push(')');
+    let tmp = TempDir::new("pads");
+    let path = tmp.0.join("pads.kicad_pcb");
+    std::fs::write(&path, text).expect("write board");
+    let board = ticad_model::read::load(&path).expect("load board").0;
+    let pcb = parse(&write_dsn(&board, "pads.dsn").expect("export").0);
+    for fp in &board.footprints {
+        let want = ticad_model::geom::pad_polygon(&fp.pads[0], 5_000.0);
+        let got = read_pad(&pcb, &fp.reference);
+        assert_eq!(got.len(), want.len());
+        for (x, y) in got {
+            assert!(
+                want.iter().any(|p| (p.x as f64 - x).abs() < 10.0 && (-p.y as f64 - y).abs() < 10.0),
+                "{}: corner {x},{y} of {want:?}",
+                fp.reference
+            );
+        }
+    }
+}
+
+// req: REQ_RTE_151
+#[test]
+fn req_rte_151_dsn_export_writes_classes_vias_and_areas() {
+    let mut board = small_board();
+    let zone = |extra: &str| {
+        format!(
+            r#"(zone (net 1) (net_name "Net (A)") (layer "F.Cu") (hatch edge 0.5) {extra}
+    (connect_pads (clearance 0.5)) (min_thickness 0.25) (fill (thermal_gap 0.5))
+    (polygon (pts (xy 101 101) (xy 105 101) (xy 105 105))))"#
+        )
+    };
+    let text = format!(
+        r#"(kicad_pcb (version 20241229) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (net 0 "") (net 1 "Net (A)")
+  {}
+  {}
+  (zone (net 0) (net_name "") (layer "B.Cu") (hatch edge 0.5) (connect_pads (clearance 0))
+    (min_thickness 0.25)
+    (keepout (tracks not_allowed) (vias allowed) (pads allowed) (copperpour allowed)
+      (footprints allowed))
+    (fill (thermal_gap 0.5)) (polygon (pts (xy 92 92) (xy 94 92) (xy 94 94))))
+  (via (at 95 105) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1))
+  (via (at 96 105) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1)))"#,
+        zone(""),
+        zone("(attr (teardrop (type padvia)))"),
+    );
+    let tmp = TempDir::new("areas");
+    let path = tmp.0.join("areas.kicad_pcb");
+    std::fs::write(&path, text).expect("write board");
+    let extra = ticad_model::read::load(&path).expect("load board").0;
+    board.zones = extra.zones.clone();
+    board.vias = extra.vias.clone();
+    Arc::make_mut(&mut board.rules).netclasses_mut().push(ticad_model::NetClass {
+        name: "Power rails".into(),
+        clearance: Some(300_000),
+        track_width: Some(500_000),
+        via_diameter: Some(900_000),
+        via_drill: Some(500_000),
+        diff_pair_gap: None,
+        microvia_diameter: None,
+        microvia_drill: None,
+        diff_pair_width: None,
+        diff_pair_via_gap: None,
+        priority: None,
+        patterns: vec!["Net*".into()],
+    });
+
+    let pcb = parse(&write_dsn(&board, "areas.dsn").expect("export").0);
+    let structure = pcb.child("structure");
+    // The teardrop is not a plane.
+    assert_eq!(structure.children("plane").count(), 1);
+    assert_eq!(structure.children("wire_keepout").count(), 1);
+    let class = pcb.child("network").child("class");
+    assert_eq!(class.arg(1), "Power rails");
+    assert_eq!(class.child("rule").child("width").arg(1), "500");
+    assert_eq!(class.child("rule").child("clearance").arg(1), "300");
+    let via = class.child("circuit").child("use_via").arg(1);
+    let declared: Vec<&str> = structure.child("via").items()[1..].iter().map(Node::text).collect();
+    assert!(declared.contains(&via), "{via} not in {declared:?}");
+    // Same pad size, different drill: the drill is only in the name, so both are kept.
+    let used: BTreeSet<&str> = pcb.child("wiring").children("via").map(|v| v.arg(1)).collect();
+    assert_eq!(used.len(), 2, "{used:?}");
+}

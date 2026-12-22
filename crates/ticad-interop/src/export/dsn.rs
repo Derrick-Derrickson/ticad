@@ -113,11 +113,14 @@ fn xy(p: Point) -> [Sexpr; 2] {
 #[derive(Default)]
 struct Names {
     changed: BTreeSet<String>,
+    /// The written form of each name, so that two different names stay different.
+    written: BTreeMap<String, String>,
+    taken: BTreeSet<String>,
 }
 
 impl Names {
     fn token(&mut self, s: &str) -> String {
-        let clean: String = s
+        let replaced: String = s
             .chars()
             .map(|c| match c {
                 '"' => '\'',
@@ -126,6 +129,14 @@ impl Names {
                 c => c,
             })
             .collect();
+        let clean = match self.written.get(s) {
+            Some(c) => c.clone(),
+            None => {
+                let c = unique(&replaced, "_", &mut self.taken);
+                self.written.insert(s.to_owned(), c.clone());
+                c
+            }
+        };
         if clean != s {
             self.changed.insert(s.to_owned());
         }
@@ -164,7 +175,8 @@ struct Padstacks {
 }
 
 impl Padstacks {
-    /// The name of the padstack with these `shapes`; `kind` keeps pads and vias apart.
+    /// The name of the padstack with these `shapes`. `kind` keeps apart padstacks that must not
+    /// be merged although their geometry is the same: pads from vias, and vias by drill.
     fn add(&mut self, kind: &str, base: &str, shapes: Vec<Sexpr>, names: &mut Names) -> String {
         let geometry: String = shapes.iter().map(to_compact).collect();
         if let Some(n) = self.by_key.get(&(kind.to_owned(), geometry.clone())) {
@@ -204,7 +216,7 @@ impl Writer<'_> {
             shapes.push(list("circle", [layer, um_atom(size)]));
         }
         let base = format!("Via[{from}-{to}]_{}:{}_um", um(size), um(drill));
-        self.padstacks.add("via", &base, shapes, &mut self.names)
+        self.padstacks.add(&base, &base, shapes, &mut self.names)
     }
 
     /// The geometry of a pad's copper on one layer, in the image frame (y up, front side).
@@ -306,6 +318,7 @@ impl Writer<'_> {
 
             let mut shapes = Vec::new();
             let mut base = String::new();
+            let mut custom = false;
             let mut image_layers: Vec<usize> =
                 on.iter().map(|&i| if back { layers - 1 - i } else { i }).collect();
             image_layers.sort_unstable();
@@ -318,12 +331,13 @@ impl Writer<'_> {
                 if base.is_empty() {
                     base = desc;
                 }
-                if matches!(seen.shape, PadShape::Custom { .. }) {
-                    self.report.approx_object(
-                        format!("pad {}.{}", fp.reference, pad.number),
-                        "custom pad shape written as its convex hull",
-                    );
-                }
+                custom |= matches!(seen.shape, PadShape::Custom { .. });
+            }
+            if custom {
+                self.report.approx_object(
+                    format!("pad {}.{}", fp.reference, pad.number),
+                    "custom pad shape written as its convex hull",
+                );
             }
             let top = on.contains(&if back { layers - 1 } else { 0 });
             let bottom = on.contains(&if back { 0 } else { layers - 1 });
@@ -562,8 +576,9 @@ pub fn write_dsn(board: &Board, design: &str) -> Result<(String, ExportReport), 
         let drill = c.via_drill.unwrap_or(default_via.1);
         let name = w.via(0, last, size, drill);
         if c.name == "Default" {
+            declared_vias.retain(|n| *n != name);
             declared_vias.insert(0, name);
-        } else {
+        } else if !declared_vias.contains(&name) {
             declared_vias.push(name);
         }
     }
@@ -632,6 +647,10 @@ pub fn write_dsn(board: &Board, design: &str) -> Result<(String, ExportReport), 
     let mut zones: Vec<_> = board.zones.iter().cloned().collect();
     zones.extend(board.footprint_zones());
     for z in &zones {
+        // A teardrop is a fillet on existing copper; as a plane it would mislead the router.
+        if z.teardrop {
+            continue;
+        }
         let Some(outline) = z.outline.first() else {
             continue;
         };
@@ -658,12 +677,9 @@ pub fn write_dsn(board: &Board, design: &str) -> Result<(String, ExportReport), 
             structure.push(list(head, [net.clone(), list("polygon", polygon)]));
         }
     }
-    let vias: Vec<Sexpr> = declared_vias.iter().map(|n| w.names.atom(n)).collect();
-    structure.push(list("via", vias));
     let rule = |width: Nm, clearance: Nm| {
         list("rule", [list("width", [um_atom(width)]), list("clearance", [um_atom(clearance)])])
     };
-    structure.push(rule(board.rules.track_width, board.rules.clearance));
 
     // Network.
     type Values = (String, Nm, Nm, Nm, Nm);
@@ -686,6 +702,10 @@ pub fn write_dsn(board: &Board, design: &str) -> Result<(String, ExportReport), 
     let mut class_names = BTreeSet::new();
     for ((class, width, clearance, size, drill), members) in classes {
         let via = w.via(0, last, size, drill);
+        // A net in several classes can combine values that no single class has.
+        if !declared_vias.contains(&via) {
+            declared_vias.push(via.clone());
+        }
         let name = unique(&class, "_", &mut class_names);
         let mut node = vec![w.names.atom(&name)];
         node.extend(members.iter().map(|&n| w.names.atom(board.net_name(n))));
@@ -693,6 +713,10 @@ pub fn write_dsn(board: &Board, design: &str) -> Result<(String, ExportReport), 
         node.push(rule(width, clearance));
         nets.push(list("class", node));
     }
+
+    let vias: Vec<Sexpr> = declared_vias.iter().map(|n| w.names.atom(n)).collect();
+    structure.push(list("via", vias));
+    structure.push(rule(board.rules.track_width, board.rules.clearance));
 
     let copper_art = board
         .graphics
