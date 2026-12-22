@@ -756,6 +756,30 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
         }
+        "route.fillet" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r1.is_error, "setup track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r2.is_error, "setup track 2: {}", r2.text);
+            let r3 = e.invoke("select.all_on_layer", Params::new().text("layer", "F.Cu"));
+            assert!(!r3.is_error, "setup select: {}", r3.text);
+            Params::new().with("radius", EValue::Length(1_000_000))
+        }
+        "route.unfillet" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r1.is_error, "setup track 1: {}", r1.text);
+            let r2 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={net}")));
+            assert!(!r2.is_error, "setup track 2: {}", r2.text);
+            let r3 = e.invoke("select.all_on_layer", Params::new().text("layer", "F.Cu"));
+            assert!(!r3.is_error, "setup select: {}", r3.text);
+            let r4 = e.invoke("route.fillet", Params::new().with("radius", EValue::Length(1_000_000)));
+            assert!(!r4.is_error, "setup route.fillet: {}", r4.text);
+            let r5 = e.invoke("select.all_on_layer", Params::new().text("layer", "F.Cu"));
+            assert!(!r5.is_error, "setup select 2: {}", r5.text);
+            Params::new()
+        }
         "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),
         "via.fence" => {
             let ft = first_track(e);
