@@ -300,8 +300,12 @@ impl Footprint {
     pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
         self.fields.iter().filter(|f| !f.is_fixed() && f.name != REVISION_PROP && !crate::component::is_record_name(&f.name))
     }
-    /// Set a user property's text, adding a hidden field if it does not exist.
+    /// Set a user property's text, adding a hidden field if it does not exist. The library
+    /// revision is not a user property: only `set_revision` changes it, so this is a no-op for it.
     pub fn set_prop(&mut self, name: &str, text: &str) {
+        if name.eq_ignore_ascii_case(REVISION_PROP) {
+            return;
+        }
         match self.fields.iter_mut().find(|f| !f.is_fixed() && f.name.eq_ignore_ascii_case(name)) {
             Some(f) => f.text = text.to_owned(),
             None => self.fields.push(Field::user(name, text)),
@@ -312,6 +316,7 @@ impl Footprint {
         let len = self.fields.len();
         self.fields.retain(|f| {
             f.is_fixed()
+                || f.name == REVISION_PROP
                 || crate::component::is_record_name(&f.name)
                 || !f.name.eq_ignore_ascii_case(name)
         });

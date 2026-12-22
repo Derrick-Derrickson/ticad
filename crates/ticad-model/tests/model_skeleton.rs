@@ -154,7 +154,8 @@ fn transfer<T: Reflect + Clone>(src: &T, dst: &T) {
                 assert_eq!(d.get(p.name).unwrap(), want, "{}", p.name);
             }
             None => {
-                assert_eq!(p.name, "UUID");
+                // Only UUID and the library identity (set by stamp_identity alone) are read-only.
+                assert!(matches!(p.name, "UUID" | "Library_Id" | "Library_Revision"), "unexpected read-only {}", p.name);
                 assert_eq!(d.set(p.name, want), Err(ValueError::ReadOnly(p.name)));
                 assert_eq!(d.get(p.name).unwrap(), before);
             }
