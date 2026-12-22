@@ -140,6 +140,9 @@ impl Proc {
             });
             if let Some(port) = port {
                 proc.port = port;
+                // The server numbers boards from its first look at one. Look now, so that an edit
+                // sent before the first `Harness::state` still moves the number.
+                request(port, "@@rev").map_err(|e| format!("first request to ticad serve: {e}"))?;
                 return Ok(proc);
             }
             if let Some(status) = proc.exited() {
@@ -182,7 +185,8 @@ impl Drop for Proc {
 pub struct BoardState {
     /// The content hash of the board as it would be saved ([`ticad_project::board_hash`]).
     pub hash: [u8; 32],
-    /// The server's board generation: it goes up once for each request that changes the board.
+    /// The server's board generation: 1 at the start, then up once for each request that changes
+    /// the board.
     pub seq: u64,
 }
 

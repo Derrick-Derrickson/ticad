@@ -154,6 +154,13 @@ fn netem_jitter_keeps_order_and_reordering_breaks_it() {
     };
     assert_eq!(run(), (0..100).collect::<Vec<_>>());
 
+    // The delay does vary. Packets this far apart cannot queue behind one another, so their round
+    // trips spread over 10 to 70 ms.
+    let spaced = exchange(&socket, 40, Duration::from_millis(40), Duration::from_millis(400));
+    let fastest = spaced.iter().map(|g| g.1).min().expect("replies");
+    let slowest = spaced.iter().map(|g| g.1).max().expect("replies");
+    assert!(slowest - fastest >= Duration::from_millis(20), "round trips {fastest:?} to {slowest:?}");
+
     relay.set(Link { reorder: 0.2, reorder_by: Duration::from_millis(30), ..jitter });
     let got = run();
     assert!(!got.is_sorted(), "nothing was reordered");
@@ -232,8 +239,12 @@ fn procs_start_and_stop_only_own_children() {
 fn harness_board_hash_matches_saved_file_hash() {
     let (_dir, board) = new_board();
     let mut h = Harness::start(2, &board).expect("start");
+    // Process 1 is edited before anything has read its board; the number must still move.
+    h.send(1, "outline 0,0 70,40").expect("edit");
     let before = h.state(0).expect("state");
-    assert_eq!(before.hash, h.state(1).expect("state").hash, "both start from one board");
+    let other = h.state(1).expect("state");
+    assert_ne!(other.hash, before.hash, "the edit of process 1 did nothing");
+    assert_eq!((before.seq, other.seq), (1, 2));
 
     let sent = Instant::now();
     let reply = h.send(0, "outline 0,0 60,40").expect("edit");
@@ -242,19 +253,36 @@ fn harness_board_hash_matches_saved_file_hash() {
     assert_ne!(after.hash, before.hash, "the edit did nothing: {reply}");
     assert_eq!(after.seq, before.seq + 1);
     // The other process has its own board.
-    assert_eq!(h.state(1).expect("state").hash, before.hash);
+    assert_eq!(h.state(1).expect("state"), other);
 
     let reply = h.send(0, "save").expect("save");
     let file = std::fs::read(&h.procs[0].board).expect("read the saved board");
     assert_eq!(h.state(0).expect("state").hash, ticad_project::board_hash(&file), "{reply}");
     assert_eq!(h.state(0).expect("state"), after, "saving does not change the board");
 
-    // The other process takes its own edit; wait_for polls until it shows.
-    h.send(1, "outline 0,0 60,40").expect("edit");
-    let took = h.wait_for("the second board to change", Duration::from_secs(10), |h| Ok(h.state(1)?.hash != before.hash));
-    assert!(took.is_ok(), "{took:?}");
+    // A script is one request per line.
+    let replies = h.script(1, &["outline 0,0 80,40", "outline 0,0 90,40", "save"]).expect("script");
+    assert_eq!(replies.len(), 3);
+    assert_eq!(h.state(1).expect("state").seq, other.seq + 2);
+    let file = std::fs::read(&h.procs[1].board).expect("read the saved board");
+    assert_eq!(h.state(1).expect("state").hash, ticad_project::board_hash(&file));
+
+    // wait_for polls until its condition holds, and gives up at the timeout.
+    let mut polls = 0;
+    let waited = h.wait_for("the third poll", Duration::from_secs(10), |_| {
+        polls += 1;
+        Ok(polls == 3)
+    });
+    assert!(waited.is_ok() && polls == 3, "{waited:?} after {polls} polls");
+    let err = h.wait_for("nothing", Duration::from_millis(20), |_| Ok(false)).expect_err("timeout");
+    assert!(err.contains("waiting for nothing"), "{err}");
+
+    for ms in [30, 10, 20] {
+        h.record("set", Duration::from_millis(ms));
+    }
+    assert_eq!(h.percentile("set", 50.0), Some(Duration::from_millis(20)));
+    assert_eq!(h.percentile("set", 100.0), Some(Duration::from_millis(30)));
     assert_eq!(h.samples("edit").len(), 1);
-    assert_eq!(h.percentile("edit", 50.0), h.samples("edit").first().copied());
     assert_eq!(h.percentile("none", 50.0), None);
     h.stop().expect("stop");
 }

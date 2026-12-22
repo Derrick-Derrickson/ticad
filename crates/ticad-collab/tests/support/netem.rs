@@ -216,7 +216,8 @@ impl Relay {
         self.shared.lock().link = link;
     }
 
-    /// Cut the link: packets in flight and packets sent until [`Relay::restore`] are lost.
+    /// Cut the link: packets in flight, and packets that reach the relay before
+    /// [`Relay::restore`], are lost.
     pub fn cut(&self) {
         let mut s = self.shared.lock();
         s.cut = true;
