@@ -90,6 +90,7 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_auto;
 pub mod place_region;
+pub mod reuse;
 pub mod room_move;
 pub mod setup;
 pub mod shape_boolean;
