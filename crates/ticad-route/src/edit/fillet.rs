@@ -69,8 +69,14 @@ pub fn fillet_with_report(
     let mut removed_orig: HashSet<usize> = HashSet::new();
 
     for cand in candidates {
-        let Some(slot_a) = slot_of_orig[cand.idx_a] else { continue };
-        let Some(slot_b) = slot_of_orig[cand.idx_b] else { continue };
+        let (Some(slot_a), Some(slot_b)) = (slot_of_orig[cand.idx_a], slot_of_orig[cand.idx_b])
+        else {
+            report.skipped.push(FilletSkip {
+                at: cand.corner,
+                reason: "shared segment was consumed by an adjacent fillet".into(),
+            });
+            continue;
+        };
         if slot_a == slot_b {
             continue;
         }
@@ -101,6 +107,13 @@ pub fn fillet_with_report(
             });
             continue;
         }
+        if has_pad_at(board, t_a.layer, t_a.net, cand.corner) {
+            report.skipped.push(FilletSkip {
+                at: cand.corner,
+                reason: "pad at corner".into(),
+            });
+            continue;
+        }
 
         let Some((a, b)) = orient_corner_endpoints(t_a, t_b, cand.corner) else {
             continue;
@@ -117,16 +130,15 @@ pub fn fillet_with_report(
             }
         };
 
-        if let Some(reason) = check_arc_region(
+        let arc_prim = Prim::arc(geom.p1, geom.mid, geom.p2, t_a.width / 2);
+        if let Some(reason) = check_prims_region(
             board,
             &idx,
             &mut res,
             t_a.net,
             t_a.layer,
-            t_a.width,
-            geom.p1,
             geom.mid,
-            geom.p2,
+            std::slice::from_ref(&arc_prim),
             &[cand.idx_a, cand.idx_b],
         ) {
             report.skipped.push(FilletSkip {
@@ -218,9 +230,11 @@ pub fn arcs_to_segments_with_report(
 
     let board = &snapshot.board;
     let selected: HashSet<&str> = selection.iter().map(String::as_str).collect();
+    let idx = CopperIndex::build(board);
+    let mut res = Resolver::new(board);
     let mut ops = Vec::new();
 
-    for t in &board.tracks {
+    for (ti, t) in board.tracks.iter().enumerate() {
         if !selected.contains(t.uuid.as_str()) {
             continue;
         }
@@ -261,6 +275,33 @@ pub fn arcs_to_segments_with_report(
                 at: mid,
                 reason: "tangent intersection collapses segment".into(),
             });
+            continue;
+        }
+
+        let mut ignore = vec![ti];
+        for (oi, other) in board.tracks.iter().enumerate() {
+            if oi != ti && other.layer == t.layer && other.net == t.net {
+                let (a, b) = other.endpoints();
+                if a == start || b == start || a == end || b == end {
+                    ignore.push(oi);
+                }
+            }
+        }
+        let seg_prims = [
+            Prim::cap(start, corner, t.width / 2),
+            Prim::cap(corner, end, t.width / 2),
+        ];
+        if let Some(reason) = check_prims_region(
+            board,
+            &idx,
+            &mut res,
+            t.net,
+            t.layer,
+            corner,
+            &seg_prims,
+            &ignore,
+        ) {
+            report.skipped.push(FilletSkip { at: corner, reason });
             continue;
         }
 
@@ -359,6 +400,16 @@ fn has_junction_or_via_at(
     false
 }
 
+fn has_pad_at(board: &Board, layer: LayerId, net: NetId, corner: Point) -> bool {
+    board.footprints.iter().any(|fp| {
+        fp.pads.iter().any(|pd| {
+            pd.net == net
+                && pd.layers.contains(layer)
+                && ticad_model::geom::pad_bbox(pd).contains(corner)
+        })
+    })
+}
+
 fn orient_corner_endpoints(t_a: &Track, t_b: &Track, corner: Point) -> Option<(Point, Point)> {
     let (a0, a1) = t_a.endpoints();
     let (b0, b1) = t_b.endpoints();
@@ -442,22 +493,24 @@ fn compute_tangent_arc(a: Point, corner: Point, b: Point, radius: Nm) -> Result<
 }
 
 #[allow(clippy::too_many_arguments)]
-fn check_arc_region(
+fn check_prims_region(
     board: &Board,
     idx: &CopperIndex,
     res: &mut Resolver,
     net: NetId,
     layer: LayerId,
-    width: Nm,
-    start: Point,
-    mid: Point,
-    end: Point,
+    at: Point,
+    prims: &[Prim],
     ignore_track_indices: &[usize],
 ) -> Option<String> {
-    let prim = Prim::arc(start, mid, end, width / 2);
+    if prims.is_empty() {
+        return None;
+    }
 
-    if let Some(blocker) = check_permitted_layer(board, res, net, layer, mid, &prim) {
-        return Some(blocker.what);
+    for prim in prims {
+        if let Some(blocker) = check_permitted_layer(board, res, net, layer, at, prim) {
+            return Some(blocker.what);
+        }
     }
 
     for area in board.areas() {
@@ -470,19 +523,23 @@ fn check_arc_region(
         let outer_poly = Prim::Poly {
             pts: outer.iter().map(|p| P::from(*p)).collect(),
         };
-        if gap(&prim, &outer_poly) <= 0.0 {
+        if prims.iter().any(|prim| gap(prim, &outer_poly) <= 0.0) {
             return Some("keepout area forbids tracks".into());
         }
     }
 
+    let mut bbox = prims[0].bbox();
+    for prim in &prims[1..] {
+        bbox = bbox.union(&prim.bbox());
+    }
     let max_clear = res.max_clearance(board) + 1_000_000;
-    let cands = idx.query_items(layer, &prim.bbox().inflate(max_clear));
+    let cands = idx.query_items(layer, &bbox.inflate(max_clear));
     res.prime_items(board, idx, &cands);
 
     let me = Subject {
         item: ItemRef::Track(u32::MAX),
         net,
-        prims: std::slice::from_ref(&prim),
+        prims,
     };
     for j in cands {
         let it = &idx.items[j as usize];
@@ -504,7 +561,7 @@ fn check_arc_region(
         } else {
             res.clearance(board, me, them, Some(layer))
         };
-        let g = idx.gap_prims_item(std::slice::from_ref(&prim), layer, j, req as f64);
+        let g = idx.gap_prims_item(prims, layer, j, req as f64);
         if g < req as f64 - ticad_drc::DRC_EPSILON {
             let desc = ticad_drc::describe(board, it.item);
             return Some(format!("clearance violation with {desc} on {layer}"));

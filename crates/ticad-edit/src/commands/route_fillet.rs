@@ -6,7 +6,17 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, Reply};
 use ticad_model::Nm;
-use ticad_route::edit::fillet::{arcs_to_segments_with_report, fillet_with_report};
+use ticad_route::edit::fillet::{arcs_to_segments_with_report, fillet_with_report, FilletSkip};
+
+fn format_skip_reasons(skipped: &[FilletSkip]) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for s in skipped {
+        if !seen.contains(&s.reason.as_str()) {
+            seen.push(s.reason.as_str());
+        }
+    }
+    seen.join("; ")
+}
 
 fn resolve_uuids(sel: &SelectionHandle, raw_items: &str) -> Vec<String> {
     let tokens: Vec<String> = raw_items
@@ -52,7 +62,7 @@ fn run_fillet(e: &mut Engine, sel: &SelectionHandle, radius: Nm, raw_items: &str
             "filleted {} corner(s), skipped {} ({})",
             report.applied,
             report.skipped.len(),
-            report.skipped[0].reason
+            format_skip_reasons(&report.skipped)
         ))
     }
 }
@@ -79,7 +89,7 @@ fn run_unfillet(e: &mut Engine, sel: &SelectionHandle, raw_items: &str) -> Reply
             "converted {} arc(s) to segments, skipped {} ({})",
             report.applied,
             report.skipped.len(),
-            report.skipped[0].reason
+            format_skip_reasons(&report.skipped)
         ))
     }
 }
@@ -144,4 +154,33 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_skip_reasons;
+    use ticad_model::Point;
+    use ticad_route::edit::fillet::FilletSkip;
+
+    #[test]
+    fn format_skip_reasons_lists_all_distinct_reasons() {
+        let skipped = vec![
+            FilletSkip {
+                at: Point::new(0, 0),
+                reason: "track is locked".into(),
+            },
+            FilletSkip {
+                at: Point::new(10, 0),
+                reason: "track is locked".into(),
+            },
+            FilletSkip {
+                at: Point::new(20, 0),
+                reason: "clearance violation with track on F.Cu".into(),
+            },
+        ];
+        assert_eq!(
+            format_skip_reasons(&skipped),
+            "track is locked; clearance violation with track on F.Cu"
+        );
+    }
 }

@@ -313,3 +313,129 @@ fn fillet_multi_corner_is_one_undo_step_and_skips_locked() {
     assert!(u_rep.skipped[0].reason.to_lowercase().contains("locked"));
     assert!(arcs_to_segments(&snap_locked, &[]).is_empty());
 }
+
+#[test]
+fn pad_at_corner_skipped_with_reason() {
+    let corner = Point::new(10 * MM, 0);
+    let t1 = seg_track(Point::new(0, 0), corner, NetId(1), false);
+    let t2 = seg_track(corner, Point::new(10 * MM, 10 * MM), NetId(1), false);
+    let sel = vec![t1.uuid.clone(), t2.uuid.clone()];
+
+    let mut b = board_with_tracks(vec![t1, t2]);
+    let pad = Pad {
+        number: "1".into(),
+        kind: PadKind::Smd,
+        shape: PadShape::Rect,
+        pos: corner,
+        angle: 0.0,
+        size: (800_000, 800_000),
+        drill: None,
+        layers: LayerSet::single(LayerId::F_CU),
+        net: NetId(1),
+        clearance: None,
+        mask_margin: None,
+        mask_paste: Default::default(),
+        unused: Default::default(),
+        padstack: Default::default(),
+        zone_connect: None,
+        thermal_gap: None,
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
+        fab_property: Default::default(),
+        uuid: new_uuid(),
+    };
+    b.footprints.push(Footprint {
+        lib_id: "Test:R".into(),
+        reference: "R1".into(),
+        value: "1k".into(),
+        pos: corner,
+        angle: 0.0,
+        layer: LayerId::F_CU,
+        locked: false,
+        pads: vec![pad],
+        graphics: vec![],
+        barcodes: vec![],
+        mask_paste: Default::default(),
+        zones: vec![],
+        private_layers: vec![],
+        net_tie_groups: vec![],
+        jumper_groups: vec![],
+        attrs: Default::default(),
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
+        fields: vec![],
+        component_class: vec![],
+        heights: Default::default(),
+        overrides: Default::default(),
+        sheet_path: String::new(),
+        symbol_path: String::new(),
+        embed_orientation: None,
+        uuid: new_uuid(),
+    });
+
+    let snap = make_snapshot(b);
+    let (ops, report) = fillet_with_report(&snap, &sel, 2 * MM);
+    assert!(ops.is_empty(), "expected no ops when a pad sits at the corner");
+    assert_eq!(report.applied, 0);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].at, corner);
+    assert!(
+        report.skipped[0].reason.to_lowercase().contains("pad"),
+        "expected pad skip reason, got: {}",
+        report.skipped[0].reason
+    );
+}
+
+#[test]
+fn consumed_shared_segment_reports_skip() {
+    // Three segments with two corners: (0,0) -> (10,0) -> (10,2) -> (20,2).
+    // A 2 mm radius fillet at (10,0) consumes the entire 2 mm middle segment,
+    // so the second corner at (10,2) must be reported in report.skipped.
+    let s1 = seg_track(Point::new(0, 0), Point::new(10 * MM, 0), NetId(1), false);
+    let s2 = seg_track(Point::new(10 * MM, 0), Point::new(10 * MM, 2 * MM), NetId(1), false);
+    let s3 = seg_track(Point::new(10 * MM, 2 * MM), Point::new(20 * MM, 2 * MM), NetId(1), false);
+    let sel = vec![s1.uuid.clone(), s2.uuid.clone(), s3.uuid.clone()];
+
+    let snap = make_snapshot(board_with_tracks(vec![s1, s2, s3]));
+    let (ops, report) = fillet_with_report(&snap, &sel, 2 * MM);
+    assert!(!ops.is_empty());
+    assert_eq!(report.applied, 1);
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.skipped[0].at, Point::new(10 * MM, 2 * MM));
+}
+
+#[test]
+fn unfillet_skips_when_restored_corner_violates_clearance() {
+    // 90-degree arc from (8mm, 0) to (10mm, 2mm), center (8mm, 2mm), r = 2mm.
+    // Its restored corner is at (10mm, 0), which sticks out beyond the arc.
+    // Place an OTHER-net track right at (10mm, 0) -> (12mm, 0) so the restored corner collides.
+    let arc = Track {
+        geom: TrackGeom::Arc {
+            start: Point::new(8 * MM, 0),
+            mid: Point::new(9_414_214, 585_786),
+            end: Point::new(10 * MM, 2 * MM),
+        },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: NetId(1),
+        locked: false,
+        uuid: new_uuid(),
+    };
+    let blocker = seg_track(Point::new(10 * MM, 0), Point::new(12 * MM, 0), NetId(2), false);
+    let sel = vec![arc.uuid.clone()];
+
+    let snap = make_snapshot(board_with_tracks(vec![arc, blocker]));
+    let (ops, report) = arcs_to_segments_with_report(&snap, &sel);
+    assert!(ops.is_empty(), "expected no ops when restored corner violates clearance");
+    assert_eq!(report.applied, 0);
+    assert_eq!(report.skipped.len(), 1);
+    assert!(
+        report.skipped[0].reason.to_lowercase().contains("clearance"),
+        "expected clearance skip reason, got: {}",
+        report.skipped[0].reason
+    );
+}
