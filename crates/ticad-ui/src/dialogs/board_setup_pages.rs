@@ -2225,6 +2225,10 @@ mod tests {
             format_rule_values(&make_rule(RuleKind::Clearance, 250_000), LengthUnit::Mm),
             "opt 0.2500 mm"
         );
+        assert_eq!(
+            format_rule_values(&make_rule(RuleKind::Slope, 4_500_000), LengthUnit::Mm),
+            "opt 4.5V/ns"
+        );
     }
 
     #[test]

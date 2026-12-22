@@ -162,19 +162,26 @@ fn choices_of(kind: &RuleKind, words: &str) -> Result<Vec<String>, String> {
     Ok(list)
 }
 
-/// The values of a rule from words `min=0.2 opt=0.3 max=0.5` (mm); a bare number is the minimum.
-fn values_of(words: &str) -> Result<MinOptMax, String> {
+/// The values of a rule from words `min=0.2 opt=0.3 max=0.5` (mm, or the unit of a signal
+/// integrity limit); a bare number is the minimum.
+fn values_of(kind: &RuleKind, words: &str) -> Result<MinOptMax, String> {
     let mut v = MinOptMax::default();
     for w in words.split_whitespace() {
         let (key, num) = w.split_once('=').unwrap_or(("min", w));
-        let mm: f64 = num.trim_end_matches("mm").parse().map_err(|_| format!("rule.add: {w} is not a length in mm"))?;
+        let stored = match si_limits::unit(kind) {
+            Some((unit, _)) => si_limits::parse_value(kind, num).ok_or_else(|| format!("rule.add: {w} is not a value in {unit}"))?,
+            None => {
+                let mm: f64 = num.trim_end_matches("mm").parse().map_err(|_| format!("rule.add: {w} is not a length in mm"))?;
+                ticad_model::units::mm_f64(mm)
+            }
+        };
         let slot = match key {
             "min" => &mut v.min,
             "opt" => &mut v.opt,
             "max" => &mut v.max,
             _ => return Err(format!("rule.add: {key} is not min, opt or max")),
         };
-        *slot = Some(ticad_model::units::mm_f64(mm));
+        *slot = Some(stored);
     }
     if v == MinOptMax::default() {
         return Err("rule.add: give at least one value (min=0.2 or 0.2)".into());
@@ -202,7 +209,7 @@ fn rule_add(e: &mut Engine, name: &str, kind: &str, scope_a: &str, scope_b: &str
     // Placement kinds take their allowed sides or rotations as the choices; the others take values.
     let (layer_values, choices) = match kind {
         RuleKind::AllowedSide | RuleKind::AllowedRotation => (LayerValues(Vec::new()), choices_of(&kind, values)?),
-        _ => (LayerValues(vec![(LayerSel::Any, values_of(values)?)]), Vec::new()),
+        _ => (LayerValues(vec![(LayerSel::Any, values_of(&kind, values)?)]), Vec::new()),
     };
     let mut rs = rules_of(e)?;
     if rs.iter().any(|r| r.name == name) {
@@ -577,7 +584,7 @@ fn register_edits(reg: &mut Registry) -> Result<(), String> {
     let opt = |name: &str, d: &str| ParamSpec::optional(name, ParamType::Text, Value::Text(d.into()));
 
     let mut s = CommandSpec::new("rule.add", "Add a Rule");
-    s.description = "Add the rule `name` of kind `kind` (clearance, track_width, diff_pair_gap and so on) with the scopes `scope_a` and `scope_b` (`-` for none; both must hold) and the values `values` (min=0.2 opt=0.3 max=0.5 in mm, or a bare number for the minimum), as one undoable edit of the rule file.".into();
+    s.description = "Add the rule `name` of kind `kind` (clearance, track_width, diff_pair_gap and so on) with the scopes `scope_a` and `scope_b` (`-` for none; both must hold) and the values `values` (min=0.2 opt=0.3 max=0.5 in mm, or in V, V/ns or ps for overshoot, undershoot, slope and flight_time; a bare number is the minimum), as one undoable edit of the rule file.".into();
     s.menu = Some("Edit/Rules/Add rule".into());
     s.keywords = ["rule", "add", "clearance", "constraint"].iter().map(|k| k.to_string()).collect();
     s.params = vec![req("name"), req("kind"), opt("scope_a", "-"), opt("scope_b", "-"), req("values")];
