@@ -219,6 +219,9 @@ fn test_point_flag_round_trips_in_file() {
     place(&mut e, &opts);
     let opts = options(&e, TestPointForm::Via, at(50.0, 30.0));
     place(&mut e, &opts);
+    let mut opts = options(&e, TestPointForm::Pad, at(70.0, 30.0));
+    opts.side = LayerId::B_CU;
+    place(&mut e, &opts);
     let path = dir.0.join("saved.kicad_pcb");
     e.save(Some(&path)).unwrap();
 
@@ -233,4 +236,29 @@ fn test_point_flag_round_trips_in_file() {
     assert_eq!(b.net_name(fp.pads[0].net), "GND");
     let via = b.vias.iter().next().unwrap();
     assert_eq!(via.padstack.test_point, Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
+    let back = &b.footprint("TP2").unwrap().pads[0];
+    assert_eq!((back.pos, back.size), (at(70.0, 30.0), (mm_f64(1.0), mm_f64(1.0))));
+    assert_eq!(back.test_point().unwrap().layer, LayerId::B_CU);
+
+    // Removing the flags from the opened file is saved too.
+    let j1 = j1_pad(&re);
+    let via = ItemRef::new(ItemKind::Via, via.uuid.clone());
+    flag(&mut re, &j1, false);
+    flag(&mut re, &via, false);
+    re.save(Some(&path)).unwrap();
+    let mut cleared = Engine::new();
+    cleared.open(&path).unwrap();
+    let b = cleared.board().unwrap();
+    assert_eq!(b.footprint("J1").unwrap().pads[0].fab_property, FabProperty::None);
+    assert_eq!(b.vias.iter().next().unwrap().padstack.test_point, None);
+
+    // And so is flagging them again in an opened file.
+    flag(&mut cleared, &j1, true);
+    flag(&mut cleared, &via, true);
+    cleared.save(Some(&path)).unwrap();
+    let mut flagged = Engine::new();
+    flagged.open(&path).unwrap();
+    let b = flagged.board().unwrap();
+    assert_eq!(b.footprint("J1").unwrap().pads[0].fab_property, FabProperty::TestPoint);
+    assert_eq!(b.vias.iter().next().unwrap().padstack.test_point, Some(TestPoint { kind: TestPointKind::Fabrication, layer: LayerId::F_CU }));
 }
