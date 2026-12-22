@@ -177,6 +177,8 @@ const CASES: &[Case] = &[
     Case { id: "text.reset", setup: &["text.move {R0} reference +2,-3"], line: "text.reset {R0} reference", setup_may_refuse: false },
     Case { id: "text.assembly", setup: &[], line: "text.assembly {R0}", setup_may_refuse: false },
     Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2", setup_may_refuse: false },
+    // The export in the setup is refused for the open outline of the all-kinds fixture.
+    Case { id: "import.idf", setup: &["export.idf {DIR}/idf.emn", "place.move {R0} x=12.5 y=30 rotation=90"], line: "import.idf {DIR}/idf.emn", setup_may_refuse: true },
     Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm", setup_may_refuse: false },
     Case { id: "place.find", setup: &[], line: "place.find {R0} x=25 y=25", setup_may_refuse: false },
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },

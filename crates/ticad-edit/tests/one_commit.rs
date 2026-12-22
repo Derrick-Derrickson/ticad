@@ -210,6 +210,15 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             std::fs::write(&file, "import ticad\nticad.invoke(\"silk.refs_auto\", hide=True)\nticad.invoke(\"silk.refs_auto\", hide=False)\n").unwrap();
             Params::new().text("FILE", file.to_str().unwrap())
         }
+        "import.idf" => {
+            // Export, then move a part, so that the import moves the part back.
+            let file = dir.join("wf.emn");
+            e.export_idf(&file, "mm").unwrap();
+            let reference = e.board().unwrap().footprints.iter().next().unwrap().reference.clone();
+            let r = e.invoke("place.move", Params::new().text("reference", &reference).text("x", "12.5").text("y", "30"));
+            assert!(!r.is_error, "setup place.move: {}", r.text);
+            Params::new().text("file", file.to_str().unwrap())
+        }
         "silk.ref" => Params::new().text("ref", "U3").text("x", "5").text("y", "5"),
         "object.add" => Params::new().text("kind", "track").text("props", "Width=0.3mm Layer=B.Cu"),
         "object.set" => Params::new().text("target", &t.uuids[0]).text("props", "Width=0.4mm"),

@@ -434,6 +434,8 @@ fn commands_query_make_no_commit() {
     let report_str = report_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
+    let idf_out_path = std::env::temp_dir().join(format!("ticad_cq_idf_{}.emn", std::process::id()));
+    let idf_out_str = idf_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
     let calls: Vec<(&str, Params)> = vec![
@@ -738,6 +740,7 @@ fn commands_query_make_no_commit() {
         ("cursor.click", Params::new()),
         ("cursor.double_click", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
+        ("export.idf", Params::new().text("file", &idf_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
@@ -797,6 +800,8 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&idf_out_path);
+    let _ = std::fs::remove_file(idf_out_path.with_extension("emp"));
     let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&net_report_path);
