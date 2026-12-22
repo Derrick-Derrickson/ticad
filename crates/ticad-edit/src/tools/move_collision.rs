@@ -8,9 +8,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ticad_drc::courtyard::{courtyard_hits_with, Trial};
+use ticad_drc::courtyard::{courtyard_box, courtyard_hits_with, courtyard_shape, Trial};
 use ticad_geom::{ItemIndex, COURTYARD_SIDES};
-use ticad_model::units::{Nm, Point};
+use ticad_model::units::{Nm, Point, Rect};
 use ticad_model::{Board, Footprint};
 
 use crate::tool::{Overlay, OverlayColor, OverlayPrimitive};
@@ -48,10 +48,26 @@ pub struct CourtyardQuery;
 
 impl PlacementQuery for CourtyardQuery {
     fn hits(&self, board: &Board, index: &ItemIndex, moved: &BTreeMap<usize, Trial>) -> Vec<PlacementHit> {
+        // The courtyard query tests every entry of the map given to it, so each subject gets only
+        // the nearby moved footprints. A large selection would otherwise cost a quadratic number of
+        // courtyard shapes. A moved footprint near the old or the new position is near.
+        let boxes: Vec<(usize, Trial, Rect, Rect)> = moved
+            .iter()
+            .map(|(&i, &t)| {
+                let f = &board.footprints[i];
+                (i, t, courtyard_box(f), courtyard_shape(f, t).rect)
+            })
+            .collect();
         let mut out = Vec::new();
-        for (&i, &trial) in moved {
+        for &(i, trial, _, new) in &boxes {
+            let query = new.inflate(2);
+            let near: BTreeMap<usize, Trial> = boxes
+                .iter()
+                .filter(|b| query.intersects(&b.2) || query.intersects(&b.3))
+                .map(|b| (b.0, b.1))
+                .collect();
             out.extend(
-                courtyard_hits_with(board, index, i, trial, moved)
+                courtyard_hits_with(board, index, i, trial, &near)
                     .into_iter()
                     .map(|h| PlacementHit { moved: i, other: h.footprint }),
             );
@@ -172,8 +188,11 @@ impl PlacementQueries {
             .map(|i| {
                 let f = &board.footprints[i];
                 let offset = moved.get(&i).map_or(Point::ZERO, |t| t.offset);
-                let rings = courtyard_rings(f, offset);
-                let hatch = hatch_segments(&rings);
+                // Each side is hatched alone. The even-odd rule on the outlines of both sides
+                // together would cancel the hatching where the two sides coincide.
+                let sides = courtyard_rings(f, offset);
+                let hatch = sides.iter().flat_map(|rings| hatch_segments(rings)).collect();
+                let rings = sides.into_iter().flatten().collect();
                 Highlight { uuid: f.uuid.clone(), rings, hatch }
             })
             .collect();
@@ -181,24 +200,24 @@ impl PlacementQueries {
     }
 }
 
-/// Returns the courtyard outlines of `f`, moved by `offset`. A footprint without a closed
-/// courtyard gives the bounding box of the courtyard graphics.
-fn courtyard_rings(f: &Footprint, offset: Point) -> Vec<Vec<Point>> {
-    let mut rings: Vec<Vec<Point>> = COURTYARD_SIDES
+/// Returns the courtyard outlines of `f`, moved by `offset`, as one group of rings for each side.
+/// A footprint without a closed courtyard gives the bounding box of the courtyard graphics.
+fn courtyard_rings(f: &Footprint, offset: Point) -> Vec<Vec<Vec<Point>>> {
+    let mut sides: Vec<Vec<Vec<Point>>> = COURTYARD_SIDES
         .iter()
         .filter_map(|&side| f.courtyard(side))
-        .flat_map(|outline| outline.rings)
+        .map(|outline| outline.rings)
         .collect();
-    if rings.is_empty() {
+    if sides.is_empty() {
         let r = ticad_engine::courtyard(f);
         if !r.is_empty() {
-            rings.push(vec![r.min, Point::new(r.max.x, r.min.y), r.max, Point::new(r.min.x, r.max.y)]);
+            sides.push(vec![vec![r.min, Point::new(r.max.x, r.min.y), r.max, Point::new(r.min.x, r.max.y)]]);
         }
     }
-    for p in rings.iter_mut().flatten() {
+    for p in sides.iter_mut().flatten().flatten() {
         *p = *p + offset;
     }
-    rings
+    sides
 }
 
 /// Returns 45 degree strokes that fill `rings` by the even-odd rule.
@@ -254,6 +273,86 @@ mod tests {
             let mid = ((a.x + b.x) / 2, (a.y + b.y) / 2);
             assert!(!(mid.0 > 2_000_000 && mid.1 > 2_000_000), "stroke in the notch: {a:?} {b:?}");
         }
+    }
+
+    /// Returns a board with 0805-sized parts A and B, 10 mm apart.
+    fn two_parts() -> Board {
+        ticad_testkit::boards::BoardBuilder::new()
+            .layers(2)
+            .outline(0.0, 0.0, 50.0, 40.0)
+            .smd2("A", 20.0, 20.0)
+            .smd2("B", 30.0, 20.0)
+            .build()
+            .board()
+            .unwrap()
+            .clone()
+    }
+
+    fn uuid(board: &Board, reference: &str) -> String {
+        board.footprints.iter().find(|f| f.reference == reference).unwrap().uuid.clone()
+    }
+
+    #[test]
+    fn coincident_front_and_back_courtyards_are_still_hatched() {
+        let mut board = two_parts();
+        let id = board.footprints.by_uuid(&uuid(&board, "B")).unwrap();
+        let mut both = board.footprints[id].clone();
+        let back: Vec<_> = both
+            .graphics
+            .iter()
+            .filter(|g| g.layer == COURTYARD_SIDES[0])
+            .map(|g| {
+                let mut g = g.clone();
+                g.layer = COURTYARD_SIDES[1];
+                g
+            })
+            .collect();
+        assert!(!back.is_empty());
+        both.graphics.extend(back);
+        board.footprints.replace(id, both);
+        let index = ItemIndex::build(&board);
+        let a = uuid(&board, "A");
+        let report = PlacementQueries::default().report(&board, &index, [(a.as_str(), Point::mm(9.0, 0.0))]);
+        assert_eq!(report.names, ["B"]);
+        let b = report.highlights.iter().find(|h| h.uuid == uuid(&board, "B")).unwrap();
+        assert_eq!(b.rings.len(), 2, "one outline for each side");
+        assert!(b.hatch.len() >= 8, "both sides are hatched: {}", b.hatch.len());
+    }
+
+    #[test]
+    fn a_moved_part_is_not_tested_at_its_old_position() {
+        let board = two_parts();
+        let index = ItemIndex::build(&board);
+        let (a, b) = (uuid(&board, "A"), uuid(&board, "B"));
+        // A goes where B was, and B goes far away.
+        let moved = [(a.as_str(), Point::mm(10.0, 0.0)), (b.as_str(), Point::mm(10.0, 10.0))];
+        assert!(PlacementQueries::default().report(&board, &index, moved).is_empty());
+        // Two moved parts that end on each other collide.
+        let moved = [(a.as_str(), Point::mm(10.0, 10.0)), (b.as_str(), Point::mm(0.0, 10.0))];
+        assert_eq!(PlacementQueries::default().report(&board, &index, moved).highlights.len(), 2);
+    }
+
+    /// Reports each moved footprint as colliding with footprint 1.
+    struct SpacingStub;
+
+    impl PlacementQuery for SpacingStub {
+        fn hits(&self, _: &Board, _: &ItemIndex, moved: &BTreeMap<usize, Trial>) -> Vec<PlacementHit> {
+            moved.keys().map(|&i| PlacementHit { moved: i, other: 1 }).collect()
+        }
+    }
+
+    #[test]
+    fn an_added_query_contributes_its_hits() {
+        let board = two_parts();
+        let index = ItemIndex::build(&board);
+        let a = uuid(&board, "A");
+        let moved = [(a.as_str(), Point::ZERO)];
+        let mut queries = PlacementQueries::default();
+        assert!(queries.report(&board, &index, moved).is_empty());
+        queries.add(Arc::new(SpacingStub));
+        let report = queries.report(&board, &index, moved);
+        assert_eq!(report.names, [board.footprints[1].reference.clone()]);
+        assert_eq!(report.highlights.len(), 2);
     }
 
     #[test]

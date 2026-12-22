@@ -15,12 +15,13 @@ use crate::tool::{
 use crate::units::{DisplayUnits, UnitsHandle};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use ticad_core::jobs::{JobClass, Jobs};
 use ticad_core::{Op, Snapshot};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::courtyard;
 use ticad_engine::place_modes::{parse_place_mode, resolve_move, PlaceMode};
+use ticad_geom::ItemIndex;
 use ticad_model::item::Item;
 use ticad_model::read::translate_graphic;
 use ticad_model::units::{to_mm, Nm, Point, Rect};
@@ -89,6 +90,8 @@ struct MoveSession {
     non_footprint_uuids: Vec<String>,
     /// Collisions at the cursor position of the last delivered job.
     collisions: CollisionReport,
+    /// The item index of `snapshot`, filled by the first preview job.
+    index: Arc<OnceLock<Arc<ItemIndex>>>,
     snapshot: Arc<Snapshot>,
 }
 
@@ -421,6 +424,7 @@ impl MoveTool {
             moved_footprints,
             non_footprint_uuids,
             collisions: CollisionReport::default(),
+            index: Arc::default(),
             snapshot: snap_arc,
         };
         self.phase = MovePhase::Moving(Box::new(session));
@@ -491,8 +495,9 @@ impl MoveTool {
         let wake = self.wake.clone();
         let (tx, rx) = mpsc::channel();
         // The queries take the board from before the move, with trial offsets for every moved
-        // footprint. One item index then serves every cursor position.
+        // footprint. One item index then serves every cursor position of this move.
         let base_snap = session.snapshot.clone();
+        let base_index = session.index.clone();
         let queries = self.queries.clone();
         let jobs = self.jobs.get_or_insert_with(|| Arc::new(Jobs::new(1)));
 
@@ -586,11 +591,12 @@ impl MoveTool {
             if stale() {
                 return;
             }
-            let index = ticad_engine::pipeline::index::of(&base_snap);
+            // A snapshot without the index stage makes this build the index, so it is kept.
+            let index = base_index.get_or_init(|| ticad_engine::pipeline::index::of(&base_snap));
             let base = &base_snap.board;
             let collisions = queries.report(
                 base,
-                &index,
+                index,
                 moved_footprints.iter().filter_map(|p| {
                     let orig = &base.footprints[base.footprints.by_uuid(&p.original_uuid)?];
                     Some((p.original_uuid.as_str(), p.new_pos - orig.pos))
@@ -1220,6 +1226,7 @@ impl Tool for MoveTool {
             moved_footprints,
             non_footprint_uuids,
             collisions: CollisionReport::default(),
+            index: Arc::default(),
             snapshot: snap_arc,
         };
         self.phase = MovePhase::Moving(Box::new(session));
