@@ -37,7 +37,11 @@ mod tests {
 fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
     CommandSpec::new(id, title)
 }
+fn parse_point(s: &str, label: &str) -> Result<Point, String> {
+    s.parse()
+}
 fn register(reg: &mut Registry) {
+    let start = parse_point(text, "start");
     let mut s = spec("board.open", "Open Board", "Open a board file.");
     s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to the file.")];
     s.menu = Some("File/Open".into());
