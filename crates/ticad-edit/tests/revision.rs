@@ -138,3 +138,34 @@ fn revision_variable_resolves_in_text() {
     e.redo().expect("redo");
     assert_eq!(resolve(&e, "${REVISION_DATE}"), "2026-03-09");
 }
+
+#[test]
+fn cleared_revision_leaves_the_project_file() {
+    let reg = commands::registry();
+    let (_dir, board) = project();
+    let pro = board.with_extension("kicad_pro");
+    let stored = || serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&pro).unwrap()).unwrap();
+    let mut e = open(&board);
+
+    run(&reg, &mut e, "project.set_revision B2");
+    e.save(None).expect("save");
+    assert_eq!(stored()["ticad"]["revision"]["current"], "B2");
+
+    // Undo after a save is written by the next save, as is clearing the value.
+    e.undo().expect("undo");
+    e.save(None).expect("save");
+    assert!(stored().get("ticad").is_none());
+    assert_eq!(stored()["custom"]["keep"], 1);
+
+    e.redo().expect("redo");
+    e.save(None).expect("save");
+    run(&reg, &mut e, "project.set_revision \"\"");
+    e.save(None).expect("save");
+    assert!(stored().get("ticad").is_none());
+    assert_eq!(resolve(&e, "${REVISION}"), "A1");
+
+    // An entry with no revision is refused and records nothing.
+    let (id, params) = tl::parse_line(&reg, "project.add_revision_entry \"\" 2026-03-09 designer").expect("parse").expect("a command");
+    assert!(reg.invoke(&mut e, &id, params).is_error);
+    assert!(e.board().unwrap().project_revision.history.is_empty());
+}

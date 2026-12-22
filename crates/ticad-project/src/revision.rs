@@ -121,13 +121,6 @@ impl Project {
     pub fn revision_info(&self) -> RevisionInfo {
         RevisionInfo::from_pro(self.pro())
     }
-
-    /// Replace the stored revision information; [`Project::write`] saves it.
-    pub fn set_revision_info(&mut self, info: &RevisionInfo) {
-        if *info != self.revision_info() {
-            info.write_pro(self.pro_mut());
-        }
-    }
 }
 
 #[cfg(test)]
