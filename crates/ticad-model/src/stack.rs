@@ -598,6 +598,7 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
             for (name, v) in o {
                 if let Value::Str(t) = v
                     && let Ok(e) = t.parse::<f64>()
+                    && e.is_finite()
                 {
                     st.er_eff_override.insert(name.clone(), e);
                 }

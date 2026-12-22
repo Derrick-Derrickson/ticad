@@ -77,6 +77,30 @@ fn req_rte_071_via_barrel_uses_layers_entered_and_left() {
 
 // req: REQ_RTE_071
 #[test]
+fn req_rte_071_stacked_microvias_count_each_other_as_uses() {
+    // F.Cu-In1 and In1-In2 microvias stacked at one spot; tracks only on F.Cu and In2. Each via
+    // alone sees one track layer, but together they carry the signal from F.Cu down to In2.
+    let body = format!(
+        "  (via micro (at 10 0) (size 0.3) (drill 0.1) (layers \"F.Cu\" \"In1.Cu\") (net 1) (uuid \"v-1\"))\n  (via micro (at 10 0) (size 0.3) (drill 0.1) (layers \"In1.Cu\" \"In2.Cu\") (net 1) (uuid \"v-2\"))\n{}{}",
+        seg(0.0, 0.0, 10.0, 0.0, "F.Cu", 1),
+        seg(10.0, 0.0, 10.0, 8.0, "In2.Cu", 2)
+    );
+    let m = metrics(load_text(&body, "stk"));
+    assert_eq!(m.via_count, 2);
+    // F.Cu-In1: 35/2 + 480 + 35/2; In1-In2: the same, so 515 um each.
+    assert_eq!(m.via_length, 2 * 515_000);
+    assert!(m.via_delay_fs > 0);
+
+    // A lone microvia with a track on one side only is still unused on the far layer.
+    let body = format!(
+        "  (via micro (at 10 0) (size 0.3) (drill 0.1) (layers \"F.Cu\" \"In1.Cu\") (net 1) (uuid \"v-1\"))\n{}",
+        seg(0.0, 0.0, 10.0, 0.0, "F.Cu", 1),
+    );
+    assert_eq!(metrics(load_text(&body, "stk2")).via_length, 0);
+}
+
+// req: REQ_RTE_071
+#[test]
 fn req_rte_071_total_with_and_without_barrels() {
     let m = metrics(via_board("d", "F.Cu", "B.Cu"));
     assert!(m.via_length > 0);
@@ -167,4 +191,19 @@ fn delay_sum_is_order_independent() {
         .map(|t| velocity(&board.stack, t.layer).delay_fs(ticad_signal::track_length(t) as Nm))
         .sum();
     assert_eq!(a.routed_delay_fs, expected);
+}
+
+// req: REQ_RTE_071
+#[test]
+fn req_rte_071_non_finite_er_eff_is_dropped_on_read() {
+    let (src, mut root) = load_with_tree("", "g");
+    let mut stored = src.clone();
+    stored.stack.er_eff_override.insert("F.Cu".to_string(), f64::NAN);
+    stored.stack.er_eff_override.insert("In1.Cu".to_string(), 3.2);
+    ticad_model::stack::write(&stored, &mut root).unwrap();
+    let mut back = src;
+    ticad_model::stack::read(&mut back, &root, 1_600_000);
+    assert_eq!(back.stack.er_eff_override.len(), 1);
+    assert_eq!(back.stack.er_eff_override.get("In1.Cu"), Some(&3.2));
+    assert_eq!(back.stack, back.stack.clone(), "a stack equals itself");
 }

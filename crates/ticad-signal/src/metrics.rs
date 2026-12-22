@@ -453,7 +453,9 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
     // Via barrels: each via counts from the first to the last layer this net's copper uses at it.
     let mut via_length: Nm = 0;
     let mut via_delay_fs: Fs = 0;
-    for v in &net_vias {
+    // Limitation: a via that joins a track to a zone on another layer counts only the track side,
+    // because zones are not considered here, so its barrel length is 0.
+    for (vi, v) in net_vias.iter().enumerate() {
         let span = via_layers(&stack, v);
         let mut used: Vec<LayerId> = Vec::new();
         for l in span.iter() {
@@ -465,7 +467,12 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
                 let pr = pad.size.0.max(pad.size.1) / 2;
                 pad.layers.contains(l) && dist_sq(pad.pos, v.pos) <= (pr as u128) * (pr as u128)
             });
-            if track_hit || pad_hit {
+            // A same-net via at the same position that also spans this layer continues the barrel
+            // (stacked microvias), so it counts as a use of the layer.
+            let via_hit = net_vias.iter().enumerate().any(|(oi, o)| {
+                oi != vi && o.pos == v.pos && via_layers(&stack, o).contains(l)
+            });
+            if track_hit || pad_hit || via_hit {
                 used.push(l);
             }
         }
