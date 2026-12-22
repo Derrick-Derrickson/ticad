@@ -51,6 +51,7 @@ pub mod place_pick;
 pub mod place_reannotate;
 pub mod place_region;
 pub mod plane;
+pub mod plot;
 pub mod history;
 pub mod netlist;
 pub mod object;
@@ -244,6 +245,7 @@ pub(crate) fn build_registry_with_macro(
     setup_import::register(&mut reg).expect("setup import command");
     import::register(&mut reg).expect("import command family");
     export::register(&mut reg).expect("export command family");
+    plot::register(&mut reg).expect("plot command family");
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");

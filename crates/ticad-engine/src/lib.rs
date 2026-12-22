@@ -3189,6 +3189,7 @@ impl Engine {
         extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
+        ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
         }
