@@ -39,6 +39,33 @@ pub struct ScreenEntry {
     pub deactivate: fn(&mut HeadlessShell),
 }
 
+fn panel_id_for_screen(screen_id: &str) -> &str {
+    match screen_id {
+        "history.rows" => "history",
+        other => other,
+    }
+}
+
+impl ScreenEntry {
+    /// Underlying registered panel ID for `ScreenKind::Panel` entries.
+    pub fn panel_id(&self) -> &str {
+        panel_id_for_screen(self.id)
+    }
+}
+
+fn send_command_and_wait_rev(shell: &mut HeadlessShell, cmd: &str, params: Params) {
+    let prev_rev = shell.shell.state.snapshot.as_ref().map(|sn| sn.rev);
+    shell.shell.state.send_command(cmd, params);
+    for _ in 0..200 {
+        let _ = shell.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        if shell.shell.state.snapshot.as_ref().map(|sn| sn.rev) != prev_rev {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("command {cmd:?} did not advance snapshot revision (rev={prev_rev:?})");
+}
+
 /// Extensible catalogue of all application screens checked by the conformance harness.
 pub struct ScreenCatalogue {
     entries: Vec<ScreenEntry>,
@@ -132,18 +159,29 @@ impl ScreenCatalogue {
             kind: ScreenKind::Panel,
             title: "History (with rows)",
             activate: |s| {
-                s.shell.state.send_command(
+                let orig_x = s
+                    .shell
+                    .state
+                    .snapshot
+                    .as_ref()
+                    .and_then(|sn| sn.board.footprints.iter().find(|fp| fp.reference == "U1"))
+                    .map(|fp| ticad_model::to_mm(fp.pos.x))
+                    .unwrap_or(15.0);
+                send_command_and_wait_rev(
+                    s,
                     "place.move",
-                    Params::new().text("reference", "U1").text("x", "15mm"),
+                    Params::new()
+                        .text("reference", "U1")
+                        .text("x", &format!("{:.3}mm", orig_x + 1.0)),
                 );
-                let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
-                s.shell.state.send_command(
+                send_command_and_wait_rev(
+                    s,
                     "place.move",
-                    Params::new().text("reference", "U1").text("x", "16mm"),
+                    Params::new()
+                        .text("reference", "U1")
+                        .text("x", &format!("{:.3}mm", orig_x + 2.0)),
                 );
-                let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
-                s.shell.state.send_command("history.undo", Params::new());
-                let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+                send_command_and_wait_rev(s, "edit.undo", Params::new());
                 s.shell.workspace.show_panel("history");
                 for _ in 0..200 {
                     let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
@@ -161,7 +199,8 @@ impl ScreenCatalogue {
                 }
             },
             deactivate: |s| {
-                s.shell.state.send_command("history.undo", Params::new());
+                send_command_and_wait_rev(s, "edit.undo", Params::new());
+                s.shell.state.status.transient = None;
                 s.shell.workspace.reset();
             },
         });
@@ -2094,7 +2133,7 @@ fn no_panel_text_is_clipped_at_100_and_200_percent() {
             }
             shell.render_frame(Duration::from_millis(next_time_ms()));
 
-            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
+            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.panel_id()) else {
                 violations.push(format!(
                     "[{}:{}%] missing panel_rect",
                     entry.id,
@@ -2298,7 +2337,7 @@ fn light_theme_panels_use_light_fill() {
             }
             shell.render_frame(Duration::from_millis(next_time_ms()));
 
-            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.id) else {
+            let Some(&panel_rect) = shell.shell.regions.panel_rects.get(entry.panel_id()) else {
                 violations.push(format!("[{}:{mode_name}] missing panel_rect", entry.id));
                 (entry.deactivate)(&mut shell);
                 continue;
@@ -2636,16 +2675,19 @@ fn panel_titles_match_catalogue() {
         if entry.kind != ScreenKind::Panel {
             continue;
         }
+        let pid = entry.panel_id();
         let toggle = toggles
             .iter()
-            .find(|t| t.id == entry.id)
-            .unwrap_or_else(|| panic!("panel {:?} must be registered", entry.id));
-        assert_eq!(
-            toggle.title,
-            entry.title,
-            "panel {:?} title must match catalogue",
-            entry.id
-        );
+            .find(|t| t.id == pid)
+            .unwrap_or_else(|| panic!("panel {:?} must be registered", pid));
+        if entry.id == pid {
+            assert_eq!(
+                toggle.title,
+                entry.title,
+                "panel {:?} title must match catalogue",
+                entry.id
+            );
+        }
     }
 
     // Also verify Object List kinds are title-cased.
@@ -3341,7 +3383,7 @@ fn find_container_for_widget(
         }
     }
     if screen_kind == ScreenKind::Panel
-        && let Some(&panel_rect) = regions.panel_rects.get(screen_id)
+        && let Some(&panel_rect) = regions.panel_rects.get(panel_id_for_screen(screen_id))
         && panel_rect.x_range().contains(center.x)
         && center.y >= panel_rect.min.y - 28.0
     {
@@ -5144,19 +5186,70 @@ fn canvas_labels_clear_at_every_scale() {
             .filter(|(text, rect, _, _)| !text.is_empty() && canvas.intersects(*rect))
             .collect();
 
-        if let Some(grid_lbl) = labels.iter().find(|(t, _, _, _)| t == "Grid") {
-            for other in &labels {
-                if std::ptr::eq(*other, *grid_lbl) {
-                    continue;
-                }
-                assert!(
-                    !grid_lbl.1.intersects(other.1),
-                    "move Grid label {:?} overlaps {:?} ({:?}) at scale {scale}",
-                    grid_lbl.1,
-                    other.0,
-                    other.1
-                );
+        let grid_lbl = labels
+            .iter()
+            .find(|(t, _, _, _)| t == "Grid")
+            .unwrap_or_else(|| {
+                panic!(
+                    "move Grid snap label missing at scale {scale}; labels={:?}",
+                    labels
+                        .iter()
+                        .map(|(t, r, _, _)| (t.as_str(), *r))
+                        .collect::<Vec<_>>()
+                )
+            });
+        for other in &labels {
+            if std::ptr::eq(*other, *grid_lbl) {
+                continue;
             }
+            assert!(
+                !grid_lbl.1.intersects(other.1),
+                "move Grid label {:?} overlaps {:?} ({:?}) at scale {scale}",
+                grid_lbl.1,
+                other.0,
+                other.1
+            );
+        }
+        let tool = shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .expect("move tool active");
+        let outline_rects: Vec<egui::Rect> = tool
+            .preview()
+            .primitives
+            .iter()
+            .filter_map(|p| match p {
+                ticad_edit::tool::OverlayPrimitive::Rect {
+                    a, b, filled: false, ..
+                } => {
+                    let p0 = board_to_egui_pos(
+                        &shell,
+                        ticad_model::to_mm(a.x),
+                        ticad_model::to_mm(a.y),
+                    );
+                    let p1 = board_to_egui_pos(
+                        &shell,
+                        ticad_model::to_mm(b.x),
+                        ticad_model::to_mm(b.y),
+                    );
+                    Some(egui::Rect::from_two_pos(p0, p1))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !outline_rects.is_empty(),
+            "move tool preview must include footprint outline rect at scale {scale}"
+        );
+        for outline_rect in &outline_rects {
+            assert!(
+                !grid_lbl.1.intersects(*outline_rect),
+                "move Grid label {:?} overlaps footprint outline {:?} at scale {scale}",
+                grid_lbl.1,
+                outline_rect
+            );
         }
 
         (move_entry.deactivate)(&mut shell);
@@ -5298,6 +5391,28 @@ fn layer_swatch_matches_canvas_colour() {
         dark_rgb, light_rgb,
         "F.Mask swatch differs between dark ({dark_rgb:?}) and light ({light_rgb:?}) themes"
     );
+
+    let (appearance, theme) = shell.shell.state.appearance_and_theme();
+    let snap = shell.shell.state.snapshot.as_ref().expect("snapshot");
+    let rows = ticad_ui::panels::layers::layer_rows_from_board(&snap.board, &appearance, &theme);
+    let fmask_row = rows
+        .iter()
+        .find(|r| r.canonical_name == "F.Mask")
+        .expect("F.Mask row in layers");
+    let bg = theme.background;
+    let fg = fmask_row.color;
+    let a = fg.a as f32 / 255.0;
+    let expected = [
+        (fg.r as f32 * a + bg.r as f32 * (1.0 - a)).round() as u8,
+        (fg.g as f32 * a + bg.g as f32 * (1.0 - a)).round() as u8,
+        (fg.b as f32 * a + bg.b as f32 * (1.0 - a)).round() as u8,
+    ];
+    for c in 0..3 {
+        assert!(
+            dark_rgb[c].abs_diff(expected[c]) <= 6,
+            "F.Mask swatch {dark_rgb:?} differs from blended canvas colour {expected:?} (fg={fg:?}, bg={bg:?})"
+        );
+    }
 }
 
 #[test]
@@ -5312,6 +5427,16 @@ fn history_rows_screen_in_catalogue() {
     shell.set_scale_factor(1.0);
 
     let _board = common::TempBoard::open_with_tracks_and_violation(&mut shell, "t3199_history_rows");
+    shell.render_initial();
+
+    let orig_u1_pos = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|sn| sn.board.footprints.iter().find(|fp| fp.reference == "U1"))
+        .map(|fp| fp.pos)
+        .expect("U1 footprint");
 
     let catalogue = ScreenCatalogue::stage2a();
     let entry = catalogue
@@ -5336,11 +5461,44 @@ fn history_rows_screen_in_catalogue() {
         .map(|(t, _, _, _)| t.as_str())
         .collect();
 
+    let has_entries = shell
+        .shell
+        .workspace
+        .panel::<ticad_ui::panels::history::HistoryPanel>(
+            ticad_ui::panels::history::PANEL_ID,
+        )
+        .is_some_and(|hp| hp.has_entries());
     assert!(
-        texts.len() >= 3,
-        "history.rows screen must render history rows, got: {texts:?}"
+        has_entries,
+        "HistoryPanel::has_entries() must be true after activating history.rows (rev={:?}, texts={texts:?})",
+        shell.shell.state.snapshot.as_ref().map(|s| s.rev),
+    );
+
+    let current_marker = ticad_ui::tr!(
+        "history-current-marker",
+        context: "Marker line showing current undo position"
+    );
+    assert!(
+        texts.iter().any(|t| *t == current_marker),
+        "history.rows must render current-step marker {current_marker:?}, got: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t.contains("— user ")),
+        "history.rows must render at least one entry label, got: {texts:?}"
     );
 
     (entry.deactivate)(&mut shell);
+    let restored_u1_pos = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|sn| sn.board.footprints.iter().find(|fp| fp.reference == "U1"))
+        .map(|fp| fp.pos)
+        .expect("U1 footprint after deactivate");
+    assert_eq!(
+        restored_u1_pos, orig_u1_pos,
+        "history.rows deactivate must restore U1 to its original position"
+    );
 }
 

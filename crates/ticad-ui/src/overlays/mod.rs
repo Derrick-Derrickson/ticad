@@ -544,16 +544,8 @@ pub fn collect_glyph_obstacles_with_text(
                 min_mm, max_mm, ..
             } => {
                 let p0 = to_screen(*min_mm);
-                let p1 = to_screen((max_mm.0, min_mm.1));
                 let p2 = to_screen(*max_mm);
-                let p3 = to_screen((min_mm.0, max_mm.1));
-                for (a, b) in [(p0, p1), (p1, p2), (p2, p3), (p3, p0)] {
-                    obstacles.push(GlyphObstacle::Segment {
-                        a,
-                        b,
-                        is_line: false,
-                    });
-                }
+                obstacles.push(GlyphObstacle::Rect(egui::Rect::from_two_pos(p0, p2)));
             }
             RenderOverlayPrimitive::TextLabel {
                 at_mm,
@@ -605,15 +597,7 @@ pub fn choose_glyph_label_placement(
 ) -> (egui::Pos2, egui::Align2) {
     let dx = half + 3.0;
     let dy = 4.0;
-    let candidates = [
-        (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM),
-        (p + egui::vec2(dx, dy), egui::Align2::LEFT_TOP),
-        (p + egui::vec2(-dx, -dy), egui::Align2::RIGHT_BOTTOM),
-        (p + egui::vec2(-dx, dy), egui::Align2::RIGHT_TOP),
-    ];
-    let mut best = candidates[0];
-    let mut best_score = u32::MAX;
-    for &(pos, align) in &candidates {
+    let score_candidate = |pos: egui::Pos2, align: egui::Align2| -> u32 {
         let rect = align.anchor_size(pos, label_size).expand(2.0);
         let mut score: u32 = 0;
         for obs in obstacles {
@@ -640,12 +624,29 @@ pub fn choose_glyph_label_placement(
                 }
             }
         }
-        if score == 0 {
-            return (pos, align);
-        }
-        if score < best_score {
-            best_score = score;
-            best = (pos, align);
+        score
+    };
+
+    let mut best = (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM);
+    let mut best_score = u32::MAX;
+    for step in [0.0_f32, 12.0, 20.0, 28.0, 36.0] {
+        let sx = dx + step;
+        let sy = dy + step;
+        let candidates = [
+            (p + egui::vec2(sx, -sy), egui::Align2::LEFT_BOTTOM),
+            (p + egui::vec2(sx, sy), egui::Align2::LEFT_TOP),
+            (p + egui::vec2(-sx, -sy), egui::Align2::RIGHT_BOTTOM),
+            (p + egui::vec2(-sx, sy), egui::Align2::RIGHT_TOP),
+        ];
+        for &(pos, align) in &candidates {
+            let score = score_candidate(pos, align);
+            if score == 0 {
+                return (pos, align);
+            }
+            if score < best_score {
+                best_score = score;
+                best = (pos, align);
+            }
         }
     }
     best

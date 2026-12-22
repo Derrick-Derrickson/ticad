@@ -253,6 +253,14 @@ impl Panel for HistoryPanel {
         )
     }
 
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         let tokens = state.ui_tokens.clone();
         let Some(snapshot) = state.snapshot.as_ref() else {
@@ -320,7 +328,7 @@ impl Panel for HistoryPanel {
                                 egui::Label::new(
                                     RichText::new(&label)
                                         .font(tokens.text_small.clone())
-                                        .color(tokens.accent),
+                                        .color(tokens.fg_link),
                                 ),
                             );
                             crate::a11y::label_response(
