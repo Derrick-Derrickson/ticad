@@ -7,6 +7,7 @@ members = [
     "crates/ticad-interop",
     "crates/ticad-geom",
     "crates/ticad-signal",
+    "crates/ticad-lib",
     "crates/ticad-gpu",
     "crates/ticad-render",
     "crates/ticad-rules",
