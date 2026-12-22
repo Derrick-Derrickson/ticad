@@ -5,7 +5,7 @@ use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_core::Op;
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, Reply};
-use ticad_route::edit::unroute::{unroute, UnrouteScope};
+use ticad_route::edit::unroute::{unroute_with_report, UnrouteScope};
 
 fn resolve_uuids(sel: &SelectionHandle, raw_target: &str) -> Vec<String> {
     let tokens: Vec<String> = raw_target
@@ -45,6 +45,15 @@ fn find_room_uuid(b: &ticad_model::Board, key: &str) -> Result<String, String> {
     }
 }
 
+fn check_routing_uuids(b: &ticad_model::Board, uuids: &[String]) -> Result<(), String> {
+    for u in uuids {
+        if b.tracks.by_uuid(u).is_none() && b.vias.by_uuid(u).is_none() {
+            return Err(format!("route.unroute: unknown track or via '{u}'"));
+        }
+    }
+    Ok(())
+}
+
 fn run_unroute(e: &mut Engine, sel: &SelectionHandle, scope_raw: &str, target_raw: &str) -> Reply {
     let snap = match e.snapshot() {
         Ok(s) => s,
@@ -59,12 +68,18 @@ fn run_unroute(e: &mut Engine, sel: &SelectionHandle, scope_raw: &str, target_ra
             if uuids.is_empty() {
                 return Reply::error("route.unroute: no segment selected or given");
             }
+            if let Err(msg) = check_routing_uuids(&snap.board, &uuids) {
+                return Reply::error(msg);
+            }
             UnrouteScope::Segments(uuids)
         }
         "connection" => {
             let uuids = resolve_uuids(sel, target);
             if uuids.is_empty() {
                 return Reply::error("route.unroute: no track or via selected or given");
+            }
+            if let Err(msg) = check_routing_uuids(&snap.board, &uuids) {
+                return Reply::error(msg);
             }
             UnrouteScope::Connection(uuids)
         }
@@ -98,21 +113,31 @@ fn run_unroute(e: &mut Engine, sel: &SelectionHandle, scope_raw: &str, target_ra
         }
     };
 
-    let ops = unroute(&snap, &scope);
-    let n_tracks = ops
+    let report = unroute_with_report(&snap, &scope);
+    let n_tracks = report
+        .ops
         .iter()
         .filter(|op| matches!(op, Op::RemoveTrack { .. }))
         .count();
-    let n_vias = ops
+    let n_vias = report
+        .ops
         .iter()
         .filter(|op| matches!(op, Op::RemoveVia { .. }))
         .count();
-    if !ops.is_empty()
-        && let Err(err) = e.apply(ops)
+    if !report.ops.is_empty()
+        && let Err(err) = e.apply(report.ops)
     {
         return Reply::error(err.0);
     }
-    Reply::text(format!("unrouted {n_tracks} track(s) and {n_vias} via(s)"))
+    if report.skipped_locked.is_empty() {
+        Reply::text(format!("unrouted {n_tracks} track(s) and {n_vias} via(s)"))
+    } else {
+        Reply::text(format!(
+            "unrouted {n_tracks} track(s) and {n_vias} via(s); skipped {} locked item(s): {}",
+            report.skipped_locked.len(),
+            report.skipped_locked.join(", ")
+        ))
+    }
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {

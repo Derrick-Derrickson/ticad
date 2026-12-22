@@ -2337,16 +2337,12 @@ impl Engine {
                 return;
             }
             if let Some(i) = b.vias.by_uuid(&uuid) {
-                if let Some(v) = b.vias.get(i)
-                    && !v.locked
-                {
+                if let Some(v) = b.vias.get(i) {
                     leaf_what.push(format!("via [{}]", b.net_name(v.net)));
                 }
                 routing_uuids.push(uuid);
             } else if let Some(i) = b.tracks.by_uuid(&uuid) {
-                if let Some(t) = b.tracks.get(i)
-                    && !t.locked
-                {
+                if let Some(t) = b.tracks.get(i) {
                     leaf_what.push(format!("track {} [{}]", t.layer, b.net_name(t.net)));
                 }
                 routing_uuids.push(uuid);
@@ -2397,7 +2393,7 @@ impl Engine {
             }
         }
 
-        let mut ops = ticad_route::edit::unroute::unroute(
+        let mut ops = ticad_route::edit::unroute::unroute_including_locked(
             &snap,
             &ticad_route::edit::unroute::UnrouteScope::Segments(routing_uuids),
         );
@@ -2414,7 +2410,7 @@ impl Engine {
     pub fn rip_net(&mut self, net: &str) -> R<String> {
         let snap = self.snapshot()?;
         let id = snap.board.net(net).ok_or_else(|| EngineError(format!("no net '{net}'")))?;
-        let ops = ticad_route::edit::unroute::unroute(
+        let ops = ticad_route::edit::unroute::unroute_including_locked(
             &snap,
             &ticad_route::edit::unroute::UnrouteScope::Net(id),
         );

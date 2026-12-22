@@ -9,7 +9,9 @@ use ticad_model::board::{
     ZoneConnection,
 };
 use ticad_model::{LayerId, LayerSet, NetId, Nm, Point, UnusedLayers};
-use ticad_route::edit::unroute::{unroute, UnrouteScope};
+use ticad_route::edit::unroute::{
+    unroute, unroute_including_locked, unroute_with_report, UnrouteScope,
+};
 
 const MM: Nm = 1_000_000;
 
@@ -380,4 +382,31 @@ fn req_rte_090_unroute_board_leaves_zones() {
     assert_eq!(b.tracks[0].uuid, locked_id);
     assert!(b.vias.is_empty(), "all unlocked vias must be removed");
     assert_eq!(b.zones.len(), 1, "zones must be left untouched");
+}
+
+#[test]
+fn unroute_with_report_and_including_locked() {
+    let mut b = clean_board();
+    let net = b.net("SIG").unwrap();
+    let unlocked = seg_track(Point::new(0, 0), Point::new(10 * MM, 0), LayerId::F_CU, net, false);
+    let locked = seg_track(
+        Point::new(10 * MM, 0),
+        Point::new(20 * MM, 0),
+        LayerId::F_CU,
+        net,
+        true,
+    );
+    let unlocked_id = unlocked.uuid.clone();
+    let locked_id = locked.uuid.clone();
+    b.tracks.push(unlocked);
+    b.tracks.push(locked);
+
+    let snap = make_snapshot(b);
+
+    let report = unroute_with_report(&snap, &UnrouteScope::Connection(vec![unlocked_id.clone()]));
+    assert_eq!(report.ops.len(), 1);
+    assert_eq!(report.skipped_locked, vec![locked_id.clone()]);
+
+    let all_ops = unroute_including_locked(&snap, &UnrouteScope::Net(net));
+    assert_eq!(all_ops.len(), 2);
 }

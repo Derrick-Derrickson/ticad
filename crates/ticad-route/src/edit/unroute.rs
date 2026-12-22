@@ -27,74 +27,115 @@ pub enum UnrouteScope {
     Board,
 }
 
+/// Result of [`unroute_with_report`], including any locked items in scope that were skipped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnrouteReport {
+    /// Operations to remove unlocked routing items in scope.
+    pub ops: Vec<Op>,
+    /// UUIDs of locked tracks or vias in scope that were skipped.
+    pub skipped_locked: Vec<String>,
+}
+
 /// Compute the operations to unroute `scope` on `snapshot`, skipping locked items.
 pub fn unroute(snapshot: &Snapshot, scope: &UnrouteScope) -> Vec<Op> {
+    unroute_with_report(snapshot, scope).ops
+}
+
+/// Compute the operations to unroute `scope` on `snapshot`, including locked items
+/// so callers that delegate lock enforcement to `Session::commit` preserve refusal semantics.
+pub fn unroute_including_locked(snapshot: &Snapshot, scope: &UnrouteScope) -> Vec<Op> {
+    unroute_inner(snapshot, scope, true).ops
+}
+
+/// Compute the operations to unroute `scope` on `snapshot`, skipping locked items
+/// and reporting their UUIDs.
+pub fn unroute_with_report(snapshot: &Snapshot, scope: &UnrouteScope) -> UnrouteReport {
+    unroute_inner(snapshot, scope, false)
+}
+
+fn unroute_inner(
+    snapshot: &Snapshot,
+    scope: &UnrouteScope,
+    include_locked: bool,
+) -> UnrouteReport {
     let b = &snapshot.board;
     match scope {
-        UnrouteScope::Segments(uuids) => unroute_segments(b, uuids),
-        UnrouteScope::Connection(uuids) => unroute_connections(b, uuids),
-        UnrouteScope::Net(net) => unroute_net(b, *net),
-        UnrouteScope::Component(refdes) => unroute_component(b, refdes),
-        UnrouteScope::Room(room_key) => unroute_room(b, room_key),
-        UnrouteScope::Board => unroute_board(b),
+        UnrouteScope::Segments(uuids) => unroute_segments(b, uuids, include_locked),
+        UnrouteScope::Connection(uuids) => unroute_connections(b, uuids, include_locked),
+        UnrouteScope::Net(net) => unroute_net(b, *net, include_locked),
+        UnrouteScope::Component(refdes) => unroute_component(b, refdes, include_locked),
+        UnrouteScope::Room(room_key) => unroute_room(b, room_key, include_locked),
+        UnrouteScope::Board => unroute_board(b, include_locked),
     }
 }
 
-fn collect_ops(b: &Board, rem_tracks: &[bool], rem_vias: &[bool]) -> Vec<Op> {
+fn collect_ops(
+    b: &Board,
+    rem_tracks: &[bool],
+    rem_vias: &[bool],
+    include_locked: bool,
+) -> UnrouteReport {
     let mut ops = Vec::new();
+    let mut skipped_locked = Vec::new();
     for (i, t) in b.tracks.iter().enumerate() {
-        if rem_tracks[i] && !t.locked {
-            ops.push(Op::RemoveTrack {
-                uuid: t.uuid.clone(),
-            });
+        if rem_tracks[i] {
+            if !t.locked || include_locked {
+                ops.push(Op::RemoveTrack {
+                    uuid: t.uuid.clone(),
+                });
+            } else {
+                skipped_locked.push(t.uuid.clone());
+            }
         }
     }
     for (i, v) in b.vias.iter().enumerate() {
-        if rem_vias[i] && !v.locked {
-            ops.push(Op::RemoveVia {
-                uuid: v.uuid.clone(),
-            });
+        if rem_vias[i] {
+            if !v.locked || include_locked {
+                ops.push(Op::RemoveVia {
+                    uuid: v.uuid.clone(),
+                });
+            } else {
+                skipped_locked.push(v.uuid.clone());
+            }
         }
     }
-    ops
+    UnrouteReport {
+        ops,
+        skipped_locked,
+    }
 }
 
-fn unroute_segments(b: &Board, uuids: &[String]) -> Vec<Op> {
+fn unroute_segments(b: &Board, uuids: &[String], include_locked: bool) -> UnrouteReport {
     let wanted: HashSet<&str> = uuids.iter().map(String::as_str).collect();
     if wanted.is_empty() {
-        return Vec::new();
+        return UnrouteReport {
+            ops: Vec::new(),
+            skipped_locked: Vec::new(),
+        };
     }
     let rem_tracks: Vec<bool> = b
         .tracks
         .iter()
-        .map(|t| !t.locked && wanted.contains(t.uuid.as_str()))
+        .map(|t| wanted.contains(t.uuid.as_str()))
         .collect();
     let rem_vias: Vec<bool> = b
         .vias
         .iter()
-        .map(|v| !v.locked && wanted.contains(v.uuid.as_str()))
+        .map(|v| wanted.contains(v.uuid.as_str()))
         .collect();
-    collect_ops(b, &rem_tracks, &rem_vias)
+    collect_ops(b, &rem_tracks, &rem_vias, include_locked)
 }
 
-fn unroute_net(b: &Board, net: NetId) -> Vec<Op> {
-    let rem_tracks: Vec<bool> = b
-        .tracks
-        .iter()
-        .map(|t| !t.locked && t.net == net)
-        .collect();
-    let rem_vias: Vec<bool> = b
-        .vias
-        .iter()
-        .map(|v| !v.locked && v.net == net)
-        .collect();
-    collect_ops(b, &rem_tracks, &rem_vias)
+fn unroute_net(b: &Board, net: NetId, include_locked: bool) -> UnrouteReport {
+    let rem_tracks: Vec<bool> = b.tracks.iter().map(|t| t.net == net).collect();
+    let rem_vias: Vec<bool> = b.vias.iter().map(|v| v.net == net).collect();
+    collect_ops(b, &rem_tracks, &rem_vias, include_locked)
 }
 
-fn unroute_board(b: &Board) -> Vec<Op> {
-    let rem_tracks: Vec<bool> = b.tracks.iter().map(|t| !t.locked).collect();
-    let rem_vias: Vec<bool> = b.vias.iter().map(|v| !v.locked).collect();
-    collect_ops(b, &rem_tracks, &rem_vias)
+fn unroute_board(b: &Board, include_locked: bool) -> UnrouteReport {
+    let rem_tracks = vec![true; b.tracks.len()];
+    let rem_vias = vec![true; b.vias.len()];
+    collect_ops(b, &rem_tracks, &rem_vias, include_locked)
 }
 
 fn track_inside_room(outline: &[Vec<Point>], t: &Track) -> bool {
@@ -145,21 +186,24 @@ fn find_room_area(b: &Board, key: &str) -> Option<RuleArea> {
     }
 }
 
-fn unroute_room(b: &Board, room_key: &str) -> Vec<Op> {
+fn unroute_room(b: &Board, room_key: &str, include_locked: bool) -> UnrouteReport {
     let Some(room) = find_room_area(b, room_key) else {
-        return Vec::new();
+        return UnrouteReport {
+            ops: Vec::new(),
+            skipped_locked: Vec::new(),
+        };
     };
     let rem_tracks: Vec<bool> = b
         .tracks
         .iter()
-        .map(|t| !t.locked && track_inside_room(&room.outline, t))
+        .map(|t| track_inside_room(&room.outline, t))
         .collect();
     let rem_vias: Vec<bool> = b
         .vias
         .iter()
-        .map(|v| !v.locked && via_inside_room(&room.outline, v))
+        .map(|v| via_inside_room(&room.outline, v))
         .collect();
-    collect_ops(b, &rem_tracks, &rem_vias)
+    collect_ops(b, &rem_tracks, &rem_vias, include_locked)
 }
 
 struct PadInfo {
@@ -172,6 +216,26 @@ struct ViaInfo {
     pos: Point,
     radius: f64,
     span: LayerSet,
+}
+
+struct WalkState<'a> {
+    rem_tracks: &'a mut [bool],
+    rem_vias: &'a mut [bool],
+    include_locked: bool,
+    skipped_locked: Vec<String>,
+    skipped_seen: HashSet<String>,
+}
+
+impl<'a> WalkState<'a> {
+    fn new(rem_tracks: &'a mut [bool], rem_vias: &'a mut [bool], include_locked: bool) -> Self {
+        Self {
+            rem_tracks,
+            rem_vias,
+            include_locked,
+            skipped_locked: Vec::new(),
+            skipped_seen: HashSet::new(),
+        }
+    }
 }
 
 struct NetGraph<'a> {
@@ -273,31 +337,50 @@ impl<'a> NetGraph<'a> {
         out
     }
 
-    fn walk(
-        &self,
-        seed_tracks: &[usize],
-        seed_vias: &[usize],
-        rem_tracks: &mut [bool],
-        rem_vias: &mut [bool],
-    ) {
+    fn walk(&self, seed_tracks: &[usize], seed_vias: &[usize], state: &mut WalkState<'_>) {
         #[derive(Clone, Copy)]
         enum Node {
             Track(usize),
             Via(usize),
         }
 
+        let try_visit = |node: Node, state: &mut WalkState<'_>, queue: &mut VecDeque<Node>| {
+            match node {
+                Node::Track(ti) => {
+                    let t = &self.board.tracks[ti];
+                    if !state.include_locked && t.locked {
+                        if state.skipped_seen.insert(t.uuid.clone()) {
+                            state.skipped_locked.push(t.uuid.clone());
+                        }
+                        return;
+                    }
+                    if !state.rem_tracks[ti] {
+                        state.rem_tracks[ti] = true;
+                        queue.push_back(Node::Track(ti));
+                    }
+                }
+                Node::Via(vi) => {
+                    let v = &self.board.vias[vi];
+                    if !state.include_locked && v.locked {
+                        if state.skipped_seen.insert(v.uuid.clone()) {
+                            state.skipped_locked.push(v.uuid.clone());
+                        }
+                        return;
+                    }
+                    if !state.rem_vias[vi] {
+                        state.rem_vias[vi] = true;
+                        queue.push_back(Node::Via(vi));
+                    }
+                }
+            }
+        };
+
         let mut queue = VecDeque::new();
         for &ti in seed_tracks {
-            if !self.board.tracks[ti].locked && !rem_tracks[ti] {
-                rem_tracks[ti] = true;
-                queue.push_back(Node::Track(ti));
-            }
+            try_visit(Node::Track(ti), state, &mut queue);
         }
         for &vi in seed_vias {
-            if !self.board.vias[vi].locked && !rem_vias[vi] {
-                rem_vias[vi] = true;
-                queue.push_back(Node::Via(vi));
-            }
+            try_visit(Node::Via(vi), state, &mut queue);
         }
 
         while let Some(node) = queue.pop_front() {
@@ -315,12 +398,8 @@ impl<'a> NetGraph<'a> {
                                 continue;
                             }
                             let attached = self.tracks_attached_to_via(v);
-                            if attached.len() <= 2
-                                && !self.board.vias[v.idx].locked
-                                && !rem_vias[v.idx]
-                            {
-                                rem_vias[v.idx] = true;
-                                queue.push_back(Node::Via(v.idx));
+                            if attached.len() <= 2 {
+                                try_visit(Node::Via(v.idx), state, &mut queue);
                             }
                             continue;
                         }
@@ -328,12 +407,8 @@ impl<'a> NetGraph<'a> {
                             && at_pt.len() == 2
                         {
                             for &other in at_pt {
-                                if other != ti
-                                    && !self.board.tracks[other].locked
-                                    && !rem_tracks[other]
-                                {
-                                    rem_tracks[other] = true;
-                                    queue.push_back(Node::Track(other));
+                                if other != ti {
+                                    try_visit(Node::Track(other), state, &mut queue);
                                 }
                             }
                         }
@@ -349,10 +424,7 @@ impl<'a> NetGraph<'a> {
                     let attached = self.tracks_attached_to_via(v);
                     if attached.len() <= 2 {
                         for other in attached {
-                            if !self.board.tracks[other].locked && !rem_tracks[other] {
-                                rem_tracks[other] = true;
-                                queue.push_back(Node::Track(other));
-                            }
+                            try_visit(Node::Track(other), state, &mut queue);
                         }
                     }
                 }
@@ -361,9 +433,12 @@ impl<'a> NetGraph<'a> {
     }
 }
 
-fn unroute_connections(b: &Board, uuids: &[String]) -> Vec<Op> {
+fn unroute_connections(b: &Board, uuids: &[String], include_locked: bool) -> UnrouteReport {
     if uuids.is_empty() {
-        return Vec::new();
+        return UnrouteReport {
+            ops: Vec::new(),
+            skipped_locked: Vec::new(),
+        };
     }
     let stack = b.copper_stack();
     let mut by_net: HashMap<NetId, (Vec<usize>, Vec<usize>)> = HashMap::new();
@@ -377,14 +452,18 @@ fn unroute_connections(b: &Board, uuids: &[String]) -> Vec<Op> {
 
     let mut rem_tracks = vec![false; b.tracks.len()];
     let mut rem_vias = vec![false; b.vias.len()];
+    let mut state = WalkState::new(&mut rem_tracks, &mut rem_vias, include_locked);
     let mut nets: Vec<NetId> = by_net.keys().copied().collect();
     nets.sort();
     for net in nets {
         let (seed_tracks, seed_vias) = &by_net[&net];
         let graph = NetGraph::build(b, &stack, net);
-        graph.walk(seed_tracks, seed_vias, &mut rem_tracks, &mut rem_vias);
+        graph.walk(seed_tracks, seed_vias, &mut state);
     }
-    collect_ops(b, &rem_tracks, &rem_vias)
+    let skipped_locked = state.skipped_locked;
+    let mut report = collect_ops(b, &rem_tracks, &rem_vias, include_locked);
+    report.skipped_locked = skipped_locked;
+    report
 }
 
 fn pad_touches_point(p: &Pad, pt: Point, layer: LayerId) -> bool {
@@ -395,9 +474,12 @@ fn pad_touches_point(p: &Pad, pt: Point, layer: LayerId) -> bool {
     pad_prims(p).iter().any(|pr| gap(&probe, pr) <= 0.0)
 }
 
-fn unroute_component(b: &Board, refdes: &str) -> Vec<Op> {
+fn unroute_component(b: &Board, refdes: &str, include_locked: bool) -> UnrouteReport {
     let Some(fp) = b.footprints.iter().find(|f| f.reference == refdes) else {
-        return Vec::new();
+        return UnrouteReport {
+            ops: Vec::new(),
+            skipped_locked: Vec::new(),
+        };
     };
     let stack = b.copper_stack();
     let mut by_net: HashMap<NetId, Vec<usize>> = HashMap::new();
@@ -414,12 +496,16 @@ fn unroute_component(b: &Board, refdes: &str) -> Vec<Op> {
 
     let mut rem_tracks = vec![false; b.tracks.len()];
     let mut rem_vias = vec![false; b.vias.len()];
+    let mut state = WalkState::new(&mut rem_tracks, &mut rem_vias, include_locked);
     let mut nets: Vec<NetId> = by_net.keys().copied().collect();
     nets.sort();
     for net in nets {
         let seed_tracks = &by_net[&net];
         let graph = NetGraph::build(b, &stack, net);
-        graph.walk(seed_tracks, &[], &mut rem_tracks, &mut rem_vias);
+        graph.walk(seed_tracks, &[], &mut state);
     }
-    collect_ops(b, &rem_tracks, &rem_vias)
+    let skipped_locked = state.skipped_locked;
+    let mut report = collect_ops(b, &rem_tracks, &rem_vias, include_locked);
+    report.skipped_locked = skipped_locked;
+    report
 }
