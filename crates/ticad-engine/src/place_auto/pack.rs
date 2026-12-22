@@ -89,6 +89,7 @@ pub fn parse_arrange_group_by(raw: &str) -> Result<ArrangeGroupBy, EngineError> 
     }
 }
 
+#[derive(Clone)]
 struct PackItem {
     uuid: String,
     reference: String,
@@ -168,7 +169,7 @@ fn group_key_for(
 struct PackState {
     ops: Vec<Op>,
     moved: Vec<String>,
-    unplaced: Vec<String>,
+    unplaced: Vec<(String, String)>,
 }
 
 fn pack_into_region(
@@ -198,7 +199,7 @@ fn pack_into_region(
 
     for item in items {
         if item.w > bounds_w || item.h > bounds_h {
-            state.unplaced.push(item.reference);
+            state.unplaced.push((item.uuid, item.reference));
             continue;
         }
 
@@ -267,90 +268,42 @@ fn pack_into_region(
                 state.moved.push(item.reference);
             }
             None => {
-                state.unplaced.push(item.reference);
+                state.unplaced.push((item.uuid, item.reference));
             }
         }
     }
 }
 
-/// Arrange `uuids` (footprints) according to `options` in one deterministic commit.
-pub fn arrange_components(
-    snapshot: &Snapshot,
-    uuids: &[String],
-    options: ArrangeOptions,
-) -> Result<ArrangeOutcome, EngineError> {
-    if uuids.is_empty() {
-        return Err(EngineError("select components to arrange".into()));
-    }
-    if options.spacing < 0 {
-        return Err(EngineError("spacing must not be negative".into()));
-    }
-
-    let board = &snapshot.board;
-    let rooms: Vec<RuleArea> = board
-        .areas()
-        .into_iter()
-        .filter(|a| a.room.is_some())
-        .collect();
-
-    let mut fp_to_room: HashMap<String, usize> = HashMap::new();
-    for (idx, room) in rooms.iter().enumerate() {
-        for fp_uuid in room.components(board) {
-            fp_to_room.entry(fp_uuid).or_insert(idx);
+fn item_fits_target(item: &PackItem, rooms: &[RuleArea], target: ArrangeTarget) -> bool {
+    match target {
+        ArrangeTarget::Rect(rect) => {
+            let rw = rect.max.x.saturating_sub(rect.min.x);
+            let rh = rect.max.y.saturating_sub(rect.min.y);
+            item.w <= rw && item.h <= rh
         }
-    }
-
-    let mut seen = HashSet::new();
-    let mut items = Vec::new();
-    let mut locked = Vec::new();
-
-    for raw_uuid in uuids {
-        if !seen.insert(raw_uuid.clone()) {
-            continue;
-        }
-        let Some(fp_idx) = board.footprints.by_uuid(raw_uuid) else {
-            return Err(EngineError(format!("unknown footprint '{raw_uuid}'")));
-        };
-        let f = &board.footprints[fp_idx];
-        if is_locked(board, &f.uuid) {
-            locked.push(f.reference.clone());
-            continue;
-        }
-
-        let ext = footprint_extent(board, f);
-        let room_idx = fp_to_room.get(&f.uuid).copied();
-        let room_label = room_idx.map(|i| {
-            if rooms[i].name.is_empty() {
-                rooms[i].uuid.as_str()
-            } else {
-                rooms[i].name.as_str()
+        ArrangeTarget::Room => {
+            let Some(ri) = item.room_idx else {
+                return false;
+            };
+            let bounds = outline_bbox(&rooms[ri].outline);
+            if bounds.is_empty() {
+                return false;
             }
-        });
-        let group_key = group_key_for(f, room_label, options.group_by);
-
-        items.push(PackItem {
-            uuid: f.uuid.clone(),
-            reference: f.reference.clone(),
-            layer: f.layer,
-            w: (ext.max.x - ext.min.x).max(0),
-            h: (ext.max.y - ext.min.y).max(0),
-            origin_offset: Point::new(f.pos.x - ext.min.x, f.pos.y - ext.min.y),
-            group_key,
-            room_idx,
-        });
+            let rw = bounds.max.x.saturating_sub(bounds.min.x);
+            let rh = bounds.max.y.saturating_sub(bounds.min.y);
+            item.w <= rw && item.h <= rh
+        }
+        ArrangeTarget::Outside => true,
     }
+}
 
-    let arranged_uuids: HashSet<&str> = items.iter().map(|it| it.uuid.as_str()).collect();
-    let obstacles: Vec<Obstacle> = board
-        .footprints
-        .iter()
-        .filter(|f| !arranged_uuids.contains(f.uuid.as_str()))
-        .map(|f| Obstacle {
-            layer: f.layer,
-            rect: footprint_extent(board, f),
-        })
-        .collect();
-
+fn run_pack_pass(
+    board: &Board,
+    items: &[PackItem],
+    rooms: &[RuleArea],
+    options: &ArrangeOptions,
+    obstacles: &[Obstacle],
+) -> PackState {
     let mut state = PackState {
         ops: Vec::new(),
         moved: Vec::new(),
@@ -359,18 +312,13 @@ pub fn arrange_components(
 
     match options.target {
         ArrangeTarget::Rect(rect) => {
-            if rect.is_empty() || rect.max.x <= rect.min.x || rect.max.y <= rect.min.y {
-                return Err(EngineError(
-                    "target rectangle must have positive width and height".into(),
-                ));
-            }
             pack_into_region(
                 board,
-                items,
+                items.to_vec(),
                 rect,
                 None,
                 options.spacing,
-                &obstacles,
+                obstacles,
                 &mut state,
             );
         }
@@ -378,9 +326,9 @@ pub fn arrange_components(
             let mut by_room: HashMap<usize, Vec<PackItem>> = HashMap::new();
             for item in items {
                 if let Some(ri) = item.room_idx {
-                    by_room.entry(ri).or_default().push(item);
+                    by_room.entry(ri).or_default().push(item.clone());
                 } else {
-                    state.unplaced.push(item.reference);
+                    state.unplaced.push((item.uuid.clone(), item.reference.clone()));
                 }
             }
             let mut room_indices: Vec<usize> = by_room.keys().copied().collect();
@@ -391,7 +339,7 @@ pub fn arrange_components(
                 let bounds = outline_bbox(&room.outline);
                 if bounds.is_empty() {
                     for it in room_items {
-                        state.unplaced.push(it.reference);
+                        state.unplaced.push((it.uuid, it.reference));
                     }
                     continue;
                 }
@@ -401,7 +349,7 @@ pub fn arrange_components(
                     bounds,
                     Some(&room.outline),
                     options.spacing,
-                    &obstacles,
+                    obstacles,
                     &mut state,
                 );
             }
@@ -432,23 +380,131 @@ pub fn arrange_components(
             );
             pack_into_region(
                 board,
-                items,
+                items.to_vec(),
                 bounds,
                 None,
                 options.spacing,
-                &obstacles,
+                obstacles,
                 &mut state,
             );
         }
     }
 
+    state
+}
+
+/// Arrange `uuids` (footprints) according to `options` in one deterministic commit.
+pub fn arrange_components(
+    snapshot: &Snapshot,
+    uuids: &[String],
+    options: ArrangeOptions,
+) -> Result<ArrangeOutcome, EngineError> {
+    if uuids.is_empty() {
+        return Err(EngineError("select components to arrange".into()));
+    }
+    if options.spacing < 0 {
+        return Err(EngineError("spacing must not be negative".into()));
+    }
+    if let ArrangeTarget::Rect(rect) = options.target
+        && (rect.is_empty() || rect.max.x <= rect.min.x || rect.max.y <= rect.min.y)
+    {
+        return Err(EngineError(
+            "target rectangle must have positive width and height".into(),
+        ));
+    }
+
+    let board = &snapshot.board;
+    let rooms: Vec<RuleArea> = board
+        .areas()
+        .into_iter()
+        .filter(|a| a.room.is_some())
+        .collect();
+
+    let mut fp_to_room: HashMap<String, usize> = HashMap::new();
+    for (idx, room) in rooms.iter().enumerate() {
+        for fp_uuid in room.components(board) {
+            fp_to_room.entry(fp_uuid).or_insert(idx);
+        }
+    }
+
+    let mut seen = HashSet::new();
+    let mut active_items = Vec::new();
+    let mut locked = Vec::new();
+    let mut unplaced = Vec::new();
+
+    for raw_uuid in uuids {
+        if !seen.insert(raw_uuid.clone()) {
+            continue;
+        }
+        let Some(fp_idx) = board.footprints.by_uuid(raw_uuid) else {
+            return Err(EngineError(format!("unknown footprint '{raw_uuid}'")));
+        };
+        let f = &board.footprints[fp_idx];
+        if is_locked(board, &f.uuid) {
+            locked.push(f.reference.clone());
+            continue;
+        }
+
+        let ext = footprint_extent(board, f);
+        let room_idx = fp_to_room.get(&f.uuid).copied();
+        let room_label = room_idx.map(|i| {
+            if rooms[i].name.is_empty() {
+                rooms[i].uuid.as_str()
+            } else {
+                rooms[i].name.as_str()
+            }
+        });
+        let group_key = group_key_for(f, room_label, options.group_by);
+
+        let item = PackItem {
+            uuid: f.uuid.clone(),
+            reference: f.reference.clone(),
+            layer: f.layer,
+            w: (ext.max.x - ext.min.x).max(0),
+            h: (ext.max.y - ext.min.y).max(0),
+            origin_offset: Point::new(f.pos.x - ext.min.x, f.pos.y - ext.min.y),
+            group_key,
+            room_idx,
+        };
+        if item_fits_target(&item, &rooms, options.target) {
+            active_items.push(item);
+        } else {
+            unplaced.push(item.reference);
+        }
+    }
+
+    let final_state = loop {
+        let active_uuids: HashSet<&str> = active_items.iter().map(|it| it.uuid.as_str()).collect();
+        let obstacles: Vec<Obstacle> = board
+            .footprints
+            .iter()
+            .filter(|f| !active_uuids.contains(f.uuid.as_str()))
+            .map(|f| Obstacle {
+                layer: f.layer,
+                rect: footprint_extent(board, f),
+            })
+            .collect();
+
+        let state = run_pack_pass(board, &active_items, &rooms, &options, &obstacles);
+        if state.unplaced.is_empty() {
+            break state;
+        }
+
+        let mut newly_unplaced = HashSet::new();
+        for (uuid, reference) in state.unplaced {
+            newly_unplaced.insert(uuid);
+            unplaced.push(reference);
+        }
+        active_items.retain(|it| !newly_unplaced.contains(&it.uuid));
+    };
+
     locked.sort();
-    state.unplaced.sort();
+    unplaced.sort();
 
     Ok(ArrangeOutcome {
-        ops: state.ops,
-        moved: state.moved,
-        unplaced: state.unplaced,
+        ops: final_state.ops,
+        moved: final_state.moved,
+        unplaced,
         locked,
     })
 }

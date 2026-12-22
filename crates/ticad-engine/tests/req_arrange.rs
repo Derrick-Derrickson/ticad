@@ -850,3 +850,198 @@ fn req_brd_124_arrange_avoids_unselected_and_respects_spacing() {
     e.apply(out_outside.ops).unwrap();
     assert!(courtyard_overlaps(e.board().unwrap()).is_empty());
 }
+
+// req: REQ_BRD_124
+#[test]
+fn req_brd_124_unplaced_selected_inside_target_does_not_overlap() {
+    let (_dir, mut e) = new_engine("unplaced_as_obstacle");
+    e.set_outline(ticad_engine::structure::Outline::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 60.0,
+        y1: 50.0,
+        r: 0.0,
+    })
+    .unwrap();
+
+    let a1 = add_fp(
+        &mut e,
+        make_footprint(
+            "A1",
+            "fp-a1",
+            "10k",
+            "",
+            Point::new(mm_f64(27.0), mm_f64(22.5)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.025),
+            mm_f64(2.025),
+            false,
+        ),
+    );
+    let a2 = add_fp(
+        &mut e,
+        make_footprint(
+            "A2",
+            "fp-a2",
+            "10k",
+            "",
+            Point::new(mm_f64(40.0), mm_f64(22.5)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.025),
+            mm_f64(2.025),
+            false,
+        ),
+    );
+    let a3 = add_fp(
+        &mut e,
+        make_footprint(
+            "A3",
+            "fp-a3",
+            "10k",
+            "",
+            Point::new(mm_f64(22.5), mm_f64(22.5)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(2.025),
+            mm_f64(2.025),
+            false,
+        ),
+    );
+
+    let target_rect = Rect::from_points(
+        Point::new(mm_f64(20.0), mm_f64(20.0)),
+        Point::new(mm_f64(30.0), mm_f64(25.0)),
+    );
+    let snap = e.snapshot().unwrap();
+    let outcome = arrange_components(
+        &snap,
+        &[a1, a2, a3],
+        ArrangeOptions {
+            target: ArrangeTarget::Rect(target_rect),
+            spacing: mm_f64(1.0),
+            group_by: ArrangeGroupBy::None,
+        },
+    )
+    .unwrap();
+    assert!(
+        !outcome.unplaced.is_empty(),
+        "expected at least one unplaced component in tight rect"
+    );
+    e.apply(outcome.ops).unwrap();
+
+    let overlaps = courtyard_overlaps(e.board().unwrap());
+    assert!(
+        overlaps.is_empty(),
+        "unplaced selected part inside target must not be overlapped: {overlaps:?}"
+    );
+}
+
+// req: REQ_BRD_125
+#[test]
+fn req_brd_125_concave_room_rejects_slot_crossing_notch() {
+    let (_dir, mut e) = new_engine("concave_room_notch");
+    e.set_outline(ticad_engine::structure::Outline::Rect {
+        x0: 0.0,
+        y0: 0.0,
+        x1: 60.0,
+        y1: 50.0,
+        r: 0.0,
+    })
+    .unwrap();
+
+    // U-shaped room: 20..40 x 10..30 with a notch cut out of the top-middle (26..34 x 10..20).
+    let room_pts = vec![
+        (20.0, 10.0),
+        (26.0, 10.0),
+        (26.0, 20.0),
+        (34.0, 20.0),
+        (34.0, 10.0),
+        (40.0, 10.0),
+        (40.0, 30.0),
+        (20.0, 30.0),
+    ];
+    let room_outline = vec![room_pts
+        .iter()
+        .map(|&(x, y)| Point::new(mm_f64(x), mm_f64(y)))
+        .collect()];
+    let z = ticad_engine::structure::ZoneSettings {
+        name: Some("U_ROOM".into()),
+        allow_tracks: Some(true),
+        allow_vias: Some(true),
+        allow_pads: Some(true),
+        allow_pour: Some(true),
+        allow_footprints: Some(true),
+        ..Default::default()
+    };
+    let mark = ticad_engine::structure::AreaMark {
+        room: Some(RoomBinding::Sheet("/U/".into())),
+        ..Default::default()
+    };
+    e.add_area(
+        &["F.Cu".into()],
+        Some(ticad_engine::structure::Outline::Poly(room_pts)),
+        &z,
+        &mark,
+    )
+    .unwrap();
+
+    // Place a wide part (12 mm x 4 mm) inside the bottom bar of the U-room so it belongs to the room,
+    // plus a second 12 mm x 4 mm part. Neither can span across the top notch (20..36 at y=10..14);
+    // both must be placed in the bottom bar (y >= 20).
+    let u1 = add_fp(
+        &mut e,
+        make_footprint(
+            "U1",
+            "fp-u1",
+            "IC",
+            "/U/",
+            Point::new(mm_f64(30.0), mm_f64(25.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(6.0),
+            mm_f64(2.0),
+            false,
+        ),
+    );
+    let u2 = add_fp(
+        &mut e,
+        make_footprint(
+            "U2",
+            "fp-u2",
+            "IC",
+            "/U/",
+            Point::new(mm_f64(30.0), mm_f64(26.0)),
+            0.0,
+            LayerId::F_CU,
+            mm_f64(6.0),
+            mm_f64(2.0),
+            false,
+        ),
+    );
+
+    let snap = e.snapshot().unwrap();
+    let outcome = arrange_components(
+        &snap,
+        &[u1.clone(), u2.clone()],
+        ArrangeOptions {
+            target: ArrangeTarget::Room,
+            spacing: mm_f64(1.0),
+            group_by: ArrangeGroupBy::None,
+        },
+    )
+    .unwrap();
+    assert_eq!(outcome.moved.len(), 2);
+    e.apply(outcome.ops).unwrap();
+
+    let b = e.board().unwrap();
+    assert!(courtyard_overlaps(b).is_empty());
+    for u in [&u1, &u2] {
+        let cy = courtyard(&b.footprints[b.footprints.by_uuid(u).unwrap()]);
+        assert!(
+            within(&room_outline, &rect_corners(cy)),
+            "courtyard {cy:?} must stay strictly inside concave room"
+        );
+    }
+}
