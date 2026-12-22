@@ -3735,6 +3735,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-doc"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-model",
+ "ticad-project",
+ "ticad-sexpr",
+]
+
+[[package]]
 name = "ticad-drc"
 version = "0.3.0"
 dependencies = [
