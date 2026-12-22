@@ -810,21 +810,23 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
             };
             let (ot, ft) = (texts(o), texts(f));
             // A visible field's text is written at its field position, so it may move on its own.
+            let o_fields = o.fields_for_save();
             let fields = f.fields_for_save();
             // The texts to check one by one: when unchanged in count/text/uuid, pair directly;
             // otherwise pair user texts by uuid (allowing newly added user texts with a uuid)
             // and require field text changes to come from field visibility edits.
-            let is_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
+            let is_o_field = |g: &Graphic| o_fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
+            let is_f_field = |g: &Graphic| fields.iter().any(|x| x.text == text_of(g) && x.layer == g.layer);
             let pairs: Vec<(&Graphic, &Graphic)> = if ot.len() == ft.len()
                 && ot.iter().zip(&ft).all(|(a, b)| text_of(a) == text_of(b) && a.uuid == b.uuid)
             {
                 ot.iter().copied().zip(ft.iter().copied()).collect()
             } else {
-                let user_o: Vec<&Graphic> = ot.iter().copied().filter(|g| !is_field(g)).collect();
-                let user_f: Vec<&Graphic> = ft.iter().copied().filter(|g| !is_field(g)).collect();
-                let field_o_cnt = ot.iter().filter(|g| is_field(g)).count();
-                let field_f_cnt = ft.iter().filter(|g| is_field(g)).count();
-                if field_o_cnt != field_f_cnt && fields == o.fields_for_save() {
+                let user_o: Vec<&Graphic> = ot.iter().copied().filter(|g| !is_o_field(g)).collect();
+                let user_f: Vec<&Graphic> = ft.iter().copied().filter(|g| !is_f_field(g)).collect();
+                let field_o_cnt = ot.iter().filter(|g| is_o_field(g)).count();
+                let field_f_cnt = ft.iter().filter(|g| is_f_field(g)).count();
+                if field_o_cnt != field_f_cnt && fields == o_fields {
                     return Err("a footprint text was added or removed; texts are written as fields".into());
                 }
                 if user_o.len() == user_f.len()
@@ -884,7 +886,7 @@ fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String
                     }
                 }
                 let moved = le != lf;
-                if moved && fg.uuid.is_empty() && !is_field(fg) {
+                if moved && fg.uuid.is_empty() && !is_f_field(fg) {
                     return Err(format!("text \"{}\" has no uuid (tstamp), so its layer, mirror, justification, position or angle cannot be written", text_of(fg)));
                 }
             }
