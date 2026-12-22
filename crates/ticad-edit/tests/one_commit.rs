@@ -134,6 +134,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
+        "lib.table_edit" | "lib.table_remove" => {
+            let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
+            assert!(!r.is_error, "setup lib.table_add: {}", r.text);
+            let p = Params::new().text("nickname", "Mine");
+            if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
+        }
         "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.pick" => {
             let r = e.invoke(

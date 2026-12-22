@@ -63,6 +63,7 @@ fn make_pad(pos: Point, layer: LayerId) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::None,
         uuid: ticad_model::uuids::new_uuid(),
     }

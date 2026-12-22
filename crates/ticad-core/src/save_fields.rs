@@ -155,7 +155,7 @@ fn patch_field_node(node: &mut Sexpr, f: &Field, o: Option<&Field>) {
 }
 
 fn is_field_node(x: &Sexpr) -> bool {
-    x.is("property") && x.arg(0).and_then(|n| n.as_str()).is_some_and(|n| !n.starts_with("ticad:"))
+    x.is("property") && x.arg(0).and_then(|n| n.as_str()).is_some_and(|n| !n.starts_with("ticad:") || n == ticad_model::footprint::REVISION_PROP)
 }
 
 /// Write the footprint's fields into its `(property ...)` nodes: the i-th field goes to the i-th

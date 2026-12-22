@@ -39,12 +39,25 @@ pub fn is_island(idx: &CopperIndex, z: &Zone, l: LayerId, region: (&[P], &[Vec<P
     if z.net.is_none() {
         return false;
     }
-    let (outer, holes) = region;
+    let ob = outer_box(region.0);
+    let ids = idx.query_items(l, &ob);
+    is_island_among(idx, z, region, &ids)
+}
+
+/// The box of an island's outer ring, as `is_island` queries the index with it.
+fn outer_box(outer: &[P]) -> Rect {
     let mut ob = Rect::EMPTY;
     for p in outer {
         ob.add_point(Point::new(p.x as i64, p.y as i64));
     }
-    let connected = idx.query_items(l, &ob).into_iter().any(|j| {
+    ob
+}
+
+/// [`is_island`] with the items that may touch the region already found (`ids`: the index's items
+/// for the region's box). Only the same-net, non-fill ones among them are looked at.
+fn is_island_among(idx: &CopperIndex, z: &Zone, region: (&[P], &[Vec<P>]), ids: &[u32]) -> bool {
+    let (outer, holes) = region;
+    let connected = ids.iter().any(|&j| {
         let it = &idx.items[j as usize];
         if it.fill.is_some() || !(it.net == z.net || it.has_net(z.net)) {
             return false;
@@ -64,19 +77,30 @@ pub fn is_island(idx: &CopperIndex, z: &Zone, l: LayerId, region: (&[P], &[Vec<P
 
 /// Removes isolated fill islands from `fill` according to `z`'s [`island_removal_mode`].
 pub fn remove_islands(idx: &CopperIndex, z: &Zone, l: LayerId, fill: Polys) -> Polys {
+    remove_islands_with(idx, z, l, fill, None)
+}
+
+/// [`remove_islands`] with the items that may touch each island found by the
+/// [`IslandProbe`](crate::gpu_stage::IslandProbe) stage through `gpu` (`None`: the CPU path).
+/// The kept islands and their order are the same either way.
+pub fn remove_islands_with(idx: &CopperIndex, z: &Zone, l: LayerId, fill: Polys, gpu: Option<&ticad_gpu::Dispatch>) -> Polys {
     let mode = island_removal_mode(z);
     if z.net.is_none() || mode == IslandRemovalMode::Never {
         return fill;
     }
+    let islands = poly::islands(&fill);
+    let probe = crate::gpu_stage::IslandProbe { idx, net: z.net, layer: l };
+    let near = gpu.map(|_| probe.items(gpu, &islands.iter().map(|(outer, _)| outer_box(outer)).collect::<Vec<_>>()));
     let mut keep: Vec<Vec<P>> = Vec::new();
-    for (outer, holes) in poly::islands(&fill) {
+    for (k, (outer, holes)) in islands.into_iter().enumerate() {
+        let island = |outer: &[P], holes: &[Vec<P>]| match &near {
+            Some(n) => is_island_among(idx, z, (outer, holes), &n[k]),
+            None => is_island(idx, z, l, (outer, holes)),
+        };
         let keep_region = match mode {
             IslandRemovalMode::Never => true,
-            IslandRemovalMode::Always => !is_island(idx, z, l, (&outer, &holes)),
-            IslandRemovalMode::BelowArea(min_area) => {
-                !is_island(idx, z, l, (&outer, &holes))
-                    || poly::ring_area(&outer).abs() / 1e12 >= min_area
-            }
+            IslandRemovalMode::Always => !island(&outer, &holes),
+            IslandRemovalMode::BelowArea(min_area) => !island(&outer, &holes) || poly::ring_area(&outer).abs() / 1e12 >= min_area,
         };
         if keep_region {
             keep.push(outer);

@@ -31,6 +31,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `search` | Panel | Search | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `select_filter` | Panel | Selection Filter | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `netlist_changes` | Panel | Netlist Changes | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `unplaced` | Panel | Unplaced Components | [ ] | [ ] | [ ] | [ ] | |
 | `violations` | Panel | Violations | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `preferences` | Dialog | Configure ticad | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `shortcuts` | Dialog | Configure Keyboard Shortcuts | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

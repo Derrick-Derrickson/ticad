@@ -39,6 +39,7 @@ pub mod group;
 pub mod import;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_table;
 pub mod lock;
 pub mod markers;
 pub mod menus_part_b;
@@ -46,6 +47,7 @@ pub mod paste;
 pub mod pattern;
 pub mod place_arrange;
 pub mod place_pick;
+pub mod place_reannotate;
 pub mod place_region;
 pub mod plane;
 pub mod history;
@@ -142,6 +144,7 @@ pub(crate) fn build_registry_with_macro(
     }
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
+    lib_table::register(&mut reg).expect("library table command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
@@ -168,6 +171,7 @@ pub(crate) fn build_registry_with_macro(
     component::register(&mut reg).expect("component command family");
     place_pick::register(&mut reg).expect("place_pick command family");
     place_arrange::register(&mut reg).expect("place_arrange command");
+    place_reannotate::register(&mut reg).expect("place_reannotate command");
     place_region::register(&mut reg).expect("place_region command family");
     component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
