@@ -491,6 +491,13 @@ fn normalize_stage1_for_main_golden(text: &str) -> String {
         } else if trimmed.starts_with("(gr_") {
             in_footprint = false;
         }
+        if !in_footprint && trimmed.starts_with("(property \"ticad:never_moved\" ") {
+            let count = trimmed.split("\\\"").count().saturating_sub(1) / 2;
+            let indent_len = line.len() - line.trim_start().len();
+            out.push_str(&line[..indent_len]);
+            out.push_str(&format!("(property \"ticad:never_moved\" \"<{count} UUIDS>\")\n"));
+            continue;
+        }
         if in_footprint && trimmed.starts_with("(path \"/") {
             continue;
         }
@@ -544,6 +551,7 @@ const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 \t\t(pad_to_mask_clearance 0)
 \t\t(allow_soldermask_bridges_in_footprints no)
 \t)
+\t(property \"ticad:never_moved\" \"<5 UUIDS>\")
 \t(footprint \"Stage1:R_Pair\"
 \t\t(layer \"F.Cu\")
 \t\t(uuid \"<UUID>\")

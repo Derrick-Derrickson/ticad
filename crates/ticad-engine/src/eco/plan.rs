@@ -346,6 +346,15 @@ impl Eco {
 
     /// Apply all included changes to `engine` in a single commit (one undo step).
     pub fn apply(&self, engine: &mut Engine) -> R<String> {
+        self.apply_with_placed(engine, &BTreeSet::new())
+    }
+
+    /// Apply all included changes, treating UUIDs in `already_placed` as already positioned.
+    pub(crate) fn apply_with_placed(
+        &self,
+        engine: &mut Engine,
+        already_placed: &BTreeSet<String>,
+    ) -> R<String> {
         let current_rev = engine.snapshot()?.rev;
         if current_rev != self.base_rev {
             return Err(crate::EngineError(format!(
@@ -378,10 +387,14 @@ impl Eco {
         }
 
         let mut added_fps_map: BTreeMap<String, usize> = BTreeMap::new();
+        let mut added_never_moved: BTreeSet<String> = BTreeSet::new();
         for c in self.changes.iter().filter(|c| c.included) {
             match &c.kind {
                 ChangeKind::AddFootprint { footprint, .. } => {
                     added_fps_map.insert(footprint.uuid.clone(), group.len());
+                    if !already_placed.contains(&footprint.uuid) {
+                        added_never_moved.insert(footprint.uuid.clone());
+                    }
                     group.push(Op::Add(Item::Footprint((**footprint).clone())));
                 }
                 ChangeKind::RemoveFootprint { uuid, .. } => {
@@ -420,6 +433,7 @@ impl Eco {
                 ChangeKind::ApplyDesignBlockLayout { uuid, pos, angle, layer, .. }
                     if !skip_uuids.contains(uuid) =>
                 {
+                    added_never_moved.remove(uuid);
                     if let Some(&idx) = added_fps_map.get(uuid)
                         && let Some(Op::Add(Item::Footprint(fp))) = group.get_mut(idx)
                     {
@@ -440,6 +454,12 @@ impl Eco {
 
         for fp in fp_edits.into_values() {
             group.push(Op::Replace(Item::Footprint(fp)));
+        }
+        if !added_never_moved.is_empty() {
+            let refs: Vec<&str> = added_never_moved.iter().map(String::as_str).collect();
+            if let Some(op) = crate::place_auto::unplaced::mark_never_moved_op(&board, &refs) {
+                group.push(op);
+            }
         }
 
         // Transfer schematic groups into board groups.
