@@ -4,7 +4,7 @@
 //! Emits zoom-scaled labels that fit inside their copper and are suppressed below
 //! [`MIN_LABEL_HEIGHT_PX`] (8 px), culled to the visible viewport and bounded per frame.
 
-use super::{MIN_LABEL_HEIGHT_PX, OverlayProvider, label_height_px};
+use super::{CursorReadoutHandle, MIN_LABEL_HEIGHT_PX, OverlayProvider, label_height_px};
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_edit::prefs::{PrefValue, PrefsHandle, Schema, SettingDef};
@@ -153,6 +153,7 @@ impl LabelSettingsHandle {
 #[derive(Clone, Debug)]
 pub struct LabelsProvider {
     settings: LabelSettingsHandle,
+    readout: Option<CursorReadoutHandle>,
     max_labels: usize,
 }
 
@@ -166,6 +167,7 @@ impl LabelsProvider {
     pub fn new(settings: LabelSettings) -> Self {
         Self {
             settings: LabelSettingsHandle::new(settings),
+            readout: None,
             max_labels: DEFAULT_MAX_LABELS,
         }
     }
@@ -173,8 +175,26 @@ impl LabelsProvider {
     pub fn with_handle(settings: LabelSettingsHandle) -> Self {
         Self {
             settings,
+            readout: None,
             max_labels: DEFAULT_MAX_LABELS,
         }
+    }
+
+    pub fn with_handle_and_readout(
+        settings: LabelSettingsHandle,
+        readout: CursorReadoutHandle,
+    ) -> Self {
+        Self {
+            settings,
+            readout: Some(readout),
+            max_labels: DEFAULT_MAX_LABELS,
+        }
+    }
+
+    fn ui_scale(&self) -> f32 {
+        self.readout
+            .as_ref()
+            .map_or(1.0, |h| h.get().canvas_scale.max(crate::scale::MIN_SCALE_FACTOR))
     }
 
     pub fn with_max_labels(mut self, max_labels: usize) -> Self {
@@ -221,22 +241,28 @@ impl OverlayProvider for LabelsProvider {
         };
 
         let start_len = out.len();
+        let ui_scale = self.ui_scale();
         let mut emitted = 0usize;
 
         if settings.track_nets {
-            emitted = self.emit_tracks(snapshot, view, bounds, emitted, out);
+            emitted = self.emit_tracks(snapshot, view, bounds, ui_scale, emitted, out);
         }
         if (settings.pad_numbers || settings.pad_nets) && emitted < self.max_labels {
-            emitted = self.emit_pads(snapshot, view, bounds, settings, emitted, out);
+            emitted = self.emit_pads(snapshot, view, bounds, settings, ui_scale, emitted, out);
         }
         if (settings.via_nets || settings.via_spans) && emitted < self.max_labels {
-            let _ = self.emit_vias(snapshot, view, bounds, settings, emitted, out);
+            let _ = self.emit_vias(snapshot, view, bounds, settings, ui_scale, emitted, out);
         }
-        deoverlap_labels(&mut out.primitives[start_len..], view);
+        deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
     }
 }
 
-fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], view: &View) {
+fn deoverlap_labels(
+    primitives: &mut [ticad_render::overlay::OverlayPrimitive],
+    view: &View,
+    ui_scale: f32,
+) {
+    let scale_f = f64::from(ui_scale.max(crate::scale::MIN_SCALE_FACTOR));
     let mut placed: Vec<(f64, f64, f64, f64)> = Vec::new();
     for prim in primitives {
         let ticad_render::overlay::OverlayPrimitive::TextLabel {
@@ -251,8 +277,9 @@ fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], 
         };
         let (px, py) = view.mm_to_px(at_mm.0, at_mm.1);
         let s = (*scale).max(1) as f64;
-        let font_h = (s * 8.0).max(12.0);
+        let font_h = ((s * 8.0).max(12.0)) * scale_f;
         let w = (text.chars().count().max(1) as f64) * font_h * 0.6;
+        let pad_px = (2.0 * scale_f).ceil() as i64;
         for _ in 0..16 {
             let x0 = px + offset_px.0 as f64;
             let y0 = py + offset_px.1 as f64;
@@ -262,7 +289,7 @@ fn deoverlap_labels(primitives: &mut [ticad_render::overlay::OverlayPrimitive], 
                 .iter()
                 .find(|&&(ax0, ay0, ax1, ay1)| x0 < ax1 && x1 > ax0 && y0 < ay1 && y1 > ay0)
             {
-                offset_px.1 += (py1 - y0).ceil() as i64 + 2;
+                offset_px.1 += (py1 - y0).ceil() as i64 + pad_px;
             } else {
                 placed.push((x0, y0, x1, y1));
                 break;
@@ -277,6 +304,7 @@ impl LabelsProvider {
         snapshot: &Snapshot,
         view: &View,
         bounds: (f64, f64, f64, f64),
+        ui_scale: f32,
         mut emitted: usize,
         out: &mut OverlayList,
     ) -> usize {
@@ -336,7 +364,7 @@ impl LabelsProvider {
                         let t = (i as f64 + 0.5) / (count as f64);
                         let pt = (a_mm.0 + dx * t, a_mm.1 + dy * t);
                         if point_in_view(pt, bounds, margin)
-                            && emit_centered_label(out, view, pt, height_mm, 0, net_name)
+                            && emit_centered_label(out, view, pt, height_mm, 0, ui_scale, net_name)
                         {
                             emitted += 1;
                         }
@@ -366,7 +394,7 @@ impl LabelsProvider {
                     } else {
                         fit_height_mm(width_mm, width_mm, net_name)
                     };
-                    if emit_centered_label(out, view, m_mm, height_mm, 0, net_name) {
+                    if emit_centered_label(out, view, m_mm, height_mm, 0, ui_scale, net_name) {
                         emitted += 1;
                     }
                 }
@@ -375,12 +403,14 @@ impl LabelsProvider {
         emitted
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_pads(
         &self,
         snapshot: &Snapshot,
         view: &View,
         bounds: (f64, f64, f64, f64),
         settings: LabelSettings,
+        ui_scale: f32,
         mut emitted: usize,
         out: &mut OverlayList,
     ) -> usize {
@@ -423,6 +453,7 @@ impl LabelsProvider {
                     eff_h,
                     num,
                     net,
+                    ui_scale,
                     self.max_labels - emitted,
                 );
             }
@@ -430,12 +461,14 @@ impl LabelsProvider {
         emitted
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn emit_vias(
         &self,
         snapshot: &Snapshot,
         view: &View,
         bounds: (f64, f64, f64, f64),
         settings: LabelSettings,
+        ui_scale: f32,
         mut emitted: usize,
         out: &mut OverlayList,
     ) -> usize {
@@ -461,6 +494,7 @@ impl LabelsProvider {
                 size_mm * 0.9,
                 net,
                 span.as_deref(),
+                ui_scale,
                 self.max_labels - emitted,
             );
         }
@@ -477,6 +511,7 @@ fn emit_stacked_pair(
     avail_h_mm: f64,
     top: Option<&str>,
     bottom: Option<&str>,
+    ui_scale: f32,
     budget: usize,
 ) -> usize {
     if budget == 0 {
@@ -487,27 +522,27 @@ fn emit_stacked_pair(
             let half_h = avail_h_mm * 0.5;
             let ht = fit_height_mm(avail_w_mm, half_h, t);
             let hb = fit_height_mm(avail_w_mm, half_h, b);
-            let st = scale_for_height(ht, view);
-            let sb = scale_for_height(hb, view);
+            let st = scale_for_height(ht, view, ui_scale);
+            let sb = scale_for_height(hb, view, ui_scale);
             let mut added = 0;
             if let Some(scale) = st
                 && added < budget
             {
-                emit_label_with_scale(out, center_mm, scale, -(4 * scale + 1), t);
+                emit_label_with_scale(out, center_mm, scale, -(4 * scale + 1), ui_scale, t);
                 added += 1;
             }
             if let Some(scale) = sb
                 && added < budget
             {
                 let shift = if st.is_some() { 4 * scale + 1 } else { 0 };
-                emit_label_with_scale(out, center_mm, scale, shift, b);
+                emit_label_with_scale(out, center_mm, scale, shift, ui_scale, b);
                 added += 1;
             }
             added
         }
         (Some(text), None) | (None, Some(text)) => {
             let h = fit_height_mm(avail_w_mm, avail_h_mm, text);
-            usize::from(emit_centered_label(out, view, center_mm, h, 0, text))
+            usize::from(emit_centered_label(out, view, center_mm, h, 0, ui_scale, text))
         }
         (None, None) => 0,
     }
@@ -533,8 +568,8 @@ fn fit_oriented_height_mm(
     perp_limit.min(along_limit)
 }
 
-fn scale_for_height(height_mm: f64, view: &View) -> Option<i64> {
-    let px_h = label_height_px(height_mm, view);
+fn scale_for_height(height_mm: f64, view: &View, ui_scale: f32) -> Option<i64> {
+    let px_h = label_height_px(height_mm, view) / f64::from(ui_scale.max(crate::scale::MIN_SCALE_FACTOR));
     if px_h < MIN_LABEL_HEIGHT_PX {
         return None;
     }
@@ -546,13 +581,14 @@ fn emit_centered_label(
     view: &View,
     at_mm: (f64, f64),
     height_mm: f64,
-    y_shift_px: i64,
+    y_shift_pt: i64,
+    ui_scale: f32,
     text: &str,
 ) -> bool {
-    let Some(scale) = scale_for_height(height_mm, view) else {
+    let Some(scale) = scale_for_height(height_mm, view, ui_scale) else {
         return false;
     };
-    emit_label_with_scale(out, at_mm, scale, y_shift_px, text);
+    emit_label_with_scale(out, at_mm, scale, y_shift_pt, ui_scale, text);
     true
 }
 
@@ -560,14 +596,17 @@ fn emit_label_with_scale(
     out: &mut OverlayList,
     at_mm: (f64, f64),
     scale: i64,
-    y_shift_px: i64,
+    y_shift_pt: i64,
+    ui_scale: f32,
     text: &str,
 ) {
-    let half_w_px = (text.chars().count() as i64) * 4 * scale;
-    let half_h_px = 4 * scale;
+    let s = f64::from(ui_scale.max(crate::scale::MIN_SCALE_FACTOR));
+    let half_w_px = ((text.chars().count() as f64) * 4.0 * (scale as f64) * s).round() as i64;
+    let half_h_px = (4.0 * (scale as f64) * s).round() as i64;
+    let shift_px = ((y_shift_pt as f64) * s).round() as i64;
     out.text_label(
         at_mm,
-        (-half_w_px, -half_h_px + y_shift_px),
+        (-half_w_px, -half_h_px + shift_px),
         text.to_owned(),
         OverlayToken::Info.into(),
         None,
