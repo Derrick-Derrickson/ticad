@@ -2,7 +2,9 @@
 //! The public interface is platform neutral; `scripts/platform_lint.py` keeps other crates
 //! from using OS-specific APIs.
 
-use std::path::PathBuf;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
@@ -243,6 +245,105 @@ pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+/// Creates `dir` and its missing parents, and lets only the owner into `dir` itself. On Windows
+/// the directory keeps the permissions it inherits, which in the user's profile are the user's.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    restrict_to_owner(dir)
+}
+
+/// Removes every access to `path` by anyone but its owner (Unix; nothing to do on Windows, see
+/// [`create_private_dir`]).
+pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::metadata(path)?;
+        let mode = if meta.is_dir() { 0o700 } else { 0o600 };
+        if meta.permissions().mode() & 0o777 != mode {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Whether nobody but the owner has access to `path`. Always true on Windows, where this layer
+/// does not read access control lists.
+pub fn is_owner_only(path: &Path) -> io::Result<bool> {
+    let meta = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(meta.permissions().mode() & 0o077 == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Ok(true)
+    }
+}
+
+/// Atomically writes `path`, replacing any file there, with access for the owner only from the
+/// moment the file exists.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = private_temp_file(path, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_parent(path)
+}
+
+/// Like [`write_private_file`] but never replaces: fails with `AlreadyExists` if `path` is taken.
+pub fn create_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = private_temp_file(path, bytes)?;
+    // A hard link, unlike a rename, refuses to overwrite.
+    let done = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    done?;
+    sync_parent(path)
+}
+
+/// Writes `bytes` to a new owner-only file beside `path` and returns its name.
+fn private_temp_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()));
+        match options.open(&tmp) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                return Ok(tmp);
+            }
+            // Left behind by an earlier process with the same id.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => sync_dir(dir),
+        _ => sync_dir(Path::new(".")),
+    }
+}
+
 /// Makes a directory refuse (`true`) or accept (`false`) new files, for tests that need a write
 /// to fail. Returns `Ok(false)` where the platform has no such permission (Windows), so the
 /// caller can skip the check.
@@ -346,5 +447,29 @@ mod tests {
         assert_eq!(format_utc_fallback(1_768_046_400), "2026-01-10 12:00:00");
         let s = format_local_timestamp(1_768_046_400_000);
         assert!(!s.is_empty());
+    }
+
+    #[test]
+    fn private_files_are_owner_only_and_create_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("ticad-platform-private-{}", std::process::id()));
+        create_private_dir(&dir).unwrap();
+        let path = dir.join("secret");
+        create_private_file(&path, b"one").unwrap();
+        assert!(is_owner_only(&path).unwrap() && is_owner_only(&dir).unwrap());
+        assert_eq!(create_private_file(&path, b"two").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"one");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!is_owner_only(&path).unwrap());
+            restrict_to_owner(&path).unwrap();
+            assert!(is_owner_only(&path).unwrap());
+        }
+        write_private_file(&path, b"two").unwrap();
+        assert!(is_owner_only(&path).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
