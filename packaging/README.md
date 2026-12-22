@@ -1,6 +1,6 @@
 # Packaging
 
-`scripts/dist.sh DEST` makes a release build and stages the install tree into `DEST`, which must not exist or be empty. `--binary FILE` stages an executable that is already built, and `--strip` strips it. The script needs `bash` and Python 3.11 or later. Packages (tarball, `.deb`) are built from this tree.
+`scripts/dist.sh DEST` makes a release build and stages the install tree into `DEST`, which must not exist or be empty. `--binary FILE` stages an executable that is already built, and `--strip` strips it. The script needs `bash` and Python 3.11 or later. Packages (tarball, `.deb`) are meant to be built from this tree.
 
 `layout.toml` is the definition of the tree. To ship a new file, add an entry there.
 
@@ -10,7 +10,7 @@
 | `share/ticad/templates` | project templates |
 | `share/ticad/samples` | sample designs |
 | `share/ticad/presets` | presets; `keymaps/` holds the keymap presets |
-| `share/doc/ticad/html` | user documentation; build it first with `docs/user/build.sh` |
+| `share/doc/ticad/html` | user documentation, from `docs/user/_build/html`; `dist.sh` does not build it |
 | `share/applications`, `share/icons`, `share/metainfo`, `share/mime` | desktop integration |
 | `share/licenses/ticad` | licences |
 

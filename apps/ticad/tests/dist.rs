@@ -106,6 +106,14 @@ fn dist_tree_matches_layout() {
     assert!(expected.contains("share/ticad/presets/keymaps/ticad.keymap"));
     assert!(expected.contains("share/licenses/ticad/LICENSE"));
 
+    // A file name with a dot in it is not taken for an executable suffix.
+    let versioned = tmp.0.join("ticad-0.1.0");
+    std::fs::write(&versioned, "stand-in").unwrap();
+    let other = tmp.0.join("versioned");
+    let out = Command::new("bash").arg(repository().join("scripts/dist.sh")).arg("--binary").arg(&versioned).arg(&other).output().unwrap();
+    assert!(out.status.success(), "dist.sh: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(other.join("bin/ticad").is_file(), "the executable is not installed as bin/ticad");
+
     // A directory that already holds something is left alone.
     let out = Command::new("bash").arg(repository().join("scripts/dist.sh")).args(["--binary", env!("CARGO_BIN_EXE_ticad")]).arg(&tree).output().unwrap();
     assert!(!out.status.success(), "dist.sh wrote over a tree");
@@ -156,7 +164,7 @@ fn ticad_finds_data_relative_to_binary() {
     let out = switch_preset(&tmp.0, &prefix, &board, "elsewhere", Some(&other));
     assert!(out.status.success(), "preset from TICAD_DATA_DIR: {}", text(&out));
     let out = switch_preset(&tmp.0, &prefix, &board, "dist-probe", Some(&other));
-    assert!(!out.status.success(), "TICAD_DATA_DIR was not used instead: {}", text(&out));
+    assert!(!out.status.success() && text(&out).contains("dist-probe"), "TICAD_DATA_DIR was not used instead: {}", text(&out));
 
     // No path into the source tree's data is compiled into the binary.
     let binary = std::fs::read(env!("CARGO_BIN_EXE_ticad")).unwrap();

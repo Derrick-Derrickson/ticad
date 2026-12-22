@@ -34,11 +34,21 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 if [ -z "$binary" ]; then
     # Source paths are remapped so that the executable does not name the build machine's folders.
-    flags="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$root=."
-    (cd "$root" && RUSTFLAGS="$flags" cargo build --release -p ticad -p ticad-script --features ticad-script/python)
+    # CARGO_ENCODED_RUSTFLAGS separates flags with 0x1f, so a folder name may hold spaces.
+    sep=$'\x1f'
+    flags=${CARGO_ENCODED_RUSTFLAGS:-}
+    if [ -z "$flags" ]; then
+        read -r -d '' -a given <<<"${RUSTFLAGS:-}" || true
+        for f in ${given[@]+"${given[@]}"}; do flags+=$f$sep; done
+    else
+        flags+=$sep
+    fi
+    flags+=--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo$sep--remap-path-prefix=$root=.
+    (cd "$root" && CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --release -p ticad -p ticad-script --features ticad-script/python)
     target=$(cd "$root" && cargo metadata --format-version 1 --no-deps |
         python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')
     binary=$target/release/ticad
+    [ ! -f "$binary.exe" ] || binary=$binary.exe
 fi
 [ -f "$binary" ] || { echo "dist.sh: no executable at $binary" >&2; exit 1; }
 
@@ -76,7 +86,9 @@ for entry in layout["entry"]:
             if f.is_file() and fnmatch.fnmatch(f.name, entry.get("include", "*")):
                 install(f, target / f.relative_to(source), 0o644)
     elif is_binary:
-        install(source, target.with_name(target.name + source.suffix), 0o755)
+        # Only Windows' suffix is kept: `--binary ticad-0.1.0` still installs as `ticad`.
+        suffix = ".exe" if source.suffix.lower() == ".exe" else ""
+        install(source, target.with_name(target.name + suffix), 0o755)
     else:
         install(source, target, 0o644)
 for d in [dest, *dest.rglob("*")]:
