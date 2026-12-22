@@ -183,6 +183,7 @@ const CASES: &[Case] = &[
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90", setup_may_refuse: false },
     Case { id: "place.pick", setup: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: "place.pick UP1 x=25 y=25", setup_may_refuse: false },
     Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore", setup_may_refuse: false },
+    Case { id: "route.bus", setup: &[], line: "route.bus from=P303.10,P303.9 to=U301.1,U301.2", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },

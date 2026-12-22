@@ -3981,12 +3981,14 @@ dependencies = [
  "ticad-conn",
  "ticad-core",
  "ticad-drc",
+ "ticad-edit",
  "ticad-engine",
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",
+ "ticad-testkit",
  "ticad-zone",
 ]
 
