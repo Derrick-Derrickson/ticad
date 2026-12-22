@@ -137,9 +137,10 @@ fn crash_by_fatal_signal_is_recorded_and_the_process_still_dies_of_it() {
         // A stack overflow faults (SIGSEGV), then std reports it and aborts: one record.
         let records: Vec<Value> = records(&dir).iter().map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).expect("JSON")).collect();
         assert_eq!(records.len(), 1, "{kind}: {records:?}");
-        assert_eq!(records[0]["signal"], signal);
+        // A stack overflow is SIGBUS rather than SIGSEGV on some systems.
+        assert!(records[0]["signal"] == signal || kind == "overflow" && records[0]["signal"] == "SIGBUS", "{records:?}");
         assert_eq!(records[0]["kind"], "signal");
-        assert_eq!(records[0]["thread"], "main");
+        assert_eq!(records[0]["thread"], if os::THREAD_NAMES { "main" } else { "" });
         validate(&records[0], &schema(), "record");
         if os::RAW_BACKTRACE {
             assert!(strings(&records[0]["backtrace"]).iter().any(|f| f.starts_with("ticad+0x")), "{records:?}");

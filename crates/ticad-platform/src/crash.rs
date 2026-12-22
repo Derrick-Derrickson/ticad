@@ -180,8 +180,11 @@ pub fn dir_chain(dir: &Path) -> Vec<Vec<u8>> {
 
 /// Address range of the running executable, so that frames are recorded as offsets into it and
 /// no library path is ever written. Set by [`prepare_backtrace`].
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 static EXE_START: AtomicUsize = AtomicUsize::new(0);
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 static EXE_END: AtomicUsize = AtomicUsize::new(0);
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
 static EXE_BIAS: AtomicUsize = AtomicUsize::new(0);
 
 /// Does the work of [`raw_backtrace`] that is not safe in a signal handler: finds the
@@ -231,6 +234,9 @@ pub const FATAL_SIGNALS: bool = cfg!(unix);
 
 /// Whether [`raw_backtrace`] captures frames here.
 pub const RAW_BACKTRACE: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
+
+/// Whether [`current_thread_name`] knows the name here.
+pub const THREAD_NAMES: bool = cfg!(target_os = "linux");
 
 /// The number of the signal that ended a process, for tests of the handler.
 pub fn ending_signal(status: std::process::ExitStatus) -> Option<i32> {
@@ -344,7 +350,9 @@ pub fn install_fatal_signal_handler(handler: fn(&'static str)) {
 }
 
 /// Ends the process with `SIGALRM` after `seconds` unless it has ended before: a bound on work
-/// in a signal handler that could block. Safe in a signal handler.
+/// in a signal handler that could block. Zero seconds removes the bound, which the handler must
+/// do before it returns: a process that survives the signal must not be killed later. Safe in a
+/// signal handler.
 pub fn die_after(seconds: u32) {
     #[cfg(unix)]
     // SAFETY: signal and alarm are async-signal-safe.

@@ -332,6 +332,7 @@ fn record_signal(signal: &'static str) {
     let n = os::raw_backtrace(&mut offsets);
     crash.frames = Frames::Offsets(&offsets[..n]);
     write(setup, &crash, sequence, &mut *buf);
+    os::die_after(0);
 }
 
 /// `ticad debug crash KIND [BOARD COMMAND_ID [name=value ...]]`: crashes on purpose, after
