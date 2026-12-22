@@ -1277,6 +1277,11 @@ prefs-page-view = View
 prefs-page-interface = Interface
 prefs-page-input = Input
 prefs-page-session = Session
+prefs-page-updates = Updates
+prefs-page-data-collection = Data Collection
+prefs-page-packages = Packages
+prefs-page-part-providers = Part Providers
+prefs-page-help = Help
 pref-display-canvas-scale-title = Canvas scale:
 pref-display-icon-scale-title = Icon scale:
 pref-display-font-scale-title = Font scale:
@@ -1417,6 +1422,14 @@ pref-gpu-compute-opt-on = On
 pref-gpu-compute-opt-off = Off
 pref-gpu-render-adapter-title = Render adapter:
 pref-gpu-compute-adapters-title = Compute adapters:
+pref-updates-notify-title = Notify about new releases:
+pref-updates-notify-plugins-title = Notify about plugin updates:
+pref-updates-include-prereleases-title = Include pre-releases:
+pref-usage-send-title = Send anonymous usage data:
+pref-usage-endpoint-title = Usage data address:
+pref-packages-repositories-title = Package repositories:
+pref-parts-providers-title = Part providers:
+pref-help-docs-root-title = Documentation folder:
 
 # Object list fallback item label (T2.603)
 object-list-item-label = { $kind } { $id }
