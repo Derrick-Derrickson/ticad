@@ -3806,6 +3806,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-interop",
+ "ticad-lib",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
@@ -3868,6 +3869,17 @@ dependencies = [
  "ticad-geom",
  "ticad-model",
  "ticad-rules",
+ "ticad-sexpr",
+]
+
+[[package]]
+name = "ticad-lib"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-model",
+ "ticad-platform",
+ "ticad-project",
  "ticad-sexpr",
 ]
 
@@ -4003,6 +4015,16 @@ dependencies = [
 [[package]]
 name = "ticad-sexpr"
 version = "0.3.0"
+
+[[package]]
+name = "ticad-signal"
+version = "0.3.0"
+dependencies = [
+ "ticad-conn",
+ "ticad-core",
+ "ticad-geom",
+ "ticad-model",
+]
 
 [[package]]
 name = "ticad-testkit"

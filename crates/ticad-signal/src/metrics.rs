@@ -1,0 +1,572 @@
+//! Net metrics core and incremental cache (ARCH_SIG_001, ARCH_CORE_003, ARCH_CORE_009).
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+
+use ticad_conn::Connectivity;
+use ticad_core::jobs::Jobs;
+use ticad_core::{ChangeSet, Snapshot};
+use ticad_geom::prim::ArcC;
+use ticad_geom::index::via_layers;
+use ticad_geom::{CopperIndex, ItemRef};
+use ticad_model::par::{par_items, Cancelled, NoCtx, TaskCtx};
+use ticad_model::{Board, ItemKind, LayerId, NetId, Nm, Point, Track, TrackGeom};
+
+/// Identifies a pad on a board by its footprint index and pad index within that footprint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PinId {
+    pub fp: u32,
+    pub pad: u32,
+}
+
+impl PinId {
+    /// Creates a `PinId` from `(footprint_index, pad_index)`.
+    pub fn new(fp: usize, pad: usize) -> Self {
+        Self {
+            fp: fp as u32,
+            pad: pad as u32,
+        }
+    }
+
+    /// Looks up a pad by footprint reference (e.g. `"U1"`) and pad number (e.g. `"1"`).
+    pub fn from_ref(board: &Board, reference: &str, number: &str) -> Option<Self> {
+        let (fi, fp) = board
+            .footprints
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.reference == reference)?;
+        let pi = fp.pads.iter().position(|p| p.number == number)?;
+        Some(Self::new(fi, pi))
+    }
+}
+
+impl From<(u32, u32)> for PinId {
+    fn from((fp, pad): (u32, u32)) -> Self {
+        Self { fp, pad }
+    }
+}
+
+impl From<(usize, usize)> for PinId {
+    fn from((fp, pad): (usize, usize)) -> Self {
+        Self::new(fp, pad)
+    }
+}
+
+impl TryFrom<ItemRef> for PinId {
+    type Error = ();
+
+    fn try_from(item: ItemRef) -> Result<Self, Self::Error> {
+        match item {
+            ItemRef::Pad { fp, pad } => Ok(Self { fp, pad }),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Exact integer segment length in nanometres, rounded to nearest integer.
+fn integer_seg_len(a: Point, b: Point) -> Nm {
+    let dx = (b.x - a.x).unsigned_abs() as u128;
+    let dy = (b.y - a.y).unsigned_abs() as u128;
+    let d2 = dx * dx + dy * dy;
+    let r = d2.isqrt();
+    let rem = d2 - r * r;
+    (if rem > r { r + 1 } else { r }) as Nm
+}
+
+/// Length of a track segment or arc in integer nanometres.
+///
+/// Segments use exact 128-bit integer arithmetic; arcs are rounded once per arc in a fixed way.
+pub fn track_length(t: &Track) -> Nm {
+    match t.geom {
+        TrackGeom::Segment { a, b } => integer_seg_len(a, b),
+        TrackGeom::Arc { start, mid, end } => {
+            match ArcC::from_3pts(start.into(), mid.into(), end.into()) {
+                Some(arc) => (arc.r * arc.sweep.abs()).round() as Nm,
+                None => integer_seg_len(start, end),
+            }
+        }
+    }
+}
+
+/// Copper connectivity graph of a single net for pin-to-pin path queries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct NetGraph {
+    adj: Vec<Vec<(usize, Nm)>>,
+    pad_nodes: BTreeMap<PinId, usize>,
+}
+
+impl NetGraph {
+    fn add_node(&mut self) -> usize {
+        let id = self.adj.len();
+        self.adj.push(Vec::new());
+        id
+    }
+
+    fn add_edge(&mut self, u: usize, v: usize, w: Nm) {
+        if u != v {
+            self.adj[u].push((v, w));
+            self.adj[v].push((u, w));
+        }
+    }
+
+    fn shortest_path(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
+        let &start = self.pad_nodes.get(&pin_a)?;
+        let &goal = self.pad_nodes.get(&pin_b)?;
+        if start == goal {
+            return Some(0);
+        }
+
+        let mut dist = vec![Nm::MAX; self.adj.len()];
+        dist[start] = 0;
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse((0_i64, start)));
+
+        while let Some(Reverse((d, u))) = heap.pop() {
+            if u == goal {
+                return Some(d);
+            }
+            if d > dist[u] {
+                continue;
+            }
+            for &(v, w) in &self.adj[u] {
+                let nd = d.saturating_add(w);
+                if nd < dist[v] {
+                    dist[v] = nd;
+                    heap.push(Reverse((nd, v)));
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Measured copper metrics for a single net.
+///
+/// Marked `#[non_exhaustive]` so later tasks can add delay, package-length, and extended-net
+/// fields with defaults without breaking callers.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetMetrics {
+    pub net: NetId,
+    pub length_by_layer: BTreeMap<LayerId, Nm>,
+    pub total_length: Nm,
+    pub pad_count: usize,
+    pub via_count: usize,
+    pub unrouted_count: usize,
+    graph: NetGraph,
+}
+
+impl NetMetrics {
+    /// Computes metrics for `net` from `snapshot`.
+    ///
+    /// Uses the snapshot's resolved connectivity if attached; otherwise computes connectivity
+    /// on demand.
+    pub fn of(snapshot: &Snapshot, net: NetId) -> Self {
+        let unrouted_count = if net.is_none() {
+            0
+        } else if let Some(conn) = snapshot.resolved_connectivity() {
+            count_unrouted(conn, net)
+        } else {
+            let owned_idx;
+            let idx = match snapshot.index() {
+                Some(idx) => idx.as_ref(),
+                None => {
+                    owned_idx = CopperIndex::build(&snapshot.board);
+                    &owned_idx
+                }
+            };
+            let conn = ticad_conn::compute(&snapshot.board, idx);
+            count_unrouted(&conn, net)
+        };
+        compute_net_metrics(&snapshot.board, net, unrouted_count)
+    }
+
+    /// Returns the shortest copper path length in nanometres between `pin_a` and `pin_b` on this
+    /// net, or `None` if either pin is not on this net or they are not connected by copper.
+    ///
+    /// Notes on geometric precision and scope:
+    /// - Straight segments split at interior T-junctions are measured piece by piece, so `path()`
+    ///   along a split segment can differ from [`track_length`] by up to 1 nm per split.
+    /// - Arcs are not split at interior T-junctions.
+    /// - A track endpoint landing mid-way on another track's width (off its centerline) is not
+    ///   joined.
+    /// - Zone copper is not included in `path()`.
+    pub fn path(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
+        self.graph.shortest_path(pin_a, pin_b)
+    }
+}
+
+fn count_unrouted(conn: &Connectivity, net: NetId) -> usize {
+    conn.ratsnest.iter().filter(|e| e.net == net).count()
+}
+
+fn dist_sq(a: Point, b: Point) -> u128 {
+    let dx = (b.x - a.x).unsigned_abs() as u128;
+    let dy = (b.y - a.y).unsigned_abs() as u128;
+    dx * dx + dy * dy
+}
+
+/// Checks if `p` lies strictly in the interior of segment `a..b` within 1 nm.
+fn interior_projection(a: Point, b: Point, p: Point) -> Option<i128> {
+    if p == a || p == b {
+        return None;
+    }
+    let dx = (b.x - a.x) as i128;
+    let dy = (b.y - a.y) as i128;
+    let len2 = dx * dx + dy * dy;
+    if len2 == 0 {
+        return None;
+    }
+    let px = (p.x - a.x) as i128;
+    let py = (p.y - a.y) as i128;
+    let dot = px * dx + py * dy;
+    if dot <= 0 || dot >= len2 {
+        return None;
+    }
+    let cross = px * dy - py * dx;
+    let cross2 = cross.unsigned_abs().saturating_mul(cross.unsigned_abs());
+    if cross2 <= len2 as u128 {
+        Some(dot)
+    } else {
+        None
+    }
+}
+
+fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetMetrics {
+    let mut length_by_layer: BTreeMap<LayerId, Nm> = BTreeMap::new();
+    let mut total_length: Nm = 0;
+
+    let copper_layers = board.copper_layers();
+    let stack = board.copper_stack();
+
+    // Collect tracks, vias, and pads belonging to `net` in board order.
+    let mut net_tracks: Vec<&Track> = Vec::new();
+    for t in board.tracks.iter() {
+        if t.net == net {
+            let len = track_length(t);
+            *length_by_layer.entry(t.layer).or_insert(0) += len;
+            total_length += len;
+            net_tracks.push(t);
+        }
+    }
+
+    let mut net_vias = Vec::new();
+    for v in board.vias.iter() {
+        if v.net == net {
+            net_vias.push(v);
+        }
+    }
+
+    let mut net_pads = Vec::new();
+    for (fi, fp) in board.footprints.iter().enumerate() {
+        for (pi, pad) in fp.pads.iter().enumerate() {
+            if pad.net == net && !pad.kind.is_aperture_only() {
+                net_pads.push((PinId::new(fi, pi), pad));
+            }
+        }
+    }
+
+    let pad_count = net_pads.len();
+    let via_count = net_vias.len();
+
+    // Build deterministic copper graph for `path(pin_a, pin_b)`.
+    let mut graph = NetGraph::default();
+    let mut point_nodes: BTreeMap<(LayerId, Point), usize> = BTreeMap::new();
+    let mut get_point_node = |g: &mut NetGraph, layer: LayerId, pt: Point| -> usize {
+        *point_nodes
+            .entry((layer, pt))
+            .or_insert_with(|| g.add_node())
+    };
+
+    // Collect all anchor points per layer (sorted by (x, y)) for T-junction and pad/via hits.
+    let mut layer_points: BTreeMap<LayerId, Vec<Point>> = BTreeMap::new();
+    let mut track_ends_by_layer: BTreeMap<LayerId, Vec<Point>> = BTreeMap::new();
+    for t in &net_tracks {
+        let (p0, p1) = t.endpoints();
+        layer_points.entry(t.layer).or_default().extend([p0, p1]);
+        track_ends_by_layer
+            .entry(t.layer)
+            .or_default()
+            .extend([p0, p1]);
+    }
+    for v in &net_vias {
+        let span = via_layers(&stack, v);
+        if span.is_empty() {
+            layer_points.entry(v.layers.0).or_default().push(v.pos);
+            layer_points.entry(v.layers.1).or_default().push(v.pos);
+        } else {
+            for l in span.iter() {
+                layer_points.entry(l).or_default().push(v.pos);
+            }
+        }
+    }
+    for &(_, pad) in &net_pads {
+        for l in pad.layers.intersect(copper_layers).iter() {
+            layer_points.entry(l).or_default().push(pad.pos);
+        }
+    }
+    for pts in layer_points.values_mut() {
+        pts.sort_unstable_by_key(|p| (p.x, p.y));
+        pts.dedup();
+    }
+    for pts in track_ends_by_layer.values_mut() {
+        pts.sort_unstable_by_key(|p| (p.x, p.y));
+        pts.dedup();
+    }
+
+    // Add track edges, splitting segments at any interior anchor points on the same layer.
+    for t in &net_tracks {
+        match t.geom {
+            TrackGeom::Segment { a, b } => {
+                let mut splits: Vec<(i128, Point)> = Vec::new();
+                if let Some(pts) = layer_points.get(&t.layer) {
+                    let min_x = a.x.min(b.x) - 1;
+                    let max_x = a.x.max(b.x) + 1;
+                    let min_y = a.y.min(b.y) - 1;
+                    let max_y = a.y.max(b.y) + 1;
+                    let start_idx = pts.partition_point(|p| p.x < min_x);
+                    for &p in &pts[start_idx..] {
+                        if p.x > max_x {
+                            break;
+                        }
+                        if p.y < min_y || p.y > max_y {
+                            continue;
+                        }
+                        if let Some(dot) = interior_projection(a, b, p) {
+                            splits.push((dot, p));
+                        }
+                    }
+                }
+                if splits.is_empty() {
+                    let u = get_point_node(&mut graph, t.layer, a);
+                    let v = get_point_node(&mut graph, t.layer, b);
+                    graph.add_edge(u, v, integer_seg_len(a, b));
+                } else {
+                    splits.sort_unstable_by_key(|&(dot, p)| (dot, p.x, p.y));
+                    let mut prev = a;
+                    let mut prev_node = get_point_node(&mut graph, t.layer, prev);
+                    for &(_, pt) in &splits {
+                        let cur_node = get_point_node(&mut graph, t.layer, pt);
+                        graph.add_edge(prev_node, cur_node, integer_seg_len(prev, pt));
+                        prev = pt;
+                        prev_node = cur_node;
+                    }
+                    let end_node = get_point_node(&mut graph, t.layer, b);
+                    graph.add_edge(prev_node, end_node, integer_seg_len(prev, b));
+                }
+            }
+            TrackGeom::Arc { start, end, .. } => {
+                let u = get_point_node(&mut graph, t.layer, start);
+                let v = get_point_node(&mut graph, t.layer, end);
+                graph.add_edge(u, v, track_length(t));
+            }
+        }
+    }
+
+    // Add via hub nodes connecting all layers in each via's span.
+    for v in &net_vias {
+        let hub = graph.add_node();
+        let span = via_layers(&stack, v);
+        let layers: Vec<LayerId> = if span.is_empty() {
+            vec![v.layers.0, v.layers.1]
+        } else {
+            span.iter().collect()
+        };
+        for l in layers {
+            let n = get_point_node(&mut graph, l, v.pos);
+            graph.add_edge(hub, n, 0);
+            let r = v.size_on(l) / 2;
+            if r > 0
+                && let Some(pts) = track_ends_by_layer.get(&l)
+            {
+                let r2 = (r as u128) * (r as u128);
+                let start_idx = pts.partition_point(|p| p.x < v.pos.x - r);
+                for &pt in &pts[start_idx..] {
+                    if pt.x > v.pos.x + r {
+                        break;
+                    }
+                    if pt != v.pos && dist_sq(pt, v.pos) <= r2 {
+                        let tn = get_point_node(&mut graph, l, pt);
+                        graph.add_edge(hub, tn, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    // Add pad nodes connecting all copper layers of each pad.
+    for &(pin_id, pad) in &net_pads {
+        let pad_node = graph.add_node();
+        graph.pad_nodes.insert(pin_id, pad_node);
+        let r = pad.size.0.max(pad.size.1) / 2;
+        let r2 = (r as u128) * (r as u128);
+        for l in pad.layers.intersect(copper_layers).iter() {
+            let n = get_point_node(&mut graph, l, pad.pos);
+            graph.add_edge(pad_node, n, 0);
+            if r > 0
+                && let Some(pts) = track_ends_by_layer.get(&l)
+            {
+                let start_idx = pts.partition_point(|p| p.x < pad.pos.x - r);
+                for &pt in &pts[start_idx..] {
+                    if pt.x > pad.pos.x + r {
+                        break;
+                    }
+                    if pt != pad.pos && dist_sq(pt, pad.pos) <= r2 {
+                        let tn = get_point_node(&mut graph, l, pt);
+                        graph.add_edge(pad_node, tn, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    NetMetrics {
+        net,
+        length_by_layer,
+        total_length,
+        pad_count,
+        via_count,
+        unrouted_count,
+        graph,
+    }
+}
+
+/// Incremental per-net metrics cache (ARCH_CORE_003, ARCH_CORE_009).
+///
+/// Recomputes only the nets touched by a [`ChangeSet`], parallel per net on the worker pool.
+#[derive(Clone, Debug, Default)]
+pub struct MetricsCache {
+    rev: Option<u64>,
+    by_net: BTreeMap<NetId, NetMetrics>,
+}
+
+impl MetricsCache {
+    /// Creates an empty cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Revision of the snapshot this cache is valid for, if built or updated.
+    pub fn rev(&self) -> Option<u64> {
+        self.rev
+    }
+
+    /// Returns the cached metrics for `net`, if present.
+    pub fn get(&self, net: NetId) -> Option<&NetMetrics> {
+        self.by_net.get(&net)
+    }
+
+    /// Returns all cached metrics keyed by `NetId`.
+    pub fn nets(&self) -> &BTreeMap<NetId, NetMetrics> {
+        &self.by_net
+    }
+
+    /// Builds a cache for all non-empty nets of `snapshot`, parallel per net via `ctx`.
+    pub fn build(snapshot: &Snapshot, ctx: &dyn TaskCtx) -> Result<Self, Cancelled> {
+        let mut cache = Self::new();
+        let whole = ChangeSet::whole_board(snapshot.rev);
+        cache.update(snapshot, &whole, ctx)?;
+        Ok(cache)
+    }
+
+    /// Builds a cache for `snapshot` on `jobs`'s worker pool.
+    pub fn build_on_pool(jobs: &Jobs, snapshot: &Snapshot) -> Self {
+        jobs.install(|| Self::build(snapshot, &NoCtx).expect("NoCtx cannot be cancelled"))
+    }
+
+    /// Updates the cache for `snapshot` using `dirty`, recomputing only the touched nets in
+    /// parallel via `ctx`. Returns the sorted list of recomputed `NetId`s.
+    ///
+    /// Falls back to a full rebuild if the cache is empty, `dirty` is whole-board, any footprint
+    /// or pad was added or removed (which shifts positional [`PinId`]s), or `dirty.rev` does not
+    /// immediately follow the cached revision.
+    pub fn update(
+        &mut self,
+        snapshot: &Snapshot,
+        dirty: &ChangeSet,
+        ctx: &dyn TaskCtx,
+    ) -> Result<Vec<NetId>, Cancelled> {
+        let board = &snapshot.board;
+        let num_nets = board.nets.len();
+
+        // Drop any nets that were removed by undo/abort.
+        self.by_net.retain(|id, _| (id.0 as usize) < num_nets);
+
+        // Adding or removing a footprint or pad shifts positional PinId indices across the board
+        // or within that footprint, so cached graphs on untouched nets would hold stale keys.
+        let indices_shifted = dirty
+            .added
+            .iter()
+            .chain(dirty.removed.iter())
+            .any(|r| matches!(r.kind, ItemKind::Footprint | ItemKind::Pad));
+        let rev_skipped = self.rev.is_some_and(|r| dirty.rev != r + 1);
+        let full_rebuild =
+            self.rev.is_none() || dirty.is_whole_board() || indices_shifted || rev_skipped;
+        let target_nets: Vec<NetId> = if full_rebuild {
+            (1..num_nets).map(|i| NetId(i as u32)).collect()
+        } else {
+            let mut set = BTreeSet::new();
+            for name in dirty.nets.iter().chain(dirty.added_nets.iter()) {
+                if let Some(id) = board.net(name)
+                    && !id.is_none()
+                {
+                    set.insert(id);
+                }
+            }
+            set.into_iter().collect()
+        };
+
+        if target_nets.is_empty() {
+            self.rev = Some(snapshot.rev);
+            return Ok(Vec::new());
+        }
+
+        // Resolve connectivity once before the parallel fan-out.
+        let owned_conn;
+        let conn = if let Some(c) = snapshot.resolved_connectivity() {
+            c
+        } else {
+            let owned_idx;
+            let idx = match snapshot.index() {
+                Some(idx) => idx.as_ref(),
+                None => {
+                    owned_idx = CopperIndex::build(board);
+                    &owned_idx
+                }
+            };
+            owned_conn = ticad_conn::compute(board, idx);
+            &owned_conn
+        };
+
+        let mut unrouted_by_net: Vec<usize> = vec![0; num_nets];
+        for e in &conn.ratsnest {
+            if let Some(slot) = unrouted_by_net.get_mut(e.net.0 as usize) {
+                *slot += 1;
+            }
+        }
+
+        let results = par_items(&target_nets, ctx, |_, &net, _| {
+            let unrouted = unrouted_by_net.get(net.0 as usize).copied().unwrap_or(0);
+            compute_net_metrics(board, net, unrouted)
+        })?;
+
+        for m in results {
+            self.by_net.insert(m.net, m);
+        }
+        self.rev = Some(snapshot.rev);
+        Ok(target_nets)
+    }
+
+    /// Updates the cache for `snapshot` on `jobs`'s worker pool.
+    pub fn update_on_pool(
+        &mut self,
+        jobs: &Jobs,
+        snapshot: &Snapshot,
+        dirty: &ChangeSet,
+    ) -> Vec<NetId> {
+        jobs.install(|| {
+            self.update(snapshot, dirty, &NoCtx)
+                .expect("NoCtx cannot be cancelled")
+        })
+    }
+}
