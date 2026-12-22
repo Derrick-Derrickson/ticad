@@ -608,6 +608,9 @@ fn fabread_reports_what_it_cannot_read_by_line() {
     let drill = excellon_read::parse("M48\nMETRIC\nT1C1.0\n%\nX1.0Y1.0\nG81\nM30\n");
     let lines: Vec<u32> = drill.diagnostics.iter().map(|d| d.line).collect();
     assert_eq!(lines, [5, 6], "{:?}", drill.diagnostics);
+    let drill = excellon_read::parse("M48\nINCHES\nMETRIC,XY\nT1C1.0\n%\nT1\nG01X1.0Y1.0\nM30\n");
+    let lines: Vec<u32> = drill.diagnostics.iter().map(|d| d.line).collect();
+    assert_eq!(lines, [2, 3, 7], "{:?}", drill.diagnostics);
     assert!(jobfile_read::parse("{\n\"Header\": }").unwrap_err().contains("line 2"));
 }
 
@@ -710,6 +713,39 @@ fn fabread_never_panics_on_truncated_input() {
     hostile_input_stays_bounded();
 }
 
+/// Each block repeats a region of 999 segments 3000 times, which is 3 million segments.
+/// Only one such repeat fits the limit of the file.
+fn copies_are_bounded_across_the_file() {
+    let outline: String = (1..1000).map(|i| format!("X{i}000Y{}D01*\n", i % 2)).collect();
+    let blocks: String = (20..23)
+        .map(|c| format!("%ABD{c}*%\n%SRX3000Y1I1J1*%\nG36*\nX0Y0D02*\n{outline}G37*\n%SR*%\n%AB*%\n"))
+        .collect();
+    let layer = gerber_read::parse(&format!("%FSLAX46Y46*%\n%MOMM*%\n{blocks}M02*\n"));
+    let objects: Vec<usize> = layer
+        .apertures
+        .iter()
+        .map(|a| match &a.shape {
+            ApertureShape::Block { objects } => objects.len(),
+            _ => panic!("block aperture"),
+        })
+        .collect();
+    assert_eq!(objects, [3000, 1, 1]);
+    assert_eq!(layer.diagnostics.len(), 2, "{:?}", layer.diagnostics);
+}
+
+/// A long macro statement must not be evaluated once for each of many apertures.
+fn long_macro_statements_are_bounded() {
+    let sum = "1+".repeat(200_000);
+    let adds: String = (10..3010).map(|c| format!("%ADD{c}LONG*%\n")).collect();
+    let layer = gerber_read::parse(&format!("%MOMM*%\n%AMLONG*\n1,1,{sum}1,0,0*%\n{adds}M02*\n"));
+    let drawn = layer
+        .apertures
+        .iter()
+        .filter(|a| matches!(&a.shape, ApertureShape::Macro { primitives, .. } if !primitives.is_empty()))
+        .count();
+    assert!((1..1000).contains(&drawn), "{drawn}");
+}
+
 /// This function reads short inputs that request very large amounts of work or memory.
 fn hostile_input_stays_bounded() {
     let head = "%FSLAX46Y46*%\n%MOMM*%\n%ADD10C,1*%\nD10*\n";
@@ -731,6 +767,8 @@ fn hostile_input_stays_bounded() {
         read_everything(&format!("{head}{body}M02*\n"));
     }
     read_everything("M48\nMETRIC\nT1C1\n%\nT1\nX1.0Y1.0\nR99999999999X1.0\nM30\n");
+    copies_are_bounded_across_the_file();
+    long_macro_statements_are_bounded();
     read_everything(&"[".repeat(100_000));
     let layer = gerber_read::parse(&format!("{head}%SRX4000000000Y4000000000I1J1*%\nX0Y0D03*\n%SR*%\nM02*\n"));
     assert_eq!(layer.objects.len(), 1);

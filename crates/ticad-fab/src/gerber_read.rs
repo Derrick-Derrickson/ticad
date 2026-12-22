@@ -18,19 +18,24 @@ use tiny_skia::{FillRule, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
 
 /// This is the largest coordinate or dimension accepted (1 km).
 pub(crate) const MAX_NM: Nm = 1_000_000_000_000;
+/// This limits the objects of one file, including those in block apertures.
 const MAX_OBJECTS: usize = 4_000_000;
+/// This limits the region segments that step and repeat copies in one file.
+const MAX_COPIED_SEGMENTS: usize = 4_000_000;
 const MAX_DIAGNOSTICS: usize = 200;
 /// This limits the macro points and primitives of one file.
 const MAX_MACRO_GEOMETRY: usize = 4_000_000;
 /// This limits the macro statements evaluated for one file.
-const MAX_MACRO_STATEMENTS: usize = 4_000_000;
+/// A statement also counts once for every 16 bytes of its text.
+const MAX_MACRO_STATEMENTS: usize = 8_000_000;
 const MAX_DICTIONARY: usize = 256;
 const MAX_ATTRIBUTE_BYTES: usize = 64 * 1024;
 /// This limits the dictionary entries copied into snapshots for one file.
 const MAX_SNAPSHOT_ENTRIES: usize = 16_000_000;
 const MAX_EXPRESSION_DEPTH: usize = 32;
-/// This limits the objects drawn by one [`rasterise`] call, including block replays.
-const MAX_DRAWN: usize = 8_000_000;
+/// This limits the work of one [`rasterise`] call, including block replays.
+/// Every object, macro primitive, and region segment counts as one.
+const MAX_DRAWN: usize = 16_000_000;
 const MAX_BLOCK_DEPTH: usize = 16;
 
 /// This is a reading problem at a 1-based line.
@@ -431,8 +436,9 @@ mod macros {
         let mut out = Vec::new();
         let mut problem = None;
         for statement in body {
-            budget.statements = budget.statements.checked_sub(1).ok_or(TOO_LARGE)?;
             let st = statement.trim();
+            let cost = 1 + st.len() / 16;
+            budget.statements = budget.statements.checked_sub(cost).ok_or(TOO_LARGE)?;
             if st == "0" || st.starts_with("0 ") {
                 continue;
             }
@@ -646,8 +652,9 @@ struct Parser {
     object_snapshot: Option<Attributes>,
     snapshot_entries: usize,
     open: Vec<Open>,
-    /// Objects in the outer lists of open blocks.
-    held: usize,
+    /// Objects made so far, in the layer and in block apertures.
+    made: usize,
+    copied_segments: usize,
     full: bool,
     done: bool,
 }
@@ -683,7 +690,8 @@ impl Parser {
             object_snapshot: None,
             snapshot_entries: 0,
             open: Vec::new(),
-            held: 0,
+            made: 0,
+            copied_segments: 0,
             full: false,
             done: false,
         }
@@ -763,7 +771,7 @@ impl Parser {
     }
 
     fn push(&mut self, shape: ObjectShape, line: u32) {
-        if self.held + self.layer.objects.len() >= MAX_OBJECTS {
+        if self.made >= MAX_OBJECTS {
             if !self.full {
                 self.full = true;
                 self.report(line, "too many objects; the rest are left out");
@@ -771,6 +779,7 @@ impl Parser {
             return;
         }
         let attributes = self.snapshot(true, line);
+        self.made += 1;
         self.layer.objects.push(FabObject {
             shape,
             polarity: self.polarity,
@@ -1225,25 +1234,21 @@ impl Parser {
         if len == 0 {
             return;
         }
-        let room = MAX_OBJECTS.saturating_sub(self.held + self.layer.objects.len());
-        // Each copy of a region duplicates all segments, so the limit counts segments.
-        let weight: u64 = self.layer.objects[start..]
-            .iter()
-            .map(|o| match &o.shape {
-                ObjectShape::Region { contours, .. } => {
-                    contours.iter().map(|c| 1 + c.segments.len() as u64).sum()
-                }
-                _ => 1,
-            })
-            .sum();
-        let fits = nx
+        // A copy of a region duplicates its segments, so they have a limit of their own.
+        let segments: usize = self.layer.objects[start..].iter().map(|o| segment_count(&o.shape)).sum();
+        let copies = nx
             .checked_mul(ny)
-            .and_then(|n| (n - 1).checked_mul(weight))
-            .is_some_and(|n| n <= room as u64);
-        if !fits {
+            .and_then(|n| usize::try_from(n - 1).ok());
+        let totals = copies.and_then(|c| Some((c.checked_mul(len)?, c.checked_mul(segments)?)));
+        let Some((objects, segments)) = totals.filter(|(o, s)| {
+            *o <= MAX_OBJECTS.saturating_sub(self.made)
+                && *s <= MAX_COPIED_SEGMENTS - self.copied_segments
+        }) else {
             self.report(line, "step and repeat makes too many objects; not repeated");
             return;
-        }
+        };
+        self.made += objects;
+        self.copied_segments += segments;
         for ix in 0..nx {
             for iy in 0..ny {
                 if ix == 0 && iy == 0 {
@@ -1272,7 +1277,6 @@ impl Parser {
                 self.report(line, "end of a block aperture that was not opened");
                 return;
             };
-            self.held -= outer.len();
             let objects = std::mem::replace(&mut self.layer.objects, outer);
             self.add_aperture(Aperture {
                 code,
@@ -1285,7 +1289,6 @@ impl Parser {
             Some(code) if code >= 10 && self.open.len() < MAX_BLOCK_DEPTH => {
                 let attributes = self.snapshot(false, line);
                 let outer = std::mem::take(&mut self.layer.objects);
-                self.held += outer.len();
                 self.open.push(Open::Block { code, outer, attributes });
             }
             _ => self.report(line, "cannot open a block aperture"),
@@ -1326,6 +1329,14 @@ impl Parser {
             self.report(1, "no coordinate format or unit; 4.6 and millimetres are assumed");
         }
         self.layer
+    }
+}
+
+/// This function counts the region segments of a shape.
+fn segment_count(shape: &ObjectShape) -> usize {
+    match shape {
+        ObjectShape::Region { contours, .. } => contours.iter().map(|c| c.segments.len()).sum(),
+        _ => 0,
     }
 }
 
@@ -1388,7 +1399,7 @@ pub fn parse(src: &str) -> FabLayer {
                 }
             }
             // A comment may contain a `%`.
-            '%' if block.is_some() || !text.starts_with("G04") => {
+            '%' if block.is_some() || !(text.starts_with("G04") || text.starts_with("G4 ")) => {
                 if !text.trim().is_empty() {
                     p.report(start_line, "command without `*`; left out");
                 }
@@ -1628,10 +1639,20 @@ impl Raster<'_> {
     fn objects(&mut self, objects: &[FabObject], offset: Point, invert: bool, depth: usize) {
         let layer = self.layer;
         for o in objects {
-            if self.budget == 0 {
+            let cost = 1 + match &o.shape {
+                ObjectShape::Flash { aperture, .. } => {
+                    match layer.apertures.get(*aperture).map(|a| &a.shape) {
+                        Some(ApertureShape::Macro { primitives, .. }) => primitives.len(),
+                        _ => 0,
+                    }
+                }
+                shape => segment_count(shape),
+            };
+            let Some(rest) = self.budget.checked_sub(cost) else {
+                self.budget = 0;
                 return;
-            }
-            self.budget -= 1;
+            };
+            self.budget = rest;
             let dark = (o.polarity == Polarity::Dark) != invert;
             let off = |p: Point| Point::new(p.x + offset.x, p.y + offset.y);
             let xy = |p: Point| {

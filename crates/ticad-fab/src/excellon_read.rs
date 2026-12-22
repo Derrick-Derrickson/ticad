@@ -112,7 +112,6 @@ struct Parser {
     decimal_declared: bool,
     reported_zeros: bool,
     incremental: bool,
-    in_header: bool,
     mode: Mode,
     tool_down: bool,
     tool: Option<u32>,
@@ -198,9 +197,16 @@ impl Parser {
     }
 
     /// This method reads a header unit line such as `METRIC,TZ,000.000`.
-    fn unit_line(&mut self, text: &str) {
+    fn unit_line(&mut self, text: &str, line: u32) {
         let mut fields = text.split(',').map(str::trim);
-        let units = if fields.next() == Some("INCH") { Units::Inch } else { Units::Millimetre };
+        let units = match fields.next() {
+            Some("INCH") => Units::Inch,
+            Some("METRIC") => Units::Millimetre,
+            _ => {
+                self.report(line, "unknown command");
+                return;
+            }
+        };
         self.set_units(units);
         for f in fields {
             match f {
@@ -217,7 +223,7 @@ impl Parser {
                                 self.file.zeros = Zeros::LeadingOmitted;
                             }
                         }
-                        _ => self.report(0, "unknown unit option"),
+                        _ => self.report(line, "unknown unit option"),
                     }
                 }
             }
@@ -316,8 +322,8 @@ impl Parser {
             return;
         }
         match text {
-            "M48" => self.in_header = true,
-            "%" | "M95" => self.in_header = false,
+            // The header markers do not change how a line is read.
+            "M48" | "%" | "M95" => {}
             "M71" => self.set_units(Units::Millimetre),
             "M72" => self.set_units(Units::Inch),
             "M30" | "M00" => self.done = true,
@@ -327,7 +333,7 @@ impl Parser {
             "FMAT,1" => self.report(line, "format 1 is not supported; read as format 2"),
             "ICI,ON" | "ICI" => self.incremental = true,
             "ICI,OFF" => self.incremental = false,
-            _ if text.starts_with("METRIC") || text.starts_with("INCH") => self.unit_line(text),
+            _ if text.starts_with("METRIC") || text.starts_with("INCH") => self.unit_line(text, line),
             _ => self.command(text, line),
         }
     }
@@ -431,6 +437,7 @@ impl Parser {
             Mode::Drill => self.hit(to, line),
             mode => {
                 if !self.tool_down {
+                    self.report(line, "route move with the tool up; no hole or slot is read");
                     return;
                 }
                 let segment = if mode == Mode::Linear {
@@ -525,7 +532,6 @@ pub fn parse(src: &str) -> DrillFile {
         decimal_declared: declares_decimal(src),
         reported_zeros: false,
         incremental: false,
-        in_header: false,
         mode: Mode::Drill,
         tool_down: false,
         tool: None,
