@@ -328,7 +328,8 @@ fn graphics_differ(a: &[Graphic], b: &[Graphic]) -> bool {
     for y in m.added {
         match removed.iter().position(|x| close(x, y)) {
             Some(i) => {
-                removed.swap_remove(i);
+                // `remove` keeps the order, so the next match is usually near the front.
+                removed.remove(i);
             }
             None => return true,
         }
