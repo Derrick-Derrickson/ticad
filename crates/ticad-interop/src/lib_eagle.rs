@@ -328,6 +328,19 @@ fn f64_or(n: &XmlNode, key: &str, default: f64) -> Result<f64, LibError> {
     if n.attr(key).is_some() { f64_attr(n, key) } else { Ok(default) }
 }
 
+/// The `curve` of a wire or vertex: a sweep in degrees, limited to one full turn either way so a
+/// hostile value cannot ask for an unbounded number of flattened points.
+fn curve_attr(n: &XmlNode) -> Result<f64, LibError> {
+    let c = f64_or(n, "curve", 0.0)?;
+    if c.abs() > 360.0 {
+        return Err(parse_err(format!(
+            "line {}: <{}> curve=\"{c}\" is outside the range of -360 to 360 degrees",
+            n.line, n.name
+        )));
+    }
+    Ok(c)
+}
+
 fn layer_attr(n: &XmlNode) -> Result<u32, LibError> {
     let v = n.attr("layer").ok_or_else(|| parse_err(format!("line {}: <{}> has no layer", n.line, n.name)))?;
     v.trim().parse().map_err(|_| parse_err(format!("line {}: <{}> layer=\"{v}\" is not a layer number", n.line, n.name)))
@@ -354,7 +367,7 @@ pub fn decode_package_items(pkg: &XmlNode) -> Result<Vec<LocatedItem>, LibError>
                 y2: f64_attr(n, "y2")?,
                 width: f64_or(n, "width", 0.0)?,
                 layer: layer_attr(n)?,
-                curve: f64_or(n, "curve", 0.0)?,
+                curve: curve_attr(n)?,
                 style: n.attr("style").unwrap_or("continuous").to_owned(),
             },
             "rectangle" => EagleItem::Rectangle {
@@ -375,7 +388,7 @@ pub fn decode_package_items(pkg: &XmlNode) -> Result<Vec<LocatedItem>, LibError>
             "polygon" => {
                 let mut vertices = Vec::new();
                 for v in n.children_named("vertex") {
-                    vertices.push((f64_attr(v, "x")?, f64_attr(v, "y")?, f64_or(v, "curve", 0.0)?));
+                    vertices.push((f64_attr(v, "x")?, f64_attr(v, "y")?, curve_attr(v)?));
                 }
                 EagleItem::Polygon { width: f64_or(n, "width", 0.0)?, layer: layer_attr(n)?, vertices }
             }
@@ -434,7 +447,50 @@ fn strip_markup(s: &str) -> String {
             _ => out.push(c),
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    decode_html_entities(&out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Decode the HTML character references left in a description once the XML layer has been
+/// decoded (`&amp;amp;` in the file is `&amp;` in the HTML, which means `&`). Unknown references
+/// are kept as written.
+fn decode_html_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let decoded = rest[1..].find(';').filter(|&j| j <= 8).and_then(|j| {
+            let name = &rest[1..1 + j];
+            let c = match name {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some(' '),
+                _ => name
+                    .strip_prefix('#')
+                    .and_then(|d| match d.strip_prefix(['x', 'X']) {
+                        Some(h) => u32::from_str_radix(h, 16).ok(),
+                        None => d.parse().ok(),
+                    })
+                    .and_then(char::from_u32),
+            };
+            c.map(|c| (c, j + 2))
+        });
+        match decoded {
+            Some((c, len)) => {
+                out.push(c);
+                rest = &rest[len..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Parse the text of an Eagle `.lbr` file.
@@ -738,6 +794,10 @@ pub fn package_to_kicad_mod(pkg: &EaglePackage, layers: &BTreeMap<u32, String>, 
                     ">VALUE" => ("user", "${VALUE}".to_owned()),
                     _ => ("user", text.clone()),
                 };
+                if rot.mirror {
+                    let loc = c.loc(line, "text");
+                    c.log.approx_object("text", loc, "mirror flag of the text rotation not applied");
+                }
                 let angle = if rot.angle.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(rot.angle)) };
                 let _ = writeln!(
                     body,

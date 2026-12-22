@@ -125,7 +125,7 @@ fn req_lib_082_eagle_lbr_listed_and_loaded_in_place() {
     let fp = lib.load("R0603").unwrap();
     assert_eq!(fp.lib_id, "R0603");
     assert_eq!(fp.pads.len(), 2);
-    assert_eq!(fp.description, "Resistor 0603 &amp; friends");
+    assert_eq!(fp.description, "Resistor 0603 & friends");
     assert!(matches!(lib.load("nope"), Err(LibError::NotFound(_))));
 
     // Read-only: save and delete refuse and the file is untouched.
@@ -244,4 +244,34 @@ fn eagle_malformed_input_is_an_error_not_a_panic() {
     let lib = EagleLibrary::open(&p);
     assert!(matches!(lib.list(), Err(LibError::Parse(_))));
     assert!(matches!(EagleLibrary::open(tmp.0.join("missing.lbr")).list(), Err(LibError::Io(_))));
+    // An unbounded curve is refused instead of being flattened into billions of points.
+    let wrap = |inner: &str| {
+        format!("<eagle><drawing><library><packages><package name=\"A\">{inner}</package></packages></library></drawing></eagle>")
+    };
+    let poly = |curve: &str| {
+        wrap(&format!(
+            "<polygon width=\"0.1\" layer=\"21\"><vertex x=\"0\" y=\"0\" curve=\"{curve}\"/><vertex x=\"1\" y=\"0\"/><vertex x=\"1\" y=\"1\"/></polygon>"
+        ))
+    };
+    assert!(matches!(parse_lbr(&poly("1e12")), Err(LibError::Parse(_))));
+    assert!(matches!(parse_lbr(&poly("-361")), Err(LibError::Parse(_))));
+    assert!(parse_lbr(&poly("360")).is_ok());
+    let wire = wrap("<wire x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" width=\"0.1\" layer=\"21\" curve=\"1e12\"/>");
+    assert!(matches!(parse_lbr(&wire), Err(LibError::Parse(_))));
+}
+
+#[test]
+fn eagle_text_mirror_flag_is_recorded_in_loss_log() {
+    let tmp = tmp_dir("mirror");
+    let p = tmp.0.join("m.lbr");
+    std::fs::write(
+        &p,
+        "<eagle><drawing><layers><layer number=\"21\" name=\"tPlace\"/></layers><library><packages><package name=\"M\">\
+         <text x=\"0\" y=\"0\" size=\"1\" layer=\"21\" rot=\"MR90\">HELLO</text>\
+         </package></packages></library></drawing></eagle>",
+    )
+    .unwrap();
+    let log = EagleLibrary::open(&p).loss_log("M").unwrap();
+    let e: Vec<_> = log.entries().iter().filter(|e| e.item == "text" && e.reason.contains("mirror")).collect();
+    assert_eq!(e.len(), 1, "{:?}", log.entries());
 }
