@@ -123,6 +123,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
         let _ = reg.query_store().attach_user_dir(dir);
     }
+    if let Some(dir) = crate::tour::TourHandle::default_state_dir() {
+        reg.tour().attach(&dir);
+    }
     reg
 }
 
@@ -144,6 +147,7 @@ pub(crate) fn build_registry_with_macro(
         reg.set_macro_rec(handle);
     }
     board::register(&mut reg).expect("board command family");
+    crate::tour::register(&mut reg).expect("tour command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");

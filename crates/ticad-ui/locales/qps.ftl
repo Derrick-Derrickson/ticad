@@ -1466,3 +1466,60 @@ unplaced-col-reference = [Řēfēřēñčē ·]
 unplaced-col-value = [Våŀŭē ·]
 unplaced-col-footprint = [Føøŧpřīñŧ ·]
 unplaced-col-sheet = [Şħēēŧ ·]
+
+## First-run tour (T5.008)
+
+# Title of a first-run tour step
+tour-pan-title = [Påñ ŧħē Bøåřđ ······]
+# Text of the first-run tour step "Pan the Board"
+tour-pan-text = [Đřåğ ŵīŧħ ŧħē mīđđŀē møŭşē þŭŧŧøñ ŧø møvē åřøŭñđ ŧħē þøåřđ. Ŧħē åřřøŵ ķēŷş påñ ŧøø. ·········································]
+
+# Title of a first-run tour step
+tour-zoom-title = [Žøøm ŧħē Bøåřđ ·······]
+# Text of the first-run tour step "Zoom the Board"
+tour-zoom-text = [Ŧŭřñ ŧħē møŭşē ŵħēēŀ ŧø žøøm åþøŭŧ ŧħē pøīñŧēř. Žøøm ŧø Fīŧ Bøåřđ şħøŵş ŧħē ŵħøŀē þøåřđ åğåīñ. ···············································]
+
+# Title of a first-run tour step
+tour-palette-title = [Čømmåñđ Påŀēŧŧē ·······]
+# Text of the first-run tour step "Command Palette"
+tour-palette-text = [Přēşş Čŧřŀ+Şħīfŧ+P ŧø şēåřčħ ēvēřŷ čømmåñđ þŷ ñåmē. Čħøøşē å řēşŭŀŧ ŧø řŭñ īŧ. ·······································]
+
+# Title of a first-run tour step
+tour-properties-title = [Přøpēřŧīēş ·····]
+# Text of the first-run tour step "Properties"
+tour-properties-text = [Ŧħīş påñēŀ şħøŵş ŧħē přøpēřŧīēş øf ŧħē şēŀēčŧīøñ. Ŵīŧħ ñøŧħīñğ şēŀēčŧēđ, īŧ şħøŵş ŧħē þøåřđ. ··············································]
+
+# Title of a first-run tour step
+tour-layers-title = [Ŀåŷēřş ···]
+# Text of the first-run tour step "Layers"
+tour-layers-text = [Čħøøşē ŧħē åčŧīvē ŀåŷēř ħēřē. Ŷøŭ čåñ åŀşø şħøŵ, ħīđē åñđ čøŀøŭř ēåčħ ŀåŷēř. ······································]
+
+# Title of a first-run tour step
+tour-objects-title = [Øþĵēčŧ Ŀīşŧ ·····]
+# Text of the first-run tour step "Object List"
+tour-objects-text = [Ŧħīş ŧåþŀē ŀīşŧş ŧħē şēŀēčŧēđ øř fīŀŧēřēđ øþĵēčŧş. Ŷøŭ čåñ čħåñğē måñŷ øf īŧş våŀŭēş ħēřē. ·············································]
+
+# Title of a first-run tour step
+tour-nets-title = [Ñēŧş ···]
+# Text of the first-run tour step "Nets"
+tour-nets-text = [Ŧħīş ŧåþŀē ŀīşŧş ŧħē ñēŧş øf ŧħē þøåřđ. Ŭşē īŧ ŧø fīñđ å ñēŧ åñđ şēē īŧş ŀēñğŧħ. ········································]
+
+# Title of a first-run tour step
+tour-select-filter-title = [Şēŀēčŧīøñ Fīŀŧēř ········]
+# Text of the first-run tour step "Selection Filter"
+tour-select-filter-text = [Čħøøşē ŵħīčħ ŧŷpēş øf øþĵēčŧ å čŀīčķ čåñ şēŀēčŧ. Čŀēåř å ŧŷpē ŧø ŀēåvē ŧħøşē øþĵēčŧş åŀøñē. ·············································]
+
+# Title of a first-run tour step
+tour-console-title = [Čøñşøŀē ···]
+# Text of the first-run tour step "Console"
+tour-console-text = [Ēvēřŷ čømmåñđ ŷøŭ řŭñ īş şħøŵñ ħēřē åş ŧŀ ŧēxŧ. Čømmåñđ øŭŧpŭŧ åñđ mēşşåğēş åppēåř ħēřē ŧøø. ··············································]
+
+# Title of a first-run tour step
+tour-violations-title = [Vīøŀåŧīøñş ·····]
+# Text of the first-run tour step "Violations"
+tour-violations-text = [ĐŘČ řēşŭŀŧş åřē ŀīşŧēđ ħēřē þŷ řŭŀē. Čħøøşē å vīøŀåŧīøñ ŧø şēē īŧ øñ ŧħē þøåřđ. ·······································]
+
+# Title of a first-run tour step
+tour-history-title = [Ħīşŧøřŷ ···]
+# Text of the first-run tour step "History"
+tour-history-text = [Ŧħīş påñēŀ ŀīşŧş ŷøŭř čħåñğēş ŧø ŧħē þøåřđ. Ğø þåčķ ŧø åñŷ øf ŧħēm fřøm ŧħē ŀīşŧ. ········································]

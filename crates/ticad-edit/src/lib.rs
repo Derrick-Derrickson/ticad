@@ -71,6 +71,7 @@ pub mod theme;
 pub mod tl;
 pub mod tool;
 pub mod tool_state;
+pub mod tour;
 pub mod tools;
 pub mod touchpad;
 pub mod units;

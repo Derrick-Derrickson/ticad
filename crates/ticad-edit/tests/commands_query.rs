@@ -763,6 +763,8 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("help.tour", Params::new()),
+        ("help.tour_skip", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();

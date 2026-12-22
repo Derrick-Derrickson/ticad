@@ -1464,3 +1464,60 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+## First-run tour (T5.008)
+
+# Title of a first-run tour step
+tour-pan-title = Pan the Board
+# Text of the first-run tour step "Pan the Board"
+tour-pan-text = Drag with the middle mouse button to move around the board. The arrow keys pan too.
+
+# Title of a first-run tour step
+tour-zoom-title = Zoom the Board
+# Text of the first-run tour step "Zoom the Board"
+tour-zoom-text = Turn the mouse wheel to zoom about the pointer. Zoom to Fit Board shows the whole board again.
+
+# Title of a first-run tour step
+tour-palette-title = Command Palette
+# Text of the first-run tour step "Command Palette"
+tour-palette-text = Press Ctrl+Shift+P to search every command by name. Choose a result to run it.
+
+# Title of a first-run tour step
+tour-properties-title = Properties
+# Text of the first-run tour step "Properties"
+tour-properties-text = This panel shows the properties of the selection. With nothing selected, it shows the board.
+
+# Title of a first-run tour step
+tour-layers-title = Layers
+# Text of the first-run tour step "Layers"
+tour-layers-text = Choose the active layer here. You can also show, hide and colour each layer.
+
+# Title of a first-run tour step
+tour-objects-title = Object List
+# Text of the first-run tour step "Object List"
+tour-objects-text = This table lists the selected or filtered objects. You can change many of its values here.
+
+# Title of a first-run tour step
+tour-nets-title = Nets
+# Text of the first-run tour step "Nets"
+tour-nets-text = This table lists the nets of the board. Use it to find a net and see its length.
+
+# Title of a first-run tour step
+tour-select-filter-title = Selection Filter
+# Text of the first-run tour step "Selection Filter"
+tour-select-filter-text = Choose which types of object a click can select. Clear a type to leave those objects alone.
+
+# Title of a first-run tour step
+tour-console-title = Console
+# Text of the first-run tour step "Console"
+tour-console-text = Every command you run is shown here as tl text. Command output and messages appear here too.
+
+# Title of a first-run tour step
+tour-violations-title = Violations
+# Text of the first-run tour step "Violations"
+tour-violations-text = DRC results are listed here by rule. Choose a violation to see it on the board.
+
+# Title of a first-run tour step
+tour-history-title = History
+# Text of the first-run tour step "History"
+tour-history-text = This panel lists your changes to the board. Go back to any of them from the list.
