@@ -11,7 +11,7 @@ use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Sna
 use crate::gerber::writer::{layers_gerber_with_settings, work_items};
 use crate::gerber::{resolve_layer_filenames, GerberSettings};
 use ticad_geom::index::graphic_prims;
-use ticad_geom::poly::{intersection, ring_area, union, union_all, Polys, Rule};
+use ticad_geom::poly::{fracture, intersection, ring_area, union, union_all, Polys, Rule};
 use ticad_geom::prim::{Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::{Board, GraphicGeom, LayerId, Nm, Point};
@@ -164,33 +164,24 @@ fn side_name(side: Side) -> &'static str {
     }
 }
 
-fn outer_area(z: &StepZone) -> f64 {
-    z.outline.first().map_or(0.0, |r| ring_area(&r.iter().copied().map(P::from).collect::<Vec<_>>()).abs())
-}
-
-/// The step-stencil layer of one side as Gerber (mm, 4.6, y up): one region per zone, holes
-/// cleared. Larger zones come first, so a zone inside another's hole is not cleared with it.
+/// The step-stencil layer of one side as Gerber (mm, 4.6, y up). Holes are cut into the regions
+/// (no clear polarity), so a hole of one zone cannot erase another zone that overlaps it.
 pub fn step_gerber(s: &Stencil) -> String {
     let mut out = format!(
-        "%TF.GenerationSoftware,ticad,ticad,{}*%\n%TF.FileFunction,Other,StencilStep,{}*%\n%TF.FilePolarity,Positive*%\n%FSLAX46Y46*%\n%MOMM*%\nG01*\n",
+        "%TF.GenerationSoftware,ticad,ticad,{}*%\n%TF.FileFunction,Other,StencilStep,{}*%\n%TF.FilePolarity,Positive*%\n%FSLAX46Y46*%\n%MOMM*%\n%LPD*%\nG01*\n",
         env!("CARGO_PKG_VERSION"),
         side_name(s.side)
     );
-    let region = |out: &mut String, ring: &[Point]| {
-        let Some(first) = ring.first() else { return };
-        let _ = writeln!(out, "G36*\nX{}Y{}D02*", first.x, -first.y);
-        for p in ring.iter().skip(1).chain([first]) {
-            let _ = writeln!(out, "X{}Y{}D01*", p.x, -p.y);
-        }
-        out.push_str("G37*\n");
-    };
-    let mut zones: Vec<&StepZone> = s.steps.iter().collect();
-    zones.sort_by(|a, b| outer_area(b).total_cmp(&outer_area(a)));
-    for z in zones {
+    for z in &s.steps {
         let _ = writeln!(out, "G04 stencil thickness {} mm*", mm(z.thickness));
-        for (i, ring) in z.outline.iter().enumerate() {
-            out.push_str(if i == 0 { "%LPD*%\n" } else { "%LPC*%\n" });
-            region(&mut out, ring);
+        for ring in fracture(&region_polys(&z.outline)) {
+            let pts: Vec<Point> = ring.iter().map(|p| Point::new(p.x.round() as Nm, p.y.round() as Nm)).collect();
+            let Some(first) = pts.first() else { continue };
+            let _ = writeln!(out, "G36*\nX{}Y{}D02*", first.x, -first.y);
+            for p in pts.iter().skip(1).chain([first]) {
+                let _ = writeln!(out, "X{}Y{}D01*", p.x, -p.y);
+            }
+            out.push_str("G37*\n");
         }
     }
     out.push_str("M02*\n");

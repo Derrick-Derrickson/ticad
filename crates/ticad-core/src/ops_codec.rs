@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 6;
+pub const CODEC_VERSION: u16 = 7;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -903,12 +903,11 @@ impl Codec for BoardPart {
             BoardPart::ZoneDegassing(d) => { enc.u8(16); d.encode(enc); }
             BoardPart::Guides(g) => { enc.u8(17); g.encode(enc); }
             BoardPart::ViaStructures(v) => { enc.u8(18); v.encode(enc); }
-                        BoardPart::NeverMoved(n) => {
+            BoardPart::NeverMoved(n) => {
                 enc.u8(19);
                 n.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
             BoardPart::Bundles(v) => { enc.u8(20); ticad_model::bundle::to_value(v).encode().encode(enc); }
-            BoardPart::StencilSteps(s) => { enc.u8(21); s.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -938,7 +937,6 @@ impl Codec for BoardPart {
                 let bundles = ticad_model::ext::Value::decode(&s).as_ref().and_then(ticad_model::bundle::from_value);
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
-            21 => Ok(BoardPart::StencilSteps(BTreeMap::<String, Nm>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -1414,6 +1412,7 @@ impl Codec for Keepout {
         self.footprints.encode(enc);
         self.keep_in.encode(enc);
         self.height.encode(enc);
+        self.stencil.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Keepout {
@@ -1424,6 +1423,7 @@ impl Codec for Keepout {
             footprints: bool::decode(dec)?,
             keep_in: Option::decode(dec)?,
             height: Option::decode(dec)?,
+            stencil: Option::decode(dec)?,
         })
     }
 }
@@ -3689,5 +3689,13 @@ mod tests {
         let encoded = encode_ops(&ops).unwrap();
         let decoded = decode_ops(&encoded).unwrap();
         assert_eq!(decoded, ops);
+    }
+
+    #[test]
+    fn ops_codec_round_trip_keeps_stencil_thickness() {
+        let keepout = Keepout { tracks: true, stencil: Some(80_000), ..Keepout::default() };
+        let mut enc = Encoder::new();
+        keepout.encode(&mut enc);
+        assert_eq!(Keepout::decode(&mut Decoder::new(&enc.buf)).unwrap(), keepout);
     }
 }

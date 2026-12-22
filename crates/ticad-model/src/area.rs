@@ -6,8 +6,8 @@
 //! keep-out, its `keep_in` mark makes it a placement or routing keep-in as well, and its
 //! `height` makes it a height area. A keep-in or height area is therefore the same object as a
 //! keep-out, not a separate list. A step-stencil zone is a rule area with a stencil thickness,
-//! kept in `Board::stencil_steps` and stored as `ticad:stencil_step`. KiCad has no node for the keep-in mark or the height limits,
-//! so they are stored on the board as extension properties keyed by zone uuid: `ticad:keep_in`
+//! its `stencil`, stored as `ticad:stencil_step`. KiCad has no node for the keep-in mark, the height
+//! limits or the thickness, so they are stored on the board as extension properties keyed by zone uuid: `ticad:keep_in`
 //! maps to `placement` or `routing`, and `ticad:height_limit` maps to the top and bottom
 //! ranges (see [`read`] and [`write`]). The zone's outline stays in the KiCad zone node.
 
@@ -200,7 +200,7 @@ impl Board {
     pub fn step_stencil_zones(&self) -> Vec<(RuleArea, Nm)> {
         self.zones
             .iter()
-            .filter_map(|z| Some((RuleArea::from_zone(z)?, *self.stencil_steps.get(&z.uuid)?)))
+            .filter_map(|z| Some((RuleArea::from_zone(z)?, z.keepout.as_ref()?.stencil?)))
             .collect()
     }
 
@@ -334,20 +334,15 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
-/// Step-stencil thicknesses of the board's zones; an entry whose zone is gone is left out.
 fn stencils(b: &Board) -> BTreeMap<String, Nm> {
-    b.zones
-        .iter()
-        .filter_map(|z| Some((z.uuid.clone(), *b.stencil_steps.get(&z.uuid)?)))
-        .collect()
+    b.zones.iter().filter_map(|z| Some((z.uuid.clone(), z.keepout.as_ref()?.stencil?))).collect()
 }
 
 fn read_stencils(b: &mut Board, root: &Sexpr) {
     let Some(Value::Map(m)) = ext::get_value(root, STENCIL_KEY) else { return };
     for z in b.zones.iter_mut() {
         let Some(Value::Length(t)) = m.get(&z.uuid) else { continue };
-        b.stencil_steps.insert(z.uuid.clone(), *t);
-        z.keepout.get_or_insert_with(Default::default);
+        z.keepout.get_or_insert_with(Default::default).stencil = Some(*t);
     }
 }
 

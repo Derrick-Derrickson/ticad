@@ -1143,6 +1143,9 @@ impl AreaMark {
         if self.height.is_some() {
             k.height = self.height;
         }
+        if self.stencil.is_some() {
+            k.stencil = self.stencil;
+        }
     }
 }
 
@@ -1533,11 +1536,6 @@ impl Engine {
             let mut rooms = self.board()?.rooms.clone();
             rooms.insert(uuid.clone(), room.clone());
             group.push(Op::SetRooms(rooms));
-        }
-        if let (Some(thickness), Some(uuid)) = (mark.stencil, zone_uuid.as_ref()) {
-            let mut steps = self.board()?.stencil_steps.clone();
-            steps.insert(uuid.clone(), thickness);
-            group.push(Op::SetBoardPart(ticad_core::ops::BoardPart::StencilSteps(steps)));
         }
         if net.is_some()
             && let Some(uuid) = zone_uuid.as_deref()

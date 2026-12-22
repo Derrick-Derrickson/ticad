@@ -118,8 +118,6 @@ pub enum BoardPart {
     NeverMoved(std::collections::BTreeSet<String>),
     /// Routing bundles (REQ_RTE_055).
     Bundles(Vec<ticad_model::bundle::Bundle>),
-    /// Step-stencil thicknesses, keyed by rule-area zone uuid (`ticad:stencil_step`, REQ_OUT_090).
-    StencilSteps(std::collections::BTreeMap<String, ticad_model::Nm>),
 }
 
 impl BoardPart {
@@ -147,7 +145,6 @@ impl BoardPart {
             BoardPart::ViaStructures(_) => "via_structures",
             BoardPart::NeverMoved(_) => "never_moved",
             BoardPart::Bundles(_) => "bundles",
-            BoardPart::StencilSteps(_) => "stencil_steps",
         }
     }
 }
@@ -175,7 +172,6 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
         BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
         BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
-        BoardPart::StencilSteps(s) => BoardPart::StencilSteps(std::mem::replace(&mut b.stencil_steps, s)),
     }
 }
 

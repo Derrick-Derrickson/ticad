@@ -277,3 +277,90 @@ fn req_out_090_step_stencil_zone_defined_saved_and_output() {
     e.redo().unwrap();
     assert_eq!(e.board().unwrap().step_stencil_zones().len(), 1);
 }
+
+// req: REQ_OUT_090
+#[test]
+fn step_stencil_thickness_follows_every_copy_of_a_zone() {
+    let mut e = Engine::new();
+    let dir = Scratch::new("copies");
+    let path = dir.0.join("copies.kicad_pcb");
+    std::fs::write(&path, PCB).unwrap();
+    e.open(&path).unwrap();
+    let r = add_area(&mut e, "stencil", "F.Paste", "1,1 3,3 thickness=0.08");
+    assert!(!r.is_error, "{}", r.text);
+    let uuid = e.board().unwrap().step_stencil_zones()[0].0.uuid.clone();
+    let thicknesses = |e: &Engine| -> Vec<i64> {
+        e.board().unwrap().step_stencil_zones().iter().map(|z| z.1).collect()
+    };
+
+    let run = |e: &mut Engine, name: &str, p: Params| {
+        let r = registry().invoke(e, name, p);
+        assert!(!r.is_error, "{name}: {}", r.text);
+    };
+    run(&mut e, "edit.duplicate", Params::new().text("items", &uuid));
+    assert_eq!(thicknesses(&e), [mm_f64(0.08); 2]);
+    e.undo().unwrap();
+
+    let snap = e.snapshot().unwrap();
+    let array = ticad_engine::duplicate::duplicate(&snap, std::slice::from_ref(&uuid), Point::new(mm_f64(5.0), 0)).unwrap();
+    e.apply(array).unwrap();
+    assert_eq!(thicknesses(&e), [mm_f64(0.08); 2]);
+    e.undo().unwrap();
+
+    let text = ticad_engine::clipboard::copy(&e.snapshot().unwrap(), std::slice::from_ref(&uuid));
+    run(&mut e, "edit.paste", Params::new().text("text", &text));
+    assert_eq!(thicknesses(&e), [mm_f64(0.08); 2]);
+}
+
+// req: REQ_OUT_090
+#[test]
+fn a_hole_in_one_step_zone_does_not_erase_another() {
+    let square = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        format!("(polygon (pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1})))")
+    };
+    let zone = |uuid: &str, rings: String| {
+        format!(
+            r#"(zone (net 0) (net_name "") (layer "F.Paste") (uuid "{uuid}") (hatch edge 0.5)
+                 (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed)) {rings})"#
+        )
+    };
+    // The smaller zone's hole lies over the larger zone.
+    let pcb = format!(
+        r#"(kicad_pcb (version 20240108) (generator "pcbnew") (layers (0 "F.Cu" signal) (39 "F.Paste" user)) (net 0 "")
+             {} {})"#,
+        zone("big", square(0.0, 0.0, 6.0, 6.0)),
+        zone("ring", square(4.0, 1.0, 9.0, 5.0) + &square(5.0, 2.0, 7.0, 4.0)),
+    );
+    let mut b = from_sexpr(&parse(&pcb).unwrap()).unwrap();
+    for z in b.zones.iter_mut() {
+        z.keepout.as_mut().unwrap().stencil = Some(mm_f64(0.1));
+    }
+    assert_eq!(b.step_stencil_zones()[1].0.outline.len(), 2, "the ring zone has a hole");
+    let files = generate(b);
+    let image = rasterise(file(&files, "F_Stencil_Step.gbr"), 0.0, -10.0, 10.0, 100, 100);
+    // 0.1 mm pixels, row 0 at board y = 0.
+    let at = |x: usize, y: usize| image[y * 100 + x] > 127;
+    assert!(at(55, 30), "covered by the big zone although inside the ring zone's hole");
+    assert!(!at(65, 30), "inside the hole, outside the big zone");
+    assert!(at(80, 30) && at(20, 30));
+    let report = file(&files, "stencil-report.txt");
+    assert!(report.contains("WARNING zones big and ring overlap"), "{report}");
+}
+
+#[test]
+fn stroked_paste_graphics_merge_whatever_their_winding() {
+    let pcb = r#"(kicad_pcb (version 20240108) (generator "pcbnew") (layers (0 "F.Cu" signal) (39 "F.Paste" user)) (net 0 "")
+  (gr_poly (pts (xy 0 0) (xy 2 0) (xy 2 2) (xy 0 2)) (stroke (width 0.2) (type solid)) (fill solid) (layer "F.Paste") (uuid "cw"))
+  (gr_poly (pts (xy 5 0) (xy 5 2) (xy 7 2) (xy 7 0)) (stroke (width 0.2) (type solid)) (fill solid) (layer "F.Paste") (uuid "ccw"))
+  (gr_circle (center 12 1) (end 13 1) (stroke (width 0.2) (type solid)) (fill none) (layer "F.Paste") (uuid "ring"))
+)"#;
+    let s = stencil(&from_sexpr(&parse(pcb).unwrap()).unwrap(), Side::Top);
+    // Centre, on the outline and just outside it, for each polygon.
+    for x in [0.0, 5.0] {
+        for (dx, inside) in [(1.0, true), (0.01, true), (-0.05, true), (-0.15, false)] {
+            assert_eq!(in_rings(&s.drawn, x + dx, 1.01), inside, "x = {}: {:?}", x + dx, s.drawn);
+        }
+    }
+    assert!(in_rings(&s.drawn, 13.0, 1.01), "the circle's stroke");
+    assert!(!in_rings(&s.drawn, 12.0, 1.01), "the circle is not filled");
+}

@@ -375,6 +375,9 @@ pub struct Keepout {
     /// Height limits per board side: the zone is a height area (REQ_BRD_148). Stored on the
     /// board's `ticad:height_limit` property, see [`crate::area`].
     pub height: Option<crate::area::HeightLimit>,
+    /// Stencil thickness of a step-stencil zone (REQ_OUT_090). Stored on the board's
+    /// `ticad:stencil_step` property, see [`crate::area`].
+    pub stencil: Option<Nm>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -578,9 +581,6 @@ pub struct Board {
     /// Room bindings (REQ_BRD_140), keyed by the uuid of the keep-out zone that is the room; see
     /// [`crate::area`]. A room is a rule area with a binding, so the binding is stored with the zone.
     pub rooms: std::collections::BTreeMap<String, crate::area::RoomBinding>,
-    /// Step-stencil zones (REQ_OUT_090): the stencil thickness inside a rule area, keyed by the
-    /// uuid of its keep-out zone. Stored in `ticad:stencil_step`; see [`crate::area`].
-    pub stencil_steps: std::collections::BTreeMap<String, Nm>,
     /// Per-layer cut-out polygons for copper zones (REQ_RTE_124), keyed by zone uuid.
     /// Stored in `ticad:zone_cutouts` on save.
     pub zone_cutouts: std::collections::BTreeMap<String, Vec<(LayerId, Vec<Point>)>>,
