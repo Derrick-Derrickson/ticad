@@ -347,10 +347,12 @@ fn req_rte_047_shove_and_walkaround_modes() {
 
     mode(&reg, &mut e, "walkaround");
     go(&reg, &mut e, 45.0, Y);
+    let r = into_pad(&reg, &mut e, "J2.1");
+    assert!(!r.is_error, "{}", r.text);
     commit(&reg, &mut e);
     assert_eq!(tracks(e.board().unwrap(), "OTHER"), before, "walkaround moves nothing");
     assert!(closest(e.board().unwrap()) >= G as f64 - 500.0);
-    assert_drc_clean_but_unrouted(&mut e);
+    assert_drc_clean(&mut e);
 
     // Pushing clears copper only: the board edge still stops the pair.
     let (reg, mut e) = pair_engine(55.0, 40.0);
@@ -384,11 +386,12 @@ fn unrouted_of(e: &Engine, nets: &[&str]) -> usize {
     ticad_conn::ratsnest(b).iter().filter(|x| ids.contains(&x.net)).count()
 }
 
-/// No DRC violation other than the unrouted connections of nets the test does not route.
+/// No DRC violation of any kind other than unrouted connections (of nets the test does not
+/// route). A key is `check|layer|items`.
 fn assert_drc_clean_but_unrouted(e: &mut Engine) {
-    let report = e.drc(None, 50).expect("run DRC");
-    let bad: Vec<&str> = report.lines().filter(|l| l.contains("clearance") || l.contains("short") || l.contains("width")).collect();
-    assert!(bad.is_empty(), "{report}");
+    let keys = e.drc_keys(false).expect("run DRC");
+    let bad: Vec<&String> = keys.iter().filter(|k| !k.starts_with("unconnected_items|")).collect();
+    assert!(bad.is_empty(), "{bad:?}");
 }
 
 // req: REQ_RTE_047

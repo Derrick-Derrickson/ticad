@@ -1220,9 +1220,17 @@ impl ShellState {
         }
         self.editor
             .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
-        let active_route = self.handle.active_route();
+        self.sync_tool_routes();
+    }
+
+    /// Hand the engine's route in progress (a track or a differential pair) to the active tool.
+    fn sync_tool_routes(&mut self) {
+        let route = self.handle.active_route();
         self.editor
-            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
+            .sync_route(route.as_deref(), self.snapshot.as_deref());
+        let pair = self.handle.active_pair_route();
+        self.editor
+            .sync_pair_route(pair.as_deref(), self.snapshot.as_deref());
     }
 
     fn open_under_cursor_popup(
@@ -1466,6 +1474,9 @@ impl ShellState {
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
                 }
+                if let Some(pair) = self.handle.active_pair_route() {
+                    self.editor.sync_pair_route(Some(&pair), Some(&snap));
+                }
                 self.sync_tool_back_handler();
                 self.active_tool = crate::tr!("tool-route", context: "Toolbox route tool name");
                 for cmd in step.commands {
@@ -1597,6 +1608,17 @@ impl ShellState {
     ) {
         if id == "route.begin" && params.0.is_empty() && !from_cmdline {
             let _ = self.activate_interactive_tool("route");
+            return;
+        }
+        // The menu and palette start a pair on the canvas: the route tool in pair mode.
+        if id == "route.pair" && params.0.is_empty() && !from_cmdline {
+            if self.activate_interactive_tool("route")
+                && let Some(snap) = self.snapshot.clone()
+            {
+                let on = ticad_engine::command::Value::Bool(true);
+                let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
+                let _ = self.editor.on_input(&input, &snap);
+            }
             return;
         }
         if id == "edit.move" && params.0.is_empty() && from_hotkey {
@@ -1884,9 +1906,7 @@ impl ShellState {
             self.editor.set_route_settings(rs);
             changed = true;
         }
-        let active_route = self.handle.active_route();
-        self.editor
-            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
+        self.sync_tool_routes();
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }

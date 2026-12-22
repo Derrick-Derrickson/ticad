@@ -7,6 +7,7 @@ pub mod move_tool;
 pub mod place;
 pub mod place_mode;
 pub mod route;
+mod route_live;
 pub mod select;
 pub mod select_rect;
 pub mod select_shapes;

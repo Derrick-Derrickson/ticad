@@ -319,6 +319,9 @@ pub trait Tool: Send + Sync {
     /// Synchronize the tool's route session from the engine's authoritative `Route` state.
     fn sync_route(&mut self, _route: Option<&ticad_route::Route>, _snapshot: Option<&Snapshot>) {}
 
+    /// As [`Tool::sync_route`], for the engine's differential pair route.
+    fn sync_pair_route(&mut self, _pair: Option<&ticad_route::PairRoute>, _snapshot: Option<&Snapshot>) {}
+
     /// Notify the tool of a completed command emitted by a prior step.
     fn on_command_result(&mut self, _cmd_id: &str, _ok: bool, _snapshot: Option<&Snapshot>) {}
 
@@ -586,6 +589,13 @@ impl ToolStack {
     pub fn sync_route(&mut self, route: Option<&ticad_route::Route>, snapshot: Option<&Snapshot>) {
         if let Some(tool) = self.active_mut() {
             tool.sync_route(route, snapshot);
+        }
+    }
+
+    /// Synchronize the active tool's route session from the engine's differential pair route.
+    pub fn sync_pair_route(&mut self, pair: Option<&ticad_route::PairRoute>, snapshot: Option<&Snapshot>) {
+        if let Some(tool) = self.active_mut() {
+            tool.sync_pair_route(pair, snapshot);
         }
     }
 

@@ -1034,6 +1034,8 @@ impl Engine {
     }
 
     pub fn persist_route_to_journal(&self) {
+        // A pair route (`pair_route`) has no serialised form yet: it is not written to the
+        // journal, so it is not resumed after a crash (the board itself is recovered as usual).
         #[derive(serde::Serialize)]
         enum RouteToolEnvelope {
             Route(ticad_route::session_state::RouteSessionState),

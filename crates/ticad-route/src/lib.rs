@@ -49,7 +49,7 @@ pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSpli
 pub use bus::{route_bus, BusConnection, BusParams, BusResult, BusRoute, BusWaypoint, OpenMember};
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use multi::{drag_set, MultiRoute};
-pub use pair::{pair_dims, PairDims, PairRoute};
+pub use pair::{pad_spec, pair_dims, PairDims, PairRoute};
 pub use posture::infer_posture;
 pub use session::*;
 pub use session_state::*;

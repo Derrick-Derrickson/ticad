@@ -29,7 +29,7 @@ use ticad_rules::{Resolver, RuleKind, Subject};
 use crate::corner::plan_waypoints;
 use crate::line::{pt, F};
 use crate::multi::MultiRoute;
-use crate::session::{Blocker, Outcome, Route, Start};
+use crate::session::{next_route_rev, Blocker, Outcome, Route, Start};
 use crate::settings::{ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
 const DIAG: f64 = std::f64::consts::FRAC_1_SQRT_2;
@@ -150,6 +150,7 @@ pub struct PairRoute {
     dir: Option<F>,
     history: Vec<Saved>,
     settings: RouteSettings,
+    rev: u64,
 }
 
 /// The breakout from two points onto the coupled centre line.
@@ -354,7 +355,38 @@ impl PairRoute {
         }
         let centre = midpoint(routes[0].head, routes[1].head);
         let multi = MultiRoute::new(routes, vec![0, 0], centre).map_err(|e| e.0)?;
-        Ok(PairRoute { snap, multi, pads, nets, dims, phase: Phase::Open, uncoupled: [0.0; 2], dir: None, history: Vec::new(), settings })
+        Ok(PairRoute { snap, multi, pads, nets, dims, phase: Phase::Open, uncoupled: [0.0; 2], dir: None, history: Vec::new(), settings, rev: next_route_rev() })
+    }
+
+    /// Revision of the session, as [`Route::rev`]: a new value after every accepted step, undo
+    /// or change of settings.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// The new track segments [`PairRoute::to`] would lay to reach `to`, both legs, leaving the
+    /// session as it is; or the blocker and the furthest legal point.
+    pub fn preview(&self, to: Point) -> Result<Vec<Track>, (Blocker, Point)> {
+        self.preview_step(|p| p.to(to))
+    }
+
+    /// As [`PairRoute::preview`], for [`PairRoute::to_pads`].
+    pub fn preview_to_pads(&self, pad: &str) -> Result<Vec<Track>, (Blocker, Point)> {
+        self.preview_step(|p| p.to_pads(pad))
+    }
+
+    fn preview_step(&self, step: impl FnOnce(&mut PairRoute) -> Outcome) -> Result<Vec<Track>, (Blocker, Point)> {
+        let mut trial = self.clone();
+        trial.history.clear();
+        if let Outcome::Rejected { blocker, furthest } = step(&mut trial) {
+            return Err((blocker, furthest));
+        }
+        let mut new = Vec::new();
+        for (leg, before) in trial.routes().iter().zip(self.routes()) {
+            let laid = |t: &&Track| !before.tracks.iter().any(|o| o.geom == t.geom && o.layer == t.layer);
+            new.extend(leg.tracks.iter().filter(laid).cloned());
+        }
+        Ok(new)
     }
 
     /// The start pads, positive net first.
@@ -405,6 +437,9 @@ impl PairRoute {
     /// Take the user's current routing settings (conflict mode, corner style, posture, via size)
     /// for the following steps. The width always comes from the pair rule.
     pub fn set_settings(&mut self, settings: RouteSettings) {
+        if self.settings != settings {
+            self.rev = next_route_rev();
+        }
         let member = member_settings(&settings, self.dims.width);
         for r in self.multi.routes_mut() {
             r.settings = member.clone();
@@ -433,6 +468,7 @@ impl PairRoute {
     /// Keep the successful attempt `trial` as one step.
     fn accept(&mut self, mut trial: PairRoute) {
         trial.history.push(self.save());
+        trial.rev = next_route_rev();
         *self = trial;
     }
 
@@ -450,6 +486,9 @@ impl PairRoute {
         }
         // The restored sessions carry the settings of their time.
         self.set_settings(self.settings.clone());
+        if done > 0 {
+            self.rev = next_route_rev();
+        }
         done
     }
 
@@ -1099,8 +1138,8 @@ fn partner_pad(b: &Board, pad: (usize, usize), net: NetId) -> Option<(usize, usi
         .map(|(_, _, fi, pi)| (fi, pi))
 }
 
-/// The `REF.NUMBER` (or `REF.NUMBER/K`) name of a pad.
-fn pad_spec(b: &Board, (fi, pi): (usize, usize)) -> String {
+/// The `REF.NUMBER` (or `REF.NUMBER/K`) name of pad `(footprint, pad)`.
+pub fn pad_spec(b: &Board, (fi, pi): (usize, usize)) -> String {
     let f = &b.footprints[fi];
     let spec = format!("{}.{}", f.reference, f.pads[pi].number);
     match b.find_pads(&spec).iter().position(|&x| x == (fi, pi)) {
