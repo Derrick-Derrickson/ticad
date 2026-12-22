@@ -6,5 +6,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$(realpath -m "${1:-$here/_build/html}")"
 sphinx="${SPHINXBUILD:-$here/../../.venv-docs/bin/sphinx-build}"
-"$sphinx" -q -E -W --keep-going -b html -d "$(dirname "$out")/doctrees" "$here" "$out"
+# Sphinx's cache goes to a temporary folder, not beside the output, which may be an install tree.
+doctrees="$(mktemp -d)"
+trap 'rm -rf "$doctrees"' EXIT
+"$sphinx" -q -E -W --keep-going -b html -d "$doctrees" "$here" "$out"
 echo "built: $out/index.html"

@@ -17,7 +17,7 @@ USER_DOCS = ROOT / "docs/user"
 SPHINX = Path(os.environ.get("SPHINXBUILD") or ROOT / ".venv-docs/bin/sphinx-build")
 
 REMOTE = re.compile(r"^\s*([a-z][a-z0-9+.-]*:)?//", re.IGNORECASE)
-CSS_REFERENCE = re.compile(r"""(?:url\(\s*|@import\s+)["']?([^"')\s;]+)""", re.IGNORECASE)
+CSS_REFERENCE = re.compile(r"""(?:url\(\s*|@import\s+(?!url\())["']?([^"')\s;]+)""", re.IGNORECASE)
 
 
 def css_remote(text):
@@ -93,6 +93,8 @@ class UserDocs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "html"
             self.assert_clean(self.build(USER_DOCS, out))
+            # The output folder is installed, so the build leaves nothing beside it.
+            self.assertEqual(os.listdir(tmp), ["html"])
             for page in ("index", "guide/index", "reference/index", "scripting/index", "style"):
                 self.assertTrue((out / f"{page}.html").is_file(), page)
             self.assertIn("land pattern", (out / "style.html").read_text(encoding="utf-8"))
@@ -110,12 +112,14 @@ class UserDocs(unittest.TestCase):
                 '<link rel="stylesheet" href="https://a.example/s.css">'
                 '<script src="//b.example/s.js"></script><img src="http://c.example/i.png">'
                 '<style>@import "https://d.example/f.css";</style>'
+                '<style>@import url("https://f.example/f.css");</style>'
                 '<a href="https://allowed.example/">a link</a><img src="data:image/png;base64,">',
                 encoding="utf-8",
             )
-            (out / "bad.css").write_text("@font-face{src:url(https://e.example/f.woff)}")
+            (out / "bad.css").write_text(
+                "@import url(//g.example/g.css);@font-face{src:url(https://e.example/f.woff)}")
             hosts = sorted(re.search(r"//(\w)\.", r).group(1) for r in remote_references(out))
-            self.assertEqual(hosts, ["a", "b", "c", "d", "e"])
+            self.assertEqual(hosts, ["a", "b", "c", "d", "e", "f", "g"])
 
     def test_docs_user_new_pages_join_the_contents(self):
         with tempfile.TemporaryDirectory() as tmp:
