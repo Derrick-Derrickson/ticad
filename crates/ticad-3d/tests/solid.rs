@@ -4,7 +4,7 @@ use std::process::Command;
 
 fn cargo_tree(args: &[&str]) -> String {
     let out = Command::new(env!("CARGO"))
-        .args(["tree", "--offline", "--prefix", "none", "--format", "{p} {f}"])
+        .args(["tree", "--locked", "--prefix", "none", "--format", "{p} {f}"])
         .args(args)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .output()
@@ -177,6 +177,10 @@ mod kernel {
         assert!(solid::extrude(&bow, &[], 0.0, 1.0).is_err());
         let outside = square(10.0, 10.0, 1.0);
         assert!(solid::extrude(&square(0.0, 0.0, 1.0), &[outside], 0.0, 1.0).is_err());
+        let overlapping = [square(1.0, 1.0, 2.0), square(2.0, 2.0, 2.0)];
+        assert!(solid::extrude(&square(0.0, 0.0, 5.0), &overlapping, 0.0, 1.0).is_err());
+        let nested = [square(1.0, 1.0, 3.0), square(2.0, 2.0, 1.0)];
+        assert!(solid::extrude(&square(0.0, 0.0, 5.0), &nested, 0.0, 1.0).is_err());
         assert!(matches!(
             solid::extrude(&square(0.0, 0.0, 1.0), &[], 0.0, 0.0),
             Err(SolidError::Invalid(_))
@@ -203,6 +207,30 @@ mod kernel {
             close(solid::volume(&model).unwrap(), 1.0);
             assert_eq!(solid::mesh(&model, 0.01).unwrap().triangles.len(), 12, "{name}");
         }
+    }
+
+    #[test]
+    fn model_units_become_millimetres() {
+        let temp = Temp::new("units");
+        let path = temp.0.join("metre_cube.step");
+        let millimetres = std::fs::read_to_string(data("unit_cube.step")).unwrap();
+        let metres = millimetres.replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)");
+        assert_ne!(metres, millimetres);
+        std::fs::write(&path, metres).unwrap();
+        let model = solid::load_model(&path).unwrap();
+        let bounds = solid::bounding_box(&model).unwrap();
+        for axis in 0..3 {
+            close(bounds.max[axis] - bounds.min[axis], 1000.0);
+        }
+    }
+
+    #[test]
+    fn iges_surfaces_beside_a_closed_body_are_kept() {
+        // A unit cube as six loose faces, and one more square face apart from it.
+        let model = solid::load_model(data("cube_and_face.igs")).unwrap();
+        close(solid::volume(&model).unwrap(), 1.0);
+        assert_eq!(solid::faces(&model).unwrap().len(), 7);
+        assert_eq!(solid::mesh(&model, 0.01).unwrap().triangles.len(), 14);
     }
 
     #[test]

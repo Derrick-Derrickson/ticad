@@ -1,6 +1,7 @@
 # Third-party licences
 
-Libraries outside Cargo that a build of ticad can link.
+Notices for libraries that a build of ticad can link and that Cargo does not describe. Add one
+here when a feature brings in another.
 
 | Library | Used by | Linked | Licence |
 | --- | --- | --- | --- |

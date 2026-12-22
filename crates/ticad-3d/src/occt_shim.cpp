@@ -89,7 +89,8 @@ void require(bool ok, const char* what) {
     if (!ok) throw std::runtime_error(what);
 }
 
-// IGES files usually hold loose faces: join them into closed bodies where they close.
+// IGES files usually hold loose faces: join them into closed bodies where they close. Open
+// shells and single faces beside those bodies are kept as they are.
 TopoDS_Shape solids_from_faces(const TopoDS_Shape& shape) {
     if (TopExp_Explorer(shape, TopAbs_SOLID).More()) return shape;
     BRepBuilderAPI_Sewing sewing;
@@ -103,11 +104,17 @@ TopoDS_Shape solids_from_faces(const TopoDS_Shape& shape) {
     bool any = false;
     for (TopExp_Explorer it(sewn, TopAbs_SHELL); it.More(); it.Next()) {
         const TopoDS_Shell shell = TopoDS::Shell(it.Current());
-        if (!BRep_Tool::IsClosed(shell)) return sewn;
-        TopoDS_Solid solid = BRepBuilderAPI_MakeSolid(shell).Solid();
-        BRepLib::OrientClosedSolid(solid);
-        builder.Add(bodies, solid);
-        any = true;
+        if (BRep_Tool::IsClosed(shell)) {
+            TopoDS_Solid solid = BRepBuilderAPI_MakeSolid(shell).Solid();
+            BRepLib::OrientClosedSolid(solid);
+            builder.Add(bodies, solid);
+            any = true;
+        } else {
+            builder.Add(bodies, shell);
+        }
+    }
+    for (TopExp_Explorer it(sewn, TopAbs_FACE, TopAbs_SHELL); it.More(); it.Next()) {
+        builder.Add(bodies, it.Current());
     }
     return any ? TopoDS_Shape(bodies) : sewn;
 }
