@@ -25,6 +25,7 @@ ticad-project = { path = "../../crates/ticad-project" }
 ticad-sexpr = { path = "../../crates/ticad-sexpr" }
 ticad-testkit = { path = "../../crates/ticad-testkit" }
 ticad-ui = { path = "../../crates/ticad-ui", features = ["testkit"] }
+toml = "0.8"
 egui = { version = "0.37", features = ["default_fonts"] }
 
 [[test]]

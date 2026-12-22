@@ -118,33 +118,22 @@ impl KeymapPresetStoreHandle {
     }
 }
 
-/// Locate the shipped keymap presets directory (`assets/keymaps`).
+/// Locate the shipped keymap presets: `presets/keymaps` in ticad's data directory (see
+/// [`ticad_platform::bundled_data_dir`]), else the source tree of a binary run from a checkout.
 pub fn default_presets_dir() -> Option<PathBuf> {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/keymaps");
-    if manifest.is_dir() {
-        return Some(manifest);
+    if let Some(data) = ticad_platform::bundled_data_dir() {
+        return Some(data.join("presets").join("keymaps"));
     }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(exe_dir) = exe.parent()
-    {
-        for rel in [
-            "assets/keymaps",
-            "../share/ticad/keymaps",
-            "../../crates/ticad-edit/assets/keymaps",
-        ] {
-            let candidate = exe_dir.join(rel);
-            if candidate.is_dir() {
-                return Some(candidate);
-            }
-        }
-    }
-    for sys_dir in ticad_platform::system_data_dirs() {
-        let candidate = sys_dir.join("ticad").join("keymaps");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
+    // Both found at run time, so that no path of the build machine is in the binary: cargo sets
+    // the variable for `cargo run` and `cargo test` (every package is two folders below the
+    // root), and a binary started by hand is in `target/<profile>/`.
+    let from_cargo = std::env::var_os("CARGO_MANIFEST_DIR").map(|d| PathBuf::from(d).join("../.."));
+    let from_target = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("../..")));
+    [from_cargo, from_target]
+        .into_iter()
+        .flatten()
+        .map(|root| root.join("crates/ticad-edit/assets/keymaps"))
+        .find(|dir| dir.is_dir())
 }
 
 /// Parse a `.keymap` preset file, returning `(preset_name, base_bindings)`.
