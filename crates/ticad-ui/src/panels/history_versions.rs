@@ -460,7 +460,7 @@ fn table_columns() -> Vec<TableColumn> {
             unit: None,
             kind: ColumnKind::Text,
             editable: false,
-            default_width: 155.0,
+            default_width: 185.0,
         },
         TableColumn {
             id: "kind".into(),

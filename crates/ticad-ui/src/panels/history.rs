@@ -201,6 +201,11 @@ impl HistoryPanel {
         self.pending_fetch
     }
 
+    /// Whether the panel currently has any display rows loaded.
+    pub fn has_entries(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
     fn build_rows(data: &HistoryData) -> Vec<DisplayRow> {
         let newest_first: Vec<Entry> = data.entries.iter().rev().cloned().collect();
         let current_idx = newest_first.iter().position(|e| e.applied);
@@ -246,6 +251,14 @@ impl Panel for HistoryPanel {
             "panel-history-title",
             context: "Title of the Undo History panel"
         )
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
@@ -315,7 +328,7 @@ impl Panel for HistoryPanel {
                                 egui::Label::new(
                                     RichText::new(&label)
                                         .font(tokens.text_small.clone())
-                                        .color(tokens.accent),
+                                        .color(tokens.fg_link),
                                 ),
                             );
                             crate::a11y::label_response(

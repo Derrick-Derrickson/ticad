@@ -3216,7 +3216,9 @@ impl Shell {
                 let inner = ui.scope(|ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("toolbox_scroll")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                        )
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if let Some(slot) = &mut self.toolbox_slot {

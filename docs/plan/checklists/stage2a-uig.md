@@ -18,6 +18,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `console` | Panel | Console | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `design_status` | Panel | Design Status | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `history` | Panel | History | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `history.rows` | Panel | History (with rows) | [ ] | [ ] | [ ] | [ ] | |
 | `versions` | Panel | Versions | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `nets` | Panel | Nets | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

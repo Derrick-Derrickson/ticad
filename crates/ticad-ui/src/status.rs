@@ -227,7 +227,7 @@ impl StatusBarState {
         // 4. Zoom
         let zoom_text = match self.zoom_pct {
             Some(z) => format!("{z:.0} %"),
-            None => String::new(),
+            None => "--".to_owned(),
         };
         let zoom_width = measure_font_width(ui, tokens, "10000 %", &cursor_font)
             .max(measure_font_width(ui, tokens, &zoom_text, &cursor_font))
@@ -236,6 +236,9 @@ impl StatusBarState {
         // 5. Active layer (size from the open board's layers in the current locale, or current layer)
         let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
         let mut layer_max = measure_small_width(ui, tokens, "--")
+            .max(measure_small_width(ui, tokens, "B.Silkscreen"))
+            .max(measure_small_width(ui, tokens, "User.Comments"))
+            .max(measure_small_width(ui, tokens, "User.Drawings"))
             .max(measure_small_width(ui, tokens, &layer_text));
         for name in &self.board_layers {
             layer_max = layer_max.max(measure_small_width(ui, tokens, name));
@@ -334,10 +337,9 @@ impl StatusBarState {
             }
         }
 
-        let delta_priority = if self.delta.is_some() { 5 } else { 0 };
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 11 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_priority },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 5 },
             LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 6 },
             LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 9 },
             LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 8 },
@@ -428,19 +430,28 @@ impl StatusBarState {
                 + cell_spacing * items.len().saturating_sub(1) as f32
         };
 
-        // Drop empty delta spacer first, then non-UIG-015 right indicators, then left items by priority.
+        // Drop non-UIG-015 indicators before any UIG-015 cell, but reclaim an empty delta
+        // spacer before hiding the recovery journal indicator on narrow windows.
         while left_needed(&left_items) > (total_width - right_item_widths(&journal_text, &sw_text, &live_text)).max(0.0) + 0.5 {
-            if let Some(empty_delta_idx) = left_items
+            if sw_text.is_some() {
+                sw_text = None;
+            } else if live_text.is_some() {
+                live_text = None;
+            } else if let Some(drop_idx) = left_items
                 .iter()
-                .position(|item| matches!(item, LeftItem::Fixed { text, drop_priority: 0, .. } if text.is_empty()))
+                .enumerate()
+                .filter(|(_, item)| item.drop_priority() <= 3)
+                .min_by_key(|(_, item)| item.drop_priority())
+                .map(|(idx, _)| idx)
+            {
+                left_items.remove(drop_idx);
+            } else if let Some(empty_delta_idx) = left_items
+                .iter()
+                .position(|item| matches!(item, LeftItem::Fixed { text, .. } if text.is_empty()))
             {
                 left_items.remove(empty_delta_idx);
             } else if journal_text.is_some() {
                 journal_text = None;
-            } else if sw_text.is_some() {
-                sw_text = None;
-            } else if live_text.is_some() {
-                live_text = None;
             } else if !left_items.is_empty() {
                 let drop_idx = left_items
                     .iter()
