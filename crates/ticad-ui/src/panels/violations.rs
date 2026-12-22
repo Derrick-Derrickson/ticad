@@ -575,6 +575,15 @@ pub fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> Strin
     if rule == kind || rule.is_empty() {
         return kind_title.to_owned();
     }
+    if let Some(nets) = rule
+        .strip_prefix("shorting items (")
+        .and_then(|s| s.strip_suffix(')'))
+    {
+        return format!(
+            "{} ({nets})",
+            tr!("drc-check-shorting-items", context: "DRC check display title")
+        );
+    }
     match rule {
         "shorting items" => tr!("drc-check-shorting-items", context: "DRC check display title"),
         "via is not connected or connected on only one layer" => tr!(
