@@ -62,7 +62,7 @@ fn resolve_scope_uuids(
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel = r.selection();
-    let mut s = CommandSpec::new("place.reannotate", "Geographic Re-annotate");
+    let mut s = CommandSpec::new("place.reannotate", "Geographic Reannotate");
     s.description = "Renumber component reference designators geographically by board position, keeping prefixes and recording changes for back-annotation.".into();
     s.keywords = vec![
         "reannotate".into(),
