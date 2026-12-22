@@ -97,7 +97,6 @@
 <elements>
 <element name="U1" library="ic" library_urn="urn:adsk.eagle:library:1" package="SOIC8" value="OPA" x="10" y="10" rot="R270"/>
 <element name="U2" library="ic" library_urn="urn:adsk.eagle:library:2" package="SOIC8" value="" x="22" y="10"/>
-<element name="U3" library="ic" library_urn="urn:adsk.eagle:library:9" package="SOIC8" value="" x="25" y="15"/>
 </elements>
 <signals>
 <signal name="CLK" class="2">

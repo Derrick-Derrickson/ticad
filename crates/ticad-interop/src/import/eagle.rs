@@ -42,6 +42,8 @@ const LENGTHS: [&str; 13] =
 /// Segments per quarter turn when a curved polygon edge is flattened.
 const ARC_SEGMENTS_PER_QUARTER: f64 = 18.0;
 
+const NO_THERMALS: &str = "setting for no thermal relief not translated: the zone's connection applies";
+
 /// Importer for Eagle XML board files.
 pub struct EagleImporter;
 
@@ -171,11 +173,17 @@ fn length(s: &str) -> Option<Nm> {
     (v.is_finite() && v.abs() <= MAX_MM).then(|| nm(v))
 }
 
+/// The centre of an edge that sweeps `curve` degrees, unless its radius is one no board can have
+/// (a curve of nearly nothing or nearly a whole turn).
+fn centre(a: (f64, f64), b: (f64, f64), curve: f64) -> Option<(f64, f64)> {
+    arc_centre(a, b, curve).filter(|c| (c.0 - a.0).hypot(c.1 - a.1) <= MAX_MM)
+}
+
 /// The points after `a` up to and including `b` of an edge that sweeps `curve` degrees.
 fn edge_points(a: (f64, f64), b: (f64, f64), curve: f64) -> Vec<(f64, f64)> {
     let mut out = Vec::new();
     if curve.abs() > 1e-9
-        && let Some(c) = arc_centre(a, b, curve)
+        && let Some(c) = centre(a, b, curve)
     {
         let steps = (curve.abs() / 90.0 * ARC_SEGMENTS_PER_QUARTER).ceil().max(2.0) as usize;
         out.extend((1..steps).map(|k| rotate_about(a, c, curve * k as f64 / steps as f64)));
@@ -282,7 +290,7 @@ impl Params {
         }
         let lo = lo.unwrap_or(0);
         let ring = (drill as f64 * r.unwrap_or(0.0)).round() as Nm;
-        Some(ring.clamp(lo, hi.unwrap_or(Nm::MAX).max(lo)))
+        Some(ring.clamp(lo, hi.unwrap_or(nm(MAX_MM)).max(lo)))
     }
 
     fn via_size(&mut self, drill: Nm) -> Nm {
@@ -546,6 +554,9 @@ impl Import<'_> {
     fn net_classes(&mut self, brd: &XmlNode) -> Result<(), ImportError> {
         let Some(classes) = brd.child("classes") else { return Ok(()) };
         let mut names = HashSet::new();
+        // Eagle keeps the larger of the design rule distance and the class clearance.
+        let drc = self.board.rules.clearance;
+        let widest_pair = self.board.rules.clearance_pairs.iter().map(|p| p.2).max().unwrap_or(drc).max(drc);
         for c in classes.children_named("class") {
             let number = c.attr("number").unwrap_or(DEFAULT_CLASS).trim().to_owned();
             let path = format!("class/{number}");
@@ -569,6 +580,11 @@ impl Import<'_> {
                 if let Some(v) = clearance {
                     rules.clearance = rules.clearance.max(v);
                     self.board.zone_defaults.clearance = rules.clearance;
+                    let board = rules.clearance;
+                    for pair in &mut rules.clearance_pairs {
+                        pair.2 = pair.2.max(v);
+                    }
+                    rules.clearance_pairs.retain(|pair| pair.2 != board);
                 }
                 if let Some(v) = width {
                     rules.track_width = v;
@@ -585,6 +601,13 @@ impl Import<'_> {
                 name = format!("{name}_{number}");
                 names.insert(name.clone());
             }
+            // A class clearance replaces the object-pair distances in ticad.
+            if clearance.is_some_and(|v| v.max(drc) < widest_pair) {
+                let loc = self.loc(c.line, &path);
+                let reason = "some design rule distances between objects are larger than the class clearance and do not apply to its nets";
+                self.report.approx_rule("class clearance", loc, reason);
+            }
+            let clearance = clearance.map(|v| v.max(drc));
             self.classes.insert(number, self.board.rules.netclasses().len());
             Arc::make_mut(&mut self.board.rules).netclasses_mut().push(NetClass {
                 name,
@@ -616,6 +639,7 @@ impl Import<'_> {
             for lib in libs.children_named("library") {
                 let name = lib.attr("name").unwrap_or("");
                 let urn = lib.attr("urn").unwrap_or("");
+                self.package_thermals(lib);
                 for p in decode_packages(lib).map_err(|e| ImportError(e.to_string()))? {
                     packages.entry((name, urn, p.name.clone())).or_insert(p);
                 }
@@ -693,6 +717,16 @@ impl Import<'_> {
             parts.list.push(Part { footprint, connected: HashSet::new() });
         }
         Ok(parts)
+    }
+
+    /// Report the pads that ask for no thermal relief, which the package reader does not keep.
+    fn package_thermals(&mut self, lib: &XmlNode) {
+        for p in lib.child("packages").into_iter().flat_map(|l| l.children_named("package")) {
+            for n in p.children.iter().filter(|n| n.attr("thermals") == Some("no")) {
+                let path = format!("package/{}/{}", p.attr("name").unwrap_or(""), n.name);
+                self.approximated(n, &path, NO_THERMALS);
+            }
+        }
     }
 
     /// The package with Eagle's restring applied to its pads, and without items no pad or hole
@@ -861,7 +895,7 @@ impl Import<'_> {
         let b = (num(n, "x2")?, num(n, "y2")?);
         let c = curve(n)?;
         let mid = if c.abs() > 1e-9 {
-            let m = arc_centre(a, b, c).map(|centre| rotate_about(a, centre, c / 2.0));
+            let m = centre(a, b, c).map(|centre| rotate_about(a, centre, c / 2.0));
             if m.is_none() {
                 self.approximated(n, path, "curve that no arc fits drawn as a straight line");
             }
@@ -895,20 +929,7 @@ impl Import<'_> {
         let size = nm(num(n, "size")?).max(10_000);
         let ratio = num_or(n, "ratio", 8.0)?.clamp(0.0, 100.0);
         let align = n.attr("align").unwrap_or("bottom-left");
-        let h = if align.ends_with("left") {
-            HAlign::Left
-        } else if align.ends_with("right") {
-            HAlign::Right
-        } else {
-            HAlign::Center
-        };
-        let v = if align.starts_with("bottom") {
-            VAlign::Bottom
-        } else if align.starts_with("top") {
-            VAlign::Top
-        } else {
-            VAlign::Center
-        };
+        let (h, v) = alignment(align);
         let at = pt(num(n, "x")?, num(n, "y")?);
         let uuid = self.next_uuid();
         self.board.texts.push(TextItem {
@@ -962,6 +983,11 @@ impl Import<'_> {
     /// An area of `tRestrict`, `bRestrict` or `vRestrict`: a keep-out.
     fn restrict(&mut self, n: &XmlNode, path: &str) -> Result<(), ImportError> {
         let number = layer_of(n)?;
+        if self.layer_names.get(&number).is_some_and(|name| self.options.layer_map.is_dropped(name)) {
+            let reason = format!("{} is dropped by the layer map", self.layer_label(number));
+            self.dropped(n, path, reason);
+            return Ok(());
+        }
         let outline = match n.name.as_str() {
             "rectangle" => rectangle(n)?,
             "polygon" => vertex_ring(n)?.0,
@@ -1173,6 +1199,9 @@ impl Import<'_> {
         if let Some(shape) = n.attr("shape").filter(|s| *s != "round") {
             self.approximated(n, path, format!("{shape} via made round"));
         }
+        if n.attr("thermals") == Some("no") {
+            self.approximated(n, path, NO_THERMALS);
+        }
         if n.attr("alwaysstop") == Some("yes") {
             self.approximated(n, path, "solder mask opening flag not translated");
         }
@@ -1272,10 +1301,30 @@ fn setup_layers(setup: &str) -> Vec<u32> {
     out
 }
 
+/// The anchor of an Eagle `align` value such as `bottom-left`, `center` or `top-right`.
+fn alignment(align: &str) -> (HAlign, VAlign) {
+    let h = if align.ends_with("left") {
+        HAlign::Left
+    } else if align.ends_with("right") {
+        HAlign::Right
+    } else {
+        HAlign::Center
+    };
+    let v = if align.starts_with("bottom") {
+        VAlign::Bottom
+    } else if align.starts_with("top") {
+        VAlign::Top
+    } else {
+        VAlign::Center
+    };
+    (h, v)
+}
+
 /// Where a smashed NAME or VALUE text is; the default is where the package has it.
 #[derive(Debug, Clone, Default)]
 struct PartText {
     placed: Option<(Point, f64, Nm, f64, bool, LayerSide)>,
+    align: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1297,7 +1346,8 @@ impl PartText {
         let angle = if rot.mirror { -rot.angle } else { rot.angle }.rem_euclid(360.0);
         let size = nm(num_or(a, "size", 1.27)?).max(10_000);
         let ratio = num_or(a, "ratio", 8.0)?.clamp(0.0, 100.0);
-        Ok(PartText { placed: Some((pt(num(a, "x")?, num(a, "y")?), angle, size, ratio, rot.mirror, side)) })
+        let align = a.attr("align").unwrap_or("bottom-left").to_owned();
+        Ok(PartText { placed: Some((pt(num(a, "x")?, num(a, "y")?), angle, size, ratio, rot.mirror, side)), align })
     }
 }
 
@@ -1416,7 +1466,18 @@ fn field_property(
         LayerSide::Fab(true) => "B.Fab",
     };
     let thickness = (size as f64 * ratio / 100.0).round() as Nm;
-    let mut justify = vec![Sexpr::atom("justify"), Sexpr::atom("left"), Sexpr::atom("bottom")];
+    let (h, v) = alignment(&part.align);
+    let mut justify = vec![Sexpr::atom("justify")];
+    match h {
+        HAlign::Left => justify.push(Sexpr::atom("left")),
+        HAlign::Right => justify.push(Sexpr::atom("right")),
+        HAlign::Center => {}
+    }
+    match v {
+        VAlign::Bottom => justify.push(Sexpr::atom("bottom")),
+        VAlign::Top => justify.push(Sexpr::atom("top")),
+        VAlign::Center => {}
+    }
     if mirrored {
         justify.push(Sexpr::atom("mirror"));
     }

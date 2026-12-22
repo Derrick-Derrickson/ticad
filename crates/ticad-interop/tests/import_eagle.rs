@@ -195,7 +195,6 @@ fn eagle_translates_outline_copper_texts_and_areas() {
     assert_eq!(footprint(&four, "U1").pads.len(), 8);
     assert_eq!(footprint(&four, "U2").pads.len(), 1);
     assert!(footprint(&four, "U1").graphics.iter().any(|g| matches!(g.geom, GraphicGeom::Text { .. })));
-    assert!(reported(&report, LossKind::DroppedObject, "element"), "U3 has no package");
     assert!(reported(&report, LossKind::DroppedObject, "frame"));
 }
 
@@ -308,4 +307,58 @@ fn eagle_refuses_hostile_input_without_expanding_entities() {
     for item in ["hole", "via", "wire", "polygon", "surprise", "signal", "modules"] {
         assert!(reported(&report, LossKind::DroppedObject, item), "{item}\n{}", report.to_text());
     }
+}
+
+#[test]
+fn eagle_class_clearance_never_undercuts_the_design_rules() {
+    let (board, report) = import_text(&board_text(
+        "<classes><class number=\"1\" name=\"low\"><clearance class=\"0\" value=\"0.1\"/></class>\
+         <class number=\"0\" name=\"default\"><clearance class=\"0\" value=\"0.3\"/></class></classes>\
+         <designrules><param name=\"mdWireWire\" value=\"0.2mm\"/><param name=\"mdPadPad\" value=\"0.5mm\"/>\
+         <param name=\"mdSmdSmd\" value=\"0.15mm\"/></designrules>",
+    ))
+    .expect("imports");
+    let r = &board.rules;
+    assert_eq!(r.netclasses()[0].clearance, Some(200_000), "the wire to wire distance is larger");
+    assert!(reported(&report, LossKind::ApproximatedRule, "class clearance"), "pad to pad is larger still");
+    // The default class raises every distance below it and leaves the larger ones.
+    assert_eq!(r.clearance, 300_000);
+    assert_eq!(r.clearance_pairs, [("th_pad".to_owned(), "th_pad".to_owned(), 500_000)]);
+}
+
+#[test]
+fn eagle_reports_what_it_leaves_out() {
+    let body = "<libraries><library name=\"l\"><packages><package name=\"P\">\
+                <pad name=\"1\" x=\"0\" y=\"0\" drill=\"1\" thermals=\"no\"/></package></packages></library></libraries>\
+                <elements><element name=\"X1\" library=\"l\" package=\"P\" value=\"\" x=\"0\" y=\"0\" smashed=\"yes\">\
+                <attribute name=\"NAME\" x=\"1\" y=\"1\" size=\"1\" layer=\"25\" align=\"top-right\"/></element>\
+                <element name=\"X2\" library=\"l\" package=\"MISSING\" value=\"\" x=\"5\" y=\"0\"/></elements>\
+                <plain><rectangle x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\" layer=\"41\"/></plain>";
+    let text = board_text(body).replace("</layers>", "<layer number=\"41\" name=\"tRestrict\"/></layers>");
+    let tmp = temp_file("left_out.brd");
+    std::fs::write(&tmp, text).expect("write");
+    let mut map = LayerMap::new();
+    map.drop_layer("tRestrict");
+    let result = import_path(&tmp, &ImportOptions { layer_map: map, ..ImportOptions::default() });
+    let _ = std::fs::remove_file(&tmp);
+    let (board, report) = result.expect("imports");
+    assert_eq!(board.footprints.len(), 1);
+    assert!(board.zones.is_empty());
+    for item in ["element", "rectangle"] {
+        assert!(reported(&report, LossKind::DroppedObject, item), "{item}\n{}", report.to_text());
+    }
+    assert!(reported(&report, LossKind::ApproximatedObject, "pad"), "thermals\n{}", report.to_text());
+    let name = footprint(&board, "X1").fields.iter().find(|f| f.name == "Reference").expect("reference");
+    assert_eq!(name.style.justify, "right top");
+}
+
+#[test]
+fn eagle_draws_an_arc_of_impossible_radius_as_a_line() {
+    let (board, report) = import_text(&board_text(
+        "<plain><wire x1=\"0\" y1=\"0\" x2=\"10000\" y2=\"0\" width=\"0.1\" layer=\"20\" curve=\"359.999999\"/></plain>",
+    ))
+    .expect("imports");
+    assert!(board.graphics.iter().all(|g| matches!(g.geom, GraphicGeom::Simple(ticad_model::Shape::Segment { .. }))));
+    assert_eq!(board.graphics.len(), 1);
+    assert!(reported(&report, LossKind::ApproximatedObject, "wire"));
 }
