@@ -1,0 +1,166 @@
+//! Import Board dialog (T4.084, REQ_LIB_171, ARCH_IO_003), driven with the test importer.
+
+mod common;
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use egui::accesskit::Role;
+use ticad_engine::command::{Params, Value};
+use ticad_model::LayerId;
+use ticad_ui::dialogs::import_board::{mapping_path, REPORT_PANEL_ID};
+use ticad_ui::testkit::UiTestKit;
+
+const BOARD: &str = "#!ticad-test-board
+layer L_TOP TopCopper
+layer TopOverlay
+layer BottomOverlay
+layer Scribbles
+net N1
+track L_TOP 0 0 10 0 0.25 N1
+track L_TOP 0 1 10 1 0.25 N1
+track TopOverlay 0 2 10 2 0.15
+track BottomOverlay 0 3 10 3 0.15
+track Scribbles 0 4 10 4 0.15
+";
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad-import-dialog-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        std::fs::write(dir.join("foreign.tiny"), BOARD).expect("write test board");
+        Self(dir)
+    }
+
+    fn board(&self) -> PathBuf {
+        self.0.join("foreign.tiny")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wait_for(kit: &mut UiTestKit, what: &str, done: impl Fn(&mut UiTestKit) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done(kit) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        kit.step_frames(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    kit.settle();
+}
+
+/// Invoke `import.board` the way the menu or palette does, and wait for the layer table.
+fn open_dialog(kit: &mut UiTestKit, board: &std::path::Path) {
+    let params = Params::new().with("file", Value::Text(board.display().to_string()));
+    kit.shell_mut().state.send_command("import.board", params);
+    // A menu or palette sends the command inside a frame; give the shell one here.
+    kit.feed_events(Vec::new());
+    wait_for(kit, "the layer table", |kit| !kit.shell().import_board.rows().is_empty());
+}
+
+/// Accessible name of a layer's drop-down showing `native`.
+fn drop_down(layer: &str, native: &str) -> String {
+    format!("Native layer for {layer}: {native}")
+}
+
+fn pick(kit: &mut UiTestKit, layer: &str, from: &str, to: &str) {
+    kit.click_by_name(&drop_down(layer, from)).expect("open the drop-down");
+    let item = kit
+        .find_all_by_name(to)
+        .into_iter()
+        .rfind(|n| n.role == Role::Button)
+        .unwrap_or_else(|| panic!("no drop-down entry {to}"));
+    kit.click_pos(item.bounds.expect("entry bounds").center());
+    assert!(
+        kit.find_by_name(&drop_down(layer, to)).is_some(),
+        "{layer} must show {to} after picking it"
+    );
+}
+
+fn track_layers(kit: &UiTestKit) -> Vec<LayerId> {
+    let snapshot = kit.shell().state.handle.latest().expect("imported board");
+    snapshot.board.tracks.iter().map(|t| t.layer).collect()
+}
+
+// req: REQ_LIB_171
+#[test]
+fn req_lib_171_layer_mapping_dialog_auto_matches_and_lets_user_remap_or_drop() {
+    let scratch = Scratch::new("remap");
+    let mut kit = common::start_shell([1280, 800]);
+    kit.shell_mut().register_default_panels();
+    open_dialog(&mut kit, &scratch.board());
+
+    // Nothing is imported before the user decides.
+    assert!(kit.shell().state.handle.latest().is_none());
+
+    // The automatic match and the object count of every layer are shown.
+    let (top, silk_f, silk_b) = (LayerId::F_CU.name(), LayerId::F_SILKS.name(), LayerId::B_SILKS.name());
+    for (layer, native, objects) in [
+        ("L_TOP", top.as_str(), 2),
+        ("TopOverlay", silk_f.as_str(), 1),
+        ("BottomOverlay", silk_b.as_str(), 1),
+        ("Scribbles", "Drop layer", 1),
+    ] {
+        assert!(kit.find_by_name(&drop_down(layer, native)).is_some(), "{layer} auto match {native}");
+        let row = kit.shell().import_board.rows().iter().find(|r| r.name == layer).expect("row");
+        assert_eq!(row.objects, objects, "{layer} object count");
+    }
+
+    let b_cu = LayerId::B_CU.name();
+    pick(&mut kit, "TopOverlay", &silk_f, &b_cu);
+    pick(&mut kit, "BottomOverlay", &silk_b, "Drop layer");
+
+    kit.click_by_name("Import").expect("Import button");
+    wait_for(&mut kit, "the import", |kit| kit.shell().state.handle.latest().is_some());
+    wait_for(&mut kit, "the report panel", |kit| {
+        kit.shell().is_panel_visible(REPORT_PANEL_ID) && kit.find_by_name("Import Report").is_some()
+    });
+
+    assert!(!kit.shell().import_board.is_open());
+    assert_eq!(track_layers(&kit), vec![LayerId::F_CU, LayerId::F_CU, LayerId::B_CU]);
+    let report = kit
+        .shell()
+        .state
+        .handle
+        .query(|e| e.last_import_report().cloned())
+        .flatten()
+        .expect("translation report");
+    for dropped in ["layer:BottomOverlay", "layer:Scribbles"] {
+        assert!(report.entries().iter().any(|e| e.item == dropped), "report lists {dropped}");
+    }
+    assert!(!report.entries().iter().any(|e| e.item == "layer:TopOverlay"));
+}
+
+// Infrastructure test, no requirement: a saved mapping is the `map=` text and is applied when the
+// file is opened again; dropping a layer named like a native one drops it.
+#[test]
+fn saved_layer_mapping_is_applied_when_the_file_is_opened_again() {
+    let scratch = Scratch::new("save");
+    let board = scratch.board();
+    std::fs::write(&board, "#!ticad-test-board\ntrack F.Cu 0 0 1 0 0.25\ntrack B.Cu 0 1 1 1 0.25\n")
+        .expect("write test board");
+    let mut kit = common::start_shell([1280, 800]);
+    open_dialog(&mut kit, &board);
+    let (f_cu, b_cu) = (LayerId::F_CU.name(), LayerId::B_CU.name());
+    pick(&mut kit, "F.Cu", &f_cu, "Drop layer");
+    kit.click_by_name("Save Mapping").expect("Save Mapping button");
+
+    let saved = std::fs::read_to_string(mapping_path(&board)).expect("saved mapping");
+    assert_eq!(saved.trim(), format!("B.Cu={b_cu},F.Cu=-"));
+
+    kit.click_by_name("Cancel").expect("Cancel button");
+    assert!(!kit.shell().import_board.is_open());
+    assert!(kit.shell().state.handle.latest().is_none(), "Cancel imports nothing");
+
+    open_dialog(&mut kit, &board);
+    assert!(kit.find_by_name(&drop_down("F.Cu", "Drop layer")).is_some());
+    kit.click_by_name("Import").expect("Import button");
+    wait_for(&mut kit, "the import", |kit| kit.shell().state.handle.latest().is_some());
+    assert_eq!(track_layers(&kit), vec![LayerId::B_CU]);
+}

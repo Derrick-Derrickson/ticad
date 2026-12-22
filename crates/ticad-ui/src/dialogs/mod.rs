@@ -3,6 +3,7 @@
 pub mod board_setup;
 pub mod board_setup_pages;
 pub mod board_setup_stack;
+pub mod import_board;
 pub mod preferences;
 pub mod prefs_colours;
 pub mod shortcuts;
