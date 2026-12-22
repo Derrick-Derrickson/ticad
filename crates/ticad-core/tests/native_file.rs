@@ -160,6 +160,7 @@ fn count(b: &Board, kind: ItemKind) -> usize {
         ItemKind::Table => b.tables.len(),
         ItemKind::Barcode => b.barcodes.len(),
         ItemKind::Leader => b.leaders.len(),
+        ItemKind::WireBond => b.wire_bonds.len(),
     }
 }
 
@@ -517,6 +518,12 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
             target: None,
             callout: TextItem::default(),
             last: Point::mm(1.0, 1.0),
+        })),
+        Op::Add(Item::WireBond(ticad_model::wire_bond::WireBond {
+            uuid: "wb1".into(),
+            die_pad: "p1".into(),
+            finger_pad: "p6".into(),
+            ..Default::default()
         })),
         Op::Replace(Item::Footprint(fp)),
         Op::Replace(Item::Via(via)),

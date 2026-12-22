@@ -105,6 +105,7 @@ fn kind_has_uuid(board: &Board, kind: ItemKind, uuid: &str) -> bool {
         ItemKind::Table => board.tables.by_uuid(uuid).is_some(),
         ItemKind::Barcode => board.barcodes.by_uuid(uuid).is_some(),
         ItemKind::Leader => board.leaders.by_uuid(uuid).is_some(),
+        ItemKind::WireBond => board.wire_bonds.by_uuid(uuid).is_some(),
         ItemKind::Pad => board
             .footprints
             .iter()

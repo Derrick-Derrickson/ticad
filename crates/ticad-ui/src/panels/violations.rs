@@ -745,7 +745,7 @@ fn build_table_model(
             unit: None,
             kind: ColumnKind::Text,
             editable: false,
-            default_width: 140.0,
+            default_width: 220.0,
         },
         TableColumn {
             id: "severity".into(),
@@ -767,7 +767,7 @@ fn build_table_model(
             unit: None,
             kind: ColumnKind::Text,
             editable: false,
-            default_width: 220.0,
+            default_width: 340.0,
         },
         TableColumn {
             id: "location".into(),

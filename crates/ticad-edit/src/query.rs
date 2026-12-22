@@ -204,6 +204,7 @@ pub(crate) fn kind_type_name(kind: ItemKind) -> &'static str {
         ItemKind::Dimension => "Dimension",
         ItemKind::Table => "Table",
         ItemKind::Leader => "Leader",
+        ItemKind::WireBond => "WireBond",
     }
 }
 

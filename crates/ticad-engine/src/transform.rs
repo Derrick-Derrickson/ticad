@@ -302,6 +302,10 @@ pub(crate) fn item_bbox(b: &Board, kind: ItemKind, uuid: &str) -> Rect {
             let l = b.leaders.iter().find(|l| l.uuid == uuid).unwrap();
             Rect::from_points(l.callout.at, l.last)
         }
+        ItemKind::WireBond => {
+            let w = b.wire_bonds.iter().find(|w| w.uuid == uuid).unwrap();
+            w.endpoints(b).map(|(a, c)| Rect::from_points(a, c)).unwrap_or(Rect::EMPTY)
+        }
         ItemKind::Table => {
             let t = b.tables.iter().find(|t| t.uuid == uuid).unwrap();
             let w: i64 = t.column_widths.iter().sum();
@@ -491,6 +495,10 @@ pub(crate) fn move_one(b: &Board, kind: ItemKind, uuid: &str, delta: Point) -> O
             l.last = l.last + delta;
             Op::Replace(Item::Leader(l))
         }
+        ItemKind::WireBond => {
+            let w = b.wire_bonds.iter().find(|w| w.uuid == uuid).unwrap().clone();
+            Op::Replace(Item::WireBond(w))
+        }
         ItemKind::Table => {
             let mut t = b.tables.iter().find(|t| t.uuid == uuid).unwrap().clone();
             t.at = t.at + delta;
@@ -593,6 +601,7 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
         ItemKind::Text => Item::Text(b.texts.iter().find(|t| t.uuid == uuid).unwrap().clone()),
         ItemKind::Dimension => Item::Dimension(b.dimensions.iter().find(|d| d.uuid == uuid).unwrap().clone()),
         ItemKind::Leader => Item::Leader(b.leaders.iter().find(|l| l.uuid == uuid).unwrap().clone()),
+        ItemKind::WireBond => Item::WireBond(b.wire_bonds.iter().find(|w| w.uuid == uuid).unwrap().clone()),
         ItemKind::Table => Item::Table(b.tables.iter().find(|t| t.uuid == uuid).unwrap().clone()),
         ItemKind::Barcode => Item::Barcode(b.barcodes.iter().find(|bc| bc.uuid == uuid).unwrap().clone()),
         ItemKind::Region => Item::Region(b.regions.iter().find(|r| r.uuid == uuid).unwrap().clone()),

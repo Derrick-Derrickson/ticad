@@ -465,6 +465,35 @@ fn jumper_contacts(b: &Board, idx: &CopperIndex, nets: &[(NetId, Vec<u32>)], ext
     }
 }
 
+/// Contacts from wire bonds: each wire bond joins its die pad and finger pad on the same net.
+fn wire_bond_contacts(b: &Board, idx: &CopperIndex, nets: &[(NetId, Vec<u32>)], extra: &mut [Vec<(u32, u32)>]) {
+    if b.wire_bonds.is_empty() {
+        return;
+    }
+    let mut pad_item: HashMap<(u32, u32), u32> = HashMap::new();
+    for (i, it) in idx.items.iter().enumerate() {
+        if let ItemRef::Pad { fp, pad } = it.item
+            && !it.hole_only
+        {
+            pad_item.insert((fp, pad), i as u32);
+        }
+    }
+    let net_ids: Vec<NetId> = nets.iter().map(|(n, _)| *n).collect();
+    for w in b.wire_bonds.iter() {
+        let Some((fi_a, pi_a)) = ticad_model::wire_bond::locate_pad(b, &w.die_pad) else { continue };
+        let Some((fi_b, pi_b)) = ticad_model::wire_bond::locate_pad(b, &w.finger_pad) else { continue };
+        let Some(&a) = pad_item.get(&(fi_a as u32, pi_a as u32)) else { continue };
+        let Some(&c) = pad_item.get(&(fi_b as u32, pi_b as u32)) else { continue };
+        let net = idx.items[a as usize].net;
+        if net.is_none() || net != idx.items[c as usize].net {
+            continue;
+        }
+        let Ok(k) = net_ids.binary_search(&net) else { continue };
+        let Ok(li) = nets[k].1.binary_search(&a) else { continue };
+        extra[k].push((li as u32, c));
+    }
+}
+
 /// Which part of the board one run joins.
 pub(crate) struct Scope<'a> {
     /// The nets to join; `None` joins every net.
@@ -657,6 +686,7 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
             }
         }
         jumper_contacts(b, idx, &nets, &mut extra);
+        wire_bond_contacts(b, idx, &nets, &mut extra);
         (adjacency, extra)
     })?;
 

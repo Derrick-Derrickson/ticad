@@ -153,6 +153,7 @@ changes = {
     "table": ("Line_Width", "0.15", "0.2mm", "0.2"),
     "barcode": ("Content", "", "HELLO", "HELLO"),
     "leader": ("Text", "", "callout", "callout"),
+    "wire_bond": ("Diameter", "0.025", "0.03mm", "0.03"),
 }
 for kind in ticad.invoke("object.kinds").split():
     if kind == "pad":
