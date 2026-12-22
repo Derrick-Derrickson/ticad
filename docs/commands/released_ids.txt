@@ -103,6 +103,7 @@ route.auto_layers
 route.begin
 route.commit
 route.finish
+route.fillet
 route.follow
 route.layer_pair
 route.mode
@@ -114,6 +115,7 @@ route.shove
 route.to
 route.toggle_posture
 route.undo
+route.unfillet
 route.use_pair
 route.variants
 route.via
@@ -442,6 +444,7 @@ highlight.toggle
 highlight.clear
 highlight.dim
 swap.optimise
+place.arrange
 place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
