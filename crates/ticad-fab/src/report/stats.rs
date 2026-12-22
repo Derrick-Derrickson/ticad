@@ -24,7 +24,7 @@ use ticad_geom::poly::{difference, ring_area, stroke, union_all, End, Join, Poly
 use ticad_geom::{CopperIndex, ItemRef, Prim, P};
 use ticad_model::board::PadKind;
 use ticad_model::footprint::MountType;
-use ticad_model::geom::{graphic_bbox, pad_bbox, track_bbox};
+use ticad_model::geom::graphic_bbox;
 use ticad_model::units::{Nm, Point, Rect};
 use ticad_model::{Board, LayerId, NetId, Pad, Via};
 
@@ -43,7 +43,7 @@ pub fn statistics(board: &Board, selection: Option<&[String]>) -> Report {
 
 /// [`statistics`] from the copper index and connectivity the caller already has for `board`.
 pub fn statistics_with(board: &Board, index: &CopperIndex, connectivity: &Connectivity, selection: Option<&[String]>) -> Report {
-    let pick = Pick(selection.map(|s| s.iter().map(String::as_str).collect()));
+    let pick = Pick::new(board, selection);
     let picked = pick.board(board);
     let mut rows = Rows::default();
 
@@ -215,12 +215,28 @@ fn square_mm(v: f64) -> String {
 /// Which objects the statistics are of: all, or those with a selected uuid.
 struct Pick<'a>(Option<HashSet<&'a str>>);
 
-impl Pick<'_> {
+impl<'a> Pick<'a> {
+    /// A selected group stands for its members, those of its nested groups included.
+    fn new(board: &'a Board, selection: Option<&'a [String]>) -> Pick<'a> {
+        Pick(selection.map(|selection| {
+            let mut picked = HashSet::new();
+            let mut open: Vec<&str> = selection.iter().map(String::as_str).collect();
+            while let Some(uuid) = open.pop() {
+                if picked.insert(uuid)
+                    && let Some(g) = board.groups.iter().find(|g| g.uuid == uuid)
+                {
+                    open.extend(g.members.iter().map(String::as_str));
+                }
+            }
+            picked
+        }))
+    }
+
     fn has(&self, uuid: &str) -> bool {
         self.0.as_ref().is_none_or(|s| s.contains(uuid))
     }
 
-    /// `board` with only the picked tracks, vias, zones, graphics, footprints and pads.
+    /// `board` with only the picked tracks, vias, zones, graphics, texts, footprints and pads.
     fn board(&self, board: &Board) -> Board {
         let mut b = board.clone();
         if self.0.is_none() {
@@ -230,6 +246,7 @@ impl Pick<'_> {
         b.vias.retain(|v| self.has(&v.uuid));
         b.zones.retain(|z| self.has(&z.uuid));
         b.graphics.retain(|g| self.has(&g.uuid));
+        b.texts.retain(|t| self.has(&t.uuid));
         b.footprints.retain(|f| self.has(&f.uuid) || f.pads.iter().any(|p| self.has(&p.uuid)));
         for f in b.footprints.iter_mut() {
             if !self.has(&f.uuid) {
@@ -281,20 +298,11 @@ fn outline_size(board: &Board) -> (Option<Nm>, Option<Nm>, Option<f64>) {
 
 /// Width, height and area of the box around the objects of `b`.
 fn extent(b: &Board) -> (Option<Nm>, Option<Nm>, Option<f64>) {
-    let mut r = Rect::EMPTY;
-    for t in &b.tracks {
-        r = r.union(&track_bbox(t));
-    }
-    for v in &b.vias {
-        r = r.union(&Rect::from_points(v.pos, v.pos).inflate(v.size / 2));
-    }
+    let mut r = b.items_bbox();
     for f in &b.footprints {
-        for p in &f.pads {
-            r = r.union(&pad_bbox(p));
+        for (_, g) in f.board_graphics() {
+            r = r.union(&graphic_bbox(g));
         }
-    }
-    for g in &b.graphics {
-        r = r.union(&graphic_bbox(g));
     }
     for z in &b.zones {
         for p in z.outline.iter().flatten() {

@@ -131,6 +131,19 @@ fn hand_counted_board() {
     assert_rows(&one_pad, "Holes", &[("Total", "1")]);
     assert_rows(&one_pad, "Minimum used", &[("Track width", "-"), ("Clearance", "-")]);
 
+    // A selected group stands for its members, nested groups included.
+    let grouped = format!(
+        "{}  (group \"in\" (uuid \"g1\") (members \"t1\" \"t2\" \"v1\"))\n  (group \"out\" (uuid \"g2\") (members \"r1\" \"g1\"))\n)\n",
+        BOARD.trim_end().strip_suffix(')').unwrap()
+    );
+    std::fs::write(dir.0.join("grouped.kicad_pcb"), grouped).unwrap();
+    let (grouped, _) = ticad_model::load(dir.0.join("grouped.kicad_pcb")).unwrap();
+    assert_eq!(statistics(&grouped, Some(&["g2".to_string()])), s);
+
+    // The box of a selection takes in graphics, here an edge of the outline and its cut-out.
+    let drawn = statistics(&board, Some(&["e2".to_string()]));
+    assert_rows(&drawn, "Board", &[("Width", "10.1000"), ("Height", "5.1000")]);
+
     // Identical at every thread count.
     for threads in [1, 8] {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
@@ -140,7 +153,11 @@ fn hand_counted_board() {
 
 /// What KiCad itself counts on a board, one `name value` per line.
 const KICAD_DUMP: &str = r#"
-import sys, pcbnew
+import sys
+try:
+    import pcbnew
+except ImportError:
+    sys.exit(3)
 b = pcbnew.LoadBoard(sys.argv[1])
 fps = list(b.GetFootprints())
 for name, mask in (("THT", pcbnew.FP_THROUGH_HOLE), ("SMD", pcbnew.FP_SMD), ("Other", 0)):
@@ -183,12 +200,18 @@ fn corpus_boards() {
         let (board, _) = ticad_model::load(&copy).unwrap();
         let r = statistics(&board, None);
         check_against_file(&board, &std::fs::read_to_string(&path).unwrap(), &r, rel);
+        for threads in [1, 8] {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+            assert_eq!(pool.install(|| statistics(&board, None)), r, "{rel}: {threads} threads");
+        }
 
         let out = Command::new("python3").args(["-I", "-c", KICAD_DUMP]).arg(&copy).output();
-        let Some(out) = out.ok().filter(|o| o.status.success()) else {
+        // The script exits with 3 without pcbnew; any other failure is a fault in it.
+        let Some(out) = out.ok().filter(|o| o.status.code() != Some(3)) else {
             skip_or_fail("pcbnew is not available to count the corpus boards");
             continue;
         };
+        assert!(out.status.success(), "{rel}: pcbnew failed: {}", String::from_utf8_lossy(&out.stderr));
         for line in String::from_utf8(out.stdout).unwrap().lines().filter(|l| l.contains('|')) {
             let mut f = line.split('|');
             let (section, item, value) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
@@ -315,6 +338,7 @@ fn existing_info_reply_unchanged() {
     let info = format!("board: {}\n{INFO}", path.display());
     assert_eq!(eng.info().unwrap(), info);
     assert_eq!(eng.footprints(Some("R"), 1).unwrap(), FOOTPRINTS);
+    assert_eq!(eng.footprints(Some("R2"), 1).unwrap(), "R2 2k2 @20,25 r0 bottom pads:2 t:R\n");
     assert_eq!(eng.unrouted(1).unwrap(), UNROUTED);
 
     let reg = registry();

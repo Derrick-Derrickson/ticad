@@ -246,8 +246,7 @@ pub fn footprints(board: &Board, filter: Option<&str>, limit: usize) -> Report {
             continue;
         }
         let side = if f.layer == LayerId::B_CU { "bottom" } else { "top" };
-        let _ = writeln!(o, "{} {} @{} r{} {}{} pads:{} {}", f.reference, f.value, f.pos, f.angle, side, if f.locked { " locked" } else { "" }, f.pads.len(), f.lib_id);
-        rows.push(vec![
+        let row = vec![
             f.reference.clone(),
             f.value.clone(),
             fmt_mm(f.pos.x),
@@ -257,7 +256,11 @@ pub fn footprints(board: &Board, filter: Option<&str>, limit: usize) -> Report {
             if f.locked { "yes" } else { "no" }.to_owned(),
             f.pads.len().to_string(),
             f.lib_id.clone(),
-        ]);
+        ];
+        let [reference, value, x, y, angle, side, locked, pads, lib_id] = &row[..] else { unreachable!("the columns below") };
+        let locked = if locked == "yes" { " locked" } else { "" };
+        let _ = writeln!(o, "{reference} {value} @{x},{y} r{angle} {side}{locked} pads:{pads} {lib_id}");
+        rows.push(row);
     }
     if n > limit {
         let _ = writeln!(o, "... {} more (raise limit or filter)", n - limit);
@@ -292,8 +295,9 @@ pub fn unrouted(board: &Board, ratsnest: &[RatsnestEdge], limit: usize) -> Repor
         let b = anchor_name(board, e.b_item, e.b);
         let (first, second) = if a <= b { (a, b) } else { (b, a) };
         let net = board.net_name(e.net);
-        let _ = writeln!(o, "[{net}] {first} -> {second} ({:.2} mm)", e.length / 1e6);
-        rows.push(vec![net.to_owned(), first, second, format!("{:.2}", e.length / 1e6)]);
+        let length = format!("{:.2}", e.length / 1e6);
+        let _ = writeln!(o, "[{net}] {first} -> {second} ({length} mm)");
+        rows.push(vec![net.to_owned(), first, second, length]);
     }
     if ratsnest.len() > limit {
         let _ = writeln!(o, "... {} more", ratsnest.len() - limit);
