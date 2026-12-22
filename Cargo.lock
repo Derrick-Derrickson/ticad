@@ -3675,6 +3675,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-3d"
+version = "0.3.0"
+dependencies = [
+ "cc",
+ "flate2",
+ "sha2",
+ "ticad-core",
+]
+
+[[package]]
 name = "ticad-agent"
 version = "0.3.0"
 dependencies = [

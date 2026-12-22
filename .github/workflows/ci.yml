@@ -236,3 +236,25 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets --features ticad-script/python -- -D warnings
+
+  solid-models:
+    # ticad-3d with the `occt` feature (OpenCASCADE, linked from the system). Every other job
+    # builds without it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: System packages (OpenCASCADE)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libocct-foundation-dev libocct-modeling-data-dev libocct-modeling-algorithms-dev libocct-data-exchange-dev
+      - name: Tests with solid models
+        run: cargo test --release -p ticad-3d --features occt
+      - name: Clippy with solid models
+        run: cargo clippy -p ticad-3d --all-targets --features occt -- -D warnings
