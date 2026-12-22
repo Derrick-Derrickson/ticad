@@ -355,7 +355,7 @@ fn exact_nm(text: &str, scale: i128) -> Option<Nm> {
     Nm::try_from(if negative { -nm } else { nm }).ok()
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Spec {
     material: String,
     epsilon_r: Option<f64>,
@@ -526,7 +526,11 @@ impl Walker {
                 self.note(spec, c, false);
             }
         }
-        self.specs.insert(spec.attr("name").to_owned(), out);
+        let name = spec.attr("name");
+        if self.specs.get(name).is_some_and(|old| *old != out) {
+            self.report.approx_object(format!("specification {name}"), SourceLocation::line(spec.line), "defined twice with different values; the last is used");
+        }
+        self.specs.insert(name.to_owned(), out);
         Ok(())
     }
 
@@ -617,6 +621,9 @@ impl Walker {
                 }
                 "Component" => self.component(c)?,
                 "LogicalNet" => {
+                    for other in c.children.iter().filter(|p| !matches!(p.name.as_str(), "PinRef" | "NonstandardAttribute")) {
+                        self.note(c, other, false);
+                    }
                     let pins = c.children.iter().filter(|p| p.name == "PinRef").map(|p| (p.attr("componentRef").to_owned(), p.attr("pin").to_owned())).collect();
                     self.doc.nets.push(Net { name: c.attr("name").to_owned(), pins });
                 }
@@ -870,10 +877,24 @@ pub fn copper_count(doc: &Ipc2581) -> Result<usize, ImportError> {
     Ok(n)
 }
 
+/// The stack-up from the top of the board down. The file gives that order, except when the
+/// declared sides of its outer copper layers say it lists the bottom first.
+fn top_down<'a>(doc: &Ipc2581, entries: &'a [StackEntry], report: &mut ImportReport) -> Vec<&'a StackEntry> {
+    let side = |e: &StackEntry| doc.layers.iter().find(|l| l.name == e.layer).map(|l| l.side.to_ascii_uppercase());
+    let mut out: Vec<&StackEntry> = entries.iter().collect();
+    let first = out.iter().find(|e| role(doc, e) == Role::Copper).and_then(|e| side(e));
+    let last = out.iter().rfind(|e| role(doc, e) == Role::Copper).and_then(|e| side(e));
+    if first.as_deref() == Some("BOTTOM") && last.as_deref() == Some("TOP") {
+        report.approx_object("layer stack-up", SourceLocation::new(), "listed from the bottom up; reversed to match the layer sides");
+        out.reverse();
+    }
+    out
+}
+
 /// The native stack for the file's stack-up, to replace `current`.
 ///
 /// Copper layers take the names in `copper` (the board's, top to bottom, one per file copper
-/// layer): their order is what maps them. Mask, silkscreen and paste map by function and by the
+/// layer): their order from the top, checked against their sides, is what maps them. Mask, silkscreen and paste map by function and by the
 /// side of the copper they lie on. Dielectrics between the same two coppers become one layer
 /// with sublayers, as KiCad stores them. A layer keeps the identity, colour, roughness, cavity
 /// height and thickness lock of the current layer of the same name; the board settings that the
@@ -887,7 +908,7 @@ pub fn layer_stack(doc: &Ipc2581, current: &LayerStack, copper: &[String], repor
     let mut layers: Vec<StackLayer> = Vec::new();
     let mut names = BTreeSet::new();
     let (mut coppers, mut dielectrics) = (0, 0);
-    for e in entries {
+    for e in top_down(doc, entries, report) {
         let role = role(doc, e);
         let at = SourceLocation::line(e.line).with_item_path(format!("stack layer {}", e.layer));
         let side = if coppers == 0 {
@@ -897,6 +918,9 @@ pub fn layer_stack(doc: &Ipc2581, current: &LayerStack, copper: &[String], repor
         } else {
             None
         };
+        if e.thickness == 0 && matches!(role, Role::Copper | Role::Core | Role::Prepreg) {
+            report.approx_object(format!("layer {}", e.layer), at.clone(), "its thickness is zero or not given");
+        }
         let slab = Slab {
             thickness: e.thickness,
             material: e.material.clone(),
@@ -915,6 +939,9 @@ pub fn layer_stack(doc: &Ipc2581, current: &LayerStack, copper: &[String], repor
             }
             Role::Core | Role::Prepreg => {
                 if let Some(last) = layers.last_mut().filter(|l| l.kind == StackKind::Dielectric) {
+                    if (role == Role::Prepreg) != (last.sub_type == "prepreg") {
+                        report.approx_object(format!("layer {}", e.layer), at, format!("a sublayer of {}, which is {}", last.name, last.sub_type));
+                    }
                     last.sublayers.push(slab);
                     continue;
                 }
@@ -967,6 +994,11 @@ pub fn layer_stack(doc: &Ipc2581, current: &LayerStack, copper: &[String], repor
         l.cavity_height = old.cavity_height;
         l.slab.color.clone_from(&old.slab.color);
         l.slab.thickness_locked = old.slab.thickness_locked;
+    }
+    for old in &current.layers {
+        if !layers.iter().any(|l| l.name == old.name && l.kind == old.kind) {
+            report.approx_object(format!("board stack layer {}", old.name), SourceLocation::new(), "not in the file's stack-up; removed");
+        }
     }
     let mut next = current.clone();
     next.layers = layers;

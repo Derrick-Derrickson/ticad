@@ -213,6 +213,30 @@ fn ipc2581_import_refuses_to_remove_a_copper_layer_that_holds_items() {
     assert_eq!(e.board().unwrap().copper_stack().len(), 2);
 }
 
+// req: REQ_LIB_177
+#[test]
+fn req_lib_177_bottom_up_stack_maps_by_side_and_losses_are_reported() {
+    let dir = Scratch::new("bottom-up");
+    let mut e = board(&dir.0, 2);
+    let xml = dir.0.join("up.xml");
+    let layer = |n: &str, t: &str| format!(r#"<StackupLayer layerOrGroupRef="{n}" thickness="{t}"/>"#);
+    let stack = [layer("BOT", "0.07"), layer("CORE", "1.0"), layer("PP", "0.1"), layer("TOP", "0.035")].concat();
+    std::fs::write(
+        &xml,
+        format!(
+            r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Layer name="TOP" layerFunction="SIGNAL" side="TOP"/><Layer name="CORE" layerFunction="DIELCORE"/><Layer name="PP" layerFunction="DIELPREG"/><Layer name="BOT" layerFunction="SIGNAL" side="BOTTOM"/><Stackup>{stack}</Stackup></CadData></Ecad></IPC-2581>"#
+        ),
+    )
+    .unwrap();
+    let report = e.import_stack(&xml).unwrap();
+    let s = &e.board().unwrap().stack;
+    let got: Vec<(&str, i64)> = s.layers.iter().map(|l| (l.name.as_str(), l.thickness())).collect();
+    assert_eq!(got, [("F.Cu", 35_000), ("dielectric 1", 1_100_000), ("B.Cu", 70_000)]);
+    assert!(report.contains("listed from the bottom up"), "{report}");
+    assert!(report.contains("a sublayer of dielectric 1, which is prepreg"), "{report}");
+    assert!(report.contains("board stack layer F.Mask"), "{report}");
+}
+
 #[test]
 fn ipc2581_reader_never_panics_on_malformed_xml() {
     let good = std::fs::read(fixture("other_tool_revb.xml")).unwrap();
