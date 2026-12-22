@@ -170,7 +170,8 @@ pub struct Pad {
     pub pin_type: Option<String>,
     /// Length of the pad-to-die bond path (chip-on-board); added to the net length by
     /// `Board::net_pad_to_die`. Read from KiCad's `die_length` and from a footprint extension
-    /// property keyed by the pad's uuid (which wins); written to both.
+    /// property keyed by the pad's uuid (which wins). On save the extension property is always
+    /// written; `die_length` is updated only where the file already has that node.
     pub pad_to_die: Option<Nm>,
     /// Propagation delay of the pad-to-die path in femtoseconds (KiCad `die_delay`, in
     /// picoseconds in the file). Counted instead of a delay derived from `pad_to_die`

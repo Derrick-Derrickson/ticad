@@ -231,8 +231,9 @@ impl NetMetrics {
         Some(self.path(pin_a, pin_b)? + self.path_package(pin_a, pin_b)?.length)
     }
 
-    /// Delay of a path between two pins in femtoseconds: the package delay of its two pads. The
-    /// routed delay of a path is not tracked per path.
+    /// Package part only of the delay of a path between two pins, in femtoseconds: the package
+    /// delay of its two pads. This is not the full path delay; the routed (copper) delay is not
+    /// tracked per path yet.
     pub fn path_package_delay_fs(&self, pin_a: PinId, pin_b: PinId) -> Option<Fs> {
         Some(self.path_package(pin_a, pin_b)?.delay_fs)
     }
