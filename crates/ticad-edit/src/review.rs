@@ -9,7 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use ticad_model::{Board, Point, Rect};
 pub use ticad_project::review_file::{Anchor, Comment, Reply, Review, ReviewFileError, Status};
-use ticad_project::review_file::{read_records, remove_record, valid_id, write_record};
+use ticad_project::review_file::ReviewRecord;
+use ticad_project::review_file::{read_records, record_exists, remove_record, valid_id, write_record};
 
 /// One change to the review records.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +100,23 @@ fn object_position(b: &Board, uuid: &str) -> Option<Point> {
     if let Some(x) = b.barcodes.by_uuid(uuid).and_then(|i| b.barcodes.get(i)) {
         return Some(x.at);
     }
+    if let Some(d) = b.dimensions.by_uuid(uuid).and_then(|i| b.dimensions.get(i)) {
+        // The middle of the measured line, from the last known points if an anchor is gone.
+        let [p, q] = d.anchored_points(b).map_or(d.last, |[p, q, _]| [p, q]);
+        return centre([&p, &q]);
+    }
+    if let Some(l) = b.leaders.by_uuid(uuid).and_then(|i| b.leaders.get(i)) {
+        return Some(l.callout.at);
+    }
+    for f in b.footprints.iter() {
+        // Barcodes and zones of a footprint are stored in the footprint's frame.
+        if let Some(x) = f.barcodes.iter().find(|x| x.uuid == uuid) {
+            return Some(x.at.rotated(f.angle) + f.pos);
+        }
+        if let Some(z) = f.zones.iter().find(|z| z.uuid == uuid) {
+            return centre(f.zone_on_board(z).outline.iter().flatten());
+        }
+    }
     if let Some(p) = b.footprints.iter().flat_map(|f| &f.pads).find(|p| p.uuid == uuid) {
         return Some(p.pos);
     }
@@ -180,6 +198,14 @@ impl ReviewSet {
         &self.problems
     }
 
+    /// Refuse a new record whose id is in use: by a loaded record, or by a file that did not
+    /// load (merge conflict markers, a thread pulled since [`ReviewSet::open`]), which saving
+    /// would overwrite.
+    fn check_free<T: ReviewRecord>(&self, id: &str, loaded: bool, touched: Touched) -> Result<(), ReviewError> {
+        // A record removed since the last save still has its file; undoing that is allowed.
+        check_new(id, loaded || (!self.unsaved.contains(&touched) && record_exists::<T>(&self.dir, id)))
+    }
+
     fn comment_mut(&mut self, id: &str) -> Result<&mut Comment, ReviewError> {
         self.comments.get_mut(id).ok_or_else(|| missing(id))
     }
@@ -189,7 +215,7 @@ impl ReviewSet {
         use ReviewCommit as C;
         let (touched, inverse) = match commit {
             C::AddComment(c) => {
-                check_new(&c.id, self.comments.contains_key(&c.id))?;
+                self.check_free::<Comment>(&c.id, self.comments.contains_key(&c.id), Touched::Comment(c.id.clone()))?;
                 let id = c.id.clone();
                 self.comments.insert(id.clone(), c);
                 (Touched::Comment(id.clone()), C::RemoveComment { comment: id })
@@ -225,7 +251,7 @@ impl ReviewSet {
                 (Touched::Comment(comment.clone()), C::SetAnchor { comment, anchor: old })
             }
             C::AddReview(r) => {
-                check_new(&r.id, self.reviews.contains_key(&r.id))?;
+                self.check_free::<Review>(&r.id, self.reviews.contains_key(&r.id), Touched::Review(r.id.clone()))?;
                 let id = r.id.clone();
                 self.reviews.insert(id.clone(), r);
                 (Touched::Review(id.clone()), C::RemoveReview { review: id })

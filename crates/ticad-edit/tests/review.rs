@@ -9,6 +9,7 @@ use ticad_core::{Op, Session};
 use ticad_edit::review::{
     Anchor, Comment, Reply, Review, ReviewCommit, ReviewSet, Status, anchor_at, anchor_on, anchor_position,
 };
+use ticad_model::annot::Dimension;
 use ticad_model::{ItemKind, Point};
 
 const FOOTPRINT: &str = "11111111-1111-4111-8111-111111111111";
@@ -19,7 +20,9 @@ const BOARD: &str = r#"(kicad_pcb (version 20241229) (generator "pcbnew")
   (footprint "test:R" (layer "F.Cu") (uuid "11111111-1111-4111-8111-111111111111")
     (at 10 20)
     (property "Reference" "R1" (at 0 0 0) (layer "F.SilkS") (uuid "22222222-2222-4222-8222-222222222222"))
-    (pad "1" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (uuid "33333333-3333-4333-8333-333333333333")))
+    (pad "1" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (uuid "33333333-3333-4333-8333-333333333333"))
+    (zone (net 0) (net_name "") (layer "F.Cu") (uuid "zone-in-footprint") (hatch edge 0.5)
+      (polygon (pts (xy 11 21) (xy 13 21) (xy 13 23) (xy 11 23)))))
 )
 "#;
 
@@ -234,4 +237,48 @@ fn bad_commits_and_bad_files_are_refused_without_losing_other_threads() {
     assert_eq!(loaded.comments().count(), 1);
     loaded.save().unwrap();
     assert_eq!(std::fs::read_to_string(tmp.0.join("review/comment-c2.toml")).unwrap(), conflicted);
+}
+
+#[test]
+fn comment_anchors_on_other_object_kinds() {
+    let tmp = TempDir::new("kinds");
+    let path = tmp.board();
+    let mut session = Session::open(&path).unwrap();
+    let pad = "33333333-3333-4333-8333-333333333333";
+    assert_eq!(anchor_on(&session.board, pad), Some(Anchor { x: 11_000_000, y: 20_000_000, object: Some(pad.into()) }));
+    assert_eq!(anchor_on(&session.board, "no-such-object"), None);
+    assert_eq!(anchor_on(&session.board, ""), None);
+
+    session.board.dimensions.push(Dimension {
+        uuid: "dimension".into(),
+        last: [Point::mm(0.0, 0.0), Point::mm(4.0, 2.0)],
+        ..Dimension::default()
+    });
+    let at = |uuid| anchor_on(&session.board, uuid).map(|a| Point::new(a.x, a.y));
+    assert_eq!(at("zone-in-footprint"), Some(Point::mm(12.0, 22.0)));
+    assert_eq!(at("dimension"), Some(Point::mm(2.0, 1.0)));
+}
+
+#[test]
+fn adding_a_record_never_overwrites_a_file_that_did_not_load() {
+    let tmp = TempDir::new("clobber");
+    let path = tmp.board();
+    std::fs::create_dir_all(tmp.0.join("review")).unwrap();
+    let conflicted = "<<<<<<< HEAD\n=======\n>>>>>>> other\n";
+    std::fs::write(tmp.0.join("review/comment-c1.toml"), conflicted).unwrap();
+    let mut set = ReviewSet::open(&path).unwrap();
+    assert!(set.apply(ReviewCommit::AddComment(comment("c1", anchor_at(Point::ZERO)))).is_err());
+    // A thread that arrived after the set was opened, as from `git pull`.
+    std::fs::write(tmp.0.join("review/comment-c2.toml"), conflicted).unwrap();
+    assert!(set.apply(ReviewCommit::AddComment(comment("c2", anchor_at(Point::ZERO)))).is_err());
+    set.save().unwrap();
+    for name in ["comment-c1.toml", "comment-c2.toml"] {
+        assert_eq!(std::fs::read_to_string(tmp.0.join("review").join(name)).unwrap(), conflicted);
+    }
+
+    // Undoing a removal before it is saved is still allowed.
+    set.apply(ReviewCommit::AddComment(comment("c3", anchor_at(Point::ZERO)))).unwrap();
+    set.save().unwrap();
+    let inverse = set.apply(ReviewCommit::RemoveComment { comment: "c3".into() }).unwrap();
+    set.apply(inverse).unwrap();
 }

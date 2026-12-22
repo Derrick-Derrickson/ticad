@@ -121,6 +121,11 @@ fn record_path<T: ReviewRecord>(project_dir: &Path, id: &str) -> Result<PathBuf,
     Ok(project_dir.join(REVIEW_DIR).join(format!("{}{id}.toml", T::PREFIX)))
 }
 
+/// Whether there is a file for the record with `id`, readable or not.
+pub fn record_exists<T: ReviewRecord>(project_dir: &Path, id: &str) -> bool {
+    record_path::<T>(project_dir, id).is_ok_and(|p| p.symlink_metadata().is_ok())
+}
+
 /// Read every record of one kind, ordered by file name. A file that cannot be read or parsed
 /// (for example one with merge conflict markers) is reported in the second list and left alone.
 pub fn read_records<T: ReviewRecord>(project_dir: &Path) -> Result<(Vec<T>, Vec<ReviewFileError>), ReviewFileError> {
