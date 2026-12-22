@@ -3658,6 +3658,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "ticad-agent",
+ "ticad-api",
  "ticad-core",
  "ticad-drc",
  "ticad-dsl",
@@ -3694,6 +3695,19 @@ dependencies = [
  "ticad-render",
  "ticad-zone",
  "ureq",
+]
+
+[[package]]
+name = "ticad-api"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde_json",
+ "ticad-dsl",
+ "ticad-edit",
+ "ticad-engine",
+ "ticad-testkit",
 ]
 
 [[package]]
