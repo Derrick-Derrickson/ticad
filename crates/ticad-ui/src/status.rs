@@ -430,19 +430,28 @@ impl StatusBarState {
                 + cell_spacing * items.len().saturating_sub(1) as f32
         };
 
-        // Drop empty delta spacer first, then non-UIG-015 right indicators, then left items by priority.
+        // Drop non-UIG-015 indicators before any UIG-015 cell, but reclaim an empty delta
+        // spacer before hiding the recovery journal indicator on narrow windows.
         while left_needed(&left_items) > (total_width - right_item_widths(&journal_text, &sw_text, &live_text)).max(0.0) + 0.5 {
-            if let Some(empty_delta_idx) = left_items
+            if sw_text.is_some() {
+                sw_text = None;
+            } else if live_text.is_some() {
+                live_text = None;
+            } else if let Some(drop_idx) = left_items
                 .iter()
-                .position(|item| matches!(item, LeftItem::Fixed { text, drop_priority: 0, .. } if text.is_empty()))
+                .enumerate()
+                .filter(|(_, item)| item.drop_priority() <= 3)
+                .min_by_key(|(_, item)| item.drop_priority())
+                .map(|(idx, _)| idx)
+            {
+                left_items.remove(drop_idx);
+            } else if let Some(empty_delta_idx) = left_items
+                .iter()
+                .position(|item| matches!(item, LeftItem::Fixed { text, .. } if text.is_empty()))
             {
                 left_items.remove(empty_delta_idx);
             } else if journal_text.is_some() {
                 journal_text = None;
-            } else if sw_text.is_some() {
-                sw_text = None;
-            } else if live_text.is_some() {
-                live_text = None;
             } else if !left_items.is_empty() {
                 let drop_idx = left_items
                     .iter()
