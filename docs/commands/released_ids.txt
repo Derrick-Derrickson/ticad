@@ -112,6 +112,8 @@ route.optimise
 route.options
 route.pick
 route.shove
+route.teardrops_add
+route.teardrops_remove
 route.to
 route.toggle_posture
 route.undo

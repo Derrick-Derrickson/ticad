@@ -63,6 +63,7 @@ pub mod route_layers;
 pub mod route_mode;
 pub mod route_optimise;
 pub mod route_sizes;
+pub mod route_teardrop;
 pub mod route_unroute;
 pub mod script;
 pub mod setup;
@@ -201,6 +202,7 @@ pub(crate) fn build_registry_with_macro(
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_fillet::register(&mut reg).expect("route fillet commands");
+    route_teardrop::register(&mut reg).expect("route teardrop commands");
     route_unroute::register(&mut reg).expect("route unroute command");
     route_sizes::register(&mut reg).expect("route sizes commands");
     route_layers::register(&mut reg).expect("route layers commands");
