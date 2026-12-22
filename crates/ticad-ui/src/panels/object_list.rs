@@ -741,8 +741,10 @@ impl Default for ObjectListPanel {
 
 impl ObjectListPanel {
     pub fn new() -> Self {
+        let mut table_state = ItemTableState::new(egui::Id::unique("object_list_table"));
+        table_state.snap_to_whole_rows = true;
         Self {
-            table_state: ItemTableState::new(egui::Id::unique("object_list_table")),
+            table_state,
             table_selection: HashSet::new(),
             worker: None,
             cached_key: None,

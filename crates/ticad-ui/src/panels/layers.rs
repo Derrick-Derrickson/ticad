@@ -390,6 +390,7 @@ impl LayersPanel {
         has_focus: bool,
         tokens: &Tokens,
         theme_name: &str,
+        canvas_bg: ticad_edit::appearance::Color,
         state: &mut ShellState,
     ) -> bool {
         let row_h = tokens.row;
@@ -506,6 +507,10 @@ impl LayersPanel {
         );
         col_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, col_a11y.clone()));
         let swatch = egui::Rect::from_center_size(col_rect.center(), egui::vec2(14.0, 14.0));
+        // Paint the canvas background behind the swatch so translucent layers (like F.Mask)
+        // match the canvas colour and do not shift between dark and light UI themes.
+        let canvas_bg_c32 = user_colour([canvas_bg.r, canvas_bg.g, canvas_bg.b, 255]);
+        ui.painter().rect_filled(swatch, tokens.radius, canvas_bg_c32);
         let c32 = user_colour([row.color.r, row.color.g, row.color.b, row.color.a]);
         ui.painter().rect_filled(swatch, tokens.radius, c32);
         ui.painter().rect_stroke(
@@ -799,6 +804,17 @@ impl Panel for LayersPanel {
             &tokens,
             &tr!("layers-col-name", context: "Layers table header: layer name"),
             90.0,
+        )
+        .max(
+            ui.fonts_mut(|f| {
+                f.layout_no_wrap(
+                    "B.Silkscreen".to_owned(),
+                    tokens.text_small.clone(),
+                    tokens.fg_text,
+                )
+                .size()
+                .x
+            }) + tokens.space_s,
         );
         let type_min_w = header_col_width(
             ui,
@@ -851,6 +867,7 @@ impl Panel for LayersPanel {
                         has_focus,
                         &tokens,
                         &theme_name,
+                        theme.background,
                         state,
                     ) {
                         any_focused = true;
