@@ -1119,19 +1119,21 @@ pub enum Outline {
     Poly(Vec<(f64, f64)>),
 }
 
-/// What makes a rule area more than a keep-out: its keep-in mark, its height limits and its room
-/// binding. The default is a plain keep-out.
+/// What makes a rule area more than a keep-out: its keep-in mark, its height limits, its room
+/// binding and its step-stencil thickness. The default is a plain keep-out.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AreaMark {
     pub keep_in: Option<KeepIn>,
     pub height: Option<HeightLimit>,
     pub room: Option<RoomBinding>,
+    /// Stencil thickness of a step-stencil zone (REQ_OUT_090).
+    pub stencil: Option<ticad_model::Nm>,
 }
 
 impl AreaMark {
     /// Set the keep-in mark and height data on a zone (the keep-out flags stay as they are).
     fn apply_to(&self, zone: &mut Zone) {
-        if self.keep_in.is_none() && self.height.is_none() {
+        if self.keep_in.is_none() && self.height.is_none() && self.stencil.is_none() {
             return;
         }
         let k = zone.keepout.get_or_insert_with(Keepout::default);
@@ -1371,6 +1373,15 @@ impl Engine {
                 _ => {}
             }
         }
+        if let Some(t) = mark.stencil {
+            if t <= 0 {
+                return Err(EngineError("a step-stencil zone needs a thickness above zero".into()));
+            }
+            let sides = ["F.Cu", "F.Paste", "B.Cu", "B.Paste"];
+            if !layers.iter().any(|l| sides.contains(&l.as_str())) {
+                return Err(EngineError("a step-stencil zone goes on F.Paste, B.Paste, F.Cu or B.Cu".into()));
+            }
+        }
         if layers.is_empty() {
             return Err(EngineError("a zone needs at least one layer".into()));
         }
@@ -1522,6 +1533,11 @@ impl Engine {
             let mut rooms = self.board()?.rooms.clone();
             rooms.insert(uuid.clone(), room.clone());
             group.push(Op::SetRooms(rooms));
+        }
+        if let (Some(thickness), Some(uuid)) = (mark.stencil, zone_uuid.as_ref()) {
+            let mut steps = self.board()?.stencil_steps.clone();
+            steps.insert(uuid.clone(), thickness);
+            group.push(Op::SetBoardPart(ticad_core::ops::BoardPart::StencilSteps(steps)));
         }
         if net.is_some()
             && let Some(uuid) = zone_uuid.as_deref()

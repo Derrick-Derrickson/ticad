@@ -5,7 +5,8 @@
 //! Every rule area is a zone flagged with `Zone::keepout`: its object-type flags are the
 //! keep-out, its `keep_in` mark makes it a placement or routing keep-in as well, and its
 //! `height` makes it a height area. A keep-in or height area is therefore the same object as a
-//! keep-out, not a separate list. KiCad has no node for the keep-in mark or the height limits,
+//! keep-out, not a separate list. A step-stencil zone is a rule area with a stencil thickness,
+//! kept in `Board::stencil_steps` and stored as `ticad:stencil_step`. KiCad has no node for the keep-in mark or the height limits,
 //! so they are stored on the board as extension properties keyed by zone uuid: `ticad:keep_in`
 //! maps to `placement` or `routing`, and `ticad:height_limit` maps to the top and bottom
 //! ranges (see [`read`] and [`write`]). The zone's outline stays in the KiCad zone node.
@@ -23,6 +24,8 @@ use ticad_sexpr::Sexpr;
 pub const KEY: &str = "keep_in";
 /// Board-level extension property holding the height limits, keyed by zone uuid.
 pub const HEIGHT_KEY: &str = "height_limit";
+/// Board-level extension property holding the step-stencil thicknesses, keyed by zone uuid.
+pub const STENCIL_KEY: &str = "stencil_step";
 /// Board-level extension property holding per-layer zone cut-outs, keyed by zone uuid.
 pub const CUTOUTS_KEY: &str = "zone_cutouts";
 
@@ -192,6 +195,15 @@ pub struct HeightLimit {
 }
 
 impl Board {
+    /// The step-stencil zones of the board, in zone order: each rule area with a stencil
+    /// thickness, and that thickness.
+    pub fn step_stencil_zones(&self) -> Vec<(RuleArea, Nm)> {
+        self.zones
+            .iter()
+            .filter_map(|z| Some((RuleArea::from_zone(z)?, *self.stencil_steps.get(&z.uuid)?)))
+            .collect()
+    }
+
     /// The height limit that applies to a component at `p` on `side`: the largest minimum and
     /// the smallest maximum of the height areas whose outline contains `p`. No limit is the
     /// default.
@@ -322,12 +334,30 @@ fn marks(b: &Board) -> BTreeMap<String, KeepIn> {
     b.zones.iter().filter_map(|z| z.keepout.as_ref()?.keep_in.map(|k| (z.uuid.clone(), k))).collect()
 }
 
+/// Step-stencil thicknesses of the board's zones; an entry whose zone is gone is left out.
+fn stencils(b: &Board) -> BTreeMap<String, Nm> {
+    b.zones
+        .iter()
+        .filter_map(|z| Some((z.uuid.clone(), *b.stencil_steps.get(&z.uuid)?)))
+        .collect()
+}
+
+fn read_stencils(b: &mut Board, root: &Sexpr) {
+    let Some(Value::Map(m)) = ext::get_value(root, STENCIL_KEY) else { return };
+    for z in b.zones.iter_mut() {
+        let Some(Value::Length(t)) = m.get(&z.uuid) else { continue };
+        b.stencil_steps.insert(z.uuid.clone(), *t);
+        z.keepout.get_or_insert_with(Default::default);
+    }
+}
+
 /// Read the keep-in marks, the height data and the room bindings into the zones of `b`, which must
 /// already be read. A mark or height on a zone that has no keepout flags starts a keepout with no
 /// flags set, so it survives a save. Absent data leaves the zones and the rooms as they are.
 pub fn read(b: &mut Board, root: &Sexpr) {
     read_marks(b, root);
     read_heights(b, root);
+    read_stencils(b, root);
     if let Some(v) = ext::get_value(root, ROOMS_KEY) {
         b.rooms = rooms_from(&v);
     }
@@ -396,6 +426,7 @@ fn read_marks(b: &mut Board, root: &Sexpr) {
 pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     write_marks(b, root)?;
     write_cutouts(b, root)?;
+    write_stencils(b, root)?;
     let rule_zones: std::collections::HashSet<&str> =
         b.zones.iter().filter(|z| z.keepout.is_some()).map(|z| z.uuid.as_str()).collect();
     let rooms: BTreeMap<String, RoomBinding> = b
@@ -409,6 +440,16 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
         return Ok(());
     }
     ext::set_value(root, ROOMS_KEY, &rooms_value(&rooms))
+}
+
+fn write_stencils(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
+    let m = stencils(b);
+    if m.is_empty() {
+        ext::remove(root, STENCIL_KEY);
+        return Ok(());
+    }
+    let m = m.into_iter().map(|(u, t)| (u, Value::Length(t))).collect();
+    ext::set_value(root, STENCIL_KEY, &Value::Map(m))
 }
 
 fn write_cutouts(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
@@ -458,10 +499,12 @@ fn write_marks(b: &Board, root: &mut Sexpr) -> Result<(), ExtError> {
     ext::set_value(root, HEIGHT_KEY, &Value::Map(h))
 }
 
-/// True if the keep-in marks, the height data, the rooms or the zone cut-outs differ between `a` and `b`.
+/// True if the keep-in marks, the height data, the rooms, the step-stencil
+/// thicknesses or the zone cut-outs differ between `a` and `b`.
 pub fn changed(a: &Board, b: &Board) -> bool {
     marks(a) != marks(b)
         || heights(a) != heights(b)
+        || stencils(a) != stencils(b)
         || a.rooms != b.rooms
         || a.zone_cutouts != b.zone_cutouts
 }

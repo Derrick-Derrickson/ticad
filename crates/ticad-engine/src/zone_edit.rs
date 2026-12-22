@@ -267,6 +267,8 @@ impl Engine {
             let mut cutouts_changed = false;
             let mut degassing = b.zone_degassing.clone();
             let mut degas_changed = false;
+            let mut steps = b.stencil_steps.clone();
+            let mut steps_changed = false;
             let mut need_fill = false;
             for src in &zones {
                 let mut dup = (*src).clone();
@@ -282,6 +284,10 @@ impl Engine {
                 if let Some(d) = b.zone_degassing.get(&src.uuid) {
                     degassing.insert(dup.uuid.clone(), *d);
                     degas_changed = true;
+                }
+                if let Some(t) = b.stencil_steps.get(&src.uuid) {
+                    steps.insert(dup.uuid.clone(), *t);
+                    steps_changed = true;
                 }
                 if let Some(src_cutouts) = b.zone_cutouts.get(&src.uuid) {
                     let mut dup_cutouts = Vec::new();
@@ -305,6 +311,9 @@ impl Engine {
             }
             if degas_changed {
                 ops.push(Op::SetBoardPart(BoardPart::ZoneDegassing(degassing)));
+            }
+            if steps_changed {
+                ops.push(Op::SetBoardPart(BoardPart::StencilSteps(steps)));
             }
             (ops, zones.len(), need_fill)
         };

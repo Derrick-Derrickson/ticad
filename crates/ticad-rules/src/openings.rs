@@ -164,7 +164,8 @@ pub fn grow_pad_checked(p: &Pad, layer: LayerId, d: Nm) -> Option<Cow<'_, Pad>> 
     Some(Cow::Owned(Pad { shape, size, ..base }))
 }
 
-fn prim_to_polys(prim: &Prim, out: &mut Polys) {
+/// Append the area a geometry primitive covers to `out`.
+pub fn prim_to_polys(prim: &Prim, out: &mut Polys) {
     match prim {
         Prim::Poly { pts } if pts.len() >= 3 => out.push_ring(pts),
         Prim::Cap { a, b, r } if *r > 0.0 => {

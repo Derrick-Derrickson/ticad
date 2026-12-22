@@ -1,6 +1,7 @@
-//! Rule areas as one command, `area.add kind layers outline [k=v ...]`, for four kinds: keep-out
+//! Rule areas as one command, `area.add kind layers outline [k=v ...]`, for five kinds: keep-out
 //! (forbids object types, as `zone.keepout` does), keep-in (placement or routing stays inside),
-//! height (component height limits per side) and room (the footprints of a sheet, class or group).
+//! height (component height limits per side), room (the footprints of a sheet, class or group) and
+//! stencil (a step-stencil zone with its stencil thickness).
 //! The outline takes the forms of `zone.add`. `zone.keepout` is the keep-out form, through `add_kind`.
 
 use super::reply;
@@ -22,7 +23,7 @@ fn list(name: &str, ty: ParamType) -> ParamSpec {
 }
 
 /// The keys that belong to the area kinds rather than to the zone settings.
-const AREA_KEYS: [&str; 6] = ["keep", "top", "bottom", "sheet", "class", "group"];
+const AREA_KEYS: [&str; 7] = ["keep", "top", "bottom", "sheet", "class", "group", "thickness"];
 
 /// A `min,max` height range in mm; an empty end is no limit on that end.
 fn range(key: &str, v: &str) -> Result<HeightRange, String> {
@@ -41,7 +42,7 @@ fn add(e: &mut Engine, p: &Params) -> Reply {
     add_kind(e, p.str("kind").unwrap_or(""), p)
 }
 
-/// Add a rule area of `kind` (`keepout`, `keep-in`, `height` or `room`) with the other parameters
+/// Add a rule area of `kind` (`keepout`, `keep-in`, `height`, `room` or `stencil`) with the other parameters
 /// of `area.add`. `zone.keepout` calls this with `keepout`, so both give the same area.
 pub(crate) fn add_kind(e: &mut Engine, kind: &str, p: &Params) -> Reply {
     let kind = kind.to_ascii_lowercase().replace('_', "-");
@@ -132,19 +133,31 @@ fn kind_mark(kind: &str, z: &mut ZoneSettings, kv: &[&str]) -> Result<AreaMark, 
             };
             Ok(AreaMark { room: Some(room), ..AreaMark::default() })
         }
-        other => Err(format!("area kind '{other}': use keepout, keep-in, height or room")),
+        "stencil" => {
+            plain(&["thickness"])?;
+            allow_all(z);
+            let v = get("thickness").ok_or("a step-stencil zone needs thickness=MM")?;
+            let t = v
+                .trim_end_matches("mm")
+                .parse::<f64>()
+                .ok()
+                .filter(|t| t.is_finite() && *t > 0.0)
+                .ok_or_else(|| format!("thickness={v}: give a thickness above zero in mm"))?;
+            Ok(AreaMark { stencil: Some(mm_f64(t)), ..AreaMark::default() })
+        }
+        other => Err(format!("area kind '{other}': use keepout, keep-in, height, room or stencil")),
     }
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("area.add", "Add Rule Area");
-    s.description = "Add a rule area on `layers` (comma-separated), bounded by `rect`, `points` or bare corner words as zone.add. `kind` is keepout (also `zone.keepout`, which is this form with kind keepout) (forbids tracks=no vias=no pads=yes pour=no footprints=yes), keep-in (keep=placement or keep=routing: parts or tracks must stay inside), height (top=MIN,MAX and/or bottom=MIN,MAX in mm, an empty end is no limit) or room (exactly one of sheet=/Ch1/, class=NAME, group=UUID, whose footprints the room selects); name=N names it; one undo step.".into();
+    s.description = "Add a rule area on `layers` (comma-separated), bounded by `rect`, `points` or bare corner words as zone.add. `kind` is keepout (also `zone.keepout`, which is this form with kind keepout) (forbids tracks=no vias=no pads=yes pour=no footprints=yes), keep-in (keep=placement or keep=routing: parts or tracks must stay inside), height (top=MIN,MAX and/or bottom=MIN,MAX in mm, an empty end is no limit) or room (exactly one of sheet=/Ch1/, class=NAME, group=UUID, whose footprints the room selects) or stencil (a step-stencil zone, thickness=MM, on F.Paste or B.Paste); name=N names it; one undo step.".into();
     s.keywords = vec!["rule area".into(), "keep out".into(), "keep in".into(), "height".into(), "room".into(), "placement".into()];
     s.menu = Some("Edit/Add area".into());
     s.params = vec![
-        ParamSpec::required("kind", ParamType::Text).doc("keepout, keep-in, height or room."),
+        ParamSpec::required("kind", ParamType::Text).doc("keepout, keep-in, height, room or stencil."),
         ParamSpec::required("layers", ParamType::TextList).doc("Layers, e.g. [\"F.Cu\"] or \"F.Cu,B.Cu\"."),
-        text_or("settings").rest().doc("Bare corner words (X0,Y0 X1,Y1 or poly X,Y ...) and key=value words: tracks= vias= pads= pour= footprints= for keepout; keep=placement|routing for keep-in; top=MIN,MAX bottom=MIN,MAX for height; sheet=, class= or group= for room; name=N."),
+        text_or("settings").rest().doc("Bare corner words (X0,Y0 X1,Y1 or poly X,Y ...) and key=value words: tracks= vias= pads= pour= footprints= for keepout; keep=placement|routing for keep-in; top=MIN,MAX bottom=MIN,MAX for height; sheet=, class= or group= for room; thickness=MM for stencil; name=N."),
         list("rect", ParamType::NumList).doc("Rectangle [x0, y0, x1, y1] in mm (default: the board outline)."),
         list("points", ParamType::PointList).doc("Or a polygon [[x, y], ...] in mm."),
     ];

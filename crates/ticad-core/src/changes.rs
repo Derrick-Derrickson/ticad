@@ -380,7 +380,8 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
         | Op::SetBoardPart(crate::ops::BoardPart::NeverMoved(_))
         | Op::SetBoardPart(crate::ops::BoardPart::Bundles(_))
         | Op::SetBoardPart(crate::ops::BoardPart::RouteLayerPairs(_))
-        | Op::SetBoardPart(crate::ops::BoardPart::Waivers(_)) => {}
+        | Op::SetBoardPart(crate::ops::BoardPart::Waivers(_))
+        | Op::SetBoardPart(crate::ops::BoardPart::StencilSteps(_)) => {}
         // Settings are not described per layer.
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) | Op::SetLocked { .. } => return false,
     }
