@@ -1,0 +1,12 @@
+[package]
+name = "ticad-lib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-core = { path = "../ticad-core" }
+ticad-model = { path = "../ticad-model" }
+ticad-platform = { path = "../ticad-platform" }
+ticad-project = { path = "../ticad-project" }
+ticad-sexpr = { path = "../ticad-sexpr" }
