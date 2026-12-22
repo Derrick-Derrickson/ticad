@@ -6,6 +6,7 @@
 pub mod altium;
 pub mod layermap;
 pub mod netlist;
+pub mod odb;
 pub mod report;
 pub mod tiny;
 
