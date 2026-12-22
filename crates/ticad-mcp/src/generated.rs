@@ -5,6 +5,7 @@ use serde_json::{json, Value as Json};
 use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::handle::EngineHandle;
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::Engine;
 
 /// Tool name of a command: its `mcp_name`, else the ID with `.` replaced by `_`.
@@ -154,13 +155,13 @@ fn answers_from_snapshot(spec: &CommandSpec) -> bool {
 /// `None` when no command has that tool name.
 pub fn call(reg: &Registry, handle: &EngineHandle, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
     let spec = reg.iter().find(|s| tool_name(s) == name)?;
-    let reply = match to_params(spec, args) {
+    let reply = with_origin(Origin::Mcp, || match to_params(spec, args) {
         // A read-only command is answered from the newest snapshot, so it never waits behind a
         // job or a slow command on the commit thread.
         Ok(p) if answers_from_snapshot(spec) => handle.invoke_read(&spec.id, p),
         Ok(p) => handle.invoke_wait(&spec.id, p),
         Err(m) => ticad_engine::Reply::error(format!("{}: {m}", spec.id)),
-    };
+    });
     crate::to_result(Ok(reply)).ok()
 }
 
@@ -169,7 +170,7 @@ pub fn call(reg: &Registry, handle: &EngineHandle, name: &str, args: Option<&Jso
 pub fn call_engine(reg: &Registry, engine: &mut Engine, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
     let spec = reg.iter().find(|s| tool_name(s) == name)?;
     let reply = match to_params(spec, args) {
-        Ok(p) => reg.invoke(engine, &spec.id, p),
+        Ok(p) => with_origin(Origin::Mcp, || reg.invoke(engine, &spec.id, p)),
         Err(m) => ticad_engine::Reply::error(format!("{}: {m}", spec.id)),
     };
     crate::to_result(Ok(reply)).ok()

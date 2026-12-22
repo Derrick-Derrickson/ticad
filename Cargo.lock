@@ -3789,6 +3789,7 @@ dependencies = [
  "ticad-sexpr",
  "ticad-testkit",
  "toml",
+ "uuid",
 ]
 
 [[package]]

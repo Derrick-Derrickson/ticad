@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use ticad_dsl::{LineResult, StreamExec};
 use ticad_edit::{CommandSpec, Registry};
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::Engine;
 
 pub const SYSTEM: &str = include_str!("system.md");
@@ -257,7 +258,7 @@ impl<M: Model> Agent<M> {
     /// As `run`; with `accept` false the run is discarded and the board of `engine` is unchanged.
     pub fn run_then(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str), accept: bool) -> RunStats {
         let title = self.title.clone();
-        on_branch(engine, &title, accept, |work| self.run_turns(work, log))
+        on_branch(engine, &title, accept, |work| with_origin(Origin::Agent, || self.run_turns(work, log)))
     }
 
     fn run_turns(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {

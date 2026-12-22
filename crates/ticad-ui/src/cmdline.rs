@@ -9,6 +9,7 @@ use ticad_dsl::Tl;
 use ticad_edit::console_echo::ConsoleEchoRecord;
 use ticad_edit::Registry;
 use ticad_engine::command::{Dispatch, Params};
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::Reply;
 
 use crate::app::ShellState;
@@ -354,7 +355,7 @@ fn submit_current_line(state: &mut ShellState) {
         Some(res) => {
             if let Some((id, params)) = adapter.captured {
                 state.cmdline.clear_error();
-                state.send_command_from_cmdline(&id, params);
+                with_origin(Origin::Tl, || state.send_command_from_cmdline(&id, params));
             } else if res.reply.is_error {
                 set_and_echo_error(state, &raw, res.reply.text);
             } else {

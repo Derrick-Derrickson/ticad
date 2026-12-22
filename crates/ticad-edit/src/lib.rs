@@ -74,6 +74,7 @@ pub mod tool_state;
 pub mod tools;
 pub mod touchpad;
 pub mod units;
+pub mod usage;
 pub mod view;
 pub mod view_autopan;
 pub mod view_config;
@@ -136,6 +137,7 @@ pub use tools::{
     VERTEX_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
+pub use usage::{UsageCount, UsageHandle, UsageRecord};
 pub use view::{ScreenPoint, ViewportSize};
 pub use view_fit::ZoomRectTool;
 pub use workspace::{PanelToggleEntry, WorkspaceHandle};

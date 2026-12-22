@@ -15,6 +15,7 @@ use crate::layer_cmds::LayerChangeHandle;
 use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
 use crate::origin::RelativeOriginHandle;
+use crate::usage::{opted_in, UsageHandle};
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::prefs_profiles::ProfileStoreHandle;
@@ -176,6 +177,7 @@ pub struct Registry {
     violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
     console_echo: ConsoleEchoHandle,
+    usage: UsageHandle,
 }
 
 impl Default for Registry {
@@ -225,6 +227,7 @@ impl Default for Registry {
             violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
             console_echo: ConsoleEchoHandle::default(),
+            usage: UsageHandle::default(),
         }
     }
 }
@@ -444,6 +447,11 @@ impl Registry {
         self.next_unrouted.clone()
     }
 
+    /// The usage-data recorder (REQ_UI_275).
+    pub fn usage(&self) -> UsageHandle {
+        self.usage.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -613,6 +621,7 @@ impl Registry {
         let short_line = crate::tl::format_line_short(self, &e.spec.id, &bound).ok().flatten();
         let title = format!("{}: {line}", e.spec.title);
         let mark = engine.session.as_mut().map(|s| s.begin_scope());
+        let counting = opted_in(&self.prefs);
         // A handler that panics must not leave the scope open: the scope is rolled back and the
         // panic continues to the caller.
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (e.handler)(engine, &bound)));
@@ -641,6 +650,17 @@ impl Registry {
             warning: reply.warning.clone(),
             is_error: reply.is_error,
         });
+        // Counted only when opted in both before and after, so neither the command that turns
+        // the preference on nor the one that turns it off is counted.
+        if counting {
+            if opted_in(&self.prefs) {
+                let origin = ticad_engine::invocation::current().unwrap_or_default();
+                self.usage.count(&e.spec.id, origin);
+            } else {
+                // This command opted out: what has not been sent is deleted.
+                let _ = self.usage.clear();
+            }
+        }
         if !reply.is_error {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);
