@@ -194,7 +194,8 @@ struct SpanRenderJob<'a> {
 /// Generate all Excellon drill files for `board`, grouped by span (through, blind, buried,
 /// micro via, back-drill, and post-machining per side).
 ///
-/// On a 2-layer board (or any board with only through-hole spans and no back-drills), the
+/// On a 2-layer board (or any board with only through-hole spans, no back-drills and no
+/// post-machining), the
 /// emitted filenames and contents are identical to the stage 1 PTH/NPTH output.
 pub fn generate_drill_files(
     board: &Board,

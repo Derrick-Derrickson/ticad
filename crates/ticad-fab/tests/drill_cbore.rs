@@ -9,7 +9,7 @@ use ticad_fab::drill::spans::generate_drill_files;
 use ticad_fab::drill::{
     generate_gerber_drill_files, DrillMap, DrillMapPrimitive, DrillTable, GerberDrillSettings,
 };
-use ticad_model::board::{Board, Drill, DrillInfo, Footprint, NetId, Pad, PadKind, PadShape};
+use ticad_model::board::{Board, Drill, DrillInfo, Footprint, NetId, Pad, PadKind, PadShape, Via};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::padstack::{Face, Padstack, PostMachining, PostMachiningMode};
 use ticad_model::stack::LayerStack;
@@ -207,4 +207,47 @@ fn req_brd_045_counterbore_and_countersink_in_drill_files_and_table() {
             tool.number
         );
     }
+}
+
+/// Vias are machined too, a countersink without an angle is not written as 0 degrees, a feature
+/// that cannot be machined is left out, and a board without features keeps its old report.
+// req: REQ_BRD_045
+#[test]
+fn req_brd_045_via_features_incomplete_features_and_boards_without_any() {
+    let post = |mode, size, depth, angle| PostMachining { face: Face::Top, mode, size, depth, angle };
+    let mut b = board();
+    b.footprints[0].pads = vec![
+        pad("1", 10_000_000, post(PostMachiningMode::Counterbore, 0, 1_000_000, 0.0)),
+        pad("2", 20_000_000, post(PostMachiningMode::Counterbore, 6_000_000, 0, 0.0)),
+    ];
+    let plain = DrillTable::from_board(&b, 0);
+    assert!(plain.tools().iter().all(|t| t.post_machining.is_none()));
+    assert!(!render_text(&plain, "cb", ReportUnits::Mm).contains("Feature"));
+    assert!(render_csv(&plain, ReportUnits::Mm).lines().next().unwrap().ends_with(",Back-Drill"));
+    let map = DrillMap::from_board(&b, &plain, ReportUnits::Mm);
+    assert!(!map.primitives().iter().any(|p| matches!(p, DrillMapPrimitive::Text { text, .. } if text == "Feature")));
+
+    let mut via = Via {
+        pos: Point::new(5_000_000, 5_000_000),
+        size: 600_000,
+        drill: 300_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: NetId::NONE,
+        locked: false,
+        unused: Default::default(),
+        padstack: Padstack::default(),
+        uuid: "via-1".into(),
+        drill_info: DrillInfo::default(),
+    };
+    via.padstack.post_machining = vec![post(PostMachiningMode::Countersink, 800_000, 200_000, 0.0)];
+    b.vias.push(via);
+    let table = DrillTable::from_board(&b, 0);
+    let tool = table.tools().iter().find(|t| t.post_machining.is_some()).expect("via countersink");
+    assert_eq!((tool.quantity, tool.tool_size), (1, 800_000));
+    let text = render_text(&table, "cb", ReportUnits::Mm);
+    assert!(text.contains("Top countersink, depth 0.2000 mm") && !text.contains("deg"), "{text}");
+    let files = generate_drill_files(&b, "cb", Point::ZERO, &ExcellonSettings::default()).expect("drill files");
+    let (_, top) = files.iter().find(|(n, _)| n == "cb-top-post-machining.drl").expect("top file");
+    assert!(top.contains("diameter=0.8 mm, depth=0.2 mm\n") && !top.contains("angle"), "{top}");
+    assert!(top.contains("X5Y-5\n"), "{top}");
 }

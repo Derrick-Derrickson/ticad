@@ -21,7 +21,8 @@ pub struct PostMachiningInfo {
     pub mode: PostMachiningMode,
     /// Depth below the face.
     pub depth: Nm,
-    /// Included angle of a countersink in thousandths of a degree; zero for a counterbore.
+    /// Included angle of a countersink in thousandths of a degree; zero for a counterbore or a
+    /// countersink whose angle the board does not give.
     pub angle_mdeg: i64,
 }
 
@@ -29,6 +30,11 @@ impl PostMachiningInfo {
     /// The included angle in degrees.
     pub fn angle_degrees(&self) -> f64 {
         self.angle_mdeg as f64 / 1000.0
+    }
+
+    /// The angle to write in an output: `None` if there is none, so no output says "0 deg".
+    fn stated_angle(&self) -> Option<f64> {
+        (self.angle_mdeg > 0).then(|| self.angle_degrees())
     }
 
     /// Top before bottom, then counterbore before countersink, then depth and angle.
@@ -96,7 +102,7 @@ pub(crate) fn file_stem(span: DrillSpan) -> &'static str {
     }
 }
 
-/// `TF.FileFunction` of one side's file. Gerber X2 has no counterbore function, so it is `Other`.
+/// `TF.FileFunction` of one side's file: `Other`, with `PostMachining` and the side.
 pub(crate) fn file_function(span: DrillSpan) -> String {
     let side = match span_face(span) {
         Face::Top => "Top",
@@ -119,10 +125,11 @@ pub(crate) fn excellon_comment(tool: usize, size: Nm, p: &PostMachiningInfo, uni
         ExcellonUnits::Mm => "mm",
         ExcellonUnits::Inch => "in",
     };
-    let (mode, angle) = match p.mode {
-        PostMachiningMode::Counterbore => ("Counterbore", String::new()),
-        PostMachiningMode::Countersink => ("Countersink", format!(", angle={} deg", p.angle_degrees())),
+    let mode = match p.mode {
+        PostMachiningMode::Counterbore => "Counterbore",
+        PostMachiningMode::Countersink => "Countersink",
     };
+    let angle = p.stated_angle().map_or(String::new(), |a| format!(", angle={a} deg"));
     format!(
         "; {mode} T{tool}: face={}, diameter={} {unit}{angle}, depth={} {unit}",
         face_name(p.face),
@@ -136,8 +143,10 @@ pub(crate) fn describe(p: Option<&PostMachiningInfo>, units: ReportUnits) -> Str
     let Some(p) = p else { return "-".into() };
     let depth = format_unit_value(p.depth, units);
     let face = face_name(p.face);
-    match p.mode {
-        PostMachiningMode::Counterbore => format!("{face} counterbore, depth {depth}"),
-        PostMachiningMode::Countersink => format!("{face} countersink, {} deg, depth {depth}", p.angle_degrees()),
-    }
+    let mode = match p.mode {
+        PostMachiningMode::Counterbore => "counterbore",
+        PostMachiningMode::Countersink => "countersink",
+    };
+    let angle = p.stated_angle().map_or(String::new(), |a| format!(", {a} deg"));
+    format!("{face} {mode}{angle}, depth {depth}")
 }
