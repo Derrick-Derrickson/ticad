@@ -1,0 +1,96 @@
+//! The `git.*` commands through tl and the MCP server (T4.010, REQ_UI_240, ARCH_IO_007).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use ticad_edit::commands::registry;
+use ticad_engine::Engine;
+use ticad_mcp::TicadServer;
+
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A copy of a corpus board in a temporary directory, open on an engine with the registry.
+fn project(tag: &str) -> (TempDir, Engine) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    let dir = std::env::temp_dir().join(format!("ticad_vcs_cmd_{}_{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let guard = TempDir(dir.clone());
+    let board = dir.join("pic_programmer.kicad_pcb");
+    std::fs::copy(source, &board).unwrap();
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&board).unwrap();
+    (guard, e)
+}
+
+/// The identity goes into the repository's own configuration, so the user's is not needed.
+fn identity(dir: &Path) {
+    let config = dir.join(".git/config");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[user]\n\tname = Test Author\n\temail = author@example.invalid\n");
+    std::fs::write(config, text).unwrap();
+}
+
+fn tl(e: &mut Engine, line: &str) -> String {
+    let r = ticad_dsl::exec_line(e, line).expect("a command").reply;
+    assert!(!r.is_error, "{line}: {}", r.text);
+    r.text
+}
+
+fn mcp(server: &TicadServer, tool: &str, args: serde_json::Value) -> String {
+    let result = server.call_generated(tool, args.as_object()).unwrap_or_else(|| panic!("no MCP tool {tool}"));
+    let v = serde_json::to_value(&result).unwrap();
+    let text = v["content"][0]["text"].as_str().unwrap_or_default().to_owned();
+    assert!(!v["isError"].as_bool().unwrap_or(false), "{tool}: {text}");
+    text
+}
+
+// req: REQ_UI_240
+#[test]
+fn vcs_commands_run_from_tl_and_mcp() {
+    let (dir, mut e) = project("tl");
+    assert!(tl(&mut e, "git.status").contains("not in a Git repository"));
+    tl(&mut e, "git.init");
+    identity(&dir.0);
+    assert_eq!(tl(&mut e, "git.log"), "no commits yet");
+    assert!(tl(&mut e, "git.status").contains("?? pic_programmer.kicad_pcb"));
+    assert_eq!(tl(&mut e, "git.stage pic_programmer.kicad_pcb"), "staged 1 file");
+    assert!(tl(&mut e, "git.status").contains("A  pic_programmer.kicad_pcb"));
+    assert_eq!(tl(&mut e, "git.unstage pic_programmer.kicad_pcb"), "unstaged 1 file");
+    tl(&mut e, "git.stage .");
+    assert!(tl(&mut e, "git.commit \"Add the board\"").starts_with("committed "));
+    assert!(tl(&mut e, "git.log").ends_with("Test Author  Add the board"));
+
+    let (dir, e) = project("mcp");
+    let handle = ticad_mcp::spawn_engine(e);
+    let server = TicadServer::shared(handle.clone());
+    mcp(&server, "git_init", serde_json::json!({}));
+    identity(&dir.0);
+    assert!(mcp(&server, "git_status", serde_json::json!({})).contains("?? pic_programmer.kicad_pcb"));
+    mcp(&server, "git_stage", serde_json::json!({"path": "."}));
+    mcp(&server, "git_unstage", serde_json::json!({"path": "."}));
+    mcp(&server, "git_stage", serde_json::json!({"path": "pic_programmer.kicad_pcb"}));
+    mcp(&server, "git_commit", serde_json::json!({"message": "Add the board"}));
+    assert!(mcp(&server, "git_log", serde_json::json!({"limit": 5})).ends_with("Test Author  Add the board"));
+    let _ = handle.close_clean();
+}
+
+#[test]
+fn git_commands_warn_about_unsaved_edits_and_leave_the_history_alone() {
+    let (dir, mut e) = project("unsaved");
+    tl(&mut e, "git.init");
+    identity(&dir.0);
+    let before = e.s().unwrap().history().len();
+    tl(&mut e, "git.stage .");
+    tl(&mut e, "git.commit first");
+    assert_eq!(e.s().unwrap().history().len(), before);
+    tl(&mut e, "place.move U3 x=140 y=60");
+    let r = ticad_dsl::exec_line(&mut e, "git.status").unwrap().reply;
+    assert!(r.warning.is_some_and(|w| w.contains("unsaved")));
+}

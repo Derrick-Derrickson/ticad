@@ -729,6 +729,8 @@ fn commands_query_make_no_commit() {
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("plot.layers", Params::new()),
+        ("git.status", Params::new()),
+        ("git.log", Params::new()),
         ("lib.table_list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("guide.list", Params::new()),

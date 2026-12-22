@@ -462,3 +462,9 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+git.init
+git.status
+git.stage
+git.unstage
+git.commit
+git.log
