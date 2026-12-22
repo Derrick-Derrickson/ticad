@@ -58,6 +58,7 @@ pub struct Session {
     saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
     saved_rule_severities: std::collections::BTreeMap<String, String>,
     saved_waivers: String,
+    saved_revision: ticad_model::RevisionInfo,
     saved_auto_refill: bool,
     /// The Default class values and rule minimums last written to the project file; `None`
     /// for a board from an importer, whose first save writes them whatever they are.
@@ -284,6 +285,7 @@ impl Session {
         let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
         let saved_rule_severities = board.rules.rule_severities.clone();
         let saved_waivers = board.waivers.clone();
+        let saved_revision = board.project_revision.clone();
         let saved_auto_refill = board.auto_refill;
         let saved_board_rules = Some(netfile::BoardRuleState::of(&board.rules));
         let saved_rules = board.custom_rules.clone();
@@ -297,6 +299,7 @@ impl Session {
             saved_mask_rules,
             saved_rule_severities,
             saved_waivers,
+            saved_revision,
             saved_auto_refill,
             saved_board_rules,
             saved_rules,
@@ -349,6 +352,7 @@ impl Session {
         let saved_mask_rules = (orig_board.rules.min_mask_web, orig_board.rules.mask_to_copper_clearance);
         let saved_rule_severities = orig_board.rules.rule_severities.clone();
         let saved_waivers = orig_board.waivers.clone();
+        let saved_revision = orig_board.project_revision.clone();
         let saved_auto_refill = orig_board.auto_refill;
         let saved_board_rules = None;
         let saved_rules = orig_board.custom_rules.clone();
@@ -362,6 +366,7 @@ impl Session {
             saved_mask_rules,
             saved_rule_severities,
             saved_waivers,
+            saved_revision,
             saved_auto_refill,
             saved_board_rules,
             saved_rules,
@@ -427,6 +432,7 @@ impl Session {
             saved_mask_rules: self.saved_mask_rules,
             saved_rule_severities: self.saved_rule_severities.clone(),
             saved_waivers: self.saved_waivers.clone(),
+            saved_revision: self.saved_revision.clone(),
             saved_auto_refill: self.saved_auto_refill,
             saved_board_rules: self.saved_board_rules.clone(),
             saved_rules: self.saved_rules.clone(),
@@ -471,6 +477,7 @@ impl Session {
             saved_mask_rules: (board.rules.min_mask_web, board.rules.mask_to_copper_clearance),
             saved_rule_severities: board.rules.rule_severities.clone(),
             saved_waivers: board.waivers.clone(),
+            saved_revision: board.project_revision.clone(),
             saved_auto_refill: board.auto_refill,
             saved_board_rules: Some(netfile::BoardRuleState::of(&board.rules)),
             saved_rules: board.custom_rules.clone(),
@@ -1406,6 +1413,8 @@ impl Session {
         let waivers_now = self.board.waivers.clone();
         let auto_refill_now = self.board.auto_refill;
         let board_rules_now = netfile::BoardRuleState::of(&self.board.rules);
+        let revision_now = self.board.project_revision.clone();
+        let revision_changed = revision_now != self.saved_revision;
         let saved_br = self.saved_board_rules.as_ref();
         let defaults_changed = saved_br.is_none_or(|s| board_rules_now.defaults != s.defaults);
         let minimums_changed = saved_br.is_none_or(|s| board_rules_now.minimums != s.minimums || board_rules_now.resolved_spokes != s.resolved_spokes);
@@ -1421,7 +1430,7 @@ impl Session {
             auto_refill_now != self.saved_auto_refill,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || defaults_changed || minimums_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || defaults_changed || minimums_changed || revision_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1472,6 +1481,9 @@ impl Session {
             if auto_refill_changed {
                 doc = netfile::with_auto_refill(doc, auto_refill_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if revision_changed {
+                revision_now.write_pro(&mut doc);
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1502,6 +1514,9 @@ impl Session {
                 }
                 if auto_refill_changed {
                     self.saved_auto_refill = auto_refill_now;
+                }
+                if revision_changed {
+                    self.saved_revision = revision_now;
                 }
                 self.saved_board_rules = Some(board_rules_now);
             }

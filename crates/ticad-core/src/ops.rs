@@ -1149,6 +1149,13 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.custom_rules, text))
         }
+        // The project revision and its history (`.kicad_pro`), as JSON text.
+        "project.revision" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            let json = serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
+            let next = ticad_model::RevisionInfo::from_json(&json);
+            Value::Str(std::mem::replace(&mut b.project_revision, next).to_json().to_string())
+        }
         // The named rule sets and their assignments, as JSON text, replaced as a whole.
         "rules.sets" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };

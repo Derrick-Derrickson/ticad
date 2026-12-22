@@ -462,3 +462,5 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+project.set_revision
+project.add_revision_entry

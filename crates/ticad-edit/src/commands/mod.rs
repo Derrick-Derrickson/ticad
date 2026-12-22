@@ -52,6 +52,7 @@ pub mod place_reannotate;
 pub mod place_region;
 pub mod plane;
 pub mod plot;
+pub mod project;
 pub mod history;
 pub mod netlist;
 pub mod object;
@@ -151,6 +152,7 @@ pub(crate) fn build_registry_with_macro(
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
     corner::register(&mut reg).expect("outline corner command family");
+    project::register(&mut reg).expect("project command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
     draw::register(&mut reg).expect("draw command family");

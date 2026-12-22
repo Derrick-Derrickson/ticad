@@ -3,7 +3,9 @@
 //! show. Board variables are the title block (title, revision, date, company, comments), board
 //! thickness, the layer name and the user-defined project variables; footprint variables are
 //! the fields and component parameters of the footprint the text belongs to, plus `${REF:FIELD}`
-//! cross-references.
+//! cross-references. A project revision stored in `.kicad_pro` (see
+//! `ticad_project::RevisionInfo`) takes the place of the title block's revision and adds
+//! `REVISION_DATE`, `REVISION_AUTHOR` and `REVISION_DESCRIPTION`.
 //!
 //! Naming rule: every variable name is case-insensitive, for built-in names, footprint fields
 //! and user project variables alike. A built-in name wins over a user variable of the same name.
@@ -131,6 +133,10 @@ fn lookup(board: &Board, fp: Option<&Footprint>, layer: LayerId, name: &str) -> 
     }
     if let Some(v) = fp.and_then(|f| footprint_value(f, name)) {
         return Some(v);
+    }
+    // A project revision, when set, is what `${REVISION}` shows; else the title block's.
+    if let Some(v) = board.project_revision.variable(name) {
+        return Some(v.to_owned());
     }
     let v = &board.vars;
     let upper = name.to_ascii_uppercase();
