@@ -2,4 +2,5 @@
 
 pub mod pack;
 pub mod reannotate;
+pub mod rooms;
 pub mod unplaced;

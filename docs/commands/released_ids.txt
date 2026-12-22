@@ -450,3 +450,4 @@ place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
 place.reannotate
+place.rooms_generate
