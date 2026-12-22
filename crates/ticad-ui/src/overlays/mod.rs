@@ -203,10 +203,19 @@ impl OverlayRegistry {
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
-        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register(
+            "labels",
+            Box::new(LabelsProvider::with_handle_and_readout(
+                label_settings,
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("markers", Box::new(MarkersProvider::new()));
+        reg.register(
+            "markers",
+            Box::new(MarkersProvider::with_readout_handle(cursor_readout.clone())),
+        );
         reg.register("hover", Box::new(HoverProvider::new()));
         reg.register(
             "cursor_readout",
@@ -244,10 +253,19 @@ impl OverlayRegistry {
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
-        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register(
+            "labels",
+            Box::new(LabelsProvider::with_handle_and_readout(
+                label_settings,
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("markers", Box::new(MarkersProvider::new()));
+        reg.register(
+            "markers",
+            Box::new(MarkersProvider::with_readout_handle(cursor_readout.clone())),
+        );
         let hover_provider = match appearance {
             Some(app) => HoverProvider::with_shared(hover_settings, hover_tracker, app),
             None => HoverProvider::with_handle(hover_settings),
@@ -518,6 +536,21 @@ pub fn collect_glyph_obstacles_with_text(
                     obstacles.push(GlyphObstacle::Segment {
                         a: pts[pts.len() - 1],
                         b: pts[0],
+                        is_line: false,
+                    });
+                }
+            }
+            RenderOverlayPrimitive::Rect {
+                min_mm, max_mm, ..
+            } => {
+                let p0 = to_screen(*min_mm);
+                let p1 = to_screen((max_mm.0, min_mm.1));
+                let p2 = to_screen(*max_mm);
+                let p3 = to_screen((min_mm.0, max_mm.1));
+                for (a, b) in [(p0, p1), (p1, p2), (p2, p3), (p3, p0)] {
+                    obstacles.push(GlyphObstacle::Segment {
+                        a,
+                        b,
                         is_line: false,
                     });
                 }

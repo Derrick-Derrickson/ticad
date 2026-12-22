@@ -227,7 +227,7 @@ impl StatusBarState {
         // 4. Zoom
         let zoom_text = match self.zoom_pct {
             Some(z) => format!("{z:.0} %"),
-            None => String::new(),
+            None => "--".to_owned(),
         };
         let zoom_width = measure_font_width(ui, tokens, "10000 %", &cursor_font)
             .max(measure_font_width(ui, tokens, &zoom_text, &cursor_font))
@@ -236,6 +236,9 @@ impl StatusBarState {
         // 5. Active layer (size from the open board's layers in the current locale, or current layer)
         let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
         let mut layer_max = measure_small_width(ui, tokens, "--")
+            .max(measure_small_width(ui, tokens, "B.Silkscreen"))
+            .max(measure_small_width(ui, tokens, "User.Comments"))
+            .max(measure_small_width(ui, tokens, "User.Drawings"))
             .max(measure_small_width(ui, tokens, &layer_text));
         for name in &self.board_layers {
             layer_max = layer_max.max(measure_small_width(ui, tokens, name));
@@ -334,10 +337,9 @@ impl StatusBarState {
             }
         }
 
-        let delta_priority = if self.delta.is_some() { 5 } else { 0 };
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 11 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_priority },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 5 },
             LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 6 },
             LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 9 },
             LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 8 },

@@ -201,6 +201,11 @@ impl HistoryPanel {
         self.pending_fetch
     }
 
+    /// Whether the panel currently has any display rows loaded.
+    pub fn has_entries(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
     fn build_rows(data: &HistoryData) -> Vec<DisplayRow> {
         let newest_first: Vec<Entry> = data.entries.iter().rev().cloned().collect();
         let current_idx = newest_first.iter().position(|e| e.applied);
