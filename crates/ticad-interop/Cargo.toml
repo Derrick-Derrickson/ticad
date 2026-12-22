@@ -12,6 +12,7 @@ ticad-rules = { path = "../ticad-rules" }
 ticad-lib = { path = "../ticad-lib" }
 quick-xml = "0.41"
 base64 = "0.22"
+flate2 = "1"
 
 [dev-dependencies]
 serde_json = "1"

@@ -553,11 +553,11 @@ fn kicad_layer(n: u32) -> Option<&'static str> {
     })
 }
 
-fn is_bottom(layer: &str) -> bool {
+pub(crate) fn is_bottom(layer: &str) -> bool {
     layer.starts_with("B.")
 }
 
-fn q(s: &str) -> String {
+pub(crate) fn q(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -573,18 +573,18 @@ fn q(s: &str) -> String {
 }
 
 /// A number in millimetres with at most nanometre resolution and no trailing zeros.
-fn n(v: f64) -> String {
+pub(crate) fn n(v: f64) -> String {
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s.is_empty() || s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
 /// A point in the footprint frame: Eagle is Y up, the model Y down.
-fn xy(x: f64, y: f64) -> String {
+pub(crate) fn xy(x: f64, y: f64) -> String {
     format!("(xy {} {})", n(x), n(-y))
 }
 
-fn at(x: f64, y: f64) -> String {
+pub(crate) fn at(x: f64, y: f64) -> String {
     format!("{} {}", n(x), n(-y))
 }
 
@@ -600,13 +600,13 @@ fn arc_centre(p1: (f64, f64), p2: (f64, f64), curve: f64) -> Option<(f64, f64)> 
     Some(((p1.0 + p2.0) / 2.0 - dy / l * off, (p1.1 + p2.1) / 2.0 + dx / l * off))
 }
 
-fn rotate_about(p: (f64, f64), c: (f64, f64), deg: f64) -> (f64, f64) {
+pub(crate) fn rotate_about(p: (f64, f64), c: (f64, f64), deg: f64) -> (f64, f64) {
     let (s, co) = deg.to_radians().sin_cos();
     let (rx, ry) = (p.0 - c.0, p.1 - c.1);
     (c.0 + rx * co - ry * s, c.1 + rx * s + ry * co)
 }
 
-fn is_multiple_of_90(deg: f64) -> bool {
+pub(crate) fn is_multiple_of_90(deg: f64) -> bool {
     let r = deg.rem_euclid(90.0);
     r < 1e-9 || 90.0 - r < 1e-9
 }
