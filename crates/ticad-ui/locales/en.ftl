@@ -1222,6 +1222,7 @@ tool-hint-u-undo = U undo
 tool-hint-enter-finish = Enter finish
 tool-hint-esc-cancel = Esc cancel
 tool-hint-esc-exit = Esc exit
+tool-hint-courtyard-overlaps = Courtyard overlaps { $refs }
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-drag-to-position = Drag to position
 tool-hint-ctrl-free-angle = ctrl free-angle

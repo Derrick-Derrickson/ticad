@@ -3,6 +3,7 @@
 pub mod drag;
 pub mod draw;
 pub mod measure;
+pub mod move_collision;
 pub mod move_tool;
 pub mod place;
 pub mod place_mode;
@@ -18,6 +19,9 @@ pub use drag::{DragTool, FreeAngleModifier, DRAG_TOOL_ID};
 pub use draw::{DrawShape, DrawTarget, DrawTool, DRAW_TOOL_ID};
 pub use measure::{
     MeasureMode, MeasureTool, ObjectMeasurement, PointMeasurement, MEASURE_TOOL_ID,
+};
+pub use move_collision::{
+    CollisionReport, Highlight, PlacementHit, PlacementQueries, PlacementQuery, COLLISION_COLOR,
 };
 pub use move_tool::{MovePreviewData, MoveTool, MovedFootprintPreview, MOVE_TOOL_ID};
 pub use place::{

@@ -11,7 +11,9 @@ use ticad_edit::tool::{OverlayColor as ToolColor, OverlayPrimitive as ToolPrimit
 use ticad_model::to_mm;
 use ticad_model::units::Nm;
 use ticad_render::View;
-use ticad_render::overlay::{LabelAnchor, OverlayColor, OverlayList, StrokePattern};
+use ticad_render::overlay::{
+    LabelAnchor, OverlayColor, OverlayList, OverlayToken, StrokePattern,
+};
 
 /// Logical-point offset below-right of the cursor for cursor-anchored tool readouts.
 /// Derived from the default glyph half-size (7 pt) plus an 11 pt margin so the readout
@@ -221,7 +223,12 @@ impl OverlayProvider for ToolPreviewProvider {
 }
 
 fn to_render_color(c: ToolColor) -> OverlayColor {
-    OverlayColor::Rgba([c.r, c.g, c.b, c.a])
+    if c == ticad_edit::tools::COLLISION_COLOR {
+        // `canvas.error` of the theme in use (UIG-060).
+        OverlayColor::Token(OverlayToken::Error)
+    } else {
+        OverlayColor::Rgba([c.r, c.g, c.b, c.a])
+    }
 }
 
 fn stroke_width_px(width_nm: Nm, mm_per_px: f64) -> f32 {

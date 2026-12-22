@@ -224,6 +224,9 @@ pub fn tool_hint(hint: &str) -> String {
 }
 
 fn tool_hint_part(part: &str) -> String {
+    if let Some(refs) = part.strip_prefix("Courtyard overlaps ") {
+        return crate::tr!("tool-hint-courtyard-overlaps", refs = refs);
+    }
     let key = format!("tool-hint-{}", clean_slug(part));
     command_lookup(&key, part)
 }
