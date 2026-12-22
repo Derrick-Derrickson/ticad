@@ -9,6 +9,7 @@ pub mod dispatch;
 pub mod pool;
 pub mod queue;
 pub mod stage;
+pub mod zone_cull;
 
 pub use device::{
     BASELINE_FEATURES, DeviceError, DeviceInfo, DeviceKind, baseline_device_descriptor, baseline_limits, checked_features, checked_limits,
@@ -17,6 +18,7 @@ pub use dispatch::{ComputeMode, Dispatch, DispatchOutput, DispatchStats, Path};
 pub use pool::{AdapterEntry, GpuPool};
 pub use queue::{ComputeQueue, Flight, PassError, PassResult};
 pub use stage::{Candidates, SizeClass, Stage, StageError, StageId};
+pub use zone_cull::{LayerBox, box_overlap_candidates};
 
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
