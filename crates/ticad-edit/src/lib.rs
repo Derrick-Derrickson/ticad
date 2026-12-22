@@ -32,6 +32,7 @@ pub mod language;
 pub mod layer_cmds;
 pub mod lint;
 pub mod macro_rec;
+pub mod markup;
 pub mod measure_objects;
 pub mod menu;
 pub mod net_colours;

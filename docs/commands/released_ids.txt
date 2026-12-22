@@ -456,3 +456,10 @@ lib.table_list
 lib.table_remove
 place.reannotate
 lib.search
+markup.arrow
+markup.line
+markup.rect
+markup.circle
+markup.polygon
+markup.text
+markup.toggle
