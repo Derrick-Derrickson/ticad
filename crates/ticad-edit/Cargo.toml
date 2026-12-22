@@ -22,6 +22,7 @@ ticad-route = { path = "../ticad-route" }
 ticad-project = { path = "../ticad-project" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-lib = { path = "../ticad-lib" }
+ticad-signal = { path = "../ticad-signal" }
 rayon = "1"
 
 [dev-dependencies]
