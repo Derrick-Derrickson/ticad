@@ -3162,6 +3162,8 @@ impl Codec for LayerStack {
         self.spans.encode(enc);
         self.unresolved_spans.encode(enc);
         self.symmetric.encode(enc);
+        self.via_length_in_totals.encode(enc);
+        self.er_eff_override.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -3172,6 +3174,8 @@ impl Codec for LayerStack {
         s.spans = Vec::decode(dec)?;
         s.unresolved_spans = Vec::decode(dec)?;
         s.symmetric = bool::decode(dec)?;
+        s.via_length_in_totals = bool::decode(dec)?;
+        s.er_eff_override = BTreeMap::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }
