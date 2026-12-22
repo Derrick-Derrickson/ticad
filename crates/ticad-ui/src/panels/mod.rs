@@ -23,6 +23,7 @@ pub mod query_builder;
 pub mod route_settings;
 pub mod search;
 pub mod select_filter;
+pub mod unplaced;
 pub mod violations;
 pub mod violations_actions;
 

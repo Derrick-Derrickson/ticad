@@ -116,7 +116,7 @@ pub trait Library<T> {
 
 /// The environment for path variables: KiCad's footprint directory variables default to the
 /// system's share directory when unset.
-fn kicad_env(name: &str) -> Option<String> {
+pub(crate) fn kicad_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
         .or_else(|| (name.starts_with("KICAD") && name.ends_with("_FOOTPRINT_DIR")).then(|| "/usr/share/kicad/footprints".to_string()))
@@ -143,7 +143,7 @@ fn lib_table(path: &Path, vars: &PathVars, problems: &mut Vec<PathVarError>) -> 
 
 /// The user's path variables, the `[paths]` of `ticad`'s user configuration file. A file that
 /// cannot be read or parsed contributes nothing, and its error is returned for reporting.
-fn user_vars() -> (BTreeMap<String, String>, Option<String>) {
+pub(crate) fn user_vars() -> (BTreeMap<String, String>, Option<String>) {
     // ARCH_UI_012: this ad-hoc file should move into the Prefs store once it exists.
     let Some(p) = ticad_platform::config_dir().map(|b| b.join("ticad").join("paths.toml")) else {
         return (BTreeMap::new(), None);
