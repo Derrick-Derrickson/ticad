@@ -87,6 +87,7 @@ pub mod via_structure;
 pub mod view;
 pub mod waiver;
 pub mod waiver_review;
+pub mod wire_bond;
 pub mod zone;
 pub mod zone_cutout;
 pub mod zone_edit;
@@ -189,6 +190,7 @@ pub(crate) fn build_registry_with_macro(
     check_report::register(&mut reg).expect("check report command family");
     waiver::register(&mut reg).expect("waiver command family");
     waiver_review::register(&mut reg).expect("waiver_review command family");
+    wire_bond::register(&mut reg).expect("wire bond command family");
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");

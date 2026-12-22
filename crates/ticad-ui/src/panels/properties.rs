@@ -193,6 +193,7 @@ pub(crate) fn resolve_item_id(board: &Board, uuid: &str) -> Option<ticad_model::
     check_store!(board.tables, ItemKind::Table);
     check_store!(board.barcodes, ItemKind::Barcode);
     check_store!(board.leaders, ItemKind::Leader);
+    check_store!(board.wire_bonds, ItemKind::WireBond);
     for (fp_idx, fp) in board.footprints.iter().enumerate() {
         for (pad_idx, pad) in fp.pads.iter().enumerate() {
             if pad.uuid == uuid {

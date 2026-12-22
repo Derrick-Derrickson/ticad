@@ -106,6 +106,7 @@ reflected! {
     Region => BoardRegion,
     Barcode => Barcode,
     Leader => Leader,
+    WireBond => ticad_model::wire_bond::WireBond,
 }
 
 fn find_any_item(b: &Board, uuid: &str) -> Option<Item> {

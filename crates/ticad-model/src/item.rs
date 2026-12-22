@@ -10,6 +10,7 @@ use crate::padstack::Padstack;
 use crate::region::BoardRegion;
 use crate::stack::Stackup;
 use crate::variant::Variant;
+use crate::wire_bond::WireBond;
 
 /// Every kind of item a board holds. One `Board` field (or, for pads, one footprint field) each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -34,10 +35,11 @@ pub enum ItemKind {
     Table,
     Barcode,
     Leader,
+    WireBond,
 }
 
 impl ItemKind {
-    pub const ALL: [ItemKind; 20] = [
+    pub const ALL: [ItemKind; 21] = [
         ItemKind::Track,
         ItemKind::Via,
         ItemKind::Pad,
@@ -58,6 +60,7 @@ impl ItemKind {
         ItemKind::Table,
         ItemKind::Barcode,
         ItemKind::Leader,
+        ItemKind::WireBond,
     ];
 
     pub fn name(self) -> &'static str {
@@ -82,6 +85,7 @@ impl ItemKind {
             ItemKind::Table => "table",
             ItemKind::Barcode => "barcode",
             ItemKind::Leader => "leader",
+            ItemKind::WireBond => "wire_bond",
         }
     }
 }
@@ -129,6 +133,7 @@ pub enum Item {
     Table(Table),
     Barcode(Barcode),
     Leader(Leader),
+    WireBond(WireBond),
 }
 
 impl Item {
@@ -154,6 +159,7 @@ impl Item {
             Item::Table(_) => ItemKind::Table,
             Item::Barcode(_) => ItemKind::Barcode,
             Item::Leader(_) => ItemKind::Leader,
+            Item::WireBond(_) => ItemKind::WireBond,
         }
     }
 
@@ -179,6 +185,7 @@ impl Item {
             Item::Table(x) => &x.uuid,
             Item::Barcode(x) => &x.uuid,
             Item::Leader(x) => &x.uuid,
+            Item::WireBond(x) => &x.uuid,
         }
     }
 }
@@ -213,6 +220,7 @@ impl Board {
             ItemKind::Table => n(self.tables.len()),
             ItemKind::Barcode => n(self.barcodes.len()),
             ItemKind::Leader => n(self.leaders.len()),
+            ItemKind::WireBond => n(self.wire_bonds.len()),
         }
     }
 
@@ -240,6 +248,7 @@ impl Board {
             ItemKind::Table => Item::Table(self.tables.nth(i)?.clone()),
             ItemKind::Barcode => Item::Barcode(self.barcodes.nth(i)?.clone()),
             ItemKind::Leader => Item::Leader(self.leaders.nth(i)?.clone()),
+            ItemKind::WireBond => Item::WireBond(self.wire_bonds.nth(i)?.clone()),
         })
     }
 }

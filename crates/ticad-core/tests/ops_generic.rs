@@ -16,7 +16,7 @@ const PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
     (property "Value" "10k" (at 0 1) (layer "F.Fab"))
     (fp_line (start -1 -1) (end 1 -1) (layer "F.SilkS") (width 0.12) (uuid "fpg-1"))
     (pad "1" smd rect (at -1 0) (size 1 1) (layers "F.Cu") (net 1 "N1") (uuid "pad-1"))
-    (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (uuid "pad-2"))))
+    (pad "2" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net 1 "N1") (uuid "pad-2"))))
 "#;
 
 fn session(name: &str) -> Session {
@@ -141,6 +141,20 @@ fn sample(b: &Board, kind: ItemKind, id: &str) -> (Item, Item) {
             let mut m = l.clone();
             m.last = Point::mm(5.0, 6.0);
             (Item::Leader(l), Item::Leader(m))
+        }
+        ItemKind::WireBond => {
+            let w = wire_bond::WireBond {
+                uuid: id,
+                die_pad: "pad-1".into(),
+                finger_pad: "pad-2".into(),
+                diameter: 25_000,
+                material: "gold".into(),
+                loop_profile: wire_bond::LoopProfile::default(),
+                net: NetId(1),
+            };
+            let mut m = w.clone();
+            m.diameter = 30_000;
+            (Item::WireBond(w), Item::WireBond(m))
         }
     }
 }
