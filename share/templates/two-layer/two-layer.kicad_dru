@@ -1,0 +1,17 @@
+(version 1)
+
+# General purpose minimums. Check them against the limits of whoever makes the board.
+(rule "Minimum track width"
+	(constraint track_width (min 0.15mm)))
+
+(rule "Minimum clearance"
+	(constraint clearance (min 0.15mm)))
+
+(rule "Minimum drill"
+	(constraint hole_size (min 0.3mm)))
+
+(rule "Minimum annular ring"
+	(constraint annular_width (min 0.13mm)))
+
+(rule "Copper to board edge"
+	(constraint edge_clearance (min 0.3mm)))

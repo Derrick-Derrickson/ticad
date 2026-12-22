@@ -730,6 +730,7 @@ fn commands_query_make_no_commit() {
         ("fab.preset_list", Params::new()),
         ("lib.table_list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
+        ("project.templates", Params::new()),
         ("guide.list", Params::new()),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),

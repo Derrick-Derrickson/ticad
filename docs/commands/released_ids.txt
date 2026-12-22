@@ -456,3 +456,5 @@ lib.table_list
 lib.table_remove
 place.reannotate
 lib.search
+project.new
+project.templates

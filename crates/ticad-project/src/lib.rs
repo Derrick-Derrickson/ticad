@@ -9,6 +9,7 @@ mod pathvars;
 mod project;
 mod settings;
 mod template;
+pub mod template_catalogue;
 pub mod watch;
 
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
