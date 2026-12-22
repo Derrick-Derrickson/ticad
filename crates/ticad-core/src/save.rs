@@ -410,8 +410,20 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
-                (Some(f), Some(o)) if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) => out.push(it.clone()),
-                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)),
+                (Some(f), Some(o)) => {
+                    let mut n = if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) {
+                        it.clone()
+                    } else {
+                        patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)
+                    };
+                    let models = b.model_paths.get(uuid);
+                    if models != orig_board.model_paths.get(uuid)
+                        && let Some(paths) = models
+                    {
+                        ticad_model::footprint::write_model_paths(&mut n, paths);
+                    }
+                    out.push(n);
+                }
                 (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },

@@ -118,6 +118,8 @@ pub enum BoardPart {
     NeverMoved(std::collections::BTreeSet<String>),
     /// Routing bundles (REQ_RTE_055).
     Bundles(Vec<ticad_model::bundle::Bundle>),
+    /// The 3D model paths of footprints, keyed by footprint uuid (REQ_BRD_192).
+    ModelPaths(std::collections::BTreeMap<String, Vec<String>>),
 }
 
 impl BoardPart {
@@ -145,6 +147,7 @@ impl BoardPart {
             BoardPart::ViaStructures(_) => "via_structures",
             BoardPart::NeverMoved(_) => "never_moved",
             BoardPart::Bundles(_) => "bundles",
+            BoardPart::ModelPaths(_) => "model_paths",
         }
     }
 }
@@ -172,6 +175,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
         BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
         BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
+        BoardPart::ModelPaths(m) => BoardPart::ModelPaths(std::mem::replace(&mut b.model_paths, m)),
     }
 }
 

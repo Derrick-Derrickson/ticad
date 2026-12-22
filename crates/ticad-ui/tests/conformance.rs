@@ -2670,6 +2670,7 @@ fn no_control_outside_its_container_in_qps() {
                     | "nets"
                     | "search"
                     | "unplaced"
+                    | "model_paths"
             );
 
             if let Some((cname, crect)) =

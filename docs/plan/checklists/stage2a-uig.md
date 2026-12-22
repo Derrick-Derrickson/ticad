@@ -22,6 +22,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `history.rows` | Panel | History (with rows) | [ ] | [ ] | [ ] | [ ] | |
 | `versions` | Panel | Versions | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `model_paths` | Panel | Model Paths | [ ] | [ ] | [ ] | [ ] | |
 | `nets` | Panel | Nets | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `object_list` | Panel | Object List | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `overview` | Panel | Overview | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

@@ -43,6 +43,7 @@ pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
 pub mod markers;
+mod model_paths;
 pub mod menus_part_b;
 pub mod paste;
 pub mod pattern;
@@ -150,6 +151,7 @@ pub(crate) fn build_registry_with_macro(
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
+    model_paths::register(&mut reg).expect("model path command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");

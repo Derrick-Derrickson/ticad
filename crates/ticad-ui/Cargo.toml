@@ -21,6 +21,7 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-project = { path = "../ticad-project" }
+ticad-lib = { path = "../ticad-lib" }
 ticad-platform = { path = "../ticad-platform" }
 wgpu = "30"
 winit = "0.30"

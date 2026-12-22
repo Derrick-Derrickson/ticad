@@ -1474,6 +1474,17 @@ constraints-commit-clear = Clear constraint
 constraints-batch-disconnected = Failed to apply constraint update.
 
 # Unplaced Components panel (T3.026)
+panel-model-paths-title = Model Paths
+panel-model-paths-no-board = Open a board to view its 3D model paths.
+model-paths-loading = Checking model files…
+model-paths-empty = No footprint on this board has a 3D model.
+model-paths-col-reference = Reference
+model-paths-col-status = Status
+model-paths-col-path = Model path
+model-paths-found = Found
+model-paths-embedded = Embedded
+model-paths-missing = Missing
+model-paths-unresolved = Undefined variable
 panel-unplaced-title = Unplaced Components
 panel-unplaced-no-board = Open a board to view unplaced components.
 unplaced-loading = Scanning unplaced components…
