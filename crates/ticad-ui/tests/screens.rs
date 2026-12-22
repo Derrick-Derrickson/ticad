@@ -170,6 +170,14 @@ fn catalogue_screens_csv_is_current() {
     );
 }
 
+/// Pairs that are meant to look the same: each dialog opens on its first page, and the History
+/// panel is the one the default workspace shows.
+const SAME_SCREENS: [(&str, &str); 3] = [
+    ("board_setup", "board_setup.layer_stack"),
+    ("history", "select.idle"),
+    ("preferences", "preferences.display"),
+];
+
 // Infrastructure test, no requirement (T5.018: screenshots are stable enough to diff).
 #[test]
 fn screenshots_are_deterministic_on_lavapipe() {
@@ -177,6 +185,8 @@ fn screenshots_are_deterministic_on_lavapipe() {
     let all = selected_screens();
     let sample = Sample::new();
     let mut differing = Vec::new();
+    // Two screens that look the same mean one of them was not brought up.
+    let mut seen: Vec<(String, Screenshot)> = Vec::new();
     // Every screen in both themes at 100 %, and in one theme at each larger scale.
     for screen in &all {
         for (theme, scale) in [
@@ -189,6 +199,16 @@ fn screenshots_are_deterministic_on_lavapipe() {
             let second = sample.capture(screen, theme, scale);
             if first != second {
                 differing.push(file_name(screen, theme, scale));
+            }
+            if (theme, scale) == (ThemeMode::Dark, 100) {
+                for (other, shot) in &seen {
+                    assert!(
+                        *shot != first || SAME_SCREENS.contains(&(other.as_str(), screen.id.as_str())),
+                        "{other} and {} look the same",
+                        screen.id
+                    );
+                }
+                seen.push((screen.id.clone(), first));
             }
         }
     }

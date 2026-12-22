@@ -954,7 +954,8 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "board_setup" => ui!("dialogs/board_setup.rs", "T5.069"),
         "netlist_changes" => ui!("panels/eco_review.rs", "T5.070"),
         "context.canvas.empty" | "context.canvas.pad" | "context.canvas.track"
-        | "context.canvas.via" | "context.canvas.zone" | "context.panel" => {
+        | "context.canvas.via" | "context.canvas.zone" | "context.panel"
+        | "context.panel_actions" => {
             ui!("menus.rs", "T5.073")
         }
         "context.pick_menu" => ui!("canvas/pick_menu.rs", "T5.073"),
@@ -969,6 +970,8 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "measure" => tool!("measure.rs", "T5.075"),
         _ if id.starts_with("preferences.") => ui!("dialogs/preferences.rs", "T5.068"),
         _ if id.starts_with("board_setup.") => ui!("dialogs/board_setup.rs", "T5.069"),
+        "shortcuts.panel" | "shortcuts.text_field" => ui!("dialogs/shortcuts.rs", "T5.068"),
+        "toolbars.menu" => ui!("dialogs/toolbars.rs", "T5.068"),
         _ => return None,
     })
 }
@@ -1145,7 +1148,7 @@ pub fn screens(shell: &HeadlessShell) -> Vec<Screen> {
         MessageSeverity::Warning,
         MessageSeverity::Error,
     ] {
-        // Exhaustive, so that a new kind of message bar does not compile without a screen.
+        // Exhaustive, so that a new severity does not compile until it is named here.
         let id = match severity {
             MessageSeverity::Info => "message.info",
             MessageSeverity::Warning => "message.warning",
@@ -1169,13 +1172,41 @@ pub fn screens(shell: &HeadlessShell) -> Vec<Screen> {
             Box::new(move |s| open_canvas_menu(s, target)),
         );
     }
-    let menus: [(&str, Activate); 3] = [
+    let menus: [(&str, Activate); 4] = [
         ("context.panel", open_panel_menu),
+        ("context.panel_actions", open_panel_actions_menu),
         ("context.violations_row", open_violations_menu),
         ("context.pick_menu", open_pick_menu),
     ];
     for (id, activate) in menus {
         add(id.to_owned(), id, ScreenKind::ContextMenu, Box::new(activate));
+    }
+    // The tabs of the two dialogs that have them. No registry records these.
+    let tabs: [(&str, Activate); 3] = [
+        ("shortcuts.panel", |s| {
+            s.shell.shortcuts.open();
+            open_tab(s, &crate::tr!("shortcuts-context-panel", context: "Panel keymap context"));
+        }),
+        ("shortcuts.text_field", |s| {
+            s.shell.shortcuts.open();
+            open_tab(
+                s,
+                &crate::tr!("shortcuts-context-text-field", context: "Text field keymap context"),
+            );
+        }),
+        ("toolbars.menu", |s| {
+            s.shell.toolbars.open();
+            open_tab(
+                s,
+                &crate::tr!(
+                    "toolbars-target-menu",
+                    context: "Target selector option for menus"
+                ),
+            );
+        }),
+    ];
+    for (id, activate) in tabs {
+        add(id.to_owned(), id, ScreenKind::DialogPage, Box::new(activate));
     }
     add(
         "palette".to_owned(),
@@ -1236,6 +1267,33 @@ fn click(shell: &mut HeadlessShell, pos: egui::Pos2) {
     send_pointer_move(shell, pos);
     send_pointer_button(shell, pos, true);
     send_pointer_button(shell, pos, false);
+}
+
+/// Whether the active tool's preview draws anything in its error red.
+fn preview_shows_error(shell: &HeadlessShell) -> bool {
+    use ticad_edit::tool::OverlayPrimitive as P;
+    let Some(tool) = shell.shell.state.editor.active_tool() else {
+        return false;
+    };
+    tool.preview().primitives.iter().any(|p| {
+        let color = match p {
+            P::Line { color, .. }
+            | P::Polyline { color, .. }
+            | P::Rect { color, .. }
+            | P::DashedRect { color, .. }
+            | P::Circle { color, .. }
+            | P::Arc { color, .. }
+            | P::Marker { color, .. }
+            | P::Text { color, .. } => color,
+        };
+        color.r >= 200 && color.g < 100 && color.b < 100
+    })
+}
+
+/// Wait for the tool to draw its refusal.
+fn expect_error_preview(shell: &mut HeadlessShell) {
+    pump_idle(shell, preview_shows_error);
+    assert!(preview_shows_error(shell), "the preview shows no refusal");
 }
 
 fn set_tool_option(shell: &mut HeadlessShell, name: &str, value: &str) {
@@ -1331,6 +1389,7 @@ fn reject_route(shell: &mut HeadlessShell) {
             .is_some_and(|t| t.operation_in_progress())
     });
     send_pointer_move(shell, end);
+    expect_error_preview(shell);
 }
 
 /// Drag the lower track away from everything else.
@@ -1348,6 +1407,8 @@ fn drag_in_progress(shell: &mut HeadlessShell) {
             .active_tool()
             .is_some_and(|t| t.operation_in_progress() && !t.preview().is_empty())
     });
+    let tool = shell.shell.state.editor.active_tool().expect("drag tool active");
+    assert!(tool.operation_in_progress() && !preview_shows_error(shell), "legal drag");
 }
 
 /// Drag a track across the pads of another net.
@@ -1359,6 +1420,7 @@ fn reject_drag(shell: &mut HeadlessShell) {
     send_pointer_move(shell, start);
     send_pointer_button(shell, start, true);
     send_pointer_move(shell, end);
+    expect_error_preview(shell);
 }
 
 /// Finish a polygon that has too few points.
@@ -1370,6 +1432,8 @@ fn reject_draw(shell: &mut HeadlessShell) {
         click(shell, pos);
     }
     send_key(shell, egui::Key::Enter);
+    let hint = shell.shell.state.status.tool_hint.as_deref().unwrap_or_default();
+    assert!(hint.contains("at least 3 points"), "draw refusal, got {hint:?}");
 }
 
 /// Move one footprint on top of another.
@@ -1383,13 +1447,53 @@ fn reject_move(shell: &mut HeadlessShell) {
     send_pointer_move(shell, start);
     send_pointer_button(shell, start, true);
     send_pointer_move(shell, end);
+    expect_error_preview(shell);
 }
 
-/// Start the vertex editor with nothing that has vertices selected.
+/// Delete a vertex of a triangle, which the engine refuses. The application reports that only in
+/// the Console, so the screen shows it.
 fn reject_vertex(shell: &mut HeadlessShell) {
-    let (uuid, _, _) = footprint(shell, "U1");
-    select_uuids(shell, vec![uuid]);
+    let zone = shell
+        .shell
+        .state
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.board.zones.iter().next().map(|z| z.uuid.clone()))
+        .expect("sample board has a zone");
+    // Cut the rectangular zone down to a triangle first.
+    send_command_and_wait_rev(
+        shell,
+        "vertex.delete",
+        Params::new().text("item", &zone).with("index", Value::Int(2)),
+    );
+    shell.shell.state.status.transient = None;
+    select_uuids(shell, vec![zone]);
+    shell.shell.workspace.show_panel("console");
+    frame(shell);
     activate_tool(shell, "vertex");
+    let corner = board_to_egui_pos(shell, 5.0, 5.0);
+    send_pointer_move(shell, corner);
+    // The Delete key, given to the tool directly: the keymap binds it on the canvas to `edit.delete_at`.
+    let snapshot = shell.shell.state.snapshot.clone().expect("board open");
+    let step = shell.shell.state.editor.on_input(
+        &Input::Key {
+            key: ticad_edit::tool::Key::Delete,
+            modifiers: ticad_edit::tool::Modifiers::NONE,
+        },
+        &snapshot,
+    );
+    for cmd in step.commands {
+        shell.shell.state.send_command(&cmd.id, cmd.params);
+    }
+    let refused = |s: &HeadlessShell| {
+        s.shell
+            .state
+            .log
+            .iter()
+            .any(|line| line.contains("at least 3 vertices"))
+    };
+    pump_idle(shell, refused);
+    assert!(refused(shell), "the Console shows no vertex refusal");
 }
 
 fn open_canvas_menu(shell: &mut HeadlessShell, target: &str) {
@@ -1411,14 +1515,74 @@ fn open_canvas_menu(shell: &mut HeadlessShell, target: &str) {
     assert!(shell.shell.menus.is_context_menu_open());
 }
 
-fn open_panel_menu(shell: &mut HeadlessShell) {
-    let canvas = shell.regions().canvas.expect("canvas region");
+fn secondary_click(shell: &mut HeadlessShell, pos: egui::Pos2) {
+    send_pointer_move(shell, pos);
+    for pressed in [true, false] {
+        shell.step_input(
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+            Duration::from_millis(next_time_ms()),
+        );
+    }
+}
+
+/// The centre of the highest text in the last frame that reads `label` and lies inside `within`.
+fn text_pos(shell: &HeadlessShell, within: egui::Rect, label: &str) -> egui::Pos2 {
     shell
+        .last_frame_rendered_texts()
+        .iter()
+        .filter(|(text, rect, _, _)| text == label && within.contains(rect.center()))
+        .map(|(_, rect, _, _)| rect.center())
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap_or_else(|| panic!("no text {label:?} on screen"))
+}
+
+/// Switch the open dialog to the tab labelled `label`.
+fn open_tab(shell: &mut HeadlessShell, label: &str) {
+    for _ in 0..3 {
+        frame(shell);
+    }
+    let pos = text_pos(shell, egui::Rect::EVERYTHING, label);
+    click(shell, pos);
+}
+
+/// The History panel, which is docked in the default workspace.
+fn history_panel_rect(shell: &mut HeadlessShell) -> egui::Rect {
+    for _ in 0..3 {
+        frame(shell);
+    }
+    *shell
         .shell
-        .menus
-        .open_panel_context_menu(canvas.center(), &shell.shell.state);
+        .regions
+        .panel_rects
+        .get("history")
+        .expect("history panel rect")
+}
+
+/// Right-click in the body of a panel.
+fn open_panel_menu(shell: &mut HeadlessShell) {
+    let panel = history_panel_rect(shell);
+    secondary_click(shell, panel.center());
     frame(shell);
     assert!(shell.shell.menus.is_context_menu_open());
+}
+
+/// Open the actions menu of a panel (float, hide, dock) with the button at the end of its title
+/// bar.
+fn open_panel_actions_menu(shell: &mut HeadlessShell) {
+    let panel = history_panel_rect(shell);
+    let title = crate::tr!("panel-history-title", context: "Title of the Undo History panel");
+    let y = text_pos(shell, panel, &title).y;
+    // The button is 24 points wide and sits inside the title bar's margin.
+    let inset = shell.shell.state.ui_tokens.space_m + 12.0;
+    click(shell, egui::pos2(panel.right() - inset, y));
+    frame(shell);
+    let float = crate::tr!("panel-action-float", context: "Panel menu: float window");
+    text_pos(shell, egui::Rect::EVERYTHING, &float);
 }
 
 fn open_violations_menu(shell: &mut HeadlessShell) {
@@ -1432,7 +1596,7 @@ fn open_violations_menu(shell: &mut HeadlessShell) {
         .panel_rects
         .get("violations")
         .expect("violations panel rect");
-    // The first severity cell of the table is a violation row.
+    // The last severity cell of the table is a violation row.
     let row = shell
         .last_frame_rendered_texts()
         .iter()
@@ -1442,18 +1606,7 @@ fn open_violations_menu(shell: &mut HeadlessShell) {
         .map(|(_, rect, _, _)| rect.center())
         .max_by(|a, b| a.y.total_cmp(&b.y))
         .expect("violations panel lists a violation");
-    send_pointer_move(shell, row);
-    for pressed in [true, false] {
-        shell.step_input(
-            egui::Event::PointerButton {
-                pos: row,
-                button: egui::PointerButton::Secondary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            },
-            Duration::from_millis(next_time_ms()),
-        );
-    }
+    secondary_click(shell, row);
 }
 
 /// Click where the two tracks overlap, which opens the overlap chooser.
