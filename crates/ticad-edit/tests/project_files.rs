@@ -38,6 +38,11 @@ fn project_files_same_through_tl_and_mcp() {
     let listed = parity_reply_run(&registry, &p.board(), &[], "project.files", Params::new());
     assert!(listed.contains("ecc83-pp.kicad_pcb"), "{listed}");
     assert!(listed.contains("fp-lib-table"), "{listed}");
+    // After an edit the board is listed as modified through both, although MCP answers most
+    // read-only commands from a snapshot that knows nothing of unsaved changes.
+    let edit = ["draw.line Dwgs.User 0,0 10,0"];
+    let listed = parity_reply_run(&registry, &p.board(), &edit, "project.files", Params::new());
+    assert!(listed.contains("ecc83-pp.kicad_pcb  board  [open]  [modified]"), "{listed}");
     // Opening a board is not an edit, so the reply check covers it.
     parity_reply_run(&registry, &p.board(), &[], "project.open_file", Params::new().text("path", "ecc83-pp.kicad_pcb"));
 }

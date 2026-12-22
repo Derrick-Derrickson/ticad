@@ -142,11 +142,12 @@ pub fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params
 /// state of the live engine beyond the board. `view.render` draws with the engine's GPU, scene and
 /// active route, `plugin.reload` replaces the engine's registry, and `netlist.plan` stores the
 /// planned ECO on the live engine for `netlist.apply`, so those stay on the commit thread.
+/// `project.files` reports unsaved changes, which a snapshot does not record.
 fn answers_from_snapshot(spec: &CommandSpec) -> bool {
     spec.read_only
         && !matches!(
             spec.id.as_str(),
-            "view.render" | "plugin.reload" | "netlist.plan"
+            "view.render" | "plugin.reload" | "netlist.plan" | "project.files"
         )
 }
 

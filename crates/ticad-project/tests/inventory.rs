@@ -119,6 +119,17 @@ fn inventory_lists_a_kicad_project_without_ticad_toml_or_board() {
 }
 
 #[test]
+fn inventory_keeps_the_written_form_of_a_variable_pointing_outside() {
+    let d = tmp("outside");
+    put(&d, "amp.kicad_pro", "{}");
+    put(&d, "ticad.toml", "[paths]\nTICAD_TEST_STOCK = \"/ticad-test-stock\"\n");
+    put(&d, "fp-lib-table", "(fp_lib_table (lib (name \"Stock\") (type \"KiCad\") (uri \"${TICAD_TEST_STOCK}/R.pretty\")))");
+    let inv = Project::open(&*d).unwrap().inventory();
+    assert_eq!(paths(&inv, FileGroup::Libraries), ["${TICAD_TEST_STOCK}/R.pretty"]);
+    assert!(entry(&inv, "${TICAD_TEST_STOCK}/R.pretty").missing);
+}
+
+#[test]
 fn inventory_marks_open_and_modified_files() {
     let d = fixture("state");
     let mut project = Project::open(&*d).unwrap();
