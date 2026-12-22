@@ -2,6 +2,7 @@
 //! find-and-replace patterns (T2.432, REQ_UI_157, REQ_UI_158, ARCH_EDIT_004, ARCH_UNIT_001).
 
 use std::collections::HashSet;
+use ticad_core::mech_owner;
 use ticad_core::ops::{find_item, ItemRef};
 use ticad_core::{Op, Snapshot};
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
@@ -667,6 +668,9 @@ pub fn bulk_set(
     }
 
     let b = &snapshot.board;
+    if name == mech_owner::PROPERTY {
+        return bulk_set_owned(b, selection, raw_value, default_unit);
+    }
     let mut seen = HashSet::new();
     let mut ops = Vec::new();
     let mut updated = 0usize;
@@ -699,6 +703,43 @@ pub fn bulk_set(
     Ok(BulkSetOutcome {
         ops,
         updated,
+        skipped,
+        property: name.to_owned(),
+    })
+}
+
+/// The mechanically owned flag across a selection. It is held by the board, so the whole selection
+/// is one operation.
+fn bulk_set_owned(
+    b: &Board,
+    selection: &[String],
+    raw_value: &str,
+    default_unit: LengthUnit,
+) -> Result<BulkSetOutcome, EngineError> {
+    let name = mech_owner::PROPERTY;
+    let owned = match eval_item_value(b, name, &Value::Bool(false), raw_value, default_unit) {
+        Ok(Value::Bool(v)) => v,
+        Ok(_) => return Err(EngineError(format!("edit.set: {name}: expected true or false"))),
+        Err(e) => return Err(EngineError(format!("edit.set: {name}: {e}"))),
+    };
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    let mut skipped = 0usize;
+    for uuid in selection {
+        if !seen.insert(uuid.as_str()) {
+            continue;
+        }
+        let item = find_any_item(b, uuid).ok_or_else(|| EngineError(format!("no object {uuid}")))?;
+        if mech_owner::can_be_owned(item.kind()) {
+            items.push(ItemRef::new(item.kind(), uuid));
+        } else {
+            skipped += 1;
+        }
+    }
+    let op = mech_owner::set_owned_op(b, &items, owned).map_err(|e| EngineError(format!("edit.set: {}", e.0)))?;
+    Ok(BulkSetOutcome {
+        ops: op.into_iter().collect(),
+        updated: items.len(),
         skipped,
         property: name.to_owned(),
     })

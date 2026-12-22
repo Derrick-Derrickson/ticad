@@ -454,3 +454,4 @@ lib.table_edit
 lib.table_list
 lib.table_remove
 place.reannotate
+mech.release

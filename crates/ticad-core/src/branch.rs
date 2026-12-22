@@ -83,7 +83,7 @@ impl Branch {
         let mut board_level = self.board_level;
         for mut op in group {
             fix_new_uuids(&mut op);
-            if let Err(e) = crate::lock::check_op(&self.board, &op) {
+            if let Err(e) = crate::lock::check_op(&self.board, &op).and_then(|()| crate::mech_owner::check_op(&self.board, &op)) {
                 for i in inv.into_iter().rev() {
                     let r = ops::apply(&mut self.board, i);
                     debug_assert!(r.is_ok(), "rollback failed: {r:?}");

@@ -294,6 +294,7 @@ pub fn resolve_move(
         for v in hits {
             if v == subj_idx
                 || is_locked(board, &board.footprints[v].uuid)
+                || ticad_core::mech_owner::is_owned(board, &board.footprints[v].uuid)
                 || steps >= MAX_PUSH_STEPS
                 || (!deltas.contains_key(&v) && deltas.len() >= MAX_PUSHED_COMPONENTS)
             {

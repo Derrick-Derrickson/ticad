@@ -583,6 +583,8 @@ pub struct Board {
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     pub never_moved: std::collections::BTreeSet<String>,
+    /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`), see [`crate::mech_owner`].
+    pub mechanical_owner: std::collections::BTreeSet<String>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,

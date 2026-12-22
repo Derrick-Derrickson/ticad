@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -195,6 +195,7 @@ const CASES: &[Case] = &[
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
     Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
+    Case { id: "mech.release", setup: &["object.set {R0} Mechanical_Owner=true"], line: "mech.release {R0}", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },

@@ -433,11 +433,11 @@ fn rippable(it: &CopperItem, b: &Board, net: NetId, protected: &HashSet<String>)
     match it.item {
         ItemRef::Track(i) => {
             let t = &b.tracks[i as usize];
-            !t.locked && t.net != net && !t.net.is_none() && !protected.contains(&t.uuid)
+            !t.locked && !b.mechanical_owner.contains(&t.uuid) && t.net != net && !t.net.is_none() && !protected.contains(&t.uuid)
         }
         ItemRef::Via(i) => {
             let v = &b.vias[i as usize];
-            !v.locked && v.net != net && !v.net.is_none() && !protected.contains(&v.uuid)
+            !v.locked && !b.mechanical_owner.contains(&v.uuid) && v.net != net && !v.net.is_none() && !protected.contains(&v.uuid)
         }
         _ => false,
     }

@@ -24,6 +24,7 @@ pub mod item;
 pub mod items;
 pub mod layer;
 pub mod layerdefs;
+pub mod mech_owner;
 pub mod pad;
 pub mod padshape;
 pub mod padstack;

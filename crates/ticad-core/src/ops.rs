@@ -116,6 +116,8 @@ pub enum BoardPart {
     ViaStructures(ticad_model::via_structure::ViaStructureSet),
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     NeverMoved(std::collections::BTreeSet<String>),
+    /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`).
+    MechanicalOwner(std::collections::BTreeSet<String>),
 }
 
 impl BoardPart {
@@ -142,6 +144,7 @@ impl BoardPart {
             BoardPart::Guides(_) => "guides",
             BoardPart::ViaStructures(_) => "via_structures",
             BoardPart::NeverMoved(_) => "never_moved",
+            BoardPart::MechanicalOwner(_) => "mechanical_owner",
         }
     }
 }
@@ -168,6 +171,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
         BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
+        BoardPart::MechanicalOwner(m) => BoardPart::MechanicalOwner(std::mem::replace(&mut b.mechanical_owner, m)),
     }
 }
 

@@ -38,6 +38,7 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },

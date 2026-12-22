@@ -866,6 +866,10 @@ impl Codec for BoardPart {
                 enc.u8(19);
                 n.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
+            BoardPart::MechanicalOwner(m) => {
+                enc.u8(20);
+                m.iter().cloned().collect::<Vec<String>>().encode(enc);
+            }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -890,6 +894,7 @@ impl Codec for BoardPart {
             17 => Ok(BoardPart::Guides(GuideSet::decode(dec)?)),
             18 => Ok(BoardPart::ViaStructures(ticad_model::via_structure::ViaStructureSet::decode(dec)?)),
             19 => Ok(BoardPart::NeverMoved(Vec::<String>::decode(dec)?.into_iter().collect())),
+            20 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
