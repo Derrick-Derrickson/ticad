@@ -483,3 +483,5 @@ calc.fusing_current
 calc.via
 lib.pin
 lib.unpin
+place.test_point
+place.flag_test_point

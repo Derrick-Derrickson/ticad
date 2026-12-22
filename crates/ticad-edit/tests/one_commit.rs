@@ -520,6 +520,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
         "via.place" => Params::new().text("at", "120,100"),
+        "place.test_point" => Params::new().text("net", "GND").text("kind", "pad").text("at", "120,100"),
+        "place.flag_test_point" => Params::new().text("target", "U1.1"),
         "place.wire_bond" => {
             let b = e.board().unwrap();
             let mut same_net_pads: Option<(String, String)> = None;

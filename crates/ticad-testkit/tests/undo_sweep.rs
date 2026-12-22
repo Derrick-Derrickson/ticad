@@ -262,6 +262,8 @@ const CASES: &[Case] = &[
     Case { id: "variant.set", setup: &[VARIANT, "variant.select Production"], line: "variant.set {R0} fitted=no", setup_may_refuse: false },
     Case { id: "via.fence", setup: &[], line: "via.fence {T0} {N1} offset=1.5 pitch=2.5", setup_may_refuse: false },
     Case { id: "via.place", setup: &[], line: "via.place 120,100", setup_may_refuse: false },
+    Case { id: "place.test_point", setup: &[], line: "place.test_point {N0} pad 12,12", setup_may_refuse: false },
+    Case { id: "place.flag_test_point", setup: &[], line: "place.flag_test_point {P0}", setup_may_refuse: false },
     Case { id: "place.wire_bond", setup: &[], line: "place.wire_bond {P0} {P1}", setup_may_refuse: false },
     Case { id: "edit.wire_bond", setup: &["place.wire_bond {P0} {P1}"], line: "edit.wire_bond 0 diameter=0.03mm", setup_may_refuse: true },
     Case { id: "place.wire_bonds_auto", setup: &[], line: "place.wire_bonds_auto {R0}", setup_may_refuse: true },

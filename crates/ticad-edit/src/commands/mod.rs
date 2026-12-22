@@ -85,6 +85,7 @@ pub mod stack_thickness;
 pub mod stitch;
 pub mod swap;
 pub mod swap_optimise;
+pub mod testpoint;
 pub mod transform;
 pub mod ui;
 pub mod ui_customise;
@@ -187,6 +188,7 @@ pub(crate) fn build_registry_with_macro(
     place_arrange::register(&mut reg).expect("place_arrange command");
     place_reannotate::register(&mut reg).expect("place_reannotate command");
     place_region::register(&mut reg).expect("place_region command family");
+    testpoint::register(&mut reg).expect("test point command family");
     component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
