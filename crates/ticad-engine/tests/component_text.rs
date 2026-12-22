@@ -89,6 +89,7 @@ fn smd_pad(number: &str, pos: Point) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::None,
     }
 }

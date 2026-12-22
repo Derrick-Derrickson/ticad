@@ -1253,6 +1253,7 @@ impl Codec for Pad {
         self.pin_function.encode(enc);
         self.pin_type.encode(enc);
         self.pad_to_die.encode(enc);
+        self.pad_to_die_delay.encode(enc);
         self.fab_property.encode(enc);
         self.uuid.encode(enc);
     }
@@ -1279,6 +1280,7 @@ impl Codec for Pad {
             pin_function: Option::decode(dec)?,
             pin_type: Option::decode(dec)?,
             pad_to_die: Option::decode(dec)?,
+            pad_to_die_delay: Option::decode(dec)?,
             fab_property: FabProperty::decode(dec)?,
             uuid: String::decode(dec)?,
         })
@@ -3164,6 +3166,7 @@ impl Codec for LayerStack {
         self.symmetric.encode(enc);
         self.via_length_in_totals.encode(enc);
         self.er_eff_override.encode(enc);
+        self.package_er_eff.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -3176,6 +3179,7 @@ impl Codec for LayerStack {
         s.symmetric = bool::decode(dec)?;
         s.via_length_in_totals = bool::decode(dec)?;
         s.er_eff_override = BTreeMap::decode(dec)?;
+        s.package_er_eff = Option::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }

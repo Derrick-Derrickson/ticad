@@ -169,8 +169,13 @@ pub struct Pad {
     /// Electrical pin type from the netlist (`pintype`, e.g. `passive`, `power_in`).
     pub pin_type: Option<String>,
     /// Length of the pad-to-die bond path (chip-on-board); added to the net length by
-    /// `Board::net_pad_to_die`. Persisted as a footprint extension property, not a KiCad field.
+    /// `Board::net_pad_to_die`. Read from KiCad's `die_length` and from a footprint extension
+    /// property keyed by the pad's uuid (which wins); written to both.
     pub pad_to_die: Option<Nm>,
+    /// Propagation delay of the pad-to-die path in femtoseconds (KiCad `die_delay`, in
+    /// picoseconds in the file). Counted instead of a delay derived from `pad_to_die`
+    /// (REQ_RTE_072).
+    pub pad_to_die_delay: Option<i64>,
     /// Fabrication property (one per pad); checks and the Gerber output honour it.
     pub fab_property: FabProperty,
     pub uuid: String,

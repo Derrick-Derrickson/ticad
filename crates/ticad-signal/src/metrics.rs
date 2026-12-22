@@ -13,6 +13,7 @@ use ticad_model::par::{par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_model::{Board, ItemKind, LayerId, NetId, Nm, Point, Track, TrackGeom};
 
 use crate::delay::{self, Fs, Velocity};
+use crate::package::{self, Package};
 
 /// Identifies a pad on a board by its footprint index and pad index within that footprint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -165,6 +166,11 @@ pub struct NetMetrics {
     /// The board setting that includes the via terms in [`NetMetrics::total`] and
     /// [`NetMetrics::total_delay_fs`] (on by default).
     pub include_via_length: bool,
+    /// Pad package (pad-to-die) length and delay summed over the pads of the net (REQ_RTE_072).
+    /// Separate from `total_length` and the via terms; zero when no pad has the properties.
+    pub package: Package,
+    /// The package term of each pad that has one, for pin-to-pin paths.
+    pad_package: BTreeMap<PinId, Package>,
     graph: NetGraph,
 }
 
@@ -193,16 +199,42 @@ impl NetMetrics {
         compute_net_metrics(&snapshot.board, net, unrouted_count)
     }
 
-    /// Net length for totals: the routed length (`total_length`) plus the via barrel length when
-    /// the board setting includes it.
+    /// Net length for totals: the routed length (`total_length`), plus the via barrel length when
+    /// the board setting includes it, plus the pad package length.
     pub fn total(&self) -> Nm {
-        self.total_length + if self.include_via_length { self.via_length } else { 0 }
+        self.total_length + if self.include_via_length { self.via_length } else { 0 } + self.package.length
     }
 
-    /// Net delay for totals in femtoseconds: routed plus via delay when the board setting
-    /// includes it.
+    /// Net delay for totals in femtoseconds: routed, plus via delay when the board setting
+    /// includes it, plus the pad package delay.
     pub fn total_delay_fs(&self) -> Fs {
-        self.routed_delay_fs + if self.include_via_length { self.via_delay_fs } else { 0 }
+        self.routed_delay_fs + if self.include_via_length { self.via_delay_fs } else { 0 } + self.package.delay_fs
+    }
+
+    /// Package term of one pad of this net; zero if the pad has none or is not on the net.
+    pub fn pad_package(&self, pin: PinId) -> Package {
+        self.pad_package.get(&pin).copied().unwrap_or_default()
+    }
+
+    /// Package term of a path between two pins: the two pads' own terms (one pad's, if they are
+    /// the same pad), and nothing from the other pads of the net. `None` where [`NetMetrics::path`]
+    /// finds no copper path.
+    pub fn path_package(&self, pin_a: PinId, pin_b: PinId) -> Option<Package> {
+        self.path(pin_a, pin_b)?;
+        let a = self.pad_package(pin_a);
+        Some(if pin_a == pin_b { a } else { a + self.pad_package(pin_b) })
+    }
+
+    /// Length of a path between two pins for totals: the copper path plus the package length of
+    /// its two pads. `None` where there is no copper path.
+    pub fn path_total(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
+        Some(self.path(pin_a, pin_b)? + self.path_package(pin_a, pin_b)?.length)
+    }
+
+    /// Delay of a path between two pins in femtoseconds: the package delay of its two pads. The
+    /// routed delay of a path is not tracked per path.
+    pub fn path_package_delay_fs(&self, pin_a: PinId, pin_b: PinId) -> Option<Fs> {
+        Some(self.path_package(pin_a, pin_b)?.delay_fs)
     }
 
     /// Returns the shortest copper path length in nanometres between `pin_a` and `pin_b` on this
@@ -293,6 +325,16 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
             if pad.net == net && !pad.kind.is_aperture_only() {
                 net_pads.push((PinId::new(fi, pi), pad));
             }
+        }
+    }
+
+    let mut net_package = Package::default();
+    let mut pad_package: BTreeMap<PinId, Package> = BTreeMap::new();
+    for &(pin, pad) in &net_pads {
+        let pk = package::pad_package(&board.stack, pad);
+        if pk != Package::default() {
+            net_package = net_package + pk;
+            pad_package.insert(pin, pk);
         }
     }
 
@@ -498,6 +540,8 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
         routed_delay_fs,
         via_delay_fs,
         include_via_length: board.stack.via_length_in_totals,
+        package: net_package,
+        pad_package,
         graph,
     }
 }

@@ -96,6 +96,7 @@ fn make_pad(number: &str, pos: Point, size: (Nm, Nm), net: NetId) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::default(),
         uuid: format!("pad-{number}"),
     }
