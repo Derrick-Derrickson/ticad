@@ -653,3 +653,56 @@ fn cleanup_preserves_unfilled_zone_stitching_via_and_track() {
         "via outside all copper must still be removed"
     );
 }
+
+#[test]
+fn cleanup_preserves_overshooting_track_joining_two_pads() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    // U1.1 at (0, 0) and U2.1 at (10mm, 0), both on SIG.
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    b.footprints.push(smd_footprint(
+        "U2",
+        Point::new(10 * MM, 0),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+
+    // Track joins U1.1 and U2.1 but overshoots U2.1 to (13mm, 0).
+    let t_overshoot = seg_track(
+        Point::new(0, 0),
+        Point::new(13 * MM, 0),
+        LayerId::F_CU,
+        sig,
+        false,
+    );
+    // Genuine dead-end stub from U1.1 to (0, 5mm) that touches nothing else.
+    let t_stub = seg_track(
+        Point::new(0, 0),
+        Point::new(0, 5 * MM),
+        LayerId::F_CU,
+        sig,
+        false,
+    );
+
+    let overshoot_id = t_overshoot.uuid.clone();
+    let stub_id = t_stub.uuid.clone();
+    b.tracks.push(t_overshoot);
+    b.tracks.push(t_stub);
+
+    let snap = Snapshot::new(1, Arc::new(b.clone()));
+    let ops = cleanup(&snap, &CleanupScope::Board, &CleanupOptions::default());
+    let cleaned = apply_ops(&b, &ops);
+
+    assert!(
+        cleaned.tracks.iter().any(|t| t.uuid == overshoot_id),
+        "overshooting track that connects two pads must be preserved"
+    );
+    assert!(
+        !cleaned.tracks.iter().any(|t| t.uuid == stub_id),
+        "genuine dead-end stub must still be removed"
+    );
+}

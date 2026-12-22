@@ -1445,3 +1445,13 @@ dialog-cleanup-count = { $count ->
     [one] 1 item to clean up
    *[other] { $count } items to clean up
 }
+dialog-cleanup-computing = Computing preview…
+dialog-cleanup-reason-single-layer-via = Single-layer via
+dialog-cleanup-reason-dangling-track = Dangling track
+dialog-cleanup-reason-track-inside-pad = Track inside pad
+dialog-cleanup-reason-duplicate-segment = Duplicate segment
+dialog-cleanup-reason-zero-length-segment = Zero-length segment
+dialog-cleanup-reason-collinear-merge = Collinear merge
+dialog-cleanup-reason-shorting-nets = Shorting nets
+dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) → ({ $x2 }, { $y2 })
+dialog-cleanup-item-via = Via at ({ $x }, { $y })

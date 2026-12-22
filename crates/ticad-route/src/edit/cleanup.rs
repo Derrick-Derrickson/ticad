@@ -104,6 +104,7 @@ pub struct CleanupItem {
     pub layer: String,
     pub net: String,
     pub bounds: Rect,
+    pub endpoints: (Point, Point),
     pub summary: String,
 }
 
@@ -132,6 +133,7 @@ pub fn cleanup_with_report(
     let orig_via_uuids: HashSet<String> = orig.vias.iter().map(|v| v.uuid.clone()).collect();
 
     let mut board = (**orig).clone();
+    let scope_filter = ScopeFilter::from_scope(scope);
     let mut items: Vec<CleanupItem> = Vec::new();
     let mut skipped_locked_set: HashSet<String> = HashSet::new();
     let mut skipped_locked: Vec<String> = Vec::new();
@@ -163,7 +165,7 @@ pub fn cleanup_with_report(
         if opts.remove_duplicate_and_zero_length {
             let mut seen: HashMap<TrackKey, usize> = HashMap::new();
             for (ti, t) in board.tracks.iter().enumerate() {
-                if !track_in_scope(&board, t, scope) {
+                if !track_in_scope(&board, t, &scope_filter) {
                     continue;
                 }
                 if is_zero_length(t) {
@@ -203,7 +205,7 @@ pub fn cleanup_with_report(
                                 ));
                             }
                         }
-                    } else if !prev.locked && track_in_scope(&board, prev, scope) {
+                    } else if !prev.locked && track_in_scope(&board, prev, &scope_filter) {
                         rm_tracks[prev_idx] = true;
                         seen.insert(key, ti);
                         changed = true;
@@ -224,7 +226,7 @@ pub fn cleanup_with_report(
         // 2. Tracks shorting two nets.
         if opts.remove_shorting_tracks {
             for (ti, t) in board.tracks.iter().enumerate() {
-                if rm_tracks[ti] || !track_in_scope(&board, t, scope) {
+                if rm_tracks[ti] || !track_in_scope(&board, t, &scope_filter) {
                     continue;
                 }
                 if track_shorts_nets(&board, &idx, ti, t, &rm_tracks, &rm_vias) {
@@ -244,7 +246,7 @@ pub fn cleanup_with_report(
         // 3. Tracks wholly inside a pad.
         if opts.remove_tracks_inside_pads {
             for (ti, t) in board.tracks.iter().enumerate() {
-                if rm_tracks[ti] || !track_in_scope(&board, t, scope) {
+                if rm_tracks[ti] || !track_in_scope(&board, t, &scope_filter) {
                     continue;
                 }
                 if track_inside_any_pad(&board, t) {
@@ -264,7 +266,7 @@ pub fn cleanup_with_report(
         // 4. Vias joining copper on one layer only.
         if opts.remove_single_layer_vias {
             for (vi, v) in board.vias.iter().enumerate() {
-                if rm_vias[vi] || !via_in_scope(&board, &stack, v, scope) {
+                if rm_vias[vi] || !via_in_scope(&board, &stack, v, &scope_filter) {
                     continue;
                 }
                 if via_connected_layer_count(&board, &stack, &idx, vi, v, &rm_tracks, &rm_vias) <= 1
@@ -285,7 +287,7 @@ pub fn cleanup_with_report(
         // 5. Dangling tracks.
         if opts.remove_dangling_tracks {
             for (ti, t) in board.tracks.iter().enumerate() {
-                if rm_tracks[ti] || !track_in_scope(&board, t, scope) {
+                if rm_tracks[ti] || !track_in_scope(&board, t, &scope_filter) {
                     continue;
                 }
                 if track_is_dangling(&board, &stack, &idx, ti, t, &rm_tracks, &rm_vias) {
@@ -324,7 +326,7 @@ pub fn cleanup_with_report(
     // Phase B: Collinear segment merges.
     if opts.merge_collinear {
         let idx = CopperIndex::build(&board);
-        let merged_uuids = merge_collinear_chains(&mut board, &stack, &idx, scope);
+        let merged_uuids = merge_collinear_chains(&mut board, &stack, &idx, &scope_filter);
         for (t, uuid) in merged_uuids {
             if orig_track_uuids.contains(&uuid) {
                 items.push(make_track_item(&board, &t, CleanupReason::CollinearMerge));
@@ -364,23 +366,45 @@ pub fn cleanup_with_report(
     }
 }
 
-fn track_in_scope(b: &Board, t: &Track, scope: &CleanupScope) -> bool {
-    match scope {
-        CleanupScope::Board => true,
-        CleanupScope::Net(net) => t.net == *net,
-        CleanupScope::NetClass(name) => b.netclass_for(t.net).is_some_and(|nc| nc.name == *name),
-        CleanupScope::Layer(layer) => t.layer == *layer,
-        CleanupScope::Selection(uuids) => uuids.iter().any(|u| u == &t.uuid),
+enum ScopeFilter<'a> {
+    Board,
+    Net(NetId),
+    NetClass(&'a str),
+    Layer(LayerId),
+    Selection(HashSet<&'a str>),
+}
+
+impl<'a> ScopeFilter<'a> {
+    fn from_scope(scope: &'a CleanupScope) -> Self {
+        match scope {
+            CleanupScope::Board => Self::Board,
+            CleanupScope::Net(n) => Self::Net(*n),
+            CleanupScope::NetClass(s) => Self::NetClass(s.as_str()),
+            CleanupScope::Layer(l) => Self::Layer(*l),
+            CleanupScope::Selection(uuids) => {
+                Self::Selection(uuids.iter().map(String::as_str).collect())
+            }
+        }
     }
 }
 
-fn via_in_scope(b: &Board, stack: &[LayerId], v: &Via, scope: &CleanupScope) -> bool {
+fn track_in_scope(b: &Board, t: &Track, scope: &ScopeFilter<'_>) -> bool {
     match scope {
-        CleanupScope::Board => true,
-        CleanupScope::Net(net) => v.net == *net,
-        CleanupScope::NetClass(name) => b.netclass_for(v.net).is_some_and(|nc| nc.name == *name),
-        CleanupScope::Layer(layer) => via_layers(stack, v).contains(*layer),
-        CleanupScope::Selection(uuids) => uuids.iter().any(|u| u == &v.uuid),
+        ScopeFilter::Board => true,
+        ScopeFilter::Net(net) => t.net == *net,
+        ScopeFilter::NetClass(name) => b.netclass_for(t.net).is_some_and(|nc| nc.name == *name),
+        ScopeFilter::Layer(layer) => t.layer == *layer,
+        ScopeFilter::Selection(uuids) => uuids.contains(t.uuid.as_str()),
+    }
+}
+
+fn via_in_scope(b: &Board, stack: &[LayerId], v: &Via, scope: &ScopeFilter<'_>) -> bool {
+    match scope {
+        ScopeFilter::Board => true,
+        ScopeFilter::Net(net) => v.net == *net,
+        ScopeFilter::NetClass(name) => b.netclass_for(v.net).is_some_and(|nc| nc.name == *name),
+        ScopeFilter::Layer(layer) => via_layers(stack, v).contains(*layer),
+        ScopeFilter::Selection(uuids) => uuids.contains(v.uuid.as_str()),
     }
 }
 
@@ -643,6 +667,119 @@ fn endpoint_connected(
     net_zone_contains(b, idx, t.layer, t.net, pt)
 }
 
+fn items_touch(a: &CopperItem, b: &CopperItem) -> bool {
+    a.prims
+        .iter()
+        .any(|pa| b.prims.iter().any(|pb| gap(pa, pb) <= 0.0))
+}
+
+fn track_bridges_disconnected_copper(
+    b: &Board,
+    idx: &CopperIndex,
+    ti: usize,
+    t: &Track,
+    rm_tracks: &[bool],
+    rm_vias: &[bool],
+) -> bool {
+    let prims = track_prims(t);
+    let bbox = track_bbox(t);
+    let self_ref = ItemRef::Track(ti as u32);
+    let mut entries = Vec::new();
+    idx.query_nonfill(t.layer, &bbox, &mut entries);
+
+    let mut touched_indices: Vec<usize> = Vec::new();
+    let mut seen_refs: Vec<ItemRef> = Vec::new();
+    for &(item_idx, prim_idx) in &entries {
+        let ci = &idx.items[item_idx as usize];
+        if ci.item == self_ref || ci.net != t.net || !is_active_item(ci, rm_tracks, rm_vias) {
+            continue;
+        }
+        if prims
+            .iter()
+            .any(|tp| gap(tp, &ci.prims[prim_idx as usize]) <= 0.0)
+            && !seen_refs.contains(&ci.item)
+        {
+            seen_refs.push(ci.item);
+            touched_indices.push(item_idx as usize);
+        }
+    }
+
+    let (a, b_pt) = t.endpoints();
+    let mid = match t.geom {
+        TrackGeom::Segment { a, b } => Point::new((a.x + b.x) / 2, (a.y + b.y) / 2),
+        TrackGeom::Arc { mid, .. } => mid,
+    };
+    let mut touches_unfilled_zone = false;
+    for pt in [a, mid, b_pt] {
+        for fi in idx.net_fills_containing(t.layer, t.net, pt.into()) {
+            let item = idx.items[fi as usize].item;
+            if !seen_refs.contains(&item) {
+                seen_refs.push(item);
+                touched_indices.push(fi as usize);
+            }
+        }
+        if !touches_unfilled_zone
+            && b.zones.iter().any(|z| {
+                z.keepout.is_none()
+                    && z.net == t.net
+                    && z.layers.contains(t.layer)
+                    && point_in_zone_outline(z, pt.into())
+            })
+        {
+            touches_unfilled_zone = true;
+        }
+    }
+
+    if touched_indices.is_empty() {
+        return false;
+    }
+    if touched_indices.len() == 1 && !touches_unfilled_zone {
+        return false;
+    }
+    if touches_unfilled_zone && touched_indices.len() == 1 {
+        let ci = &idx.items[touched_indices[0]];
+        if matches!(ci.item, ItemRef::ZoneFill { .. }) {
+            return false;
+        }
+        let item_pt = ci.prims.first().map(|p| match p {
+            Prim::Cap { a, .. } => *a,
+            Prim::Arc { c, rad, a0, .. } => P::new(c.x + rad * a0.cos(), c.y + rad * a0.sin()),
+            Prim::Poly { pts } => pts.first().copied().unwrap_or(P::new(0.0, 0.0)),
+        });
+        if let Some(p) = item_pt
+            && b.zones.iter().any(|z| {
+                z.keepout.is_none()
+                    && z.net == t.net
+                    && z.layers.contains(t.layer)
+                    && point_in_zone_outline(z, p)
+            })
+        {
+            return false;
+        }
+        return true;
+    }
+
+    // Check if all touched copper items are already connected to each other
+    // by direct contact without `t` (e.g. a pad and a track meeting at the
+    // same junction where a stub branches off).
+    let n = touched_indices.len();
+    let mut visited = vec![false; n];
+    let mut stack = vec![0usize];
+    visited[0] = true;
+    let mut count = 1usize;
+    while let Some(u) = stack.pop() {
+        let cu = &idx.items[touched_indices[u]];
+        for v in 0..n {
+            if !visited[v] && items_touch(cu, &idx.items[touched_indices[v]]) {
+                visited[v] = true;
+                count += 1;
+                stack.push(v);
+            }
+        }
+    }
+    count < n
+}
+
 fn track_is_dangling(
     b: &Board,
     _stack: &[LayerId],
@@ -653,8 +790,12 @@ fn track_is_dangling(
     rm_vias: &[bool],
 ) -> bool {
     let (a, b_pt) = t.endpoints();
-    !endpoint_connected(b, idx, t, ti, a, rm_tracks, rm_vias)
-        || !endpoint_connected(b, idx, t, ti, b_pt, rm_tracks, rm_vias)
+    let a_conn = endpoint_connected(b, idx, t, ti, a, rm_tracks, rm_vias);
+    let b_conn = endpoint_connected(b, idx, t, ti, b_pt, rm_tracks, rm_vias);
+    if a_conn && b_conn {
+        return false;
+    }
+    !track_bridges_disconnected_copper(b, idx, ti, t, rm_tracks, rm_vias)
 }
 
 fn track_shorts_nets(
@@ -701,7 +842,7 @@ fn merge_collinear_chains(
     board: &mut Board,
     _stack: &[LayerId],
     idx: &CopperIndex,
-    scope: &CleanupScope,
+    scope: &ScopeFilter<'_>,
 ) -> Vec<(Track, String)> {
     // Map (layer, point) -> indices of tracks in `board.tracks` having that endpoint.
     let mut endpoint_tracks: HashMap<(LayerId, Point), Vec<usize>> = HashMap::new();
@@ -884,6 +1025,7 @@ fn make_track_item(b: &Board, t: &Track, reason: CleanupReason) -> CleanupItem {
         layer: t.layer.name().to_owned(),
         net: net_display_name(b, t.net),
         bounds: track_bbox(t),
+        endpoints: (a, b_pt),
         summary,
     }
 }
@@ -901,6 +1043,7 @@ fn make_via_item(b: &Board, v: &Via, reason: CleanupReason) -> CleanupItem {
         layer: format!("{}-{}", v.layers.0.name(), v.layers.1.name()),
         net: net_display_name(b, v.net),
         bounds: via_bbox(v),
+        endpoints: (v.pos, v.pos),
         summary,
     }
 }
