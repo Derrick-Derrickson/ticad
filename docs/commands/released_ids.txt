@@ -38,6 +38,7 @@ edit.repeat
 edit.rip_net
 edit.undo
 export.altium
+export.pcad
 fab.export
 fab.exporters
 fab.preset_list
