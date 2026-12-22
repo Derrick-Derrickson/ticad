@@ -445,3 +445,4 @@ highlight.clear
 highlight.dim
 swap.optimise
 place.arrange
+place.reannotate
