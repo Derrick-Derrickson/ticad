@@ -74,8 +74,8 @@ pub struct DiffEntry {
 pub struct BoardDiff {
     /// The list is sorted by section, kind, name, and location.
     pub entries: Vec<DiffEntry>,
-    /// This is true when the zone fills differ or copper changed. The comparison never lists
-    /// fills as entries.
+    /// This is true when the zone fills differ, or when copper, the board outline, the board
+    /// setup, a net class, or a custom rule changed. The comparison never lists fills as entries.
     pub refill_needed: bool,
 }
 
@@ -297,6 +297,12 @@ fn move_to(f: &mut Footprint, to: (Point, f64)) {
     f.angle = to.1;
 }
 
+/// These are the pad properties that a flip to the other side does not change.
+const FLIP_KEEPS: [&str; 15] = [
+    "Number", "Pad_Type", "Fab_Property", "Size", "Net", "Clearance", "Mask_Margin", "Paste_Margin", "Paste_Ratio",
+    "Thermal_Gap", "Thermal_Bridge_Width", "Zone_Connection", "Drill_Size", "Drill_Tolerance", "Drill_Symbol",
+];
+
 /// This function writes a rectangle as the polygon of the same four corners, because a turn
 /// off the right angles leaves only the polygon form.
 fn rect_to_poly(g: &mut Graphic) {
@@ -316,22 +322,39 @@ fn graphics_differ(a: &[Graphic], b: &[Graphic]) -> bool {
     };
     let key = |g: &Graphic| debug(&canon(g));
     let m = match_items(a.iter(), b.iter(), |g| &g.uuid, key, key);
-    !m.added.is_empty()
-        || !m.removed.is_empty()
-        || m.pairs.into_iter().any(|(x, y)| {
-            let (mut x, mut y) = (x.clone(), y.clone());
-            let (mut px, mut py) = (Vec::new(), Vec::new());
-            graphic_points(&mut x.geom, &mut px);
-            graphic_points(&mut y.geom, &mut py);
-            if px.len() == py.len() {
-                for (p, q) in px.into_iter().zip(py) {
-                    if (p.x - q.x).abs() <= 3 && (p.y - q.y).abs() <= 3 {
-                        *q = *p;
-                    }
-                }
+    // Custom pad primitives have no UUID, so a rounding distance leaves them unmatched by the
+    // exact key. The second pass pairs them by distance.
+    let mut removed = m.removed;
+    for y in m.added {
+        match removed.iter().position(|x| close(x, y)) {
+            Some(i) => {
+                removed.swap_remove(i);
             }
-            canon(&x) != canon(&y)
-        })
+            None => return true,
+        }
+    }
+    let close_pair = |(x, y): (&Graphic, &Graphic)| close(x, y);
+    !removed.is_empty() || !m.pairs.into_iter().all(close_pair)
+}
+
+/// This function tells whether two graphics differ only by a rounding distance between points.
+fn close(a: &Graphic, b: &Graphic) -> bool {
+    let (mut x, mut y) = (a.clone(), b.clone());
+    x.uuid.clear();
+    y.uuid.clear();
+    let (mut px, mut py) = (Vec::new(), Vec::new());
+    graphic_points(&mut x.geom, &mut px);
+    graphic_points(&mut y.geom, &mut py);
+    if px.len() == py.len() {
+        for (p, q) in px.into_iter().zip(py) {
+            if (p.x - q.x).abs() <= 3 && (p.y - q.y).abs() <= 3 {
+                *q = *p;
+            }
+        }
+    }
+    canon_geom(&mut x.geom);
+    canon_geom(&mut y.geom);
+    x == y
 }
 
 struct Cx<'a> {
@@ -461,7 +484,8 @@ impl<'a> Cx<'a> {
         items: (impl Iterator<Item = &'a T>, impl Iterator<Item = &'a T>),
         uuid: fn(&T) -> &str,
         keys: (impl Fn(&T) -> String, impl Fn(&T) -> String),
-        describe: impl Fn(&T) -> (String, Point),
+        // The flag is `true` for an object of side `b`.
+        describe: impl Fn(&T, bool) -> (String, Point),
     ) -> Matched<'a, T>
     where
         T: 'a,
@@ -473,11 +497,11 @@ impl<'a> Cx<'a> {
             }
         }
         for x in &m.removed {
-            let (name, at) = describe(x);
+            let (name, at) = describe(x, false);
             self.push((Section::Object, Change::Removed, kind), name, at, (Some(uuid(x)), None), Vec::new());
         }
         for y in &m.added {
-            let (name, at) = describe(y);
+            let (name, at) = describe(y, true);
             self.push((Section::Object, Change::Added, kind), name, at, (None, Some(uuid(y))), Vec::new());
         }
         m
@@ -490,7 +514,7 @@ impl<'a> Cx<'a> {
             (self.a.footprints.iter(), self.b.footprints.iter()),
             |f| &f.uuid,
             (key, key),
-            |f| (f.reference.clone(), f.pos),
+            |f, _| (f.reference.clone(), f.pos),
         );
         for &(x, y) in &m.pairs {
             // An unchanged footprint needs no copy.
@@ -580,9 +604,12 @@ impl<'a> Cx<'a> {
                 n.clone_from(m);
             }
             if flipped {
-                field(&mut props, &format!("{prefix}Net"), &p.net, &q.net, |n| self.net_name(*n).to_owned());
-                field(&mut props, &format!("{prefix}Number"), &p.number, &q.number, String::clone);
-                field(&mut props, &format!("{prefix}Size"), &p.size, &q.size, |s| format!("{}x{}", fmt_mm(s.0), fmt_mm(s.1)));
+                let mut all = Vec::new();
+                self.table(&p, &q, "", &mut all);
+                for mut d in all.into_iter().filter(|d| FLIP_KEEPS.contains(&d.name.as_str())) {
+                    d.name.insert_str(0, &prefix);
+                    props.push(d);
+                }
                 continue;
             }
             if p == q {
@@ -602,7 +629,9 @@ impl<'a> Cx<'a> {
             let find = |f: &Footprint| {
                 f.fields.iter().find(|v| v.name == name).map(|v| {
                     let mut v = v.clone();
-                    v.style.angle = norm_angle(v.style.angle);
+                    // A `ki_` library attribute has no pose in a board file, so a save drops
+                    // the angle that a turn of the footprint gave it.
+                    v.style.angle = if name.starts_with("ki_") { 0.0 } else { norm_angle(v.style.angle) };
                     if v.is_fixed() {
                         v.text.clear();
                     }
@@ -627,8 +656,10 @@ impl<'a> Cx<'a> {
             }
         }
 
-        // The comparison treats graphics as a set and ignores order and UUIDs.
-        if !flipped && graphics_differ(&x.graphics, &y.graphics) {
+        // The comparison treats graphics as a set and ignores order and UUIDs. A flip mirrors
+        // them, so for a flipped footprint only their number is compared.
+        let differ = if flipped { x.graphics.len() != y.graphics.len() } else { graphics_differ(&x.graphics, &y.graphics) };
+        if differ {
             props.push(prop("Graphics", x.graphics.len().to_string(), y.graphics.len().to_string()));
         }
 
@@ -685,12 +716,7 @@ impl<'a> Cx<'a> {
             }),
             {
                 let (a, b) = (self.a, self.b);
-                move |t: &Track| {
-                    // The closure reads the net id against the board that holds the track.
-                    let on_a = a.tracks.by_uuid(&t.uuid).and_then(|id| a.tracks.get(id)).is_some_and(|x| std::ptr::eq(x, t));
-                    let name = if on_a { a.net_name(t.net) } else { b.net_name(t.net) };
-                    (name.to_owned(), centre_of(track_bbox(t)))
-                }
+                move |t: &Track, b_side| ((if b_side { b } else { a }).net_name(t.net).to_owned(), centre_of(track_bbox(t)))
             },
         );
         self.refill |= !m.added.is_empty() || !m.removed.is_empty();
@@ -727,10 +753,7 @@ impl<'a> Cx<'a> {
             (self.a.vias.iter(), self.b.vias.iter()),
             |v| &v.uuid,
             (|v: &Via| key(v, v.net), move |v: &Via| key(v, map.get(v.net.0 as usize).copied().unwrap_or(v.net))),
-            move |v: &Via| {
-                let on_a = a.vias.by_uuid(&v.uuid).and_then(|id| a.vias.get(id)).is_some_and(|x| std::ptr::eq(x, v));
-                (if on_a { a.net_name(v.net) } else { b.net_name(v.net) }.to_owned(), v.pos)
-            },
+            move |v: &Via, b_side| ((if b_side { b } else { a }).net_name(v.net).to_owned(), v.pos),
         );
         self.refill |= !m.added.is_empty() || !m.removed.is_empty();
         for (x, y) in m.pairs {
@@ -768,7 +791,7 @@ impl<'a> Cx<'a> {
             (self.a.graphics.iter(), self.b.graphics.iter()),
             |g| &g.uuid,
             (key, key),
-            |g| (g.layer.name(), centre_of(graphic_bbox(g))),
+            |g, _| (g.layer.name(), centre_of(graphic_bbox(g))),
         );
         self.refill |= m.added.iter().chain(&m.removed).any(|g| affects_fill(g.layer));
         for (x, y) in m.pairs {
@@ -800,7 +823,7 @@ impl<'a> Cx<'a> {
             (self.a.zones.iter(), self.b.zones.iter()),
             |z| &z.uuid,
             (key, key),
-            |z| (z.name.clone(), centre_of(ring_bbox(z.outline.iter().flatten()))),
+            |z, _| (z.name.clone(), centre_of(ring_bbox(z.outline.iter().flatten()))),
         );
         self.refill |= !m.added.is_empty() || !m.removed.is_empty();
         for (x, y) in m.pairs {
@@ -854,7 +877,7 @@ impl<'a> Cx<'a> {
             (a_items.into_iter(), b_items.into_iter()),
             uuid,
             (move |x: &T| keys_a[&(x as *const T)].clone(), move |x: &T| keys_b[&(x as *const T)].clone()),
-            &describe,
+            |x, _| describe(x),
         );
         for (x, y) in m.pairs {
             let (p, q) = (normal(self, x, false), normal(self, y, true));
@@ -1190,6 +1213,7 @@ impl<'a> Cx<'a> {
     }
 
     fn rules(&mut self) {
+        let before = self.out.len();
         let (a, b) = (self.a, self.b);
         let (m, n) = (&a.rules, &b.rules);
         let mut p = Vec::new();
@@ -1221,6 +1245,8 @@ impl<'a> Cx<'a> {
                 self.named_rules($kind, $a.iter().map(|x| (x.name.clone(), x.clone())).collect(), $b.iter().map(|x| (x.name.clone(), x.clone())).collect(), |_, _| Vec::new())
             };
         }
+        // These rules set the clearances and thermals that the zone fills follow.
+        self.refill |= self.out.len() > before;
         by_name!("diff pair", a.diff_pairs, b.diff_pairs);
         by_name!("pin pair", a.pin_pairs, b.pin_pairs);
         by_name!("net group", a.net_groups.groups, b.net_groups.groups);

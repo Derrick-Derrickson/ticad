@@ -284,3 +284,76 @@ fn compare_has_no_false_differences_from_numbering_or_angles() {
     let d = compare(&a, &b);
     assert!(d.is_empty(), "{:?}", &d.entries[..d.entries.len().min(5)]);
 }
+
+#[test]
+fn compare_ignores_rounding_in_custom_pad_shapes() {
+    let a = pic();
+    let mut b = a.clone();
+    let ring = vec![Point::new(0, 0), Point::new(1_000_000, 0), Point::new(1_000_000, 500_000)];
+    let custom = |ring: Vec<Point>| PadShape::Custom {
+        anchor_circle: false,
+        prims: vec![Graphic { geom: GraphicGeom::Poly(ring), layer: LayerId::F_CU, width: 0, filled: true, net: NetId::NONE, uuid: String::new() }],
+    };
+    let mut a = a;
+    footprint(&mut a, "R1").pads[0].shape = custom(ring.clone());
+    let noisy: Vec<Point> = ring.iter().map(|p| *p + Point::new(1, -1)).collect();
+    footprint(&mut b, "R1").pads[0].shape = custom(noisy);
+    let d = compare(&a, &b);
+    assert!(d.is_empty(), "{:?}", d.entries);
+
+    let moved: Vec<Point> = ring.iter().map(|p| *p + Point::new(10_000, 0)).collect();
+    footprint(&mut b, "R1").pads[0].shape = custom(moved);
+    let pin = a.footprint("R1").unwrap().pads[0].number.clone();
+    let shape = format!("Pad {pin}: Shape");
+    assert_eq!(rows(&compare(&a, &b)), [row(Section::Object, Change::Changed, "footprint", "R1", &[&shape])]);
+}
+
+#[test]
+fn compare_reports_pad_changes_of_a_flipped_footprint() {
+    let a = pic();
+    let mut b = a.clone();
+    let f = footprint(&mut b, "R1");
+    f.layer = LayerId::B_CU;
+    f.pads[0].clearance = Some(300_000);
+    let pin = f.pads[0].number.clone();
+    let d = compare(&a, &b);
+    let names: Vec<&str> = entry(&d, Section::Object, "footprint", "R1").props.iter().map(|p| p.name.as_str()).collect();
+    let clearance = format!("Pad {pin}: Clearance");
+    assert!(names.contains(&clearance.as_str()), "{names:?}");
+}
+
+#[test]
+fn compare_names_each_side_with_its_own_nets_when_uuids_repeat() {
+    let mut a = pic();
+    let track = a.tracks.iter().next().unwrap().clone();
+    let other = a.intern_net("OTHER");
+    // Two tracks of `a` share a UUID, and `b` has neither.
+    let mut twin = track.clone();
+    twin.net = other;
+    a.tracks.push(twin);
+    let mut b = a.clone();
+    let ids: Vec<_> = b.tracks.iter_ids().filter(|(_, t)| t.uuid == track.uuid).map(|(id, _)| id).collect();
+    for id in ids {
+        b.tracks.remove(id);
+    }
+    let d = compare(&a, &b);
+    let mut got: Vec<&str> = d.entries.iter().filter(|e| e.kind == "track").map(|e| e.name.as_str()).collect();
+    got.sort_unstable();
+    let mut want = vec![a.net_name(track.net), "OTHER"];
+    want.sort_unstable();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn compare_ignores_the_angle_of_a_library_attribute_and_flags_rule_changes_for_refill() {
+    let a = pic();
+    let mut b = a.clone();
+    let attribute = footprint(&mut b, "R1").fields.iter_mut().find(|f| f.name.starts_with("ki_")).unwrap();
+    attribute.style.angle = 37.0;
+    let d = compare(&a, &b);
+    assert!(d.is_empty(), "{:?}", d.entries);
+    assert!(!d.refill_needed);
+
+    Arc::make_mut(&mut b.rules).min_clearance += 50_000;
+    assert!(compare(&a, &b).refill_needed);
+}
