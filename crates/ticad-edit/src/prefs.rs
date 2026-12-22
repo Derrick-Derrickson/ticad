@@ -1396,10 +1396,56 @@ impl PrefsHandle {
     }
 }
 
+/// Preference key controlling GPU compute offloading (`auto`, `on`, `off`).
+pub const PREF_GPU_COMPUTE: &str = "gpu.compute";
+/// Preference key selecting the preferred render adapter (name or PCI bus key).
+pub const PREF_GPU_RENDER_ADAPTER: &str = "gpu.render_adapter";
+/// Preference key selecting preferred compute adapters (list of names or PCI bus keys).
+pub const PREF_GPU_COMPUTE_ADAPTERS: &str = "gpu.compute_adapters";
+
+/// Register GPU compute and adapter selection preferences into a [`Schema`].
+pub fn register_gpu_prefs(schema: &mut Schema) {
+    if schema.get(PREF_GPU_COMPUTE).is_none() {
+        let _ = schema.register(
+            SettingDef::new(
+                PREF_GPU_COMPUTE,
+                "Display",
+                "GPU compute",
+                "Whether to offload data-parallel compute stages to the GPU (auto, on, or off).",
+                PrefValue::String("auto".into()),
+            )
+            .with_type(PrefType::Enum(vec![
+                "auto".into(),
+                "on".into(),
+                "off".into(),
+            ])),
+        );
+    }
+    if schema.get(PREF_GPU_RENDER_ADAPTER).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_GPU_RENDER_ADAPTER,
+            "Display",
+            "Render adapter",
+            "Preferred graphics adapter name or PCI bus key for rendering (empty for automatic).",
+            PrefValue::String(String::new()),
+        ));
+    }
+    if schema.get(PREF_GPU_COMPUTE_ADAPTERS).is_none() {
+        let _ = schema.register(SettingDef::new(
+            PREF_GPU_COMPUTE_ADAPTERS,
+            "Display",
+            "Compute adapters",
+            "Preferred graphics adapter names or PCI bus keys for GPU compute (empty for automatic).",
+            PrefValue::StringList(Vec::new()),
+        ));
+    }
+}
+
 /// Register `prefs.get`, `prefs.set`, `prefs.reset`, `prefs.undo`, and `prefs.redo` in the
 /// command registry.
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let prefs = r.prefs();
+    let _ = prefs.register_schema(register_gpu_prefs);
 
     let mut get_cmd = CommandSpec::new("prefs.get", "Get Preference");
     get_cmd.description = "Read the current value of a preference setting.".into();
@@ -1528,4 +1574,25 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod gpu_prefs_tests {
+    use super::*;
+
+    #[test]
+    fn gpu_preferences_registered_with_expected_defaults() {
+        let mut reg = Registry::new();
+        register(&mut reg).expect("register prefs");
+        let prefs = reg.prefs();
+
+        assert_eq!(prefs.get(PREF_GPU_COMPUTE), Some(PrefValue::String("auto".into())));
+        assert_eq!(prefs.get(PREF_GPU_RENDER_ADAPTER), Some(PrefValue::String(String::new())));
+        assert_eq!(prefs.get(PREF_GPU_COMPUTE_ADAPTERS), Some(PrefValue::StringList(Vec::new())));
+
+        prefs.set_from_str(PREF_GPU_COMPUTE, "off").expect("off is valid");
+        assert_eq!(prefs.get(PREF_GPU_COMPUTE), Some(PrefValue::String("off".into())));
+        prefs.set_from_str(PREF_GPU_COMPUTE, "on").expect("on is valid");
+        assert!(prefs.set_from_str(PREF_GPU_COMPUTE, "invalid").is_err());
+    }
 }
