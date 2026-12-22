@@ -55,6 +55,7 @@ fn make_pad(number: &str, kind: PadKind, pos: Point, drill_size: (i64, i64), inf
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: format!("pad-{number}"),
     }

@@ -52,6 +52,7 @@ fn make_pad(num: &str, pos: Point, size: (Nm, Nm), angle: f64, net: NetId, shape
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: format!("pad-{num}"),
     }

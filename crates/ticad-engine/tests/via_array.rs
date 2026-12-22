@@ -96,6 +96,7 @@ fn add_pad_footprint(e: &mut Engine, reference: &str, pos: Point, net_name: &str
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::None,
         uuid: new_uuid(),
     };
