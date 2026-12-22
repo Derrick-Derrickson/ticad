@@ -1,0 +1,210 @@
+//! Acceptance test for T4.028 counterbore and countersink in drill outputs
+//! (REQ_BRD_045, ARCH_OUT_003).
+
+use std::collections::BTreeMap;
+
+use ticad_fab::drill::excellon::ExcellonSettings;
+use ticad_fab::drill::report::{render_csv, render_text, ReportUnits};
+use ticad_fab::drill::spans::generate_drill_files;
+use ticad_fab::drill::{
+    generate_gerber_drill_files, DrillMap, DrillMapPrimitive, DrillTable, GerberDrillSettings,
+};
+use ticad_model::board::{Board, Drill, DrillInfo, Footprint, NetId, Pad, PadKind, PadShape};
+use ticad_model::layer::{LayerId, LayerSet};
+use ticad_model::padstack::{Face, Padstack, PostMachining, PostMachiningMode};
+use ticad_model::stack::LayerStack;
+use ticad_model::units::Point;
+
+fn pad(number: &str, x: i64, post: PostMachining) -> Pad {
+    Pad {
+        mask_paste: Default::default(),
+        number: number.into(),
+        kind: PadKind::NpThruHole,
+        shape: PadShape::Circle,
+        pos: Point::new(x, 10_000_000),
+        angle: 0.0,
+        size: (3_200_000, 3_200_000),
+        drill: Some(Drill {
+            size: (3_200_000, 3_200_000),
+            offset: Point::ZERO,
+            info: DrillInfo::default(),
+        }),
+        layers: LayerSet::all_copper(),
+        net: NetId::NONE,
+        clearance: None,
+        mask_margin: None,
+        unused: Default::default(),
+        padstack: Padstack { post_machining: vec![post], ..Padstack::default() },
+        zone_connect: None,
+        thermal_gap: None,
+        thermal_bridge_width: None,
+        thermal_bridge_angle: None,
+        pin_function: None,
+        pin_type: None,
+        pad_to_die: None,
+        pad_to_die_delay: None,
+        fab_property: Default::default(),
+        uuid: format!("pad-{number}"),
+    }
+}
+
+/// Four screw holes: a counterbore and a countersink on each side.
+fn board() -> Board {
+    use Face::{Bottom, Top};
+    use PostMachiningMode::{Counterbore, Countersink};
+    let mut b = Board::new();
+    b.stack = LayerStack::default_for(&["F.Cu".into(), "B.Cu".into()], 1_600_000);
+    let post = |face, mode, size, depth, angle| PostMachining { face, mode, size, depth, angle };
+    b.footprints.push(Footprint {
+        lib_id: "Test:Screws".into(),
+        reference: "H1".into(),
+        value: "M3".into(),
+        layer: LayerId::F_CU,
+        pads: vec![
+            pad("1", 10_000_000, post(Top, Counterbore, 6_000_000, 1_100_000, 0.0)),
+            pad("2", 20_000_000, post(Top, Countersink, 6_400_000, 900_000, 90.0)),
+            pad("3", 30_000_000, post(Bottom, Counterbore, 5_500_000, 800_000, 0.0)),
+            pad("4", 40_000_000, post(Bottom, Countersink, 6_200_000, 700_000, 82.5)),
+        ],
+        pos: Point::ZERO,
+        angle: 0.0,
+        locked: false,
+        graphics: Vec::new(),
+        barcodes: Vec::new(),
+        mask_paste: Default::default(),
+        zones: Vec::new(),
+        private_layers: Vec::new(),
+        net_tie_groups: Vec::new(),
+        jumper_groups: Vec::new(),
+        attrs: Default::default(),
+        description: String::new(),
+        keywords: String::new(),
+        datasheet: String::new(),
+        fields: Vec::new(),
+        component_class: Vec::new(),
+        heights: Default::default(),
+        overrides: Default::default(),
+        sheet_path: String::new(),
+        symbol_path: String::new(),
+        embed_orientation: None,
+        uuid: "fp-h1".into(),
+    });
+    b
+}
+
+// req: REQ_BRD_045
+#[test]
+fn req_brd_045_counterbore_and_countersink_in_drill_files_and_table() {
+    let b = board();
+    let table = DrillTable::from_board(&b, 0);
+
+    // Drill table: the screw holes keep tool 1, then one tool per feature.
+    assert_eq!(table.tools().len(), 5);
+    assert!(table.tools()[0].post_machining.is_none());
+    assert_eq!(table.tools()[0].quantity, 4);
+    let features: Vec<_> = table.tools()[1..]
+        .iter()
+        .map(|t| {
+            let p = t.post_machining.expect("post-machining tool");
+            assert!(!t.plated);
+            (t.number, p.face, p.mode, t.tool_size, p.depth, p.angle_degrees())
+        })
+        .collect();
+    use Face::{Bottom, Top};
+    use PostMachiningMode::{Counterbore, Countersink};
+    assert_eq!(
+        features,
+        vec![
+            (2, Top, Counterbore, 6_000_000, 1_100_000, 0.0),
+            (3, Top, Countersink, 6_400_000, 900_000, 90.0),
+            (4, Bottom, Counterbore, 5_500_000, 800_000, 0.0),
+            (5, Bottom, Countersink, 6_200_000, 700_000, 82.5),
+        ]
+    );
+
+    // Excellon: one file per side, with the table's tool numbers, depths and angles.
+    let files: BTreeMap<String, String> =
+        generate_drill_files(&b, "cb", Point::ZERO, &ExcellonSettings::default())
+            .expect("drill files")
+            .into_iter()
+            .collect();
+    let top = &files["cb-top-post-machining.drl"];
+    for line in [
+        "; Counterbore T2: face=Top, diameter=6 mm, depth=1.1 mm\n",
+        "T2C6Z1.1\n",
+        "; Countersink T3: face=Top, diameter=6.4 mm, angle=90 deg, depth=0.9 mm\n",
+        "T3C6.4Z0.9\n",
+        "T2\nX10Y-10\n",
+        "T3\nX20Y-10\n",
+    ] {
+        assert!(top.contains(line), "missing {line:?} in\n{top}");
+    }
+    assert!(!top.contains("T4") && !top.contains("T5"), "{top}");
+    let bottom = &files["cb-bottom-post-machining.drl"];
+    for line in [
+        "; Counterbore T4: face=Bottom, diameter=5.5 mm, depth=0.8 mm\n",
+        "T4C5.5Z0.8\n",
+        "; Countersink T5: face=Bottom, diameter=6.2 mm, angle=82.5 deg, depth=0.7 mm\n",
+        "T5C6.2Z0.7\n",
+        "T4\nX30Y-10\n",
+        "T5\nX40Y-10\n",
+    ] {
+        assert!(bottom.contains(line), "missing {line:?} in\n{bottom}");
+    }
+    assert!(!bottom.contains("T2") && !bottom.contains("T3"), "{bottom}");
+    // The through-hole files hold the holes only.
+    let npth = &files["cb-NPTH.drl"];
+    assert!(npth.contains("T1C3.2\n") && !npth.contains("T2"), "{npth}");
+    assert!(!files["cb-PTH.drl"].contains("C6"), "{}", files["cb-PTH.drl"]);
+
+    // Gerber drill files: the same split per side.
+    let gerber: BTreeMap<String, String> =
+        generate_gerber_drill_files(&b, "cb", Point::ZERO, &GerberDrillSettings::default())
+            .expect("gerber drill files")
+            .into_iter()
+            .collect();
+    for (file, side) in [("cb-top-post-machining-drl.gbr", "Top"), ("cb-bottom-post-machining-drl.gbr", "Bot")] {
+        let g = &gerber[file];
+        assert!(g.contains(&format!("TF.FileFunction,Other,PostMachining,{side}")), "{g}");
+        assert!(g.contains("TA.AperFunction,OtherDrill,Counterbore"), "{g}");
+        assert!(g.contains("TA.AperFunction,OtherDrill,Countersink"), "{g}");
+    }
+
+    // Drill report: a row per feature, text and CSV.
+    let text = render_text(&table, "cb", ReportUnits::Mm);
+    let csv = render_csv(&table, ReportUnits::Mm);
+    assert!(csv.lines().next().unwrap().ends_with(",Back-Drill,Feature"), "{csv}");
+    for (tool, feature) in [
+        ("T2", "Top counterbore, depth 1.1000 mm"),
+        ("T3", "Top countersink, 90 deg, depth 0.9000 mm"),
+        ("T4", "Bottom counterbore, depth 0.8000 mm"),
+        ("T5", "Bottom countersink, 82.5 deg, depth 0.7000 mm"),
+    ] {
+        let row = text.lines().find(|l| l.starts_with(tool)).expect("text row");
+        assert!(row.ends_with(feature), "{row}");
+        let row = csv.lines().find(|l| l.starts_with(tool)).expect("csv row");
+        assert!(row.ends_with(&format!("\"{feature}\"")), "{row}");
+    }
+
+    // Drill map: the legend has the same rows, and each feature has a symbol at its hole.
+    let map = DrillMap::from_board(&b, &table, ReportUnits::Mm);
+    let texts: Vec<&str> = map
+        .primitives()
+        .iter()
+        .filter_map(|p| match p {
+            DrillMapPrimitive::Text { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"Feature"), "{texts:?}");
+    assert!(texts.contains(&"Bottom countersink, 82.5 deg, depth 0.7000 mm"), "{texts:?}");
+    for tool in &table.tools()[1..] {
+        let at = tool.hits[0].pos;
+        assert!(
+            map.primitives().iter().any(|p| matches!(p, DrillMapPrimitive::Symbol { pos, tool_number, is_hole: true, .. }
+                if *pos == at && *tool_number == tool.number)),
+            "no symbol for T{}",
+            tool.number
+        );
+    }
+}

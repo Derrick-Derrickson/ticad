@@ -2,7 +2,8 @@
 //!
 //! Renders a deterministic text table and CSV table from a [`DrillTable`] listing each tool's
 //! number, symbol, finished size, tool size, tolerance, plating, shape, quantity, layer span, and
-//! back-drill depth or stop layer.
+//! back-drill depth or stop layer. A table with counterbores or countersinks has one more column,
+//! `Feature`, with their side, depth and angle.
 //!
 //! All numeric readouts follow UIG-124 (space before unit) and UIG-125 (`"."` decimal mark,
 //! ASCII `"-"`, no digit grouping, locale-independent).
@@ -10,6 +11,7 @@
 use std::fmt::Write as _;
 
 use crate::drill::{BackDrillInfo, DrillTable, DrillTool, HoleShape};
+use crate::drill_cbore;
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
 use ticad_model::numeric::{format_length, LengthUnit};
 use ticad_model::padstack::Face;
@@ -134,6 +136,8 @@ pub struct DrillReportRow {
     pub quantity: String,
     pub span: String,
     pub back_drill: String,
+    /// Counterbore or countersink of the tool, `-` for none.
+    pub feature: String,
 }
 
 impl DrillReportRow {
@@ -152,10 +156,11 @@ impl DrillReportRow {
             quantity: tool.quantity.to_string(),
             span: format!("{} - {}", tool.span.start.name(), tool.span.end.name()),
             back_drill: format_back_drill(tool.back_drill.as_ref(), units),
+            feature: drill_cbore::describe(tool.post_machining.as_ref(), units),
         }
     }
 
-    fn cells(&self) -> [&str; 10] {
+    fn cells(&self) -> [&str; 11] {
         [
             &self.tool,
             &self.symbol,
@@ -167,11 +172,12 @@ impl DrillReportRow {
             &self.quantity,
             &self.span,
             &self.back_drill,
+            &self.feature,
         ]
     }
 }
 
-const HEADERS: [&str; 10] = [
+const HEADERS: [&str; 11] = [
     "Tool",
     "Symbol",
     "Finished Size",
@@ -182,7 +188,15 @@ const HEADERS: [&str; 10] = [
     "Quantity",
     "Span",
     "Back-Drill",
+    "Feature",
 ];
+
+/// The number of columns to write: `Feature` only when the table has a feature, so the report of
+/// a board without one is unchanged.
+fn column_count(table: &DrillTable) -> usize {
+    let featured = table.tools().iter().any(|t| t.post_machining.is_some());
+    HEADERS.len() - usize::from(!featured)
+}
 
 /// Build formatted report rows from a [`DrillTable`].
 pub fn build_report_rows(table: &DrillTable, units: ReportUnits) -> Vec<DrillReportRow> {
@@ -196,7 +210,8 @@ pub fn build_report_rows(table: &DrillTable, units: ReportUnits) -> Vec<DrillRep
 /// Render a human-readable fixed-column text drill report from `table`.
 pub fn render_text(table: &DrillTable, board_name: &str, units: ReportUnits) -> String {
     let rows = build_report_rows(table, units);
-    let mut widths: [usize; 10] = HEADERS.map(str::len);
+    let columns = column_count(table);
+    let mut widths: [usize; 11] = HEADERS.map(str::len);
     for row in &rows {
         for (i, cell) in row.cells().iter().enumerate() {
             widths[i] = widths[i].max(cell.chars().count());
@@ -213,20 +228,20 @@ pub fn render_text(table: &DrillTable, board_name: &str, units: ReportUnits) -> 
     );
     out.push('\n');
 
-    write_padded_row(&mut out, &HEADERS, &widths);
-    let sep_len: usize = widths.iter().sum::<usize>() + (widths.len() - 1) * 2;
+    write_padded_row(&mut out, &HEADERS[..columns], &widths);
+    let sep_len: usize = widths[..columns].iter().sum::<usize>() + (columns - 1) * 2;
     for _ in 0..sep_len {
         out.push('-');
     }
     out.push('\n');
 
     for row in &rows {
-        write_padded_row(&mut out, &row.cells(), &widths);
+        write_padded_row(&mut out, &row.cells()[..columns], &widths);
     }
     out
 }
 
-fn write_padded_row(out: &mut String, cells: &[&str; 10], widths: &[usize; 10]) {
+fn write_padded_row(out: &mut String, cells: &[&str], widths: &[usize]) {
     for (i, (cell, &w)) in cells.iter().zip(widths.iter()).enumerate() {
         if i > 0 {
             out.push_str("  ");
@@ -246,14 +261,15 @@ fn write_padded_row(out: &mut String, cells: &[&str; 10], widths: &[usize; 10]) 
 pub fn render_csv(table: &DrillTable, units: ReportUnits) -> String {
     let rows = build_report_rows(table, units);
     let mut out = String::new();
-    write_csv_row(&mut out, &HEADERS);
+    let columns = column_count(table);
+    write_csv_row(&mut out, &HEADERS[..columns]);
     for row in &rows {
-        write_csv_row(&mut out, &row.cells());
+        write_csv_row(&mut out, &row.cells()[..columns]);
     }
     out
 }
 
-fn write_csv_row(out: &mut String, cells: &[&str; 10]) {
+fn write_csv_row(out: &mut String, cells: &[&str]) {
     for (i, cell) in cells.iter().enumerate() {
         if i > 0 {
             out.push(',');

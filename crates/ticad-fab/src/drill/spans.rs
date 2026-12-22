@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::drill::excellon::{render_excellon_tools, ExcellonSettings};
 use crate::drill::{DrillSpan, DrillTable, DrillTool};
+use crate::drill_cbore;
 use ticad_geom::par::{par_items, NoCtx};
 use ticad_model::layer::LayerId;
 use ticad_model::stack::ViaKind;
@@ -19,9 +20,12 @@ pub enum SpanKind {
     Buried,
     Micro,
     BackDrill,
+    /// Counterbores and countersinks of one side.
+    PostMachining,
 }
 
-/// A group of [`DrillTool`]s sharing one drill file (one span, or back-drill span).
+/// A group of [`DrillTool`]s sharing one drill file (one span, back-drill span, or side of
+/// post-machining).
 #[derive(Clone, Debug)]
 pub struct DrillSpanGroup<'a> {
     pub span: DrillSpan,
@@ -96,23 +100,23 @@ fn is_micro_via_span(board: &Board, span: DrillSpan) -> bool {
     })
 }
 
-/// Group all tools in `table` by `(span, is_back_drill)` in deterministic order.
+/// Group all tools in `table` by `(is_post_machining, span, is_back_drill)` in deterministic order.
 ///
 /// Every tool (and therefore every hole) appears in exactly one group.
 pub fn group_by_span<'a>(board: &Board, table: &'a DrillTable) -> Vec<DrillSpanGroup<'a>> {
-    let mut grouped: BTreeMap<(DrillSpan, bool), Vec<&'a DrillTool>> = BTreeMap::new();
+    let mut grouped: BTreeMap<(bool, DrillSpan, bool), Vec<&'a DrillTool>> = BTreeMap::new();
     for tool in table.tools() {
         grouped
-            .entry((tool.span, tool.back_drill.is_some()))
+            .entry((tool.post_machining.is_some(), tool.span, tool.back_drill.is_some()))
             .or_default()
             .push(tool);
     }
     grouped
         .into_iter()
-        .map(|((span, is_bd), tools)| DrillSpanGroup {
+        .map(|((is_post, span, is_bd), tools)| DrillSpanGroup {
             span,
             span_name: format_span_name(span),
-            kind: classify_span(board, span, is_bd),
+            kind: if is_post { SpanKind::PostMachining } else { classify_span(board, span, is_bd) },
             tools,
         })
         .collect()
@@ -147,6 +151,7 @@ pub fn span_file_function(
         SpanKind::Buried => format!("Plated,{from_idx},{to_idx},Buried"),
         SpanKind::Micro => format!("Plated,{from_idx},{to_idx},Micro"),
         SpanKind::BackDrill => format!("NonPlated,{from_idx},{to_idx},Backdrill"),
+        SpanKind::PostMachining => drill_cbore::file_function(span),
     }
 }
 
@@ -174,6 +179,7 @@ pub fn span_file_name(
         SpanKind::BackDrill => {
             format!("{board_name}-{}-backdrill.drl", span_file_stem(span))
         }
+        SpanKind::PostMachining => format!("{board_name}-{}.drl", drill_cbore::file_stem(span)),
     }
 }
 
@@ -186,7 +192,7 @@ struct SpanRenderJob<'a> {
 }
 
 /// Generate all Excellon drill files for `board`, grouped by span (through, blind, buried,
-/// micro via, and back-drill).
+/// micro via, back-drill, and post-machining per side).
 ///
 /// On a 2-layer board (or any board with only through-hole spans and no back-drills), the
 /// emitted filenames and contents are identical to the stage 1 PTH/NPTH output.
@@ -250,7 +256,7 @@ pub fn generate_drill_files(
         }
     }
 
-    // 2. Non-through spans (blind, buried, micro) and back-drills.
+    // 2. Non-through spans (blind, buried, micro), back-drills and post-machining.
     for group in groups {
         if group.kind == SpanKind::Through {
             continue;
@@ -264,7 +270,7 @@ pub fn generate_drill_files(
         if tools.is_empty() {
             continue;
         }
-        let plated_filter = if group.kind == SpanKind::BackDrill {
+        let plated_filter = if matches!(group.kind, SpanKind::BackDrill | SpanKind::PostMachining) {
             Some(false)
         } else {
             Some(true)
