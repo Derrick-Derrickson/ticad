@@ -103,7 +103,11 @@ fn resolved(path: &Path) -> PathBuf {
 fn copy_new(source: &Path, target: &Path) -> Result<(), SampleError> {
     let bytes = std::fs::read(source).map_err(|e| at(source, e))?;
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(target).map_err(|e| at(target, e))?;
-    file.write_all(&bytes).map_err(|e| at(target, e))
+    file.write_all(&bytes).map_err(|e| {
+        // A part-written board would pass for a complete copy.
+        let _ = std::fs::remove_file(target);
+        at(target, e)
+    })
 }
 
 /// Copy the sample `name` of `root` to the folder `parent/name`. A copy that already holds the

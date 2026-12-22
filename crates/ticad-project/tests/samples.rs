@@ -78,13 +78,20 @@ fn req_ui_270_each_sample_opens_with_zero_drc_errors() {
         let drc = e.invoke("check.drc", Params::new());
         assert!(!drc.is_error && drc.text.starts_with("DRC 0 violations"), "{}: {}", s.name, drc.text);
         assert_eq!(e.connectivity().unwrap().ratsnest.len(), 0, "{} is fully routed", s.name);
+        // Each sample shows its own features.
+        let b = e.board().unwrap();
+        let features = (b.zones.len(), b.diff_pairs.len(), b.variants.len());
+        let expected = match s.name.as_str() {
+            "blinker" => (2, 0, 0),
+            "diffpair" => (2, 2, 0),
+            _ => (2, 0, 2),
+        };
+        assert_eq!(features, expected, "{}: zones, differential pairs, variants", s.name);
     }
 
-    // The samples exercise different features.
     let board = |n: &str| std::fs::read_to_string(root().join(n).join(format!("{n}.kicad_pcb"))).unwrap();
     assert!(!board("blinker").contains("In1.Cu"));
-    assert!(board("diffpair").contains("In1.Cu") && board("diffpair").contains("ticad:diff_pairs"));
-    assert!(board("variants").contains("ticad:variants"));
+    assert!(board("diffpair").contains("(layer \"In1.Cu\")") && board("diffpair").contains("(layer \"In2.Cu\")"), "planes");
     assert!(root().join("variants/ticad.toml").is_file());
 }
 
@@ -101,6 +108,19 @@ fn variants_sample_output_job_runs() {
     let names: Vec<String> = files(&out).iter().map(|f| f.display().to_string()).collect();
     for end in ["-bom.csv", "-placement.csv", "-pos.csv", "-F_Cu.gbr", "-PTH.drl"] {
         assert!(names.iter().any(|n| n.ends_with(end)), "no *{end} in {names:?}");
+    }
+
+    // The BOM follows the selected variant.
+    let bom = std::fs::read_to_string(out.join("variants-bom.csv")).unwrap();
+    assert!(bom.contains("3,\"R1,R2,R3\",1k,") && bom.contains("D3,RED"), "{bom}");
+    for (variant, row, absent) in [("two-channel", "2,\"R1,R2\",1k,", "D3"), ("bright", "3,\"R1,R2,R3\",470R,", ",1k,")] {
+        let selected = e.invoke("variant.select", Params::new().text("name", variant));
+        assert!(!selected.is_error, "{}", selected.text);
+        let out = tmp.0.join(variant);
+        let reply = e.invoke("fab.export", Params::new().text("path", &out.display().to_string()));
+        assert!(!reply.is_error, "{}", reply.text);
+        let bom = std::fs::read_to_string(out.join("variants-bom.csv")).unwrap();
+        assert!(bom.contains(row) && !bom.contains(absent), "{variant}: {bom}");
     }
 }
 
