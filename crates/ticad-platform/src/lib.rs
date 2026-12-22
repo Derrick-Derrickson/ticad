@@ -77,7 +77,8 @@ fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command
         "xdg-open"
     };
     let mut command = std::process::Command::new(program);
-    command.arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // Rebuilt from its parts for native separators: `explorer` does not accept `/`.
+    command.arg(path.components().collect::<PathBuf>()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     Ok(command)
 }
 
