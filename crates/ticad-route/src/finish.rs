@@ -445,6 +445,14 @@ fn rippable(it: &CopperItem, b: &Board, net: NetId, protected: &HashSet<String>)
 
 /// Remove tracks and vias by uuid, then the stubs of their nets left hanging where they were.
 fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
+    let frontier = stub_points(b, tracks, vias);
+    b.tracks.retain(|t| !tracks.contains(&t.uuid));
+    b.vias.retain(|v| !vias.contains(&v.uuid));
+    prune_stubs(b, frontier);
+}
+
+/// The points of `b` where removing these tracks and vias could leave a stub hanging.
+pub fn stub_points(b: &Board, tracks: &HashSet<String>, vias: &HashSet<String>) -> Vec<(NetId, Point)> {
     let mut frontier: Vec<(NetId, Point)> = Vec::new();
     for t in b.tracks.iter().filter(|t| tracks.contains(&t.uuid)) {
         let (a, e) = t.endpoints();
@@ -463,15 +471,26 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
     for v in b.vias.iter().filter(|v| vias.contains(&v.uuid)) {
         frontier.push((v.net, v.pos));
     }
-    b.tracks.retain(|t| !tracks.contains(&t.uuid));
-    b.vias.retain(|v| !vias.contains(&v.uuid));
+    frontier
+}
+
+/// Remove the tracks left hanging at `frontier` points (see [`stub_points`]), following each stub
+/// back to the pad, via, zone or junction that holds it, then the vias left with nothing on them.
+/// Locked tracks are kept.
+pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
+    let zone_fills: Vec<(NetId, LayerId, Vec<ticad_geom::P>)> = b
+        .zones
+        .iter()
+        .filter(|z| z.keepout.is_none())
+        .flat_map(|z| z.fills.iter().map(|(l, pts)| (z.net, *l, pts.iter().map(|p| ticad_geom::P::from(*p)).collect())))
+        .collect();
     let mut touched = frontier.clone();
     // A remaining track of the net ending at a frontier point with nothing else there is a stub.
     while let Some((net, p)) = frontier.pop() {
         let at: Vec<ticad_model::store::ItemId> = b
             .tracks
             .iter_ids()
-            .filter(|(_, t)| t.net == net && matches!(t.geom, TrackGeom::Segment { .. }))
+            .filter(|(_, t)| t.net == net)
             .filter(|(_, t)| {
                 let (a, e) = t.endpoints();
                 a == p || e == p
@@ -482,15 +501,29 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
             continue;
         }
         let t = &b.tracks[at[0]];
+        if t.locked {
+            continue;
+        }
         // A via holds the track only if something else still connects to it.
         let held = b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && via_connected(b, v, Some(&t.uuid)))
             || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
-            || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p));
+            || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p))
+            || zone_fills.iter().any(|(n, l, poly)| *n == net && *l == t.layer && ticad_geom::prim::pt_in_poly(ticad_geom::P::from(p), poly));
         if held {
             continue;
         }
         let (a, e) = t.endpoints();
         let other = if a == p { e } else { a };
+        // Tracks that joined the stub part-way along are now stubs too.
+        for o in b.tracks.iter().filter(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid) {
+            let (oa, oe) = o.endpoints();
+            for q in [oa, oe] {
+                if touches_inside(t, q) {
+                    frontier.push((net, q));
+                    touched.push((net, q));
+                }
+            }
+        }
         b.tracks.remove(at[0]);
         frontier.push((net, other));
         touched.push((net, other));
@@ -682,4 +715,41 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         return Err(format!("ripping {} items left {after} unrouted (was {before}); undone", rt.len() + rv.len()));
     }
     Ok((work, format!("routed by ripping up {} track(s) and {} via(s), {rerouted} re-routed, {failed} not; unrouted {before} -> {after}", rt.len(), rv.len())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(b: &mut Board, uuid: &str, a: (f64, f64), e: (f64, f64), locked: bool) {
+        let net = b.intern_net("N");
+        b.tracks.push(Track { geom: TrackGeom::Segment { a: Point::mm(a.0, a.1), b: Point::mm(e.0, e.1) }, width: 250_000, layer: LayerId::F_CU, net, locked, uuid: uuid.into() });
+    }
+
+    fn uuids(b: &Board) -> Vec<&str> {
+        b.tracks.iter().map(|t| t.uuid.as_str()).collect()
+    }
+
+    #[test]
+    fn pruning_follows_a_stub_and_what_joined_it_part_way() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "stub", (5.0, 0.0), (10.0, 0.0), false);
+        track(&mut b, "stub_end", (10.0, 0.0), (12.0, 0.0), false);
+        track(&mut b, "branch", (7.0, 0.0), (7.0, 3.0), false);
+        let ripped: HashSet<String> = ["ripped".to_string()].into();
+        let loose = stub_points(&b, &ripped, &HashSet::new());
+        b.tracks.retain(|t| t.uuid != "ripped");
+        prune_stubs(&mut b, loose);
+        assert!(uuids(&b).is_empty(), "{:?}", uuids(&b));
+    }
+
+    #[test]
+    fn pruning_keeps_a_locked_stub() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "locked", (5.0, 0.0), (10.0, 0.0), true);
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["locked"]);
+    }
 }
