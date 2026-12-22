@@ -1418,3 +1418,30 @@ object-list-item-label = { $kind } { $id }
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = via is not connected or connected on only one layer
 drc-rule-track-dangling = track has unconnected end
+
+# Constraints panel (T3.038)
+panel-constraints-title = Constraints
+panel-constraints-no-board = Open a board to edit constraints.
+constraints-panel-loading = Computing constraints…
+constraints-tab-nets = Nets
+constraints-tab-classes = Net Classes
+constraints-tab-pairs = Differential Pairs
+constraints-tab-groups = Groups
+constraints-col-net = Net
+constraints-col-class = Class
+constraints-col-patterns = Patterns
+constraints-col-pair = Pair
+constraints-col-pair-nets = Nets
+constraints-col-group = Group
+constraints-col-members = Members
+constraints-col-width = Width
+constraints-col-clearance = Clearance
+constraints-col-via = Via
+constraints-col-length-min = Length Min
+constraints-col-length-max = Length Max
+constraints-col-pair-gap = Pair Gap
+constraints-col-impedance = Impedance
+constraints-empty-nets = No nets on this board.
+constraints-empty-classes = No net classes defined.
+constraints-empty-pairs = No differential pairs defined.
+constraints-empty-groups = No net groups defined.
