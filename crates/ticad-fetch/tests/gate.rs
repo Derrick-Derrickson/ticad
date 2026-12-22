@@ -126,6 +126,12 @@ fn gate_logs_every_request() {
     let text = std::fs::read_to_string(gate.log().path()).unwrap();
     assert!(!text.contains("secret") && !text.contains("private"), "{text}");
 
+    // A request that cannot be built is neither sent nor logged.
+    let bad = Request::get("").header("X-Token", "a\nb");
+    assert_eq!(run(&gate, Feature::UsageData, bad), Err(FetchError::InvalidRequest));
+    assert_eq!(server.received().len(), 5);
+    assert_eq!(gate.log().entries().unwrap().len(), 5);
+
     // A log that cannot be written stops the request before it is sent.
     let gate = Gate::new(Arc::new(Jobs::new(2)), RequestLog::new(&tmp.0));
     gate.set(Feature::UpdateCheck, on(format!("{}/releases", server.url())));

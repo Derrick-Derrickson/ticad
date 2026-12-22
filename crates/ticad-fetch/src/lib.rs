@@ -16,6 +16,7 @@ pub use log::{Entry, RequestLog};
 
 use std::fmt;
 use std::io::Read;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -175,7 +176,9 @@ impl Address {
     }
 
     fn loopback(&self) -> bool {
-        self.host == "localhost" || self.host == "[::1]" || self.host.starts_with("127.")
+        // A name such as `127.example.com` is not an address.
+        let host = self.host.trim_start_matches('[').trim_end_matches(']');
+        host == "localhost" || host.parse::<IpAddr>().is_ok_and(|a| a.is_loopback())
     }
 
     /// The target of a `Location` header received from this address.
@@ -187,6 +190,9 @@ impl Address {
             format!("{}:{location}", self.scheme)
         } else if location.starts_with('/') {
             format!("{origin}{location}")
+        } else if location.starts_with('?') {
+            let path = self.url.split(['?', '#']).next().unwrap_or_default();
+            format!("{path}{location}")
         } else {
             let path = self.url.split(['?', '#']).next().unwrap_or_default();
             let dir = match path.rfind('/') {
@@ -326,7 +332,10 @@ impl Call {
         for (name, value) in &request.headers {
             builder = builder.header(name, value);
         }
+        // Built before the request counts as sent: one that cannot be built is not logged.
         let body = request.body.clone().unwrap_or_default();
+        let bytes = body.len() as u64;
+        let message = builder.body(body).map_err(|_| FetchError::InvalidRequest)?;
         {
             // Under the lock that `record` takes, so a cancelled request is either not sent or
             // is logged.
@@ -334,12 +343,12 @@ impl Call {
             if self.cancelled() {
                 return Err(FetchError::Cancelled);
             }
-            *flight = Some(Flight { host: address.log_host(), bytes: body.len() as u64 });
+            *flight = Some(Flight { host: address.log_host(), bytes });
         }
         let reply = if request.body.is_some() {
-            agent.run(builder.body(body).map_err(|_| FetchError::InvalidRequest)?)
+            agent.run(message)
         } else {
-            agent.run(builder.body(()).map_err(|_| FetchError::InvalidRequest)?)
+            agent.run(message.map(|_| ()))
         }
         .map_err(|_| FetchError::Unreachable)?;
         let status = reply.status().as_u16();
@@ -526,11 +535,26 @@ mod tests {
     }
 
     #[test]
+    fn the_update_check_falls_back_to_the_release_address() {
+        let s = FeatureSetting { enabled: true, endpoints: vec![] };
+        let url = resolve(Feature::UpdateCheck, &s, "").map(|a| a.url);
+        assert_eq!(url, Ok(release_url()));
+    }
+
+    #[test]
+    fn only_loopback_addresses_skip_the_proxy() {
+        let loopback = |u: &str| Address::parse(u).unwrap().loopback();
+        assert!(["http://127.0.0.1:1", "http://[::1]/", "http://LocalHost/"].into_iter().all(loopback));
+        assert!(!["http://127.example.com/", "http://10.0.0.1/"].into_iter().any(loopback));
+    }
+
+    #[test]
     fn redirects_resolve_and_never_drop_tls() {
         let a = Address::parse("https://repo.example/a/b?c=1").unwrap();
         let to = |l: &str| a.redirect(l).map(|a| a.url);
         assert_eq!(to("d").unwrap(), "https://repo.example/a/d");
         assert_eq!(to("/d").unwrap(), "https://repo.example/d");
+        assert_eq!(to("?c=2").unwrap(), "https://repo.example/a/b?c=2");
         assert_eq!(to("/d?n=http://x").unwrap(), "https://repo.example/d?n=http://x");
         assert_eq!(to("//cdn.example/d").unwrap(), "https://cdn.example/d");
         assert_eq!(to("http://repo.example/d").err(), Some(FetchError::InvalidUrl));
