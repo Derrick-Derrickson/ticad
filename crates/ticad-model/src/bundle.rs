@@ -13,6 +13,9 @@ use ticad_sexpr::Sexpr;
 
 const EXT_KEY: &str = "bundles";
 
+/// The largest coordinate or width: KiCad's 32-bit nanometre range.
+const LIMIT: u64 = i32::MAX as u64;
+
 /// This type describes one planned flow of nets through a channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bundle {
@@ -33,12 +36,7 @@ impl Bundle {
         if self.name.trim().is_empty() {
             return Err("bundle name cannot be empty".into());
         }
-        if self.points.len() < 2 || self.points.windows(2).any(|w| w[0] == w[1]) {
-            return Err("a bundle needs at least two points, each different from the one before".into());
-        }
-        if self.width <= 0 {
-            return Err("bundle width must be positive".into());
-        }
+        self.check_shape()?;
         let stack = b.copper_stack();
         if let Some(l) = self.layers.iter().find(|l| !stack.contains(l)) {
             return Err(format!("{} is not a copper layer of this board", l.name()));
@@ -53,6 +51,21 @@ impl Bundle {
             if self.nets[..i].contains(n) {
                 return Err(format!("net '{n}' is listed twice"));
             }
+        }
+        Ok(())
+    }
+
+    /// Check the centreline and width, which a board file can hold in any form.
+    pub fn check_shape(&self) -> Result<(), String> {
+        if self.points.len() < 2 || self.points.windows(2).any(|w| w[0] == w[1]) {
+            return Err("a bundle needs at least two points, each different from the one before".into());
+        }
+        if self.width <= 0 {
+            return Err("bundle width must be positive".into());
+        }
+        let far = self.points.iter().flat_map(|p| [p.x, p.y]).any(|v| v.unsigned_abs() > LIMIT);
+        if far || self.width.unsigned_abs() > LIMIT {
+            return Err("bundle points and width must be within 2147 mm".into());
         }
         Ok(())
     }

@@ -8,7 +8,6 @@
 use crate::auto::Corridor;
 use crate::finish::{auto_opts_for, route_edge_with, FinishOptions};
 use crate::Route;
-use std::collections::HashSet;
 use ticad_core::ops::{BoardPart, Op};
 use ticad_geom::{CopperIndex, Prim};
 use ticad_model::bundle::Bundle;
@@ -77,6 +76,7 @@ pub struct BundleRouted {
 /// Route the members of the bundle `name` through the channel in bundle order.
 pub fn route(b: &Board, name: &str) -> Result<BundleRouted, String> {
     let bundle = &b.bundles[position(b, name)?];
+    bundle.check_shape()?;
     let corridor = Corridor { points: bundle.points.clone(), width: bundle.width };
     let rules = stored::stored_rules(b);
     let layers = (!bundle.layers.is_empty()).then(|| bundle.layers.clone());
@@ -92,11 +92,16 @@ pub fn route(b: &Board, name: &str) -> Result<BundleRouted, String> {
         ao.corridor = Some(corridor.clone());
         let mut member = work.clone();
         let mut ops = Vec::new();
-        let mut tried: HashSet<(Point, Point)> = HashSet::new();
+        let mut missing = usize::MAX;
         let failure = loop {
-            let edge = ticad_conn::ratsnest(&member).into_iter().filter(|e| e.net == net).find(|e| !tried.contains(&(e.a, e.b)));
-            let Some(e) = edge else { break None };
-            tried.insert((e.a, e.b));
+            let mut edges = ticad_conn::ratsnest(&member).into_iter().filter(|e| e.net == net);
+            let Some(e) = edges.next() else { break None };
+            // A track that joins nothing would leave the member open and this loop running.
+            let left = 1 + edges.count();
+            if left >= missing {
+                break Some(format!("{} -> {}: the new track did not join the connection", e.a, e.b));
+            }
+            missing = left;
             let idx = CopperIndex::build(&member);
             match route_edge_with(&member, &idx, &e, &ao) {
                 Ok(r) if !inside(&corridor, &r) => break Some(format!("{} -> {}: the path left the corridor", e.a, e.b)),
