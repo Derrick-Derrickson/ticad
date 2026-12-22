@@ -134,6 +134,23 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "job.new" => Params::new().text("job", "release"),
+        "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" => {
+            let r = e.invoke("job.new", Params::new().text("job", "release"));
+            assert!(!r.is_error, "setup job.new: {}", r.text);
+            let gerber = Params::new().text("job", "release").text("generator", "gerber");
+            if id == "job.add_step" {
+                return gerber;
+            }
+            let r = e.invoke("job.add_step", gerber);
+            assert!(!r.is_error, "setup job.add_step: {}", r.text);
+            let step = Params::new().text("job", "release").with("step", EValue::Int(1));
+            match id {
+                "job.move_step" => step.with("to", EValue::Int(1)),
+                "job.set" => step.text("key", "name").text("value", "copper"),
+                _ => step,
+            }
+        }
         "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
         "lib.table_edit" | "lib.table_remove" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));

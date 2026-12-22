@@ -1,0 +1,284 @@
+//! Output job commands (T4.005, REQ_OUT_144, REQ_OUT_145): `job.new`, `job.add_step`,
+//! `job.remove_step`, `job.move_step` and `job.set`. They edit `<name>.ticad_job` files beside the
+//! open board. They do not change the board, so they make no history entry.
+
+use crate::commands::script::PluginState;
+use crate::params::{ParamSpec, ParamType};
+use crate::registry::{CommandSpec, Registry};
+use std::path::PathBuf;
+use std::sync::Arc;
+use ticad_engine::command::{Params, Value};
+use ticad_engine::{Engine, Reply};
+use ticad_fab::framework::{Registry as Generators, SettingKind};
+use ticad_project::{Job, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, parse_job_param};
+
+struct Schemas(Generators);
+
+impl JobSchemas for Schemas {
+    fn rules(&self, generator: &str) -> Option<Vec<ParamRule>> {
+        let fields = self.0.get(generator)?.settings().fields;
+        Some(
+            fields
+                .into_iter()
+                .map(|f| ParamRule {
+                    name: f.name.to_owned(),
+                    kind: match f.kind {
+                        SettingKind::Text => ParamKind::Text,
+                        SettingKind::Bool => ParamKind::Bool,
+                        SettingKind::Int => ParamKind::Int,
+                        SettingKind::Float => ParamKind::Float,
+                        SettingKind::TextList => ParamKind::TextList,
+                        SettingKind::Any => ParamKind::Any,
+                    },
+                    required: f.required,
+                })
+                .collect(),
+        )
+    }
+}
+
+fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
+    let mut s = CommandSpec::new(id, title);
+    s.description = description.into();
+    s.menu = Some("File/Output jobs".into());
+    s.keywords = id
+        .split(['.', '_'])
+        .chain(title.split_whitespace())
+        .chain(["output", "job", "manufacturing"])
+        .map(str::to_lowercase)
+        .collect();
+    s.params = params;
+    s.example = Some(example.into());
+    s
+}
+
+fn job_param() -> ParamSpec {
+    ParamSpec::required("job", ParamType::Text).doc("Job name: the file <name>.ticad_job beside the board.")
+}
+
+fn step_param() -> ParamSpec {
+    ParamSpec::required("step", ParamType::Int).doc("Step number, counted from 1.")
+}
+
+/// The directory of the open board, where its job files live.
+fn project_dir(e: &Engine) -> Result<PathBuf, String> {
+    let board = e.board_path().ok_or("no open board with a project directory for output jobs")?;
+    Ok(match board.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_owned(),
+        _ => PathBuf::from("."),
+    })
+}
+
+fn schemas(e: &Engine, plugins: &PluginState) -> Result<Schemas, String> {
+    e.output_registry(&plugins.exporter_generators()).map(Schemas).map_err(|x| x.0)
+}
+
+fn name<'a>(p: &'a Params, key: &str) -> &'a str {
+    p.str(key).unwrap_or_default()
+}
+
+fn number(p: &Params, key: &str) -> Result<usize, String> {
+    match p.get(key) {
+        Some(Value::Int(n)) => usize::try_from(*n).map_err(|_| format!("`{key}` must not be negative")),
+        _ => Err(format!("`{key}` must be a whole number")),
+    }
+}
+
+/// A variant of the open board; `base` (the board without a variant) is always one.
+fn variant(e: &Engine, v: &str) -> Result<String, String> {
+    if v.eq_ignore_ascii_case("base") {
+        return Ok("base".into());
+    }
+    let b = e.board().map_err(|x| x.0)?;
+    if b.variants.iter().any(|x| x.name == v) { Ok(v.to_owned()) } else { Err(format!("no variant named '{v}'")) }
+}
+
+fn source(s: &str) -> Result<JobSource, String> {
+    JobSource::parse(s).ok_or_else(|| format!("unknown data source `{s}`: use board, panel or drawing"))
+}
+
+/// Read the job a call names, change it and write it back.
+fn change(e: &Engine, p: &Params, f: impl FnOnce(&mut Job) -> Result<String, String>) -> Result<String, String> {
+    let dir = project_dir(e)?;
+    let mut job = Job::load(&dir, name(p, "job")).map_err(|x| x.to_string())?;
+    let done = f(&mut job)?;
+    let path = job.save(&dir).map_err(|x| x.to_string())?;
+    Ok(format!("{done} in {}", path.display()))
+}
+
+/// The `key=value` words of `job.add_step`. A word that does not start a new `key=` belongs to the
+/// value before it, so a value may hold spaces.
+fn pairs(words: &str) -> Result<Vec<(String, String)>, String> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for w in words.split_whitespace() {
+        let new = w.split_once('=').filter(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
+        match (new, out.last_mut()) {
+            (Some((k, v)), _) => out.push((k.to_owned(), v.to_owned())),
+            (None, Some((_, v))) => {
+                v.push(' ');
+                v.push_str(w);
+            }
+            (None, None) => return Err(format!("'{w}' is not key=value")),
+        }
+    }
+    Ok(out)
+}
+
+fn add_step(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> {
+    let schemas = schemas(e, plugins)?;
+    let generator = name(p, "generator");
+    let rules = schemas.rules(generator).ok_or_else(|| {
+        let known: Vec<&str> = schemas.0.ids().collect();
+        format!("unknown generator `{generator}` (known: {})", known.join(", "))
+    })?;
+    let mut params = toml::Table::new();
+    for (k, text) in pairs(name(p, "settings"))? {
+        // An unknown key is kept as text here; `add_step` names it in its error.
+        let kind = rules.iter().find(|r| r.name == k).map_or(ParamKind::Text, |r| r.kind);
+        let value = parse_job_param(kind, &text).map_err(|x| format!("{k}: {x}"))?;
+        if params.insert(k.clone(), value).is_some() {
+            return Err(format!("parameter `{k}` given twice"));
+        }
+    }
+    let step = JobStep {
+        generator: generator.to_owned(),
+        source: match p.str("source").filter(|s| !s.is_empty()) {
+            Some(s) => source(s)?,
+            None => JobSource::Board,
+        },
+        variant: p.str("variant").filter(|v| !v.is_empty()).map(|v| variant(e, v)).transpose()?,
+        params,
+    };
+    let at = p.get("at").map(|_| number(p, "at")).transpose()?;
+    change(e, p, |job| {
+        job.add_step(step, at, &schemas).map_err(|x| x.to_string())?;
+        Ok(format!("added {generator} as step {}", at.unwrap_or_else(|| job.steps().len())))
+    })
+}
+
+fn set(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> {
+    let n = number(p, "step")?;
+    let (key, text) = (name(p, "key"), name(p, "value"));
+    change(e, p, |job| {
+        match key {
+            "variant" => {
+                let v = if text.is_empty() { None } else { Some(variant(e, text)?) };
+                job.set_variant(n, v.as_deref()).map_err(|x| x.to_string())?;
+            }
+            "source" => job.set_source(n, source(text)?).map_err(|x| x.to_string())?,
+            _ if text.is_empty() => {
+                job.set_param(n, key, None, &schemas(e, plugins)?).map_err(|x| x.to_string())?;
+            }
+            _ => {
+                let schemas = schemas(e, plugins)?;
+                let generator = job.steps().into_iter().nth(n.wrapping_sub(1)).map(|s| s.generator).unwrap_or_default();
+                let kind = schemas.rules(&generator).and_then(|r| r.into_iter().find(|r| r.name == key)).map_or(ParamKind::Text, |r| r.kind);
+                let value = parse_job_param(kind, text).map_err(|x| format!("{key}: {x}"))?;
+                job.set_param(n, key, Some(value), &schemas).map_err(|x| x.to_string())?;
+            }
+        }
+        Ok(if text.is_empty() { format!("removed {key} from step {n}") } else { format!("set {key} of step {n}") })
+    })
+}
+
+fn reply(r: Result<String, String>) -> Reply {
+    r.map_or_else(Reply::error, Reply::text)
+}
+
+pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), String> {
+    reg.register(
+        spec(
+            "job.new",
+            "New Output Job",
+            "Create an empty output job file beside the board.",
+            vec![job_param()],
+            "job.new release",
+        ),
+        Box::new(|e: &mut Engine, p: &Params| {
+            reply((|| {
+                let dir = project_dir(e)?;
+                let path = Job::new(name(p, "job")).and_then(|j| j.create(&dir)).map_err(|x| x.to_string())?;
+                Ok(format!("created {}", path.display()))
+            })())
+        }),
+    )?;
+
+    let add_plugins = Arc::clone(&plugins);
+    reg.register(
+        spec(
+            "job.add_step",
+            "Add Output Job Step",
+            "Add a generator to an output job, with its parameters as key=value words checked against the generator's settings.",
+            vec![
+                job_param(),
+                ParamSpec::required("generator", ParamType::Text).doc("Generator ID, for example gerber or excellon."),
+                ParamSpec::optional("settings", ParamType::Text, Value::Text(String::new()))
+                    .rest()
+                    .doc("Generator settings as key=value words."),
+                ParamSpec::optional("variant", ParamType::Text, Value::Text(String::new()))
+                    .doc("Assembly variant, or base; empty leaves the active variant of the run."),
+                ParamSpec::optional("source", ParamType::Text, Value::Text("board".into()))
+                    .doc("Data source of the step.")
+                    .choices(["board", "panel", "drawing"]),
+                ParamSpec::optional_keep("at", ParamType::Int).doc("Step number of the new step; the end by default."),
+            ],
+            "job.add_step release gerber",
+        ),
+        Box::new(move |e: &mut Engine, p: &Params| reply(add_step(e, p, &add_plugins))),
+    )?;
+
+    reg.register(
+        spec(
+            "job.remove_step",
+            "Remove Output Job Step",
+            "Remove one step from an output job.",
+            vec![job_param(), step_param()],
+            "job.remove_step release 1",
+        ),
+        Box::new(|e: &mut Engine, p: &Params| {
+            reply(number(p, "step").and_then(|n| {
+                change(e, p, |job| {
+                    job.remove_step(n).map_err(|x| x.to_string())?;
+                    Ok(format!("removed step {n}"))
+                })
+            }))
+        }),
+    )?;
+
+    reg.register(
+        spec(
+            "job.move_step",
+            "Move Output Job Step",
+            "Move a step of an output job to another place in the run order.",
+            vec![job_param(), step_param(), ParamSpec::required("to", ParamType::Int).doc("New step number.")],
+            "job.move_step release 2 1",
+        ),
+        Box::new(|e: &mut Engine, p: &Params| {
+            reply(number(p, "step").and_then(|from| {
+                let to = number(p, "to")?;
+                change(e, p, |job| {
+                    job.move_step(from, to).map_err(|x| x.to_string())?;
+                    Ok(format!("moved step {from} to {to}"))
+                })
+            }))
+        }),
+    )?;
+
+    reg.register(
+        spec(
+            "job.set",
+            "Set Output Job Step Value",
+            "Set the variant, data source or one generator parameter of an output job step, or remove it with an empty value.",
+            vec![
+                job_param(),
+                step_param(),
+                ParamSpec::required("key", ParamType::Text).doc("variant, source or a setting of the step's generator."),
+                ParamSpec::optional("value", ParamType::Text, Value::Text(String::new()))
+                    .rest()
+                    .doc("New value; empty removes the variant or parameter."),
+            ],
+            "job.set release 1 units inch",
+        ),
+        Box::new(move |e: &mut Engine, p: &Params| reply(set(e, p, &plugins))),
+    )
+}

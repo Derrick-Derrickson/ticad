@@ -43,6 +43,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("board.save", "writes a file outside the board"),
     ("board.save_template", "writes a template directory"),
     ("fab.", "writes fabrication output files"),
+    ("job.", "writes an output job file beside the board: the file is not part of the board or its history"),
     ("rules.export", "writes a rule file"),
     ("lib.table_add", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_edit", "edits a library table file beside the board: the table is not part of the board or its history"),

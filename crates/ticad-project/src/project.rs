@@ -73,7 +73,7 @@ fn read_opt(p: &Path) -> Result<Option<String>, ProjectError> {
 ///    directory sync either keeps the old `path` or exposes the already-synced new file.
 /// 4. `ticad_platform::sync_dir(parent)` flushes the directory entry so the new file name is
 ///    durable on disk before returning.
-fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
     let io = |e| ProjectError::Io(path.to_owned(), e);
     let mut tmp = path.as_os_str().to_owned();
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
