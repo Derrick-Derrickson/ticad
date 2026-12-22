@@ -22,6 +22,8 @@ use crate::EngineError;
 const PACK_GAP: Nm = 1_000_000;
 /// Gap between the board and the rooms beside it, and between those rooms.
 const ROOM_GAP: Nm = 2_000_000;
+/// Largest accepted margin (1 m), which also keeps the outline arithmetic from overflowing.
+const MAX_MARGIN: Nm = 1_000_000_000;
 
 /// What one room is generated for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,8 +179,8 @@ pub fn generate_rooms(
     by: RoomsBy,
     margin: Nm,
 ) -> Result<RoomsOutcome, EngineError> {
-    if margin < 0 {
-        return Err(EngineError("margin must not be negative".into()));
+    if !(0..=MAX_MARGIN).contains(&margin) {
+        return Err(EngineError("margin must be between 0 and 1000 mm".into()));
     }
     let board = &snapshot.board;
     let mut out = RoomsOutcome::default();

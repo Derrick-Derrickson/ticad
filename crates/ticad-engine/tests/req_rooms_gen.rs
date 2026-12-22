@@ -204,6 +204,9 @@ fn req_brd_143_room_sized_to_contents() {
     // Packed, not spread as the components are now.
     assert!(a.max.x - a.min.x < mm_f64(30.0) && a.max.y - a.min.y < mm_f64(30.0), "{a:?}");
 
+    // The rooms beside the board stay where they are on a rerun.
+    assert!(run(&mut e, RoomsBy::Sheet, mm_f64(0.5)).ops.is_empty());
+
     // The room holds its components: arranging into it places every one of them.
     let ids = room(&e, "/A/").components(e.board().unwrap());
     let snap = e.snapshot().unwrap();
@@ -264,6 +267,9 @@ fn generate_refuses_bad_input() {
     let snap = e.snapshot().unwrap();
     assert!(generate_rooms(&snap, RoomsBy::Sheet, 0).is_err(), "no sheet paths");
     assert!(generate_rooms(&snap, RoomsBy::Class, 0).is_err(), "no classes");
-    assert!(generate_rooms(&snap, RoomsBy::Sheet, -1).is_err(), "negative margin");
+    for margin in [-1, Nm::MAX] {
+        let err = generate_rooms(&snap, RoomsBy::Sheet, margin).unwrap_err();
+        assert!(err.0.contains("margin"), "{margin}: {}", err.0);
+    }
     assert!(parse_rooms_by("value").is_err());
 }
