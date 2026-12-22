@@ -494,7 +494,7 @@ fn height_area_and_missing_courtyard_are_exported() {
     pad.drill = None;
     pad.size = (4_000_000, 1_000_000);
     pad.shape = PadShape::Rect;
-    r1.pads = vec![pad].into();
+    r1.pads = vec![pad];
 
     let (emn, emp) = idf::write(&board).unwrap();
     assert!(emn.contains("TOP 2.500000"), "{emn}");
