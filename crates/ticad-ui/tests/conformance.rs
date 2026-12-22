@@ -2869,6 +2869,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         return true;
     }
     match screen_id {
+        // Fixture board pad ref + net in select status readout.
+        "select" => t == "U1.1 (SIG_A)",
         // Fixture board default netclass name on screens that display netclasses.
         "nets" | "board_setup" | "main_window" => t == "Default",
         // Fixture board DRC shorting/dangling violation rows produced by ticad-drc.
@@ -2954,14 +2956,14 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     if t.is_empty() {
         return true;
     }
-    for sep in [" · ", " — "] {
+    for sep in [" · ", " — ", ": "] {
         let parts = split_separator_outside_brackets(t, sep);
         if parts.len() > 1 {
             return parts.into_iter().all(|part| is_allowed_non_qps_string(screen_id, part));
         }
     }
-    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)"
-    // or a numeric group count like " (1)".
+    // Already pseudo-localised (qps.ftl entries use [...]), optionally followed by a unit suffix like " (mm)",
+    // a numeric group count like " (1)", or fixture net names like " (SIG_A, SIG_B)".
     if t.starts_with('[') && t.ends_with(']') {
         return true;
     }
@@ -2970,7 +2972,10 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
         && prefix.ends_with(']')
         && let Some(inner) = suffix.strip_suffix(')')
         && (matches!(inner, "mm" | "mil" | "in" | "B")
-            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit())))
+            || (!inner.is_empty() && inner.chars().all(|c| c.is_ascii_digit()))
+            || inner
+                .split(", ")
+                .all(|part| is_fixture_board_data(screen_id, part)))
     {
         return true;
     }
