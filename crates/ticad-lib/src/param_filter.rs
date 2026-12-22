@@ -28,8 +28,11 @@ impl PartRecord {
         let mut params: Vec<(String, String)> = vec![("Value".to_owned(), fp.value.clone())];
         for f in fp.user_fields() {
             let mut text = f.text.clone();
+            // A unit the filter cannot read is left off: `K` or `ppx` after the number would
+            // read as a prefix or not at all.
             if let Some(ParamType::Number { unit }) = param_type(fp, &f.name)
                 && parse_quantity(&text).is_some_and(|q| q.is_bare())
+                && parse_quantity(&format!("1{unit}")).is_some_and(|q| !q.unit.is_empty())
             {
                 text = format!("{}{unit}", text.trim());
             }
@@ -87,6 +90,7 @@ fn unit_of(s: &str) -> Option<&'static str> {
         "W" => "W",
         "Hz" => "Hz",
         "%" => "%",
+        "ppm" => "ppm",
         "m" => "m",
         "s" => "s",
         "h" => "h",
@@ -115,7 +119,8 @@ fn digits(s: &str) -> (&str, &str) {
     s.split_at(s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len()))
 }
 
-/// Read `100nF`, `0.1 uF`, `4k7`, `4R7`, `±1%` or `25`. None for anything else.
+/// Read `100nF`, `0.1 uF`, `4k7`, `4R7`, `3V3`, `±1%` or `25`. None for anything else. A lone
+/// `m` is milli, not metres: `10m` is a 10 milliohm resistor's value.
 pub fn parse_quantity(text: &str) -> Option<Quantity> {
     let t = text.trim();
     let t = t.strip_prefix('±').or_else(|| t.strip_prefix("+-")).unwrap_or(t).trim_start();
@@ -133,23 +138,28 @@ pub fn parse_quantity(text: &str) -> Option<Quantity> {
     if !number.bytes().any(|b| b.is_ascii_digit()) {
         return None;
     }
-    // The letter of `4k7` or `4R7` stands for the decimal point.
+    // The letter of `4k7`, `4R7` or `3V3` stands for the decimal point.
     let mut chars = rest.chars();
     if let Some(c) = chars.next()
         && !number.contains('.')
-        && (c == 'R' || prefix_of(c).is_some())
+        && (c == 'R' || c == 'V' || prefix_of(c).is_some())
     {
         let (frac, after) = digits(chars.as_str());
         if !frac.is_empty() {
             let value: f64 = format!("{number}.{frac}").parse().ok()?;
-            let unit = if c == 'R' { "Ω" } else { unit_of(after.trim_start())? };
-            let scale = prefix_of(c).filter(|_| c != 'R').unwrap_or(1.0);
-            return Some(Quantity { value: sign * value * scale, unit, prefixed: c != 'R' });
+            let (scale, unit, prefixed) = match c {
+                'R' if after.is_empty() => (1.0, "Ω", false),
+                'V' if after.is_empty() => (1.0, "V", false),
+                'R' | 'V' => return None,
+                _ => (prefix_of(c)?, unit_of(after.trim_start())?, true),
+            };
+            let value = sign * value * scale;
+            return value.is_finite().then_some(Quantity { value, unit, prefixed });
         }
     }
     let value: f64 = number.parse().ok()?;
     let suffix = rest.trim_start();
-    let (scale, unit, prefixed) = match unit_of(suffix) {
+    let (scale, unit, prefixed) = match unit_of(suffix).filter(|_| suffix != "m") {
         Some(unit) => (1.0, unit, false),
         None => {
             let mut chars = suffix.chars();

@@ -51,6 +51,15 @@ fn lib_filter_command_lists_matching_parts() {
     let (ok, text) = run(&mut e, only().text("filter", "capacitance > 1 F"));
     assert!(ok && text == "no parts match", "{text}");
 
+    let (ok, text) = run(&mut e, only().text("filter", "capacitance >= 1 nF").with("limit", Value::Int(-1)));
+    assert!(!ok && text.contains("negative"), "{text}");
+
+    // A command line: the filter's own `=` is not taken for a named parameter.
+    let line = "lib.filter capacitance>=100nF && name=C2 library=T4033Caps";
+    let (id, params) = ticad_edit::tl::parse_line(&registry(), line).unwrap().unwrap();
+    let reply = registry().invoke(&mut e, &id, params);
+    assert_eq!(reply.text, "T4033Caps:C2\tcapacitance=100nF");
+
     let (ok, text) = run(&mut e, only().text("filter", "capacitance >= lots"));
     assert!(!ok && text.contains("number"), "{text}");
 }

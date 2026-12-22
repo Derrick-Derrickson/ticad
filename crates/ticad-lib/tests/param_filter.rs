@@ -122,3 +122,25 @@ fn param_filter_reads_engineering_notation_and_reports_bad_filters() {
     assert!(parse_filters(">= 5").is_err());
     assert!(parse_filters("resistance =").is_err());
 }
+
+#[test]
+fn param_filter_reads_component_notation_and_typed_units() {
+    let part = |fields: &[(&str, &str)]| {
+        let props: String =
+            fields.iter().map(|(n, v)| format!(" (property \"{n}\" \"{v}\" (at 0 0 0) (layer \"F.Fab\"))")).collect();
+        let src = format!("(footprint \"X\" (layer \"F.Cu\"){props})");
+        let (fp, _) = ticad_model::read::read_footprint_file(&src).unwrap();
+        PartRecord::from_footprint("L", "X", &fp)
+    };
+    let passes = |r: &PartRecord, f: &str| matching(std::slice::from_ref(r), &parse_filters(f).unwrap()).count() == 1;
+
+    let r = part(&[("Supply", "3V3"), ("Resistance", "10m"), ("Tolerance", "5")]);
+    assert!(passes(&r, "supply > 3 V") && passes(&r, "supply = 3.3V") && !passes(&r, "supply >= 5 V"));
+    assert!(passes(&r, "resistance < 1 ohm") && passes(&r, "resistance = 10 mohm"));
+    assert!(passes(&r, "tolerance <= 5 %") && !passes(&r, "tolerance <= 5 F"));
+
+    // A typed parameter takes its unit only where a filter can read it back.
+    let typed = part(&[("Temp", "25"), ("Temp:type", "number:K"), ("Drift", "50"), ("Drift:type", "number:ppm")]);
+    assert!(passes(&typed, "temp < 100"), "25 K is not 25000");
+    assert!(passes(&typed, "drift <= 50 ppm") && !passes(&typed, "drift < 50 ppm"));
+}

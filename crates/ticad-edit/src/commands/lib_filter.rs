@@ -16,7 +16,9 @@ fn filter(e: &Engine, p: &Params) -> Reply {
         Ok(f) => f,
         Err(m) => return Reply::error(m),
     };
-    let limit = usize::try_from(p.int("limit").unwrap_or(DEFAULT_LIMIT)).unwrap_or(0);
+    let Ok(limit) = usize::try_from(p.int("limit").unwrap_or(DEFAULT_LIMIT)) else {
+        return Reply::error("`limit` cannot be negative");
+    };
     let (resolver, table_problems) = Resolver::for_board(e.board_path().as_deref());
     let (mut libs, mut problems) = sources(&resolver);
     problems.splice(0..0, table_problems.iter().map(ToString::to_string));
@@ -40,7 +42,9 @@ fn filter(e: &Engine, p: &Params) -> Reply {
                         continue;
                     }
                     shown.push(name);
-                    line.push_str(&format!("\t{name}={}", part.get(name).unwrap_or_default()));
+                    // One part is one line of tab-separated cells, whatever its text holds.
+                    let text = part.get(name).unwrap_or_default().replace(char::is_control, " ");
+                    line.push_str(&format!("\t{name}={text}"));
                 }
                 lines.push(line);
             }
