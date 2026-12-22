@@ -412,3 +412,344 @@ fn constraints_table_frame_cost_on_largest_board() {
         "virtualised Constraints table frame cost too high on largest board: {per_frame:?}"
     );
 }
+
+// req: REQ_RUL_002
+#[test]
+fn req_rul_002_diffpair_and_group_edits_apply_in_resolver() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1400, 900]);
+    kit.render_initial();
+
+    let (net_a, net_b, net_c) = {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let nets: Vec<String> = snap
+            .board
+            .nets
+            .iter()
+            .skip(1)
+            .filter(|n| !n.is_empty())
+            .take(3)
+            .cloned()
+            .collect();
+        assert!(nets.len() >= 3, "corpus board must have at least 3 nets");
+        (nets[0].clone(), nets[1].clone(), nets[2].clone())
+    };
+
+    // Define an explicit diff pair with non-P/N net names and a net group.
+    invoke_ok(
+        &mut kit,
+        "diffpair.define",
+        Params::new()
+            .text("name", "TEST_DP")
+            .text("positive", &net_a)
+            .text("negative", &net_b),
+    );
+    invoke_ok(
+        &mut kit,
+        "netgroup.define",
+        Params::new()
+            .text("name", "TEST_GRP")
+            .text("members", &net_c),
+    );
+
+    open_constraints_panel(&mut kit);
+
+    // 1. Edit Pair Gap on DiffPairs tab and verify Resolver on net_a.
+    let pairs_model = wait_for_model(&mut kit, ConstraintTab::DiffPairs, 1);
+    let dp_row_id = pairs_model
+        .rows
+        .iter()
+        .find(|r| r.cells[0].display_str() == "TEST_DP")
+        .expect("TEST_DP row")
+        .id;
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, dp_row_id, 7, "0.28");
+    }
+    let updated_pairs = wait_for_model(&mut kit, ConstraintTab::DiffPairs, pairs_model.version + 1);
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let net_a_id = snap
+            .board
+            .nets
+            .iter()
+            .position(|n| n == &net_a)
+            .map(|i| ticad_model::NetId(i as u32))
+            .expect("net_a id");
+        let resolver = Resolver::new(&snap.board);
+        let val = resolver.value(
+            &snap.board,
+            &RuleKind::DiffPairGap,
+            Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: net_a_id,
+                prims: &[],
+            },
+            None,
+        );
+        assert_eq!(
+            val.opt,
+            Some(mm_f64(0.28)),
+            "DiffPairGap rule from DiffPairs tab must apply to explicit pair's net in Resolver"
+        );
+    }
+
+    // 2. Edit Width on Groups tab and verify Resolver on net_c.
+    let groups_model = wait_for_model(&mut kit, ConstraintTab::Groups, updated_pairs.version + 1);
+    let grp_row_id = groups_model
+        .rows
+        .iter()
+        .find(|r| r.cells[0].display_str() == "TEST_GRP")
+        .expect("TEST_GRP row")
+        .id;
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, grp_row_id, 2, "0.61");
+    }
+    let _updated_groups = wait_for_model(&mut kit, ConstraintTab::Groups, groups_model.version + 1);
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let net_c_id = snap
+            .board
+            .nets
+            .iter()
+            .position(|n| n == &net_c)
+            .map(|i| ticad_model::NetId(i as u32))
+            .expect("net_c id");
+        let resolver = Resolver::new(&snap.board);
+        let val = resolver.value(
+            &snap.board,
+            &RuleKind::TrackWidth,
+            Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: net_c_id,
+                prims: &[],
+            },
+            None,
+        );
+        assert_eq!(
+            val.opt,
+            Some(mm_f64(0.61)),
+            "TrackWidth rule from Groups tab must apply to group member net in Resolver"
+        );
+    }
+}
+
+// req: REQ_RUL_002
+#[test]
+fn req_rul_002_repeated_edits_replace_and_clear_restores_inherited() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1400, 900]);
+    kit.render_initial();
+    open_constraints_panel(&mut kit);
+
+    let nets_model = wait_for_model(&mut kit, ConstraintTab::Nets, 1);
+    let row_id = nets_model.rows[0].id;
+    let orig_width = nets_model.rows[0].cells[2].display_str().to_owned();
+    assert!(
+        orig_width.starts_with('('),
+        "initial net width must be inherited: {orig_width:?}"
+    );
+
+    // Edit twice.
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 2, "0.42");
+    }
+    let after_first = wait_for_model(&mut kit, ConstraintTab::Nets, nets_model.version + 1);
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 2, "0.55");
+    }
+    let after_second = wait_for_model(&mut kit, ConstraintTab::Nets, after_first.version + 1);
+    let row_second = after_second
+        .rows
+        .iter()
+        .find(|r| r.id == row_id)
+        .expect("row after second edit");
+    assert_eq!(row_second.cells[2].display_str(), "0.550");
+
+    // Must not pile up multiple TrackWidth rules.
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let rs = parse_rules(&snap.board.custom_rules);
+        let tw_count = rs
+            .iter()
+            .filter(|r| r.kind == RuleKind::TrackWidth && r.name.starts_with("c_net_"))
+            .count();
+        assert_eq!(tw_count, 1, "repeated edits must replace, not pile up rules");
+    }
+
+    // Clear the cell -> must remove the rule and restore inherited value.
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, row_id, 2, "");
+    }
+    let after_clear = wait_for_model(&mut kit, ConstraintTab::Nets, after_second.version + 1);
+    let row_cleared = after_clear
+        .rows
+        .iter()
+        .find(|r| r.id == row_id)
+        .expect("row after clear");
+    assert_eq!(
+        row_cleared.cells[2].display_str(),
+        orig_width,
+        "clearing must restore inherited value"
+    );
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let rs = parse_rules(&snap.board.custom_rules);
+        assert!(
+            !rs.iter().any(|r| r.kind == RuleKind::TrackWidth && r.name.starts_with("c_net_")),
+            "clearing must remove all scoped TrackWidth rules for that row"
+        );
+    }
+}
+
+// req: REQ_RUL_002
+#[test]
+fn req_rul_002_tab_switch_ignores_stale_edit_and_via_edits_handle_drill() {
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1400, 900]);
+    kit.render_initial();
+
+    invoke_ok(
+        &mut kit,
+        "netclass.set",
+        Params::new()
+            .text("name", "Power")
+            .text("settings", "width=0.5 clearance=0.3 via=0.8/0.4"),
+    );
+
+    open_constraints_panel(&mut kit);
+    let nets_model = wait_for_model(&mut kit, ConstraintTab::Nets, 1);
+    let net_row_id = nets_model.rows[0].id;
+    let net_name = nets_model.rows[0].cells[0].display_str().to_owned();
+
+    // 1. Switch to NetClasses and immediately attempt an edit before recompute completes:
+    // must be ignored (no bogus netclass created).
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel_mut::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.set_active_tab(ConstraintTab::NetClasses);
+        panel.apply_cell_edit_for_test(&mut shell.state, net_row_id, 2, "0.77");
+    }
+    kit.settle();
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        assert!(
+            !snap.board.rules.netclasses().iter().any(|c| c.name == net_name),
+            "stale edit during tab switch must not create a netclass named after a net"
+        );
+    }
+
+    // 2. On Nets tab, editing Via with 'D/d' sets both ViaDiameter and HoleSize.
+    let nets_model2 = wait_for_model(&mut kit, ConstraintTab::Nets, nets_model.version + 1);
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, net_row_id, 4, "0.95/0.45");
+    }
+    let after_via = wait_for_model(&mut kit, ConstraintTab::Nets, nets_model2.version + 1);
+    let via_row = after_via
+        .rows
+        .iter()
+        .find(|r| r.id == net_row_id)
+        .expect("net row after via edit");
+    assert_eq!(via_row.cells[4].display_str(), "0.950/0.450");
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let net_id = snap
+            .board
+            .nets
+            .iter()
+            .position(|n| n == &net_name)
+            .map(|i| ticad_model::NetId(i as u32))
+            .expect("net id");
+        let style = Resolver::new(&snap.board).via_style(
+            &snap.board,
+            Subject {
+                item: ItemRef::Track(u32::MAX),
+                net: net_id,
+                prims: &[],
+            },
+        );
+        assert_eq!(style.size, mm_f64(0.95));
+        assert_eq!(style.drill, mm_f64(0.45));
+    }
+
+    // 3. On NetClasses tab with no board_path, Via edit uses object.set and clearing clears both.
+    let classes_model = wait_for_model(&mut kit, ConstraintTab::NetClasses, after_via.version + 1);
+    let power_row_id = classes_model
+        .rows
+        .iter()
+        .find(|r| r.cells[0].display_str() == "Power")
+        .expect("Power row")
+        .id;
+    {
+        let shell = kit.shell_mut();
+        shell.state.board_path = None;
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, power_row_id, 4, "1.1/0.55");
+    }
+    let after_nc_via = wait_for_model(&mut kit, ConstraintTab::NetClasses, classes_model.version + 1);
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let power = snap
+            .board
+            .rules
+            .netclasses()
+            .iter()
+            .find(|c| c.name == "Power")
+            .expect("Power class");
+        assert_eq!(power.via_diameter, Some(mm_f64(1.1)));
+        assert_eq!(power.via_drill, Some(mm_f64(0.55)));
+    }
+    {
+        let shell = kit.shell_mut();
+        let panel = shell
+            .workspace
+            .panel::<ConstraintsPanel>(PANEL_ID)
+            .expect("ConstraintsPanel downcast");
+        panel.apply_cell_edit_for_test(&mut shell.state, power_row_id, 4, "");
+    }
+    let _after_nc_clear = wait_for_model(&mut kit, ConstraintTab::NetClasses, after_nc_via.version + 1);
+    {
+        let snap = kit.shell().state.snapshot.as_ref().expect("snapshot");
+        let power = snap
+            .board
+            .rules
+            .netclasses()
+            .iter()
+            .find(|c| c.name == "Power")
+            .expect("Power class");
+        assert_eq!(power.via_diameter, None);
+        assert_eq!(power.via_drill, None);
+    }
+}

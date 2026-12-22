@@ -18,6 +18,7 @@ use std::thread::JoinHandle;
 use egui::RichText;
 use ticad_core::Snapshot;
 use ticad_engine::command::Params;
+use ticad_engine::handle::BatchCommand;
 use ticad_geom::ItemRef;
 use ticad_model::board::{Board, NetClass};
 use ticad_model::diffpair::all_pairs;
@@ -92,6 +93,7 @@ struct ConstraintsKey {
 
 #[derive(Clone)]
 struct ComputedConstraints {
+    tab: ConstraintTab,
     model: Arc<TableModel>,
     row_names: Vec<String>,
 }
@@ -332,19 +334,30 @@ fn expr_targets_scope(expr: &Expr, tab: ConstraintTab, name: &str) -> bool {
     }
 }
 
+fn explicit_rules_for<'a>(
+    rs: &'a [Rule],
+    tab: ConstraintTab,
+    name: &str,
+    kind: &RuleKind,
+) -> Vec<&'a Rule> {
+    rs.iter()
+        .filter(|r| {
+            r.enabled
+                && &r.kind == kind
+                && r.condition
+                    .as_ref()
+                    .is_some_and(|c| expr_targets_scope(c, tab, name))
+        })
+        .collect()
+}
+
 fn explicit_rule_for<'a>(
     rs: &'a [Rule],
     tab: ConstraintTab,
     name: &str,
     kind: &RuleKind,
 ) -> Option<&'a Rule> {
-    rs.iter().rev().find(|r| {
-        r.enabled
-            && &r.kind == kind
-            && r.condition
-                .as_ref()
-                .is_some_and(|c| expr_targets_scope(c, tab, name))
-    })
+    explicit_rules_for(rs, tab, name, kind).into_iter().last()
 }
 
 fn explicit_rule_nm(
@@ -777,6 +790,7 @@ fn build_constraints_table(req: &ComputeRequest) -> ComputedConstraints {
     };
 
     ComputedConstraints {
+        tab: req.tab,
         model: Arc::new(TableModel {
             version: req.version,
             columns,
@@ -817,7 +831,7 @@ fn scope_expr_for(tab: ConstraintTab, name: &str) -> String {
     match tab {
         ConstraintTab::Nets => format!("A.NetName == '{escaped}'"),
         ConstraintTab::NetClasses => format!("A.NetClass == '{escaped}'"),
-        ConstraintTab::DiffPairs => format!("A.inDiffPair('{escaped}')"),
+        ConstraintTab::DiffPairs => format!("A.DiffPair == '{escaped}'"),
         ConstraintTab::Groups => format!("A.inNetGroup('{escaped}')"),
     }
 }
@@ -834,6 +848,93 @@ fn parse_length_mm(raw: &str, default_unit: LengthUnit) -> Option<f64> {
         .parse::<f64>()
         .ok()
         .map(|v| (v * default_unit.nm() as f64) / 1_000_000.0)
+}
+
+fn parse_via_spec(raw: &str, unit: LengthUnit) -> Option<(f64, Option<f64>)> {
+    let clean = raw.trim().trim_start_matches('(').trim_end_matches(')');
+    if let Some((d, h)) = clean.split_once('/') {
+        let dm = parse_length_mm(d, unit)?;
+        let hm = parse_length_mm(h, unit)?;
+        Some((dm, Some(hm)))
+    } else {
+        let dm = parse_length_mm(clean, unit)?;
+        Some((dm, None))
+    }
+}
+
+struct ScopedRuleUpdate<'a> {
+    kind_str: &'a str,
+    rule_kind: RuleKind,
+    values: Option<String>,
+}
+
+fn apply_scoped_rule_updates(
+    state: &mut ShellState,
+    rs: &[Rule],
+    tab: ConstraintTab,
+    row_name: &str,
+    updates: &[ScopedRuleUpdate<'_>],
+) {
+    let tab_tag = match tab {
+        ConstraintTab::Nets => "net",
+        ConstraintTab::NetClasses => "class",
+        ConstraintTab::DiffPairs => "pair",
+        ConstraintTab::Groups => "grp",
+    };
+    let scope_a = scope_expr_for(tab, row_name);
+    let mut cmds = Vec::new();
+    let mut removing_only = true;
+
+    for u in updates {
+        let existing = explicit_rules_for(rs, tab, row_name, &u.rule_kind);
+        for r in &existing {
+            cmds.push(BatchCommand {
+                id: "rule.remove".into(),
+                params: Params::new().text("name", &r.name),
+                error_context: None,
+            });
+        }
+        if let Some(values) = &u.values {
+            removing_only = false;
+            let prefix = format!(
+                "c_{tab_tag}_{}_{}",
+                sanitize_rule_token(row_name),
+                u.kind_str
+            );
+            let target_name = if existing.iter().any(|r| r.name == prefix) {
+                prefix
+            } else if let Some(first) = existing.first() {
+                first.name.clone()
+            } else {
+                unique_rule_name(rs, &prefix)
+            };
+            cmds.push(BatchCommand {
+                id: "rule.add".into(),
+                params: Params::new()
+                    .text("name", &target_name)
+                    .text("kind", u.kind_str)
+                    .text("scope_a", &scope_a)
+                    .text("scope_b", "-")
+                    .text("values", values),
+                error_context: None,
+            });
+        }
+    }
+
+    if cmds.is_empty() {
+        return;
+    }
+    if cmds.len() == 1 {
+        let cmd = cmds.into_iter().next().expect("non-empty");
+        state.send_command(&cmd.id, cmd.params);
+    } else {
+        let title = if removing_only {
+            "Clear constraint"
+        } else {
+            "Set constraint"
+        };
+        let _ = state.handle.invoke_batch(title, cmds);
+    }
 }
 
 /// Dockable spreadsheet Constraints editor panel.
@@ -892,6 +993,8 @@ impl ConstraintsPanel {
         if self.active_tab != tab {
             self.active_tab = tab;
             self.table_selection.clear();
+            self.computed = None;
+            self.cached_key = None;
         }
     }
 
@@ -966,6 +1069,9 @@ impl ConstraintsPanel {
         let Some(computed) = self.computed.as_ref() else {
             return;
         };
+        if computed.tab != self.active_tab {
+            return;
+        }
         let Some(row_idx) = computed.model.rows.iter().position(|r| r.id == row_id) else {
             return;
         };
@@ -992,18 +1098,10 @@ impl ConstraintsPanel {
                     COL_PAIR_GAP => {
                         parse_length_mm(trimmed, unit).map(|mm| format!("diffgap={mm}"))
                     }
-                    COL_VIA => {
-                        let clean = trimmed.trim_start_matches('(').trim_end_matches(')');
-                        if let Some((d, h)) = clean.split_once('/') {
-                            match (parse_length_mm(d, unit), parse_length_mm(h, unit)) {
-                                (Some(dm), Some(hm)) => Some(format!("via={dm}/{hm}")),
-                                _ => None,
-                            }
-                        } else {
-                            parse_length_mm(clean, unit)
-                                .map(|dm| format!("via={dm}/{}", dm * 0.5))
-                        }
-                    }
+                    COL_VIA => parse_via_spec(trimmed, unit).map(|(dm, hm)| {
+                        let hm = hm.unwrap_or(dm * 0.5);
+                        format!("via={dm}/{hm}")
+                    }),
                     _ => None,
                 };
                 if let Some(setting) = setting {
@@ -1023,6 +1121,10 @@ impl ConstraintsPanel {
                                 .map(|mm| format!("Clearance={mm}mm")),
                             COL_PAIR_GAP => parse_length_mm(trimmed, unit)
                                 .map(|mm| format!("DiffPairGap={mm}mm")),
+                            COL_VIA => parse_via_spec(trimmed, unit).map(|(dm, hm)| {
+                                let hm = hm.unwrap_or(dm * 0.5);
+                                format!("ViaDiameter={dm}mm ViaDrill={hm}mm")
+                            }),
                             _ => None,
                         };
                         if let Some(prop) = prop {
@@ -1038,10 +1140,10 @@ impl ConstraintsPanel {
                 }
             } else if board.rules.netclasses().iter().any(|c| c.name == *row_name) {
                 let prop = match col {
-                    COL_WIDTH => Some("TrackWidth=none"),
-                    COL_CLEARANCE => Some("Clearance=none"),
-                    COL_PAIR_GAP => Some("DiffPairGap=none"),
-                    COL_VIA => Some("ViaDiameter=none"),
+                    COL_WIDTH => Some("TrackWidth=-"),
+                    COL_CLEARANCE => Some("Clearance=-"),
+                    COL_PAIR_GAP => Some("DiffPairGap=-"),
+                    COL_VIA => Some("ViaDiameter=- ViaDrill=-"),
                     _ => None,
                 };
                 if let Some(prop) = prop {
@@ -1057,22 +1159,57 @@ impl ConstraintsPanel {
         }
 
         // Scoped rule edits via rule.add / rule.remove (one undoable commit).
+        if col == COL_VIA {
+            if clearing {
+                let updates = [
+                    ScopedRuleUpdate {
+                        kind_str: "via_diameter",
+                        rule_kind: RuleKind::ViaDiameter,
+                        values: None,
+                    },
+                    ScopedRuleUpdate {
+                        kind_str: "hole_size",
+                        rule_kind: RuleKind::HoleSize,
+                        values: None,
+                    },
+                ];
+                apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
+                return;
+            }
+            let Some((dm, hm)) = parse_via_spec(trimmed, unit) else {
+                return;
+            };
+            let mut updates = vec![ScopedRuleUpdate {
+                kind_str: "via_diameter",
+                rule_kind: RuleKind::ViaDiameter,
+                values: Some(format!("min={dm} opt={dm}")),
+            }];
+            if let Some(hm) = hm {
+                updates.push(ScopedRuleUpdate {
+                    kind_str: "hole_size",
+                    rule_kind: RuleKind::HoleSize,
+                    values: Some(format!("min={hm} opt={hm}")),
+                });
+            }
+            apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
+            return;
+        }
+
         let (kind_str, rule_kind) = match col {
             COL_WIDTH => ("track_width", RuleKind::TrackWidth),
             COL_CLEARANCE => ("clearance", RuleKind::Clearance),
-            COL_VIA => ("via_diameter", RuleKind::ViaDiameter),
             COL_LENGTH_MIN | COL_LENGTH_MAX => ("length", RuleKind::Length),
             COL_PAIR_GAP => ("diff_pair_gap", RuleKind::DiffPairGap),
             _ => return,
         };
 
         if clearing {
-            if let Some(existing) = explicit_rule_for(&rs, self.active_tab, row_name, &rule_kind) {
-                state.send_command(
-                    "rule.remove",
-                    Params::new().text("name", &existing.name),
-                );
-            }
+            let updates = [ScopedRuleUpdate {
+                kind_str,
+                rule_kind,
+                values: None,
+            }];
+            apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
             return;
         }
 
@@ -1088,14 +1225,6 @@ impl ConstraintsPanel {
                     return;
                 };
                 format!("min={mm}")
-            }
-            COL_VIA => {
-                let clean = trimmed.trim_start_matches('(').trim_end_matches(')');
-                let dia_str = clean.split('/').next().unwrap_or(clean);
-                let Some(mm) = parse_length_mm(dia_str, unit) else {
-                    return;
-                };
-                format!("min={mm} opt={mm}")
             }
             COL_LENGTH_MIN => {
                 let Some(mm) = parse_length_mm(trimmed, unit) else {
@@ -1126,25 +1255,12 @@ impl ConstraintsPanel {
             _ => return,
         };
 
-        let tab_tag = match self.active_tab {
-            ConstraintTab::Nets => "net",
-            ConstraintTab::NetClasses => "class",
-            ConstraintTab::DiffPairs => "pair",
-            ConstraintTab::Groups => "grp",
-        };
-        let prefix = format!("c_{tab_tag}_{}_{kind_str}", sanitize_rule_token(row_name));
-        let rule_name = unique_rule_name(&rs, &prefix);
-        let scope_a = scope_expr_for(self.active_tab, row_name);
-
-        state.send_command(
-            "rule.add",
-            Params::new()
-                .text("name", &rule_name)
-                .text("kind", kind_str)
-                .text("scope_a", &scope_a)
-                .text("scope_b", "-")
-                .text("values", &values),
-        );
+        let updates = [ScopedRuleUpdate {
+            kind_str,
+            rule_kind,
+            values: Some(values),
+        }];
+        apply_scoped_rule_updates(state, &rs, self.active_tab, row_name, &updates);
     }
 }
 
