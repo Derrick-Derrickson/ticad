@@ -108,6 +108,7 @@ fn make_engine(dir: &TempDir) -> Engine {
                 pin_function: None,
                 pin_type: None,
                 pad_to_die: None,
+                pad_to_die_delay: None,
                 fab_property: FabProperty::None,
                 uuid: new_uuid(),
             }],

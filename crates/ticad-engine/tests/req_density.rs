@@ -56,6 +56,7 @@ fn make_fp(refdes: &str, x_mm: f64, y_mm: f64, pads: &[(f64, f64)]) -> Footprint
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
+            pad_to_die_delay: None,
             fab_property: FabProperty::None,
             uuid: new_uuid(),
         })
