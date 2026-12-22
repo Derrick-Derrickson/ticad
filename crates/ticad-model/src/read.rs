@@ -791,7 +791,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut value = String::new();
     let mut fields = Vec::new();
     for p in e.children("property") {
-        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:")) else { continue };
+        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:") || *n == crate::footprint::REVISION_PROP) else { continue };
         let text = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();
         match name {
             "Reference" => reference = text.clone(),
