@@ -14,7 +14,8 @@ use ticad_model::{Board, Footprint, Graphic};
 /// The property name the flag is read and set by (`object.set`, `edit.set`, Properties panel).
 pub const PROPERTY: &str = "Mechanical_Owner";
 
-/// Whether an object of `kind` can be flagged. A pad follows its footprint.
+/// Whether an object of `kind` can be flagged. A pad follows its footprint; so does a footprint's
+/// graphic, which [`set_owned_op`] refuses.
 pub fn can_be_owned(kind: ItemKind) -> bool {
     matches!(
         kind,
@@ -45,7 +46,7 @@ pub fn set_owned_op(b: &Board, items: &[ItemRef], owned: bool) -> Result<Option<
         }
         if !owned {
             next.remove(&r.uuid);
-        } else if can_be_owned(r.kind) {
+        } else if can_be_owned(r.kind) && !(r.kind == ItemKind::Graphic && b.graphics.by_uuid(&r.uuid).is_none()) {
             next.insert(r.uuid.clone());
         } else {
             return Err(OpError(format!(

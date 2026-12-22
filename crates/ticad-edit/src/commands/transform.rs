@@ -8,6 +8,7 @@ use crate::rotation::{rotation_step, RotationContext};
 use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use std::collections::HashSet;
+use ticad_core::mech_owner::skip_owned;
 use ticad_engine::command::Value;
 use ticad_engine::place_modes::{parse_place_mode, resolve_move, PlaceMode};
 use ticad_engine::transform::{
@@ -53,7 +54,7 @@ pub(super) fn resolve_uuids(
 }
 
 /// The part of a reply that names the mechanically owned objects a group edit left in place.
-fn owned_note(owned: &[String]) -> String {
+pub(super) fn owned_note(owned: &[String]) -> String {
     if owned.is_empty() {
         return String::new();
     }
@@ -266,9 +267,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let snap = e.snapshot()?;
                 let mut all_ops = Vec::new();
                 let mut partly_outside = Vec::new();
-                let mut owned = Vec::new();
+                // Owned objects take no part, so that the others still move (REQ_LIB_152).
+                let mut moves: Vec<(String, MoveTarget)> = uuids.into_iter().zip(targets).collect();
+                let mut owned = skip_owned(&snap.board, &mut moves, |(uuid, _)| uuid);
                 if mode == PlaceMode::Free {
-                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                    for (uuid, target) in &moves {
                         let plan = move_items_skipping_owned(&snap, std::slice::from_ref(uuid), *target)?;
                         all_ops.extend(plan.ops);
                         partly_outside.extend(plan.partly_outside);
@@ -276,7 +279,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     }
                 } else {
                     let mut working_board = (*snap.board).clone();
-                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                    for (uuid, target) in &moves {
                         let working_snap =
                             ticad_core::Snapshot::new(snap.rev, std::sync::Arc::new(working_board.clone()));
                         let Some(fp_idx) = working_snap.board.footprints.by_uuid(uuid) else {

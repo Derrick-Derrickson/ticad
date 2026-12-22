@@ -5,6 +5,7 @@ use ticad_edit::props::descriptor;
 use ticad_engine::command::Params;
 use ticad_engine::Engine;
 use ticad_model::item::ItemKind;
+use ticad_model::units::Point;
 
 // req: REQ_LIB_151
 #[test]
@@ -34,6 +35,22 @@ fn req_lib_151_flag_is_set_read_and_released_by_commands() {
     assert!(r.0 && r.1.contains("J1") && r.1.contains("mechanically owned"), "{}", r.1);
     let r = run(&mut e, "edit.move", &[("target", "+5,+0"), ("items", "J1 J2")]);
     assert!(!r.0 && r.1.contains("mechanically owned stayed: footprint J1"), "{}", r.1);
+
+    // group.move and edit.move_each leave the owned one in place too.
+    let at = |e: &Engine, r: &str| e.board().unwrap().footprint(r).unwrap().pos;
+    let uuid = |e: &Engine, r: &str| e.board().unwrap().footprint(r).unwrap().uuid.clone();
+    let (j1, j2) = (uuid(&e, "J1"), uuid(&e, "J2"));
+    let members = format!("{j1} {j2}");
+    assert!(!run(&mut e, "group.create", &[("name", "pair"), ("items", &members)]).0);
+    let before = (at(&e, "J1"), at(&e, "J2"));
+    let r = run(&mut e, "group.move", &[("target", "pair"), ("dx", "1"), ("dy", "0")]);
+    assert!(!r.0 && r.1.contains("mechanically owned stayed: footprint J1"), "{}", r.1);
+    assert_eq!(at(&e, "J1"), before.0);
+    assert_eq!(at(&e, "J2"), before.1 + Point::mm(1.0, 0.0));
+    let r = run(&mut e, "edit.move_each", &[("targets", "+1,+0 +1,+0"), ("items", "J1 J2")]);
+    assert!(!r.0 && r.1.contains("mechanically owned stayed: footprint J1"), "{}", r.1);
+    assert_eq!(at(&e, "J1"), before.0);
+    assert_eq!(at(&e, "J2"), before.1 + Point::mm(2.0, 0.0));
 
     let r = run(&mut e, "mech.release", &[("items", "J1 J2")]);
     assert!(!r.0 && r.1.contains("released 1 object"), "{}", r.1);
