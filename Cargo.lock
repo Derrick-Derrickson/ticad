@@ -4019,6 +4019,7 @@ name = "ticad-project"
 version = "0.3.0"
 dependencies = [
  "flate2",
+ "serde",
  "serde_json",
  "sha2",
  "ticad-model",

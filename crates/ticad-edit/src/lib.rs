@@ -52,6 +52,7 @@ pub mod query_store;
 pub mod ratsnest_view;
 pub mod registry;
 pub mod repeat;
+pub mod review;
 pub mod rotation;
 pub mod route_status;
 pub mod select_all;
