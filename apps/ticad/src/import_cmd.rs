@@ -4,7 +4,7 @@
 //! options are that command's parameters, so a parameter added there is an option here.
 
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ticad_edit::params::ParamSpec;
 use ticad_engine::command::Params;
@@ -85,6 +85,33 @@ fn parse(args: &[String], params: &[ParamSpec]) -> Result<Options, Failure> {
     Ok(o)
 }
 
+/// The file `path` names, however it is spelled, whether or not it exists yet.
+fn target(path: &str) -> PathBuf {
+    let path = Path::new(path);
+    path.canonicalize().unwrap_or_else(|_| {
+        let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        match (dir.canonicalize(), path.file_name()) {
+            (Ok(dir), Some(name)) => dir.join(name),
+            _ => path.to_owned(),
+        }
+    })
+}
+
+/// Writing over the input would destroy the source board, and a report written over the output
+/// would destroy the translated one.
+fn check_paths(o: &Options) -> Result<(), Failure> {
+    let (input, output) = (target(&o.file), target(&o.output));
+    if input == output {
+        return Err(Usage(format!("`-o {}` is the input file", o.output)));
+    }
+    if let Some(report) = &o.report
+        && [input, output].contains(&target(report))
+    {
+        return Err(Usage(format!("`--report {report}` is the input or the output board")));
+    }
+    Ok(())
+}
+
 /// `--map`: the lines of a mapping file, or the mapping itself.
 fn layer_spec(value: &str) -> Result<String, Failure> {
     if Path::new(value).is_file() {
@@ -108,6 +135,7 @@ fn import(args: &[String]) -> Result<(), Failure> {
         return Ok(());
     }
     let o = parse(args, &params)?;
+    check_paths(&o)?;
 
     let mut call = Params::new().text("file", &o.file);
     let mut map = Vec::new();

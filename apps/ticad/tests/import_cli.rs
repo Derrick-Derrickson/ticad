@@ -216,6 +216,20 @@ fn failures_exit_non_zero_and_write_no_board() {
         assert!(stderr(&o).starts_with("ticad import: "), "{args:?}: {}", stderr(&o));
         assert!(!out.exists(), "{args:?} wrote a board");
     }
+    // The source file and the translated board are never written over.
+    let respelled = tmp.join(".").join("sample.tiny");
+    let other = tmp.join(".").join("out.kicad_pcb");
+    for args in [
+        vec![input, "-o", input],
+        vec![input, "-o", text(&respelled)],
+        vec![input, "-o", out_s, "--report", text(&respelled)],
+        vec![input, "-o", out_s, "--report", text(&other)],
+    ] {
+        let o = ticad_import(&args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+        assert_eq!(std::fs::read_to_string(input).unwrap(), TINY, "{args:?} changed the input");
+        assert!(!out.exists(), "{args:?} wrote a board");
+    }
     // A report that cannot be written is a failure too.
     let o = ticad_import(&[input, "-o", out_s, "--report", text(&tmp.join("no/such/dir.txt"))]);
     assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
