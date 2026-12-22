@@ -1,10 +1,12 @@
 //! Acceptance tests for T3.015: track and via cleanup with preview list (REQ_RTE_095, REQ_RTE_096).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_model::board::{
-    Board, Footprint, LayerDef, NetClass, Pad, PadKind, PadShape, Track, TrackGeom, Via,
+    Board, Footprint, LayerDef, NetClass, Pad, PadKind, PadShape, Track, TrackGeom, Via, Zone,
+    ZoneConnection,
 };
 use ticad_model::{LayerId, LayerSet, NetId, Nm, Point, UnusedLayers};
 use ticad_route::edit::cleanup::{
@@ -167,16 +169,6 @@ fn req_rte_095_removes_single_layer_via_and_dangling_track() {
         false,
     );
     let v_back = via_at(Point::new(20 * MM, 0), sig, false);
-    let t_keep_end = seg_track(
-        Point::new(20 * MM, 0),
-        Point::new(20 * MM, 0), // dummy? no, pad is at (20*MM, 0) on F.Cu, so v_back connects B.Cu to F.Cu pad!
-        LayerId::F_CU,
-        sig,
-        false,
-    );
-    // Use a real short segment on F.Cu? Wait: v_back is at (20*MM, 0) touching the pad on F.Cu and t_keep_b on B.Cu!
-    // So we don't need t_keep_end (which would be zero-length).
-    drop(t_keep_end);
 
     // Single-layer via: only touches copper on F.Cu (nothing on B.Cu).
     let v_single = via_at(Point::new(5 * MM, 0), sig, false);
@@ -332,6 +324,16 @@ fn req_rte_096_preview_lists_every_item_then_apply_matches() {
         Point::new(10 * MM, 0),
         &[(Point::new(0, 0), "1", other)],
     ));
+    b.footprints.push(smd_footprint(
+        "U3",
+        Point::new(20 * MM, 10 * MM),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    b.footprints.push(smd_footprint(
+        "U4",
+        Point::new(30 * MM, 10 * MM),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
 
     // 1. Dangling track
     let t_dangling = seg_track(
@@ -353,29 +355,79 @@ fn req_rte_096_preview_lists_every_item_then_apply_matches() {
         sig,
         false,
     );
+    // 5. Collinear pair between U3 and U4 (produces 2 RemoveTrack + 1 AddTrack)
+    let t_col_1 = seg_track(
+        Point::new(20 * MM, 10 * MM),
+        Point::new(25 * MM, 10 * MM),
+        LayerId::F_CU,
+        sig,
+        false,
+    );
+    let t_col_2 = seg_track(
+        Point::new(25 * MM, 10 * MM),
+        Point::new(30 * MM, 10 * MM),
+        LayerId::F_CU,
+        sig,
+        false,
+    );
 
     b.tracks.push(t_dangling.clone());
     b.tracks.push(t_zero.clone());
     b.tracks.push(t_in_pad.clone());
+    b.tracks.push(t_col_1.clone());
+    b.tracks.push(t_col_2.clone());
     b.vias.push(v_single.clone());
 
-    let snap = Snapshot::new(1, Arc::new(b));
+    let snap = Snapshot::new(1, Arc::new(b.clone()));
     let opts = CleanupOptions::default();
 
     let report = cleanup_with_report(&snap, &CleanupScope::Board, &opts);
-    let direct_ops = cleanup(&snap, &CleanupScope::Board, &opts);
-
-    // Preview ops and apply ops are identical.
-    assert_eq!(report.ops, direct_ops);
-    // Every preview item corresponds to an operation in ops.
     assert!(!report.items.is_empty());
+
+    // Every preview item is unique and corresponds to a removal op.
+    let mut item_uuids = HashSet::new();
     for item in &report.items {
+        assert!(
+            item_uuids.insert(item.uuid.clone()),
+            "duplicate preview item {}",
+            item.uuid
+        );
         let has_op = report.ops.iter().any(|op| match op {
             Op::RemoveTrack { uuid } | Op::RemoveVia { uuid } => uuid == &item.uuid,
             _ => false,
         });
         assert!(has_op, "preview item {} must have matching op", item.uuid);
     }
+
+    // Reverse check: every RemoveTrack/RemoveVia in ops appears in preview items.
+    let mut op_rm_uuids = HashSet::new();
+    let mut add_count = 0usize;
+    for op in &report.ops {
+        match op {
+            Op::RemoveTrack { uuid } | Op::RemoveVia { uuid } => {
+                assert!(op_rm_uuids.insert(uuid.clone()), "duplicate removal op {uuid}");
+                assert!(
+                    item_uuids.contains(uuid),
+                    "removed uuid {uuid} missing from preview items"
+                );
+            }
+            Op::AddTrack(_) => add_count += 1,
+            other => panic!("unexpected op: {other:?}"),
+        }
+    }
+    assert_eq!(item_uuids, op_rm_uuids);
+    assert_eq!(add_count, 1, "collinear merge should produce 1 AddTrack");
+
+    // Apply ops and verify removed set matches preview items.
+    let cleaned = apply_ops(&b, &report.ops);
+    for uuid in &item_uuids {
+        assert!(
+            !cleaned.tracks.iter().any(|t| t.uuid == *uuid)
+                && !cleaned.vias.iter().any(|v| v.uuid == *uuid),
+            "previewed item {uuid} must be absent after apply"
+        );
+    }
+
     assert!(report
         .items
         .iter()
@@ -392,6 +444,14 @@ fn req_rte_096_preview_lists_every_item_then_apply_matches() {
         .items
         .iter()
         .any(|i| i.uuid == t_in_pad.uuid && i.reason == CleanupReason::TrackInsidePad));
+    assert!(report
+        .items
+        .iter()
+        .any(|i| i.uuid == t_col_1.uuid && i.reason == CleanupReason::CollinearMerge));
+    assert!(report
+        .items
+        .iter()
+        .any(|i| i.uuid == t_col_2.uuid && i.reason == CleanupReason::CollinearMerge));
 }
 
 #[test]
@@ -514,4 +574,82 @@ fn cleanup_removes_shorting_track_and_skips_locked() {
     let cleaned = apply_ops(&b, &report.ops);
     assert!(!cleaned.tracks.iter().any(|t| t.uuid == short_id));
     assert!(cleaned.tracks.iter().any(|t| t.uuid == locked_id));
+}
+
+#[test]
+fn cleanup_preserves_unfilled_zone_stitching_via_and_track() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    // Unfilled SIG zones on F.Cu and B.Cu covering (0..20mm, 0..20mm).
+    let rect_outline = vec![vec![
+        Point::new(0, 0),
+        Point::new(20 * MM, 0),
+        Point::new(20 * MM, 20 * MM),
+        Point::new(0, 20 * MM),
+    ]];
+    for layer in [LayerId::F_CU, LayerId::B_CU] {
+        b.zones.push(Zone {
+            net: sig,
+            layers: LayerSet::single(layer),
+            name: String::new(),
+            priority: 0,
+            outline: rect_outline.clone(),
+            fills: Arc::new(Vec::new()),
+            clearance: 200_000,
+            min_thickness: 100_000,
+            thermal_gap: 200_000,
+            thermal_bridge_width: 200_000,
+            keepout: None,
+            pad_connection: ZoneConnection::Thermal,
+            island_removal: 0,
+            min_island_area: 0.0,
+            filled: false,
+            teardrop: false,
+            smoothing: None,
+            uuid: new_uuid(),
+        });
+    }
+
+    // Stitching via inside both unfilled zone outlines.
+    let v_stitch = via_at(Point::new(10 * MM, 10 * MM), sig, false);
+    // Track starting at a pad outside the zone and ending inside the F.Cu zone outline.
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(-5 * MM, 10 * MM),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    let t_into_zone = seg_track(
+        Point::new(-5 * MM, 10 * MM),
+        Point::new(5 * MM, 10 * MM),
+        LayerId::F_CU,
+        sig,
+        false,
+    );
+    // Standalone via completely outside both zones must still be removed.
+    let v_outside = via_at(Point::new(30 * MM, 30 * MM), sig, false);
+
+    let stitch_id = v_stitch.uuid.clone();
+    let track_id = t_into_zone.uuid.clone();
+    let outside_id = v_outside.uuid.clone();
+    b.vias.push(v_stitch);
+    b.vias.push(v_outside);
+    b.tracks.push(t_into_zone);
+
+    let snap = Snapshot::new(1, Arc::new(b.clone()));
+    let ops = cleanup(&snap, &CleanupScope::Board, &CleanupOptions::default());
+    let cleaned = apply_ops(&b, &ops);
+
+    assert!(
+        cleaned.vias.iter().any(|v| v.uuid == stitch_id),
+        "stitching via between unfilled same-net zones must be preserved"
+    );
+    assert!(
+        cleaned.tracks.iter().any(|t| t.uuid == track_id),
+        "track ending inside unfilled same-net zone must be preserved"
+    );
+    assert!(
+        !cleaned.vias.iter().any(|v| v.uuid == outside_id),
+        "via outside all copper must still be removed"
+    );
 }

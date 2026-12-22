@@ -1601,6 +1601,10 @@ impl ShellState {
             let _ = self.activate_interactive_tool("route");
             return;
         }
+        if id == "route.cleanup" && params.0.is_empty() && !from_cmdline {
+            self.open_cleanup_requested = true;
+            return;
+        }
         if id == "edit.move" && params.0.is_empty() && from_hotkey {
             let _ = self.activate_interactive_tool("move");
             return;
@@ -5762,5 +5766,16 @@ mod tests {
 
         let _ = app.shell.state.handle.close_clean();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn route_cleanup_menu_opens_dialog_without_applying() {
+        let mut app = App::new(None);
+        assert!(!app.shell.state.open_cleanup_requested);
+        app.shell.state.send_command("route.cleanup", Params::new());
+        assert!(
+            app.shell.state.open_cleanup_requested,
+            "GUI route.cleanup without params must request opening the cleanup dialog"
+        );
     }
 }

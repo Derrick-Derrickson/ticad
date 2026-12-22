@@ -408,9 +408,18 @@ impl CleanupDialog {
         }
 
         if apply_clicked {
-            let params = self.build_params();
-            state.handle.invoke("route.cleanup", params);
-            self.open = false;
+            let cur_rev = state.snapshot.as_ref().map(|s| s.rev);
+            if cur_rev != self.last_snap_rev {
+                self.dirty = true;
+                self.refresh_preview(state);
+            } else {
+                let mut params = self.build_params();
+                if let Some(rev) = self.last_snap_rev {
+                    params = params.with("expected_rev", Value::Int(rev as i64));
+                }
+                state.handle.invoke("route.cleanup", params);
+                self.open = false;
+            }
         } else {
             self.open = open && !close_clicked;
         }

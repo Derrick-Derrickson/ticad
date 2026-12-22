@@ -575,9 +575,8 @@ fn via_connected_layer_count(
         });
 
         if !touches {
-            touches = idx.net_fills_containing(layer, v.net, v.pos.into()).next().is_some();
+            touches = net_zone_contains(b, idx, layer, v.net, v.pos);
         }
-        let _ = b;
 
         if touches {
             connected_layers += 1;
@@ -586,7 +585,35 @@ fn via_connected_layer_count(
     connected_layers
 }
 
+fn point_in_zone_outline(z: &ticad_model::board::Zone, p: P) -> bool {
+    let Some(outer) = z.outline.first() else {
+        return false;
+    };
+    let outer_p: Vec<P> = outer.iter().copied().map(Into::into).collect();
+    if !pt_in_poly(p, &outer_p) {
+        return false;
+    }
+    !z.outline[1..].iter().any(|hole| {
+        let hole_p: Vec<P> = hole.iter().copied().map(Into::into).collect();
+        pt_in_poly(p, &hole_p)
+    })
+}
+
+fn net_zone_contains(b: &Board, idx: &CopperIndex, layer: LayerId, net: NetId, pt: Point) -> bool {
+    let p: P = pt.into();
+    if idx.net_fills_containing(layer, net, p).next().is_some() {
+        return true;
+    }
+    b.zones.iter().any(|z| {
+        z.keepout.is_none()
+            && z.net == net
+            && z.layers.contains(layer)
+            && point_in_zone_outline(z, p)
+    })
+}
+
 fn endpoint_connected(
+    b: &Board,
     idx: &CopperIndex,
     t: &Track,
     ti: usize,
@@ -613,13 +640,11 @@ fn endpoint_connected(
     }) {
         return true;
     }
-    idx.net_fills_containing(t.layer, t.net, pt.into())
-        .next()
-        .is_some()
+    net_zone_contains(b, idx, t.layer, t.net, pt)
 }
 
 fn track_is_dangling(
-    _b: &Board,
+    b: &Board,
     _stack: &[LayerId],
     idx: &CopperIndex,
     ti: usize,
@@ -628,8 +653,8 @@ fn track_is_dangling(
     rm_vias: &[bool],
 ) -> bool {
     let (a, b_pt) = t.endpoints();
-    !endpoint_connected(idx, t, ti, a, rm_tracks, rm_vias)
-        || !endpoint_connected(idx, t, ti, b_pt, rm_tracks, rm_vias)
+    !endpoint_connected(b, idx, t, ti, a, rm_tracks, rm_vias)
+        || !endpoint_connected(b, idx, t, ti, b_pt, rm_tracks, rm_vias)
 }
 
 fn track_shorts_nets(
