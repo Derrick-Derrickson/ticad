@@ -1215,12 +1215,27 @@ fn route_tool_options_match_command_and_apply_input_value() {
 
 /// Two 2-pin headers joined by the pair D_P / D_N, with the pair's dimensions on its net class.
 fn pair_board(reg: &Registry) -> Engine {
-    let mut engine = BoardBuilder::new()
+    with_pair_class(reg, pair_builder().build())
+}
+
+/// [`pair_board`] with the net OTHER between two pins well clear of the pair.
+fn pair_board_with_third_net(reg: &Registry) -> Engine {
+    let builder = pair_builder()
+        .header("J3", 1, 26.0, 60.0)
+        .header("J4", 1, 42.0, 60.0)
+        .net("OTHER", &[("J3", "1"), ("J4", "1")]);
+    with_pair_class(reg, builder.build())
+}
+
+fn pair_builder() -> BoardBuilder {
+    BoardBuilder::new()
         .header("J1", 2, 20.0, 40.0)
         .header("J2", 2, 55.0, 40.0)
         .net("D_P", &[("J1", "1"), ("J2", "1")])
         .net("D_N", &[("J1", "2"), ("J2", "2")])
-        .build();
+}
+
+fn with_pair_class(reg: &Registry, mut engine: Engine) -> Engine {
     let settings = "clearance=0.15 width=0.3 via=0.6/0.3 diffwidth=0.2 diffgap=0.25 viagap=0.3 nets=D_P,D_N";
     let reply = reg.invoke(
         &mut engine,
@@ -1362,6 +1377,45 @@ fn route_tool_pair_mode_draws_and_commits_both_legs_from_the_canvas() {
     for name in ["D_P", "D_N"] {
         let net = board.net(name).unwrap();
         assert!(board.tracks.iter().any(|t| t.net == net), "{name} has tracks");
+    }
+}
+
+// req: REQ_RTE_047
+#[test]
+fn route_tool_pair_canvas_copy_steps_on_the_current_board() {
+    let reg = registry();
+    let corner = Point::mm(30.0, 40.0);
+    // A track of a third net across the pair's way, added after the pair started.
+    let add_crossing = |engine: &mut Engine, layer: ticad_model::LayerId, x: f64| {
+        let net = engine.board().unwrap().net("OTHER").expect("net OTHER");
+        let geom = ticad_model::TrackGeom::Segment { a: Point::mm(x, 37.0), b: Point::mm(x, 43.0) };
+        let track = ticad_model::Track { geom, width: 250_000, layer, net, locked: false, uuid: ticad_core::new_uuid() };
+        engine.apply(vec![ticad_core::Op::AddTrack(track)]).expect("add track");
+    };
+    for (verb, layer, x) in [("route.to", ticad_model::LayerId::F_CU, 35.0), ("route.via", ticad_model::LayerId::B_CU, 30.25)] {
+        let mut engine = pair_board_with_third_net(&reg);
+        let (mut state, snap) = setup_editor(&engine);
+        let reply = reg.invoke(&mut engine, "route.pair", ticad_engine::command::Params::new().text("from", "J1.1"));
+        assert!(!reply.is_error, "{}", reply.text);
+        state.on_command_result("route.pair", true, engine.snapshot().ok().as_deref());
+        sync_routes(&mut engine, &mut state);
+        let step = click(&mut state, corner, &snap);
+        run_and_sync(&reg, &mut engine, &mut state, &step);
+        assert_eq!(active_route_tool(&state).pair_route().unwrap().pending_len(), 1);
+
+        add_crossing(&mut engine, layer, x);
+        let step = if verb == "route.to" {
+            click(&mut state, Point::mm(45.0, 40.0), &snap)
+        } else {
+            press_key(&mut state, Key::Char('v'), &snap)
+        };
+        assert_eq!(step.commands[0].id, verb);
+        // Only the tool's copy takes the step: it has the new board from the command result.
+        state.on_command_result(verb, true, engine.snapshot().ok().as_deref());
+        wait_for_route_preview(&mut state);
+        let pair = active_route_tool(&state).pair_route().expect("tool pair route");
+        assert_eq!((pair.pending_len(), pair.head()), (1, corner), "{verb} must be refused");
+        assert_eq!(pair.layer(), ticad_model::LayerId::F_CU);
     }
 }
 

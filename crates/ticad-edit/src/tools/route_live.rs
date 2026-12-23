@@ -92,8 +92,14 @@ impl Live {
                 head: r.head,
                 reached_pad: None,
             },
-            (Live::Pair(pair), Target::Point(p)) => pair.to(*p),
-            (Live::Pair(pair), Target::Pad(pad)) => pair.to_pads(pad),
+            (Live::Pair(pair), Target::Point(p)) => {
+                pair.rebase(snap);
+                pair.to(*p)
+            }
+            (Live::Pair(pair), Target::Pad(pad)) => {
+                pair.rebase(snap);
+                pair.to_pads(pad)
+            }
         }
     }
 
@@ -103,7 +109,10 @@ impl Live {
                 Some(idx) => r.via(&snap.board, idx, layer),
                 None => r.via_on_snapshot(layer),
             },
-            Live::Pair(pair) => pair.via(layer),
+            Live::Pair(pair) => {
+                pair.rebase(snap);
+                pair.via(layer)
+            }
         }
     }
 

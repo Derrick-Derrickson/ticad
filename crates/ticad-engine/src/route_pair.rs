@@ -50,10 +50,13 @@ impl Engine {
         self.route.as_ref().map(|r| r.layer).or_else(|| self.pair_route.as_ref().map(PairRoute::layer))
     }
 
-    /// Run `step` on the active pair with the current route settings and report its outcome.
+    /// Run `step` on the active pair against the current board, with the current route
+    /// settings, and report its outcome.
     pub(crate) fn pair_step(&mut self, step: impl FnOnce(&mut PairRoute) -> Outcome) -> R<Reply> {
         let settings = self.route_settings.clone();
+        let snap = self.route_snapshot()?;
         let pair = self.pair_route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
+        pair.rebase(&snap);
         pair.set_settings(settings);
         let out = step(pair);
         let (head, layer) = (pair.head(), pair.layer());

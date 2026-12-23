@@ -13,7 +13,8 @@
 //! - [`PairRoute::undo`] and [`PairRoute::commit_ops`].
 //!
 //! Every step is built on a copy of the session and kept only when every segment of both legs
-//! passed the checker, against the board and against the other leg.
+//! passed the checker, against the board and against the other leg. The board is the one of the
+//! last [`PairRoute::rebase`]: whoever steps the pair gives it the current board first.
 
 use std::sync::Arc;
 
@@ -54,8 +55,8 @@ fn mm(nm: Nm) -> String {
 
 /// Resolve the width, gap, via gap and uncoupled-length limit of the pair `nets` (positive net
 /// first) on `layer` at `at`: the pair rules that apply there, else the positive net's class.
-/// The via gap is the positive net class's value, else the gap of the layer. A gap below the
-/// clearance the two nets must keep is refused.
+/// The via gap is the larger of the two nets' class values, else the gap of the layer (there is
+/// no via gap rule). A gap below the clearance the two nets must keep is refused.
 pub fn pair_dims(b: &Board, nets: [NetId; 2], layer: LayerId, at: Point) -> Result<PairDims, String> {
     let res = Resolver::new(b);
     let head = Prim::cap(at, at, 1);
@@ -81,7 +82,7 @@ pub fn pair_dims(b: &Board, nets: [NetId; 2], layer: LayerId, at: Point) -> Resu
             b.net_name(nets[1])
         ));
     }
-    let via_gap = b.net_params(nets[0]).map(|c| c.diff_pair_via_gap).filter(|v| *v > 0).unwrap_or(gap);
+    let via_gap = nets.iter().filter_map(|&n| b.net_params(n)).map(|c| c.diff_pair_via_gap).max().filter(|v| *v > 0).unwrap_or(gap);
     Ok(PairDims { width, gap, via_gap, uncoupled: value(RuleKind::DiffPairUncoupled).max })
 }
 
@@ -148,7 +149,9 @@ pub struct PairRoute {
     uncoupled: [f64; 2],
     /// Direction of the last coupled run.
     dir: Option<F>,
-    history: Vec<Saved>,
+    /// Shared with the trial copies each preview and step makes, so their cost does not grow
+    /// with the steps taken.
+    history: Vec<Arc<Saved>>,
     settings: RouteSettings,
     rev: u64,
 }
@@ -261,6 +264,15 @@ fn breakout_geometry(heads: [Point; 2], dir: F, offs: [Nm; 2], tail: Nm, lead: N
     Breakout { paths, gather, lengths }
 }
 
+/// `snap` with the copper index the member sessions need.
+fn indexed(snap: &Arc<Snapshot>) -> Arc<Snapshot> {
+    if snap.index().is_some() {
+        return snap.clone();
+    }
+    let idx = Arc::new(CopperIndex::build(&snap.board));
+    Arc::new(snap.with_part(snap.rev, Part::Index(idx)))
+}
+
 fn segment(net: NetId, width: Nm, layer: LayerId, a: Point, b: Point) -> Track {
     Track { geom: TrackGeom::Segment { a, b }, width, layer, net, locked: false, uuid: new_uuid() }
 }
@@ -316,12 +328,7 @@ impl PairRoute {
     /// Start a pair route at `pad` (`REF.NUMBER`), a pad of either net of a differential pair.
     /// The partner is the nearest pad of the other net, in the same footprint when it has one.
     pub fn begin(snap: &Arc<Snapshot>, pad: &str, layer: Option<LayerId>, settings: RouteSettings) -> Result<PairRoute, String> {
-        let snap = if snap.index().is_some() {
-            snap.clone()
-        } else {
-            let idx = Arc::new(CopperIndex::build(&snap.board));
-            Arc::new(snap.with_part(snap.rev, Part::Index(idx)))
-        };
+        let snap = indexed(snap);
         let b = &snap.board;
         let (fi, pi) = b.find_pad(pad).ok_or_else(|| format!("no pad '{pad}' (use REF.NUMBER, e.g. U3.7)"))?;
         let start = &b.footprints[fi].pads[pi];
@@ -356,6 +363,25 @@ impl PairRoute {
         let centre = midpoint(routes[0].head, routes[1].head);
         let multi = MultiRoute::new(routes, vec![0, 0], centre).map_err(|e| e.0)?;
         Ok(PairRoute { snap, multi, pads, nets, dims, phase: Phase::Open, uncoupled: [0.0; 2], dir: None, history: Vec::new(), settings, rev: next_route_rev() })
+    }
+
+    /// Route against the board of `snap` from now on: it may have changed since the pair was
+    /// started or last stepped. The pair laid so far is kept.
+    pub fn rebase(&mut self, snap: &Snapshot) {
+        if !Arc::ptr_eq(&self.snap.board, &snap.board) {
+            self.snap = indexed(&Arc::new(snap.clone()));
+            self.attach_snapshot();
+        }
+    }
+
+    /// Give the member sessions that hold another board the pair's one.
+    fn attach_snapshot(&mut self) {
+        let snap = self.snap.clone();
+        for r in self.multi.routes_mut() {
+            if !r.snapshot().is_some_and(|s| Arc::ptr_eq(&s.board, &snap.board)) {
+                r.set_snapshot(snap.clone());
+            }
+        }
     }
 
     /// Revision of the session, as [`Route::rev`]: a new value after every accepted step, undo
@@ -448,7 +474,7 @@ impl PairRoute {
     }
 
     fn base(&self) -> (&Board, &CopperIndex) {
-        (&self.snap.board, self.snap.index().expect("index attached at begin"))
+        (&self.snap.board, self.snap.index().expect("index attached by indexed"))
     }
 
     /// The board with the shoves of this route applied, when there are any.
@@ -467,7 +493,7 @@ impl PairRoute {
 
     /// Keep the successful attempt `trial` as one step.
     fn accept(&mut self, mut trial: PairRoute) {
-        trial.history.push(self.save());
+        trial.history.push(Arc::new(self.save()));
         trial.rev = next_route_rev();
         *self = trial;
     }
@@ -477,6 +503,7 @@ impl PairRoute {
         let mut done = 0;
         while done < n {
             let Some(s) = self.history.pop() else { break };
+            let s = Arc::unwrap_or_clone(s);
             self.multi = s.multi;
             self.dims = s.dims;
             self.phase = s.phase;
@@ -484,8 +511,9 @@ impl PairRoute {
             self.dir = s.dir;
             done += 1;
         }
-        // The restored sessions carry the settings of their time.
+        // The restored sessions carry the settings and the board of their time.
         self.set_settings(self.settings.clone());
+        self.attach_snapshot();
         if done > 0 {
             self.rev = next_route_rev();
         }
@@ -711,7 +739,7 @@ impl PairRoute {
         // The mitre of the first step moves the end of the track before it: check from there.
         let before: [usize; 2] = std::array::from_fn(|i| self.multi.routes()[i].tracks.len().saturating_sub(1));
         let snap = self.snap.clone();
-        let idx = snap.index().expect("index attached at begin");
+        let idx = snap.index().expect("index attached by indexed");
         for &p in path {
             let from = self.head();
             if let Outcome::Rejected { blocker, .. } = self.multi.to(&snap.board, idx, p) {
@@ -828,7 +856,7 @@ impl PairRoute {
     /// could take a via to `via` at their ends. In shove mode other copper is pushed aside.
     fn lay(&mut self, paths: &[Vec<Point>; 2], via: Option<LayerId>) -> Result<(), Blocker> {
         let snap = self.snap.clone();
-        let base_idx = snap.index().expect("index attached at begin");
+        let base_idx = snap.index().expect("index attached by indexed");
         let layer = self.layer();
         let cur = self.current();
         let (b, idx): (&Board, &CopperIndex) = match &cur {
@@ -974,7 +1002,7 @@ impl PairRoute {
         });
         self.add_uncoupled(std::array::from_fn(|i| shift[i].abs() * std::f64::consts::SQRT_2 + run - shift[i].abs()))?;
         self.lay(&paths, Some(to)).map_err(Fail::Breakout)?;
-        let idx = snap.index().expect("index attached at begin");
+        let idx = snap.index().expect("index attached by indexed");
         if let Outcome::Rejected { blocker, .. } = self.multi.via(&snap.board, idx, to) {
             return Err(Fail::Breakout(blocker));
         }
@@ -1022,7 +1050,7 @@ impl PairRoute {
         let Some(leg) = self.nets.iter().position(|&n| n == net) else {
             return Err(Fail::Geometry(format!("pad {pad} is not on the pair {} / {}", b.net_name(self.nets[0]), b.net_name(self.nets[1]))));
         };
-        let start = b.find_pad(&self.pads[leg]).expect("start pad");
+        let start = b.find_pad(&self.pads[leg]).ok_or_else(|| Fail::Geometry(format!("start pad {} is no longer on the board", self.pads[leg])))?;
         let other = self.nets[1 - leg];
         let partner = partner_pad(b, target, other)
             .filter(|&p| Some(p) != b.find_pad(&self.pads[1 - leg]))

@@ -288,6 +288,68 @@ fn req_rte_047_coupled_via_pair_at_via_gap() {
     assert_drc_clean(&mut e);
 }
 
+/// Put a track of net OTHER across the pair's way at `x`, as an edit made while routing.
+fn add_crossing(e: &mut Engine, layer: LayerId, x: f64) {
+    let net = net(e.board().unwrap(), "OTHER");
+    let geom = TrackGeom::Segment { a: Point::mm(x, Y - 3.0), b: Point::mm(x, Y + 3.0) };
+    let track = Track { geom, width: 250_000, layer, net, locked: false, uuid: ticad_core::new_uuid() };
+    e.apply(vec![ticad_core::Op::AddTrack(track)]).expect("add track");
+}
+
+// req: REQ_RTE_047
+#[test]
+fn req_rte_047_items_added_after_the_pair_start_block_each_step() {
+    let start = || {
+        let board = builder(55.0, 40.0).header("J3", 1, 26.0, 60.0).header("J4", 1, 42.0, 60.0).net("OTHER", &[("J3", "1"), ("J4", "1")]);
+        let (reg, mut e) = with_class(board.build());
+        mode(&reg, &mut e, "reject");
+        begin(&reg, &mut e, "J1.1");
+        (reg, e)
+    };
+    let refused = |r: Reply, e: &Engine, steps: usize| {
+        assert!(r.is_error && r.text.starts_with("REJECT"), "{}", r.text);
+        assert_eq!(e.pair_route.as_ref().unwrap().pending_len(), steps, "{}", r.text);
+    };
+
+    // `to`, from the start pads and again once the legs are coupled.
+    let (reg, mut e) = start();
+    add_crossing(&mut e, LayerId::F_CU, 35.0);
+    refused(to(&reg, &mut e, 45.0, Y), &e, 0);
+    go(&reg, &mut e, 30.0, Y);
+    refused(to(&reg, &mut e, 45.0, Y), &e, 1);
+    // Undo restores the earlier legs, not the earlier board.
+    ok(&reg, &mut e, "route.undo", Params::new());
+    refused(to(&reg, &mut e, 45.0, Y), &e, 0);
+
+    // `via`: the track is on the other layer, where only the vias reach it.
+    let (reg, mut e) = start();
+    go(&reg, &mut e, 30.0, Y);
+    add_crossing(&mut e, LayerId::B_CU, 30.25);
+    refused(run(&reg, &mut e, "route.via", Params::new().text("layer", "B.Cu")), &e, 1);
+
+    // `to_pads`: the track crosses the run into the target pads.
+    let (reg, mut e) = start();
+    go(&reg, &mut e, 35.0, Y);
+    add_crossing(&mut e, LayerId::F_CU, 50.0);
+    refused(into_pad(&reg, &mut e, "J2.1"), &e, 1);
+    // What was laid before the edit commits, and nothing of it touches the added track.
+    commit(&reg, &mut e);
+    let keys = e.drc_keys(false).expect("run DRC");
+    let loose = ["track_dangling|", "unconnected_pin|", "unconnected_items|"];
+    let bad: Vec<&String> = keys.iter().filter(|k| !loose.iter().any(|l| k.starts_with(l))).collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+// req: REQ_RTE_016
+#[test]
+fn req_rte_016_pair_via_gap_is_the_larger_class_value_of_the_two_nets() {
+    let (reg, mut e) = pair_engine(55.0, 40.0);
+    let settings = "clearance=0.15 width=0.3 via=0.6/0.3 diffwidth=0.2 diffgap=0.25 viagap=0.45 nets=D_N";
+    ok(&reg, &mut e, "netclass.set", Params::new().text("name", "DN").text("settings", settings));
+    begin(&reg, &mut e, "J1.1");
+    assert_eq!(e.pair_route.as_ref().unwrap().dims().via_gap, 450_000);
+}
+
 /// The pair's way along y = 41.27 is blocked by another net's part at x = 35.
 fn blocked_by_pad() -> (Registry, Engine) {
     with_class(
