@@ -262,6 +262,7 @@ pub(crate) fn build_registry_with_macro(
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
+    let _ = reg.prefs().register_schema(crate::prefs_network::register);
     crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
     crate::gesture::register(&mut reg).expect("gesture preferences");
     crate::touchpad::register(&mut reg).expect("touchpad command family");
