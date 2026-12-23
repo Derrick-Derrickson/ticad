@@ -8,6 +8,7 @@ default_layer = "#5C6670"
 plated_holes = "#8A8A00"
 non_plated_holes = "#008B99"
 origin = "#232629"
+wire_bonds = "#8F6B00"
 
 [overlay]
 grid = "#B8BCC0"

@@ -219,6 +219,9 @@ impl ViewRequest {
                 layers.push((SceneLayer::Board(l), rgba(c, 1.0)));
             }
         }
+        if !b.wire_bonds.is_empty() && b.copper_layers().iter().any(wanted) {
+            layers.push((SceneLayer::WireBonds, rgba([0.91, 0.77, 0.28], 1.0)));
+        }
         let mut nets = NetTable::new();
         if let Some(id) = self.highlight_net.filter(|&id| id != 0) {
             nets.set_highlighted(id, true);

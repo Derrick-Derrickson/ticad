@@ -872,6 +872,17 @@ pub(crate) fn emit_item_outline(board: &Board, id: ItemId, color: OverlayColor, 
         return;
     };
     match item {
+        Item::WireBond(w) => {
+            if let Some((a, b)) = w.endpoints(board) {
+                out.line(
+                    (to_mm(a.x), to_mm(a.y)),
+                    (to_mm(b.x), to_mm(b.y)),
+                    color,
+                    HOVER_STROKE_WIDTH_PX,
+                    HOVER_STROKE_PATTERN,
+                );
+            }
+        }
         Item::Track(t) => emit_track_outline(&t, color, out),
         Item::Via(v) => out.circle(
             (to_mm(v.pos.x), to_mm(v.pos.y)),
@@ -1119,6 +1130,12 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
     };
 
     match item {
+        Item::WireBond(w) => HoverSummary {
+            kind_label,
+            net_or_ref: board.net_name(w.net).to_owned(),
+            layer,
+            dimension: format_length_readout(w.diameter, unit),
+        },
         Item::Track(t) => {
             let len_nm = match t.geom {
                 TrackGeom::Segment { a, b } => {
@@ -1288,6 +1305,9 @@ pub(crate) fn item_kind_label(kind: ItemKind) -> String {
             crate::tr!("hover-kind-footprint", context: "Hovered item kind: footprint")
         }
         ItemKind::Zone => crate::tr!("hover-kind-zone", context: "Hovered item kind: copper zone"),
+        ItemKind::WireBond => {
+            crate::tr!("hover-kind-wire-bond", context: "Hovered item kind: wire bond")
+        }
         ItemKind::Area => crate::tr!("hover-kind-area", context: "Hovered item kind: rule area"),
         ItemKind::Text => crate::tr!("hover-kind-text", context: "Hovered item kind: text"),
         ItemKind::Graphic => {

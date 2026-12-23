@@ -868,6 +868,32 @@ fn activate_measure_mid_op(shell: &mut HeadlessShell) {
     );
 }
 
+/// Choose a die pad, so the finger pads of its net are highlighted.
+fn activate_wire_bond_mid_op(shell: &mut HeadlessShell) {
+    activate_tool(shell, "wire_bond");
+    let die = pad_mm(shell, "U1", "1");
+    let die = board_to_egui_pos(shell, die.0, die.1);
+    click(shell, die);
+    let finger = pad_mm(shell, "U2", "1");
+    let finger = board_to_egui_pos(shell, finger.0, finger.1);
+    send_pointer_move(shell, finger);
+    let tool = shell.shell.state.editor.active_tool().expect("wire bond tool active");
+    assert!(
+        tool.operation_in_progress() && !preview_shows_error(shell),
+        "a die pad must be chosen"
+    );
+}
+
+/// Bond a die pad to a pad of another net.
+fn reject_wire_bond(shell: &mut HeadlessShell) {
+    activate_wire_bond_mid_op(shell);
+    let other = pad_mm(shell, "U2", "2");
+    let other = board_to_egui_pos(shell, other.0, other.1);
+    send_pointer_move(shell, other);
+    click(shell, other);
+    expect_error_preview(shell);
+}
+
 // ---------------------------------------------------------------------------
 // The full screen list
 // ---------------------------------------------------------------------------
@@ -968,6 +994,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "draw" => tool!("draw.rs", "T5.075"),
         "vertex" => tool!("vertex.rs", "T5.075"),
         "measure" => tool!("measure.rs", "T5.075"),
+        "wire_bond" => tool!("wire_bond.rs", "T5.075"),
         _ if id.starts_with("preferences.") => ui!("dialogs/preferences.rs", "T5.068"),
         _ if id.starts_with("board_setup.") => ui!("dialogs/board_setup.rs", "T5.069"),
         "shortcuts.panel" | "shortcuts.text_field" => ui!("dialogs/shortcuts.rs", "T5.068"),
@@ -1113,11 +1140,12 @@ pub fn screens(shell: &HeadlessShell) -> Vec<Screen> {
                     kind,
                     Box::new(move |s| activate_idle(s, &tool)),
                 );
-                // The harness's drag is one the tool refuses, so drag has its own here.
-                let busy: Option<fn(&mut HeadlessShell)> = if id == "drag" {
-                    Some(drag_in_progress)
-                } else {
-                    entry(&id).map(|e| e.activate)
+                // The harness's drag is one the tool refuses, so drag has its own here, and so
+                // has the bonding tool, which is not in the stage 2a harness.
+                let busy: Option<fn(&mut HeadlessShell)> = match id.as_str() {
+                    "drag" => Some(drag_in_progress),
+                    "wire_bond" => Some(activate_wire_bond_mid_op),
+                    _ => entry(&id).map(|e| e.activate),
                 };
                 if let Some(activate) = busy {
                     add(format!("{id}.busy"), &id, kind, Box::new(activate));
@@ -1286,7 +1314,8 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        color.r >= 200 && color.g < 100 && color.b < 100
+        *color == ticad_edit::tool::OverlayColor::CANVAS_ERROR
+            || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
 }
 
@@ -1368,6 +1397,7 @@ fn rejected_state(tool: &str) -> Option<fn(&mut HeadlessShell)> {
         "draw" => reject_draw,
         "move" => reject_move,
         "vertex" => reject_vertex,
+        "wire_bond" => reject_wire_bond,
         _ => return None,
     })
 }
