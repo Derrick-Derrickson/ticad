@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ticad_interop::import::{ImportError, ImportOptions, ImportReport, ImporterRegistry};
+use ticad_model::annot::{HAlign, VAlign};
 use ticad_model::integrity::check_integrity;
 use ticad_model::{Board, GraphicGeom, LayerId, PadKind, PadShape, Point, Shape, TrackGeom};
 
@@ -299,6 +300,43 @@ fn easyeda_footprint_side_comes_from_the_header() {
     let doc = br#"{"head":{"docType":"3"},"shape":["LIB~0~0~package`P`~~~g0~1#@$PAD~RECT~0~0~4~4~2~A~1~0~~0~g1~0"]}"#;
     let (board, _) = import_bytes(doc).unwrap();
     assert_eq!(board.footprints[0].layer, LayerId::F_CU);
+}
+
+/// The expected values are those of KiCad 10.0.9's import of the same records.
+#[test]
+fn easyeda_professional_text_origin_and_side() {
+    let text = |layer: u8, origin: u8, mirror: u8| {
+        format!("[\"STRING\",\"s\",0,{layer},0,0,\"T\",\"default\",60,6,0,0,{origin},0,0,0,{mirror},0]\n")
+    };
+    let pcb = [text(3, 1, 0), text(3, 5, 0), text(3, 9, 1), text(4, 3, 0), text(4, 3, 1)].concat();
+    let (board, _) = import_bytes(&zip(&[("PCB/b.epcb", &pcb)])).unwrap();
+    let got: Vec<_> = board.texts.iter().map(|t| (t.h, t.v, t.style.mirrored)).collect();
+    assert_eq!(
+        got,
+        [
+            (HAlign::Left, VAlign::Top, false),
+            (HAlign::Center, VAlign::Center, false),
+            (HAlign::Right, VAlign::Bottom, true),
+            (HAlign::Left, VAlign::Bottom, true),
+            (HAlign::Left, VAlign::Bottom, false),
+        ]
+    );
+}
+
+/// The corner radius is a percentage of the short side, and the angle of a polygon pad turns its
+/// points about the pad. The expected values are those of KiCad 10.0.9.
+#[test]
+fn easyeda_professional_rounded_and_turned_polygon_pads() {
+    let pcb = "[\"COMPONENT\",\"c\",0,1,0,0,0,{\"Footprint\":\"f\"},0]\n";
+    let footprint = "[\"PAD\",\"a\",0,\"\",1,\"1\",-200,0,0,null,[\"RECT\",80,40,25],[],0,0,0,1]\n\
+                     [\"PAD\",\"b\",0,\"\",1,\"2\",100,0,90,null,[\"POLY\",[100,0,\"L\",140,0,140,20,100,0]],[],0,0,0,1]\n";
+    let (board, _) = import_bytes(&zip(&[("PCB/b.epcb", pcb), ("FOOTPRINT/f.efoo", footprint)])).unwrap();
+    let pads = &board.footprints[0].pads;
+    assert_eq!(pads[0].shape, PadShape::RoundRect { rratio: 0.25 });
+    let PadShape::Custom { prims, .. } = &pads[1].shape else { panic!("{:?}", pads[1].shape) };
+    let GraphicGeom::Poly(points) = &prims[0].geom else { panic!("{prims:?}") };
+    // (40, 0) and (40, 20) mil from the pad, turned a quarter turn counter-clockwise.
+    assert_eq!(points, &[mm(2.54, 0.0), mm(2.54, -1.016), mm(2.032, -1.016)]);
 }
 
 #[test]

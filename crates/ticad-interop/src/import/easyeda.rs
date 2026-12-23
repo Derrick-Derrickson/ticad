@@ -262,8 +262,8 @@ impl Builder {
         item.layer = layer;
         item.size = (t.height, t.height);
         item.thickness = t.thickness;
-        item.h = HAlign::Left;
-        item.v = VAlign::Bottom;
+        item.h = t.h;
+        item.v = t.v;
         item.style = TextStyle { mirrored: t.mirrored, keep_upright: true, ..item.style };
         item
     }
@@ -367,6 +367,8 @@ struct TextSpec {
     height: Nm,
     thickness: Nm,
     mirrored: bool,
+    h: HAlign,
+    v: VAlign,
 }
 
 /// A pad in board coordinates, common to both editions.
@@ -1058,6 +1060,9 @@ impl Std {
                     height: len(9).filter(|&v| v > 0)?,
                     thickness: len(4)?,
                     mirrored: bottom || s(6) == "1",
+                    // The anchor of a standard edition text is the left end of its baseline.
+                    h: HAlign::Left,
+                    v: VAlign::Bottom,
                 };
                 let Some(layer) = self.b.layer(layer_name, item) else { return Some(()) };
                 match parts {
@@ -1598,17 +1603,24 @@ impl Pro {
             }
             "RECT" => {
                 let (w, h) = (len(num_of(shape, 1))?, len(num_of(shape, 2))?);
-                // The fourth value is the corner radius as a percentage of half the short side.
-                let round = num_of(shape, 3).unwrap_or(0.0).clamp(0.0, 100.0);
+                // The fourth value is the corner radius as a percentage of the short side; as in
+                // KiCad, half the short side is the most.
+                let round = num_of(shape, 3).unwrap_or(0.0).clamp(0.0, 50.0);
                 if round > 0.0 {
-                    (PadShape::RoundRect { rratio: round / 200.0 }, (w, h))
+                    (PadShape::RoundRect { rratio: round / 100.0 }, (w, h))
                 } else {
                     (PadShape::Rect, (w, h))
                 }
             }
-            "POLY" => {
-                let paths = pro_paths(shape.get(1)?, place)?;
-                let pts = polygon(paths.first()?, &pro_point)?;
+            "POLY" | "POLYGON" => {
+                // The points are in the footprint's frame and, as in KiCad, the pad's angle
+                // turns them about the pad.
+                let paths = pro_paths(shape.get(1)?, Placement::BOARD)?;
+                let turn = num_of(r, 8).unwrap_or(0.0);
+                let pts = polygon(paths.first()?, &|q| {
+                    let d = rotate((q.0 - source.0, q.1 - source.1), turn);
+                    pro_point(place.apply((source.0 + d.0, source.1 + d.1)))
+                })?;
                 let anchor = if side.is_none() { hole.0.max(hole.1) } else { 0 };
                 self.b.polygon_pad(pts, anchor)
             }
@@ -1771,13 +1783,26 @@ impl Pro {
                 self.b.push_zone(z);
             }
             "STRING" => {
+                // The origin counts down each column of the text box, left column first.
+                let origin = num_of(r, 12).map_or(3, |v| v as u32);
+                let (h, v) = match origin {
+                    1..=9 => (
+                        [HAlign::Left, HAlign::Center, HAlign::Right][(origin as usize - 1) / 3],
+                        [VAlign::Top, VAlign::Center, VAlign::Bottom][(origin as usize - 1) % 3],
+                    ),
+                    _ => (HAlign::Left, VAlign::Bottom),
+                };
+                // A text on a bottom layer reads from that side unless its mirror flag is set.
+                let back = matches!(num_of(r, 3).map(|v| v as u32), Some(2 | 4 | 6 | 8 | 10));
                 let spec = TextSpec {
                     text: text_of(r, 6).to_owned(),
                     at: point(4)?,
                     angle: num_of(r, 13).unwrap_or(0.0),
                     height: len(8).filter(|&v| v > 0)?,
                     thickness: len(9)?,
-                    mirrored: num_of(r, 16) == Some(1.0),
+                    mirrored: back != (num_of(r, 16) == Some(1.0)),
+                    h,
+                    v,
                 };
                 if let Some(layer) = self.layer(num_of(r, 3), item) {
                     self.b.text(&spec, layer);
