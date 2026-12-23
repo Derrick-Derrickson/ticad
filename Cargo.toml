@@ -21,6 +21,7 @@ members = [
     "crates/ticad-mcp",
     "crates/ticad-dsl",
     "crates/ticad-agent",
+    "crates/ticad-api",
     "crates/ticad-ui",
     "crates/ticad-3d",
     "crates/ticad-engine",

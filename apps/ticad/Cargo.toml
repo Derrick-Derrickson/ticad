@@ -8,6 +8,7 @@ license.workspace = true
 ticad-engine = { path = "../../crates/ticad-engine" }
 ticad-drc = { path = "../../crates/ticad-drc" }
 ticad-edit = { path = "../../crates/ticad-edit" }
+ticad-api = { path = "../../crates/ticad-api" }
 ticad-mcp = { path = "../../crates/ticad-mcp" }
 ticad-render = { path = "../../crates/ticad-render" }
 ticad-dsl = { path = "../../crates/ticad-dsl" }
