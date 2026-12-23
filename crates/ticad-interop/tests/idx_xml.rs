@@ -291,3 +291,19 @@ fn idx_reader_never_panics_on_malformed_xml() {
         }
     }
 }
+
+#[test]
+fn idx_change_finds_its_item_by_identifier() {
+    // As in the examples of the guidelines, the change describes the identifiers it names, so they
+    // are not equal to the item's.
+    let sample = PROPOSAL.replace("<NewItem>", "<NewItem><f:Description>The changed version</f:Description>");
+    assert_ne!(sample, PROPOSAL);
+    let proposal = round_trips(&sample);
+    let item = proposal.items().next().unwrap().identifier.as_ref().unwrap();
+    let change = &proposal.instructions[0].changes[0].changes[0];
+    let (new, old) = (change.new_item.as_ref().unwrap(), change.predecessor_item.as_ref().unwrap());
+    assert_ne!(new, item);
+    assert!(new.same_as(item));
+    // The predecessor differs in its sequence only.
+    assert!(!old.same_as(item));
+}
