@@ -164,6 +164,11 @@ pub struct ShellState {
     pub(crate) stale_zones_count: usize,
     pub(crate) stale_zones_dismissed: bool,
     wake: Arc<dyn Fn() + Send + Sync>,
+    /// Set by the scene and overlay workers when a result is ready, so [`Self::poll_changes`]
+    /// reports a change and the next frame shows it (UIG-108: nothing deferred indefinitely).
+    async_ready: Arc<AtomicBool>,
+    /// Wake callback handed to the scene and overlay workers: sets `async_ready`, then wakes.
+    async_wake: Arc<dyn Fn() + Send + Sync>,
     recovery_state_dir: Option<PathBuf>,
     track_active_board: bool,
     watch_on_open: bool,
@@ -210,6 +215,15 @@ impl ShellState {
     ) -> Self {
         let wake_commit = wake.clone();
         handle.set_wake(move || wake_commit());
+        let async_ready = Arc::new(AtomicBool::new(false));
+        let async_wake: Arc<dyn Fn() + Send + Sync> = {
+            let ready = async_ready.clone();
+            let wake = wake.clone();
+            Arc::new(move || {
+                ready.store(true, Ordering::Release);
+                wake();
+            })
+        };
         let snapshot = handle.latest();
         let board_path = handle.path();
         let changes_rx = handle.changes();
@@ -414,7 +428,7 @@ impl ShellState {
                     cursor_readout.clone(),
                     appearance_handle.clone(),
                 );
-                reg.set_wake(wake.clone());
+                reg.set_wake(async_wake.clone());
                 reg
             },
             label_settings,
@@ -488,6 +502,8 @@ impl ShellState {
             stale_zones_count: 0,
             stale_zones_dismissed: false,
             wake,
+            async_ready,
+            async_wake,
             recovery_state_dir,
             track_active_board: false,
             watch_on_open: false,
@@ -1847,6 +1863,12 @@ impl ShellState {
             changed = true;
         }
 
+        // A scene or overlay worker finished: draw a frame so its result replaces the previous
+        // image now rather than at the next input (ARCH_REND_002, UIG-108).
+        if self.async_ready.swap(false, Ordering::AcqRel) {
+            changed = true;
+        }
+
         let latest = self.handle.latest();
         let eco_gen = self.handle.pending_eco_gen();
         let has_eco = self.handle.pending_eco().is_some();
@@ -2051,7 +2073,7 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
-        s.overlays.set_wake(self.wake.clone());
+        s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
     }
@@ -2082,6 +2104,18 @@ impl ShellState {
         rect
     }
 
+    /// `true` while a scene or overlay worker is still building a result the canvas has asked
+    /// for; the canvas shows the previous image until it arrives (UIG-108).
+    pub(crate) fn async_render_pending(&self) -> bool {
+        let scene_pending = match (&self.snapshot, &self.scene_cache, &self.scene_worker) {
+            (Some(snap), Some((rev, board, _)), Some(worker)) => {
+                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, &snap.board))
+            }
+            _ => false,
+        };
+        scene_pending || self.overlays.is_pending()
+    }
+
     pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
@@ -2107,7 +2141,7 @@ impl ShellState {
             let prev = prev_scene.clone();
             let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
-            worker.request(snap.rev, snap.board.clone(), self.wake.clone());
+            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone());
             return Some((prev, prev_rev));
         }
 
@@ -2131,18 +2165,25 @@ struct SceneWorker {
     tx: std::sync::mpsc::Sender<SceneJob>,
     rx: Receiver<(u64, Arc<ticad_model::Board>, Scene)>,
     pending: Option<(u64, usize)>,
+    /// Jobs sent but not yet finished by the worker thread. The thread wakes the UI before it
+    /// decrements this, so a zero count means every result is already announced.
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl SceneWorker {
     fn new() -> Self {
         let (req_tx, req_rx) = std::sync::mpsc::channel::<SceneJob>();
         let (res_tx, res_rx) = std::sync::mpsc::channel();
+        let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let thread_in_flight = in_flight.clone();
         let _ = std::thread::Builder::new()
             .name("ticad-scene".into())
             .spawn(move || {
                 while let Ok(mut job) = req_rx.recv() {
+                    let mut consumed = 1;
                     while let Ok(newer) = req_rx.try_recv() {
                         job = newer;
+                        consumed += 1;
                     }
                     let (rev, board, wake) = job;
                     let built = Scene::build(&board, ticad_model::font::FontDb::system());
@@ -2150,13 +2191,20 @@ impl SceneWorker {
                         break;
                     }
                     wake();
+                    thread_in_flight.fetch_sub(consumed, Ordering::AcqRel);
                 }
             });
         Self {
             tx: req_tx,
             rx: res_rx,
             pending: None,
+            in_flight,
         }
+    }
+
+    /// `true` while a requested scene is still being built on the worker thread.
+    fn is_building(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) > 0
     }
 
     fn request(
@@ -2170,7 +2218,10 @@ impl SceneWorker {
             return;
         }
         self.pending = Some(key);
-        let _ = self.tx.send((rev, board, wake));
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        if self.tx.send((rev, board, wake)).is_err() {
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 
     fn poll_latest(&mut self) -> Option<(u64, Arc<ticad_model::Board>, Scene)> {
@@ -5589,6 +5640,12 @@ impl HeadlessShell {
 
     pub fn is_canvas_rerender_pending(&self) -> bool {
         self.core.canvas.is_rerender_pending()
+    }
+
+    /// `true` while the scene or an overlay is still being built off the UI thread, so the
+    /// canvas still shows the previous image (UIG-108).
+    pub fn is_async_render_pending(&self) -> bool {
+        self.shell.state.async_render_pending()
     }
 
     /// Render initial frames until layout and canvas texture settle, then enter idle state.

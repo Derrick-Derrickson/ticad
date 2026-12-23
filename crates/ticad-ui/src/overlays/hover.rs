@@ -658,6 +658,10 @@ impl OverlayProvider for HoverProvider {
         self.worker.set_wake(wake);
     }
 
+    fn is_pending(&self) -> bool {
+        self.worker.is_pending()
+    }
+
     fn build(
         &self,
         snapshot: &Snapshot,

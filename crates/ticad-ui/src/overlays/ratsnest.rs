@@ -95,6 +95,10 @@ impl OverlayProvider for RatsnestProvider {
         self.worker.set_wake(wake);
     }
 
+    fn is_pending(&self) -> bool {
+        self.worker.is_pending()
+    }
+
     fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList) {
         if !view.classes.is_visible(ObjectClass::Ratsnest)
             || view.classes.opacity(ObjectClass::Ratsnest) <= 0.0

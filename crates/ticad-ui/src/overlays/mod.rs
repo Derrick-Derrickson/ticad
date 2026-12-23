@@ -73,6 +73,11 @@ pub trait OverlayProvider: Send + Sync {
 
     /// Attach a wakeup callback invoked when an asynchronous overlay worker finishes.
     fn set_wake(&self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+
+    /// `true` while an asynchronous overlay worker is still building a requested list.
+    fn is_pending(&self) -> bool {
+        false
+    }
 }
 
 struct OverlayWorkerCache<K> {
@@ -115,6 +120,15 @@ impl<K> OverlayWorker<K> {
         if let Ok(mut guard) = self.wake.lock() {
             *guard = Some(wake);
         }
+    }
+
+    /// `true` while a requested list is still being built on the worker thread.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_flight_key
+            .is_some()
     }
 }
 
@@ -167,13 +181,16 @@ impl<K: PartialEq + Clone + Send + 'static> OverlayWorker<K> {
                     let mut cache = cache_arc.lock().unwrap_or_else(|e| e.into_inner());
                     cache.latest_list = list;
                     cache.latest_key = Some(key.clone());
-                    if cache.in_flight_key.as_ref() == Some(&key) {
-                        cache.in_flight_key = None;
-                    }
                 }
+                // Wake before clearing the in-flight key, so a caller that sees no pending work
+                // knows the result is already announced.
                 let wake_fn = wake_arc.lock().ok().and_then(|g| g.clone());
                 if let Some(wake) = wake_fn {
                     wake();
+                }
+                let mut cache = cache_arc.lock().unwrap_or_else(|e| e.into_inner());
+                if cache.in_flight_key.as_ref() == Some(&key) {
+                    cache.in_flight_key = None;
                 }
             });
             let mut tx_guard = self.tx.lock().unwrap_or_else(|e| e.into_inner());
@@ -457,6 +474,11 @@ impl OverlayRegistry {
         for entry in &self.providers {
             entry.provider.set_wake(std::sync::Arc::clone(&wake));
         }
+    }
+
+    /// `true` while any provider's asynchronous worker is still building a requested list.
+    pub fn is_pending(&self) -> bool {
+        self.providers.iter().any(|entry| entry.provider.is_pending())
     }
 
     /// Clear `out` and assemble all registered providers into it.
