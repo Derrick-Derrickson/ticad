@@ -465,18 +465,21 @@ pub(crate) fn canvas_ui(
                 &palette,
             );
         }
-        state.hover_tracker.with_lock(|tr| {
-            crate::overlays::hover::show_hover_card(
-                ui.ctx(),
-                rect,
-                tr,
-                snap,
-                display_unit,
-                hover_settings,
-                &state.ui_tokens,
-                now,
-            );
-        });
+        // The card waits for a still pointer, which is how it rests while a menu is open.
+        if !state.context_menu_open && !state.pick_menu.is_open() {
+            state.hover_tracker.with_lock(|tr| {
+                crate::overlays::hover::show_hover_card(
+                    ui.ctx(),
+                    rect,
+                    tr,
+                    snap,
+                    display_unit,
+                    hover_settings,
+                    &state.ui_tokens,
+                    now,
+                );
+            });
+        }
     } else {
         state.hover_tracker.with_lock(|tr| tr.clear());
         state.status.hover_info = None;
