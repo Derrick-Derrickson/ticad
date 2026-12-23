@@ -192,6 +192,10 @@ impl Parser {
             let declared = if key == "xmlns" { Some("") } else { key.strip_prefix("xmlns:") };
             match declared {
                 Some(prefix) => {
+                    // Only `xml` may name this namespace, and the writer declares no other prefix for it.
+                    if value == XML_NS && prefix != "xml" {
+                        return Err("the XML namespace is bound to another prefix".into());
+                    }
                     self.register(prefix, &value)?;
                     self.scope.push((prefix.to_string(), value.into_owned()));
                 }
