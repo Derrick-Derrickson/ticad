@@ -896,6 +896,7 @@ route-settings-section-behaviour = Routing Behaviour
 route-settings-section-geometry = Corner & Sizing
 route-settings-section-other = Additional Options
 route-settings-opt-mode = Router mode:
+route-settings-opt-pair = Differential pair
 route-settings-opt-shove-vias = Via shoving:
 route-settings-opt-loop-removal = Loop removal:
 route-settings-opt-pad-optimisation = Pad optimisation:
@@ -1162,6 +1163,7 @@ design-status-refill-zones = Refill Out-of-Date Zones
 
 ## Tool options bar labels and choices (UIG-012, UIG-118, UIG-127)
 tool-opt-route-width = Track Width
+tool-opt-route-pair = Differential Pair
 tool-opt-via-size = Via Size
 tool-opt-layer-pair = Layer Pair
 tool-opt-mode = Mode
