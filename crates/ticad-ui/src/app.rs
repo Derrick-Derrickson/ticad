@@ -1537,6 +1537,16 @@ impl ShellState {
                 }
                 true
             }
+            "wire_bond" => {
+                let tool = ticad_edit::tools::WireBondTool::new(appearance);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-wire-bond", context: "Toolbox wire bond tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
             "vertex" => {
                 let tool = ticad_edit::tools::VertexTool::new(selection);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
@@ -1648,6 +1658,11 @@ impl ShellState {
                 let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
                 let _ = self.editor.on_input(&input, &snap);
             }
+            return;
+        }
+        // The menu and palette place bonds on the canvas, with the bonding tool.
+        if id == "place.wire_bond" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("wire_bond");
             return;
         }
         if id == "edit.move" && params.0.is_empty() && from_hotkey {

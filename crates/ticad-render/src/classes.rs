@@ -21,11 +21,12 @@ pub enum ObjectClass {
     Ratsnest = 12,
     DrcMarker = 13,
     Image = 14,
+    WireBond = 15,
 }
 
 impl ObjectClass {
     /// Number of object classes.
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 16;
 
     /// All object classes in canonical order.
     pub const ALL: &'static [ObjectClass] = &[
@@ -44,6 +45,7 @@ impl ObjectClass {
         ObjectClass::Ratsnest,
         ObjectClass::DrcMarker,
         ObjectClass::Image,
+        ObjectClass::WireBond,
     ];
 
     /// Canonical snake_case name used in commands and configuration.
@@ -64,6 +66,7 @@ impl ObjectClass {
             Self::Ratsnest => "ratsnest",
             Self::DrcMarker => "drc_marker",
             Self::Image => "image",
+            Self::WireBond => "wire_bond",
         }
     }
 
