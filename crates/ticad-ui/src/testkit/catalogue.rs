@@ -350,6 +350,13 @@ impl ScreenCatalogue {
             activate: activate_measure_mid_op,
             deactivate: clear_tool_and_selection,
         });
+        entries.push(ScreenEntry {
+            id: "wire_bond",
+            kind: ScreenKind::Tool,
+            title: "Wire Bond",
+            activate: activate_wire_bond_mid_op,
+            deactivate: deactivate_wire_bond,
+        });
 
         // Message bars and canvas violation marker (T2.584)
         entries.push(ScreenEntry {
@@ -884,6 +891,14 @@ fn activate_wire_bond_mid_op(shell: &mut HeadlessShell) {
     );
 }
 
+/// Leave the tool with the pointer off the finger pad, so the next screen shows no hover
+/// readout for it.
+fn deactivate_wire_bond(shell: &mut HeadlessShell) {
+    clear_tool_and_selection(shell);
+    let empty = board_to_egui_pos(shell, 45.0, 35.0);
+    send_pointer_move(shell, empty);
+}
+
 /// Bond a die pad to a pad of another net.
 fn reject_wire_bond(shell: &mut HeadlessShell) {
     activate_wire_bond_mid_op(shell);
@@ -1140,12 +1155,11 @@ pub fn screens(shell: &HeadlessShell) -> Vec<Screen> {
                     kind,
                     Box::new(move |s| activate_idle(s, &tool)),
                 );
-                // The harness's drag is one the tool refuses, so drag has its own here, and so
-                // has the bonding tool, which is not in the stage 2a harness.
-                let busy: Option<fn(&mut HeadlessShell)> = match id.as_str() {
-                    "drag" => Some(drag_in_progress),
-                    "wire_bond" => Some(activate_wire_bond_mid_op),
-                    _ => entry(&id).map(|e| e.activate),
+                // The harness's drag is one the tool refuses, so drag has its own here.
+                let busy: Option<fn(&mut HeadlessShell)> = if id == "drag" {
+                    Some(drag_in_progress)
+                } else {
+                    entry(&id).map(|e| e.activate)
                 };
                 if let Some(activate) = busy {
                     add(format!("{id}.busy"), &id, kind, Box::new(activate));
