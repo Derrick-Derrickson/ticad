@@ -47,6 +47,7 @@ pub mod menus_part_b;
 pub mod paste;
 pub mod pattern;
 pub mod place_arrange;
+pub mod place_fiducial;
 pub mod place_pick;
 pub mod place_reannotate;
 pub mod place_region;
@@ -175,6 +176,7 @@ pub(crate) fn build_registry_with_macro(
     component::register(&mut reg).expect("component command family");
     place_pick::register(&mut reg).expect("place_pick command family");
     place_arrange::register(&mut reg).expect("place_arrange command");
+    place_fiducial::register(&mut reg).expect("place_fiducial command");
     place_reannotate::register(&mut reg).expect("place_reannotate command");
     place_region::register(&mut reg).expect("place_region command family");
     component_text::register(&mut reg).expect("component text command family");

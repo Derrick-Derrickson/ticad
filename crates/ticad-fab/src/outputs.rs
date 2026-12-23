@@ -40,6 +40,7 @@
 
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use ticad_model::pad::FabProperty;
 use ticad_model::units::Point;
 use ticad_model::{Board, Footprint, LayerId};
 
@@ -115,9 +116,12 @@ pub struct OutputSpec {
     #[serde(default)]
     pub group_by: Vec<String>,
     /// Footprint attributes that leave a part out (dnp, exclude_from_bom, exclude_from_pos_files,
-    /// smd, through_hole, board_only).
+    /// smd, through_hole, board_only, fiducial, fiducial_global, fiducial_local).
     #[serde(default)]
     pub skip: Vec<String>,
+    /// Footprint attributes or types that a part must match to be included (empty = all).
+    #[serde(default)]
+    pub only: Vec<String>,
     /// Row order (natural order of this template; default "{ref}").
     #[serde(default)]
     pub sort: Option<String>,
@@ -183,7 +187,7 @@ pub(crate) fn parse(t: &str) -> Result<Vec<Seg>, String> {
                     Some((k, a)) => (k.to_owned(), Some(a.to_owned())),
                     None => (inner.clone(), None),
                 };
-                const KEYS: [&str; 18] = ["ref", "refs", "qty", "value", "footprint", "footprint_name", "lib", "field", "board", "x", "y", "y_up", "rot", "rot180", "side", "layer", "fitted", "dnp"];
+                const KEYS: [&str; 19] = ["ref", "refs", "qty", "value", "footprint", "footprint_name", "lib", "field", "board", "x", "y", "y_up", "rot", "rot180", "side", "layer", "fitted", "dnp", "type"];
                 if !KEYS.contains(&key.as_str()) {
                     return Err(format!("unknown placeholder {{{key}}} in \"{t}\""));
                 }
@@ -196,7 +200,8 @@ pub(crate) fn parse(t: &str) -> Result<Vec<Seg>, String> {
                     }
                     ("side" | "layer", Some(a)) if a.split('|').count() != 2 => return bad("takes TOP|BOTTOM, e.g. {side:Top|Bottom}"),
                     ("fitted" | "dnp", Some(a)) if a.split('|').count() != 2 => return bad("takes YES|NO, e.g. {fitted:Yes|No}"),
-                    ("x" | "y" | "y_up" | "rot" | "rot180" | "side" | "layer" | "fitted" | "dnp", _) => {}
+                    ("type", Some(a)) if !matches!(a.split('|').count(), 2 | 3) => return bad("takes COMP|FID or COMP|GLOBAL|LOCAL, e.g. {type:Component|Fiducial}"),
+                    ("x" | "y" | "y_up" | "rot" | "rot180" | "side" | "layer" | "fitted" | "dnp" | "type", _) => {}
                     (_, Some(_)) => return bad("takes no argument"),
                     _ => {}
                 }
@@ -292,6 +297,7 @@ pub(crate) fn render(segs: &[Seg], c: &Ctx) -> String {
                             None => (if is_dnp { "dnp" } else { "" }).to_owned(),
                         }
                     }
+                    "type" => footprint_type_label(f, a),
                     _ => String::new(),
                 };
                 o.push_str(&v);
@@ -358,7 +364,8 @@ fn render_output_from_components(
         .iter()
         .map(|c| &c.footprint)
         .filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#'))
-        .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))
+        .filter(|f| !spec.skip.iter().any(|a| matches_filter(f, a)))
+        .filter(|f| spec.only.is_empty() || spec.only.iter().any(|a| matches_filter(f, a)))
         .collect();
     let sep = spec.separator.as_str();
     let mut rows: Vec<(Vec<(String, u64)>, String)> = Vec::new();
@@ -436,6 +443,7 @@ pub(crate) fn template_schema() -> crate::framework::Schema {
             .required("columns", SettingKind::Any, "List of [header, template] column pairs")
             .field("group_by", SettingKind::TextList, "Templates whose values group rows")
             .field("skip", SettingKind::TextList, "Footprint attributes to omit")
+            .field("only", SettingKind::TextList, "Footprint attributes or types to include")
             .field("sort", SettingKind::Text, "Row sort template")
             .field("separator", SettingKind::Text, "Column separator")
             .field("quote", SettingKind::Text, "Quoting mode: always | needed | never")
@@ -458,4 +466,48 @@ pub(crate) fn run_template_output(
     let (file, text) = render_output_with_settings(snapshot, settings, &spec)?;
     sink.push_text(file, text);
     Ok(())
+}
+
+/// Returns `Some(true)` for a global fiducial, `Some(false)` for a local fiducial, or `None`.
+fn fiducial_kind(f: &Footprint) -> Option<bool> {
+    f.pads.iter().find_map(|p| match p.fab_property {
+        FabProperty::GlobalFiducial => Some(true),
+        FabProperty::LocalFiducial => Some(false),
+        _ => None,
+    })
+}
+
+/// Return a type label for `f` (`fiducial_global`, `fiducial_local`, `smd`, `through_hole`, or
+/// `component`), or custom labels from `COMP|FID` / `COMP|GLOBAL|LOCAL`.
+pub(crate) fn footprint_type_label(f: &Footprint, arg: Option<&str>) -> String {
+    let fid = fiducial_kind(f);
+    if let Some(a) = arg {
+        let parts: Vec<&str> = a.split('|').collect();
+        return match (parts.as_slice(), fid) {
+            ([_, fid_lbl], Some(_)) => (*fid_lbl).to_owned(),
+            ([comp_lbl, _], None) => (*comp_lbl).to_owned(),
+            ([_, global_lbl, _], Some(true)) => (*global_lbl).to_owned(),
+            ([_, _, local_lbl], Some(false)) => (*local_lbl).to_owned(),
+            ([comp_lbl, _, _], None) => (*comp_lbl).to_owned(),
+            _ => String::new(),
+        };
+    }
+    match fid {
+        Some(true) => "fiducial_global".to_owned(),
+        Some(false) => "fiducial_local".to_owned(),
+        None if f.has_attr("smd") => "smd".to_owned(),
+        None if f.has_attr("through_hole") => "through_hole".to_owned(),
+        None => "component".to_owned(),
+    }
+}
+
+/// Match a footprint against a `skip` or `only` filter keyword (fiducial types or `Footprint::has_attr`).
+pub(crate) fn matches_filter(f: &Footprint, filter: &str) -> bool {
+    match filter {
+        "fiducial" => fiducial_kind(f).is_some(),
+        "fiducial_global" | "global_fiducial" => fiducial_kind(f) == Some(true),
+        "fiducial_local" | "local_fiducial" => fiducial_kind(f) == Some(false),
+        "component" => fiducial_kind(f).is_none(),
+        other => f.has_attr(other),
+    }
 }

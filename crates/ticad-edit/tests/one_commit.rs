@@ -560,6 +560,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "component.swap" => Params::new().text("items", "U1 U3"),
         "place.arrange" => Params::new().text("target", "outside").text("items", "U1 U3"),
+        "place.fiducial" => Params::new()
+            .text("kind", "global")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(10_000_000)),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
