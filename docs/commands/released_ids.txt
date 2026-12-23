@@ -462,3 +462,5 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+analysis.export
+analysis.run

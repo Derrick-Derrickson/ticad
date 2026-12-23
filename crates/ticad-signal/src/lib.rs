@@ -1,5 +1,6 @@
 //! Signal integrity and net metrics (ARCH_SIG_001).
 
+pub mod analysis;
 pub mod delay;
 pub mod extnet;
 pub mod metrics;
