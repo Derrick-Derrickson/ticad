@@ -1286,7 +1286,8 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        color.r >= 200 && color.g < 100 && color.b < 100
+        *color == ticad_edit::tool::OverlayColor::CANVAS_ERROR
+            || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
 }
 
