@@ -7,6 +7,7 @@
 
 pub mod arc_corner;
 pub mod auto;
+pub mod bundle;
 pub mod bus;
 pub mod contour;
 pub mod corner;
