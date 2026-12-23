@@ -70,6 +70,149 @@ pub const DEFAULT_GLYPH_SIZE_PX: f32 = 14.0;
 pub trait OverlayProvider: Send + Sync {
     /// Append overlay primitives for the current frame into `out`.
     fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList);
+
+    /// Attach a wakeup callback invoked when an asynchronous overlay worker finishes.
+    fn set_wake(&self, _wake: std::sync::Arc<dyn Fn() + Send + Sync>) {}
+
+    /// `true` while an asynchronous overlay worker is still building a requested list.
+    fn is_pending(&self) -> bool {
+        false
+    }
+}
+
+struct OverlayWorkerCache<K> {
+    latest_key: Option<K>,
+    latest_list: OverlayList,
+    in_flight_key: Option<K>,
+}
+
+type OverlayJob = Box<dyn FnOnce() + Send>;
+type OverlayWake = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+/// Background worker that builds heavy board-wide overlays off the UI thread and returns the
+/// last completed [`OverlayList`] immediately so UI input latency stays bounded (ARCH_REND_002).
+pub(crate) struct OverlayWorker<K> {
+    cache: std::sync::Arc<std::sync::Mutex<OverlayWorkerCache<K>>>,
+    tx: std::sync::Mutex<Option<std::sync::mpsc::Sender<OverlayJob>>>,
+    wake: std::sync::Arc<std::sync::Mutex<Option<OverlayWake>>>,
+}
+
+impl<K> Default for OverlayWorker<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K> OverlayWorker<K> {
+    pub(crate) fn new() -> Self {
+        Self {
+            cache: std::sync::Arc::new(std::sync::Mutex::new(OverlayWorkerCache {
+                latest_key: None,
+                latest_list: OverlayList::new(),
+                in_flight_key: None,
+            })),
+            tx: std::sync::Mutex::new(None),
+            wake: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    pub(crate) fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        if let Ok(mut guard) = self.wake.lock() {
+            *guard = Some(wake);
+        }
+    }
+
+    /// `true` while a requested list is still being built on the worker thread.
+    pub(crate) fn is_pending(&self) -> bool {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .in_flight_key
+            .is_some()
+    }
+}
+
+impl<K: PartialEq + Clone + Send + 'static> OverlayWorker<K> {
+    /// Return the cached [`OverlayList`] for `key` if ready; otherwise enqueue `build` on the
+    /// background worker and return the most recent completed list (if any).
+    pub(crate) fn get_or_request(
+        &self,
+        key: K,
+        build: impl FnOnce() -> OverlayList + Send + 'static,
+    ) -> Option<OverlayList> {
+        self.get_or_request_matching(key, |_| true, build)
+    }
+
+    /// Return the cached [`OverlayList`] for `key` if ready; otherwise enqueue `build` on the
+    /// background worker and return the most recent completed list only if `accept_prev`
+    /// returns `true` for that previous list's key.
+    pub(crate) fn get_or_request_matching(
+        &self,
+        key: K,
+        accept_prev: impl FnOnce(&K) -> bool,
+        build: impl FnOnce() -> OverlayList + Send + 'static,
+    ) -> Option<OverlayList> {
+        let (hit, need_send, prev) = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.latest_key.as_ref() == Some(&key) {
+                (Some(cache.latest_list.clone()), false, None)
+            } else {
+                let need_send = cache.in_flight_key.as_ref() != Some(&key);
+                if need_send {
+                    cache.in_flight_key = Some(key.clone());
+                }
+                let prev = cache
+                    .latest_key
+                    .as_ref()
+                    .filter(|prev_key| accept_prev(prev_key))
+                    .map(|_| cache.latest_list.clone());
+                (None, need_send, prev)
+            }
+        };
+        if let Some(list) = hit {
+            return Some(list);
+        }
+        if need_send {
+            let cache_arc = std::sync::Arc::clone(&self.cache);
+            let wake_arc = std::sync::Arc::clone(&self.wake);
+            let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+                let list = build();
+                {
+                    let mut cache = cache_arc.lock().unwrap_or_else(|e| e.into_inner());
+                    cache.latest_list = list;
+                    cache.latest_key = Some(key.clone());
+                }
+                // Wake before clearing the in-flight key, so a caller that sees no pending work
+                // knows the result is already announced.
+                let wake_fn = wake_arc.lock().ok().and_then(|g| g.clone());
+                if let Some(wake) = wake_fn {
+                    wake();
+                }
+                let mut cache = cache_arc.lock().unwrap_or_else(|e| e.into_inner());
+                if cache.in_flight_key.as_ref() == Some(&key) {
+                    cache.in_flight_key = None;
+                }
+            });
+            let mut tx_guard = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+            let tx = tx_guard.get_or_insert_with(|| {
+                let (req_tx, req_rx) =
+                    std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+                let _ = std::thread::Builder::new()
+                    .name("ticad-overlay".into())
+                    .spawn(move || {
+                        while let Ok(mut job) = req_rx.recv() {
+                            while let Ok(newer) = req_rx.try_recv() {
+                                job = newer;
+                            }
+                            job();
+                        }
+                    });
+                req_tx
+            });
+            let _ = tx.send(job);
+        }
+        prev
+    }
 }
 
 struct ProviderEntry {
@@ -203,10 +346,19 @@ impl OverlayRegistry {
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
-        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register(
+            "labels",
+            Box::new(LabelsProvider::with_handle_and_readout(
+                label_settings,
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("markers", Box::new(MarkersProvider::new()));
+        reg.register(
+            "markers",
+            Box::new(MarkersProvider::with_readout_handle(cursor_readout.clone())),
+        );
         reg.register("hover", Box::new(HoverProvider::new()));
         reg.register(
             "cursor_readout",
@@ -244,10 +396,19 @@ impl OverlayRegistry {
             "clearance",
             Box::new(ClearanceProvider::with_handle(clearance_settings)),
         );
-        reg.register("labels", Box::new(LabelsProvider::with_handle(label_settings)));
+        reg.register(
+            "labels",
+            Box::new(LabelsProvider::with_handle_and_readout(
+                label_settings,
+                cursor_readout.clone(),
+            )),
+        );
         reg.register("backdrill", Box::new(BackdrillProvider::new()));
         reg.register("state_marks", Box::new(StateMarksProvider::new()));
-        reg.register("markers", Box::new(MarkersProvider::new()));
+        reg.register(
+            "markers",
+            Box::new(MarkersProvider::with_readout_handle(cursor_readout.clone())),
+        );
         let hover_provider = match appearance {
             Some(app) => HoverProvider::with_shared(hover_settings, hover_tracker, app),
             None => HoverProvider::with_handle(hover_settings),
@@ -306,6 +467,18 @@ impl OverlayRegistry {
         let mut out = OverlayList::new();
         self.assemble_into(snapshot, editor, view, &mut out);
         out
+    }
+
+    /// Attach a wakeup callback to all registered overlay providers.
+    pub fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        for entry in &self.providers {
+            entry.provider.set_wake(std::sync::Arc::clone(&wake));
+        }
+    }
+
+    /// `true` while any provider's asynchronous worker is still building a requested list.
+    pub fn is_pending(&self) -> bool {
+        self.providers.iter().any(|entry| entry.provider.is_pending())
     }
 
     /// Clear `out` and assemble all registered providers into it.
@@ -522,6 +695,13 @@ pub fn collect_glyph_obstacles_with_text(
                     });
                 }
             }
+            RenderOverlayPrimitive::Rect {
+                min_mm, max_mm, ..
+            } => {
+                let p0 = to_screen(*min_mm);
+                let p2 = to_screen(*max_mm);
+                obstacles.push(GlyphObstacle::Rect(egui::Rect::from_two_pos(p0, p2)));
+            }
             RenderOverlayPrimitive::TextLabel {
                 at_mm,
                 offset_px,
@@ -572,15 +752,7 @@ pub fn choose_glyph_label_placement(
 ) -> (egui::Pos2, egui::Align2) {
     let dx = half + 3.0;
     let dy = 4.0;
-    let candidates = [
-        (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM),
-        (p + egui::vec2(dx, dy), egui::Align2::LEFT_TOP),
-        (p + egui::vec2(-dx, -dy), egui::Align2::RIGHT_BOTTOM),
-        (p + egui::vec2(-dx, dy), egui::Align2::RIGHT_TOP),
-    ];
-    let mut best = candidates[0];
-    let mut best_score = u32::MAX;
-    for &(pos, align) in &candidates {
+    let score_candidate = |pos: egui::Pos2, align: egui::Align2| -> u32 {
         let rect = align.anchor_size(pos, label_size).expand(2.0);
         let mut score: u32 = 0;
         for obs in obstacles {
@@ -607,12 +779,29 @@ pub fn choose_glyph_label_placement(
                 }
             }
         }
-        if score == 0 {
-            return (pos, align);
-        }
-        if score < best_score {
-            best_score = score;
-            best = (pos, align);
+        score
+    };
+
+    let mut best = (p + egui::vec2(dx, -dy), egui::Align2::LEFT_BOTTOM);
+    let mut best_score = u32::MAX;
+    for step in [0.0_f32, 12.0, 20.0, 28.0, 36.0] {
+        let sx = dx + step;
+        let sy = dy + step;
+        let candidates = [
+            (p + egui::vec2(sx, -sy), egui::Align2::LEFT_BOTTOM),
+            (p + egui::vec2(sx, sy), egui::Align2::LEFT_TOP),
+            (p + egui::vec2(-sx, -sy), egui::Align2::RIGHT_BOTTOM),
+            (p + egui::vec2(-sx, sy), egui::Align2::RIGHT_TOP),
+        ];
+        for &(pos, align) in &candidates {
+            let score = score_candidate(pos, align);
+            if score == 0 {
+                return (pos, align);
+            }
+            if score < best_score {
+                best_score = score;
+                best = (pos, align);
+            }
         }
     }
     best

@@ -196,6 +196,7 @@ menu-edit = Edit
 menu-view = View
 menu-place = Place
 menu-route = Route
+menu-route-accessible = Route menu
 menu-inspect = Inspect
 menu-tools = Tools
 menu-settings = Settings
@@ -895,6 +896,7 @@ route-settings-section-behaviour = Routing Behaviour
 route-settings-section-geometry = Corner & Sizing
 route-settings-section-other = Additional Options
 route-settings-opt-mode = Router mode:
+route-settings-opt-pair = Differential pair
 route-settings-opt-shove-vias = Via shoving:
 route-settings-opt-loop-removal = Loop removal:
 route-settings-opt-pad-optimisation = Pad optimisation:
@@ -1116,6 +1118,12 @@ drc-check-track-segment-length = Track Segment Length
 drc-check-track-not-centered-on-via = Track Not Centered on Via
 drc-check-smd-entry = SMD Entry
 drc-check-smd-fanout = SMD Fanout
+drc-check-assembly-spacing = Assembly Spacing
+drc-check-component-outside-board = Component Outside Board
+drc-check-component-over-cutout = Component Over Cut-out
+drc-check-component-in-keepout = Component in Keep-out
+drc-check-component-outside-keepin = Component Outside Placement Area
+drc-check-component-outside-room = Component Outside Room
 drc-check-text-height = Text Height
 drc-check-text-thickness = Text Thickness
 drc-check-text-on-edge-cuts = Text on Edge.Cuts
@@ -1155,6 +1163,7 @@ design-status-refill-zones = Refill Out-of-Date Zones
 
 ## Tool options bar labels and choices (UIG-012, UIG-118, UIG-127)
 tool-opt-route-width = Track Width
+tool-opt-route-pair = Differential Pair
 tool-opt-via-size = Via Size
 tool-opt-layer-pair = Layer Pair
 tool-opt-mode = Mode
@@ -1221,6 +1230,8 @@ tool-hint-w-mode = W mode
 tool-hint-u-undo = U undo
 tool-hint-enter-finish = Enter finish
 tool-hint-esc-cancel = Esc cancel
+# Tool hint while moving: the components the moved one overlaps
+tool-hint-collides-with = Collides with { $refs }
 tool-hint-esc-exit = Esc exit
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-drag-to-position = Drag to position
@@ -1258,6 +1269,11 @@ tool-hint-click-start = Click start
 tool-hint-click-corner = Click corner
 tool-hint-backspace-back = Backspace back
 tool-hint-enter-confirm = Enter confirm
+tool-hint-esc-clear = Esc clear
+tool-hint-click-second-point = Click second point
+tool-hint-measure-click-first-point = Measure: click first point
+tool-hint-measure-click-second-object = Measure: click second object
+tool-hint-measure-click-first-object = Measure: click first object
 
 # Preferences pages and Display settings (T2.601)
 prefs-page-selection = Selection
@@ -1266,6 +1282,11 @@ prefs-page-view = View
 prefs-page-interface = Interface
 prefs-page-input = Input
 prefs-page-session = Session
+prefs-page-updates = Updates
+prefs-page-data-collection = Data Collection
+prefs-page-packages = Packages
+prefs-page-part-providers = Part Providers
+prefs-page-help = Help
 pref-display-canvas-scale-title = Canvas scale:
 pref-display-icon-scale-title = Icon scale:
 pref-display-font-scale-title = Font scale:
@@ -1283,7 +1304,7 @@ pref-display-cursor-readout-title = Cursor readout overlay:
 
 # Violation marker status (T2.601)
 violation-marker-status = { $label }
-violation-marker-status-detail = { $label } — { $detail }
+violation-marker-status-detail = { $label } · { $detail }
 pref-display-clearance-outlines-title = Clearance outlines:
 pref-display-clearance-outlines-opt-never = Never
 pref-display-clearance-outlines-opt-while-routing = While Routing
@@ -1400,6 +1421,20 @@ pref-editor-snap-intersections-title = Snap to intersections:
 pref-select-modifier-add-title = Add to selection modifier:
 pref-select-modifier-remove-title = Remove from selection modifier:
 pref-select-modifier-toggle-title = Toggle selection modifier:
+pref-gpu-compute-title = GPU compute:
+pref-gpu-compute-opt-auto = Auto
+pref-gpu-compute-opt-on = On
+pref-gpu-compute-opt-off = Off
+pref-gpu-render-adapter-title = Render adapter:
+pref-gpu-compute-adapters-title = Compute adapters:
+pref-updates-notify-title = Notify about new releases:
+pref-updates-notify-plugins-title = Notify about plugin updates:
+pref-updates-include-prereleases-title = Include pre-releases:
+pref-usage-send-title = Send anonymous usage data:
+pref-usage-endpoint-title = Usage data address:
+pref-packages-repositories-title = Package repositories:
+pref-parts-providers-title = Part providers:
+pref-help-docs-root-title = Documentation folder:
 
 # Object list fallback item label (T2.603)
 object-list-item-label = { $kind } { $id }
@@ -1407,3 +1442,43 @@ object-list-item-label = { $kind } { $id }
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = via is not connected or connected on only one layer
 drc-rule-track-dangling = track has unconnected end
+
+# Constraints panel (T3.038)
+panel-constraints-title = Constraints
+panel-constraints-no-board = Open a board to edit constraints.
+constraints-panel-loading = Computing constraints…
+constraints-tab-nets = Nets
+constraints-tab-classes = Net Classes
+constraints-tab-pairs = Differential Pairs
+constraints-tab-groups = Groups
+constraints-col-net = Net
+constraints-col-class = Class
+constraints-col-patterns = Patterns
+constraints-col-pair = Pair
+constraints-col-pair-nets = Nets
+constraints-col-group = Group
+constraints-col-members = Members
+constraints-col-width = Width
+constraints-col-clearance = Clearance
+constraints-col-via = Via
+constraints-col-length-min = Length Min
+constraints-col-length-max = Length Max
+constraints-col-pair-gap = Pair Gap
+constraints-col-impedance = Impedance
+constraints-empty-nets = No nets on this board.
+constraints-empty-classes = No net classes defined.
+constraints-empty-pairs = No differential pairs defined.
+constraints-empty-groups = No net groups defined.
+constraints-commit-set = Set constraint
+constraints-commit-clear = Clear constraint
+constraints-batch-disconnected = Failed to apply constraint update.
+
+# Unplaced Components panel (T3.026)
+panel-unplaced-title = Unplaced Components
+panel-unplaced-no-board = Open a board to view unplaced components.
+unplaced-loading = Scanning unplaced components…
+unplaced-empty = All components are placed.
+unplaced-col-reference = Reference
+unplaced-col-value = Value
+unplaced-col-footprint = Footprint
+unplaced-col-sheet = Sheet

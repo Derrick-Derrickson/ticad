@@ -70,6 +70,7 @@ fn try_presentation(kind: ItemKind, name: &str) -> Option<(&'static str, &'stati
         "Value" => ("Value", "General", 20),
         "Number" => ("Pad Number", "General", 10),
         "Library_Id" => ("Library ID", "General", 30),
+        "Library_Revision" => ("Library Revision", "General", 31),
         "Pad_Type" => ("Pad Type", "General", 20),
         "Fab_Property" => ("Fabrication Property", "General", 30),
         "Kind" => ("Kind", "General", 10),
@@ -161,6 +162,15 @@ fn try_presentation(kind: ItemKind, name: &str) -> Option<(&'static str, &'stati
         "Precision" => ("Precision", "Text", 65),
         "Prefix" => ("Prefix", "Text", 70),
         "Suffix" => ("Suffix", "Text", 75),
+
+        // Wire Bond
+        "Die_Pad" => ("Die Pad", "Geometry", 10),
+        "Finger_Pad" => ("Finger Pad", "Geometry", 20),
+        "Material" => ("Material", "Manufacturing", 25),
+        "Loop_Profile" => ("Loop Profile", "Geometry", 40),
+        "Loop_Kind" => ("Loop Kind", "Geometry", 45),
+        "Loop_Height" => ("Loop Height", "Geometry", 50),
+        "Loop_Points" => ("Loop Points", "Geometry", 55),
 
         _ => return None,
     })

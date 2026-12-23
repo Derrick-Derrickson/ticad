@@ -146,11 +146,9 @@ impl ViolationEntry {
             ),
         };
         let kind_title = crate::panels::violations::drc_check_display_title(m.kind);
-        let label = if m.rule.is_empty() || m.rule == m.kind {
-            format!("{sev}: {kind_title}")
-        } else {
-            format!("{sev}: {}", m.rule)
-        };
+        let rule_title =
+            crate::panels::violations::drc_rule_display_title(&m.rule, &kind_title, m.kind);
+        let label = format!("{sev}: {rule_title}");
         let detail = crate::panels::violations::format_violation_object_display(&m.items.join(" · "));
         Self {
             key: m.key.clone(),
@@ -954,8 +952,7 @@ fn describe_item(
         Some(Item::Pad(p)) => {
             let fp_ref = board
                 .footprints
-                .iter()
-                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .nth(id.index as usize)
                 .map(|fp| fp.reference.as_str())
                 .unwrap_or("");
             let n = net_name(board, p.net);

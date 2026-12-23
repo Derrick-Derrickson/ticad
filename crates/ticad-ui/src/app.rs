@@ -88,6 +88,7 @@ pub struct ShellState {
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
@@ -132,7 +133,9 @@ pub struct ShellState {
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
     pending_autosave: Option<Receiver<Result<bool, String>>>,
+    pub(crate) board_bbox_cache: Option<(u64, usize, ticad_model::units::Rect)>,
     pub frame_ms: f32,
+    pub(crate) frame_phases: crate::latency::PhaseTimings,
     pub status: crate::status::StatusBarState,
     pub progress: crate::progress::ProgressTracker,
     pub window_focused: bool,
@@ -161,6 +164,11 @@ pub struct ShellState {
     pub(crate) stale_zones_count: usize,
     pub(crate) stale_zones_dismissed: bool,
     wake: Arc<dyn Fn() + Send + Sync>,
+    /// Set by the scene and overlay workers when a result is ready, so [`Self::poll_changes`]
+    /// reports a change and the next frame shows it (UIG-108: nothing deferred indefinitely).
+    async_ready: Arc<AtomicBool>,
+    /// Wake callback handed to the scene and overlay workers: sets `async_ready`, then wakes.
+    async_wake: Arc<dyn Fn() + Send + Sync>,
     recovery_state_dir: Option<PathBuf>,
     track_active_board: bool,
     watch_on_open: bool,
@@ -207,6 +215,15 @@ impl ShellState {
     ) -> Self {
         let wake_commit = wake.clone();
         handle.set_wake(move || wake_commit());
+        let async_ready = Arc::new(AtomicBool::new(false));
+        let async_wake: Arc<dyn Fn() + Send + Sync> = {
+            let ready = async_ready.clone();
+            let wake = wake.clone();
+            Arc::new(move || {
+                ready.store(true, Ordering::Release);
+                wake();
+            })
+        };
         let snapshot = handle.latest();
         let board_path = handle.path();
         let changes_rx = handle.changes();
@@ -397,18 +414,23 @@ impl ShellState {
             log,
             remote,
             scene_cache: None,
+            scene_worker: None,
             gpu: None,
             editor,
-            overlays: crate::overlays::OverlayRegistry::with_shell_settings(
-                label_settings.clone(),
-                cursor_settings.clone(),
-                clearance_settings.clone(),
-                grid_settings.clone(),
-                hover_settings.clone(),
-                hover_tracker.clone(),
-                cursor_readout.clone(),
-                appearance_handle.clone(),
-            ),
+            overlays: {
+                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                    label_settings.clone(),
+                    cursor_settings.clone(),
+                    clearance_settings.clone(),
+                    grid_settings.clone(),
+                    hover_settings.clone(),
+                    hover_tracker.clone(),
+                    cursor_readout.clone(),
+                    appearance_handle.clone(),
+                );
+                reg.set_wake(async_wake.clone());
+                reg
+            },
             label_settings,
             cursor_readout,
             cursor_settings,
@@ -450,7 +472,9 @@ impl ShellState {
             journal_size,
             last_autosave_check_ms: None,
             pending_autosave: None,
+            board_bbox_cache: None,
             frame_ms: 0.0,
+            frame_phases: crate::latency::PhaseTimings::default(),
             status,
             progress: crate::progress::ProgressTracker::new(),
             drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
@@ -478,6 +502,8 @@ impl ShellState {
             stale_zones_count: 0,
             stale_zones_dismissed: false,
             wake,
+            async_ready,
+            async_wake,
             recovery_state_dir,
             track_active_board: false,
             watch_on_open: false,
@@ -1220,9 +1246,17 @@ impl ShellState {
         }
         self.editor
             .on_command_result(cmd, !reply.is_error, self.snapshot.as_deref());
-        let active_route = self.handle.active_route();
+        self.sync_tool_routes();
+    }
+
+    /// Hand the engine's route in progress (a track or a differential pair) to the active tool.
+    fn sync_tool_routes(&mut self) {
+        let route = self.handle.active_route();
         self.editor
-            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
+            .sync_route(route.as_deref(), self.snapshot.as_deref());
+        let pair = self.handle.active_pair_route();
+        self.editor
+            .sync_pair_route(pair.as_deref(), self.snapshot.as_deref());
     }
 
     fn open_under_cursor_popup(
@@ -1466,6 +1500,9 @@ impl ShellState {
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
                 }
+                if let Some(pair) = self.handle.active_pair_route() {
+                    self.editor.sync_pair_route(Some(&pair), Some(&snap));
+                }
                 self.sync_tool_back_handler();
                 self.active_tool = crate::tr!("tool-route", context: "Toolbox route tool name");
                 for cmd in step.commands {
@@ -1597,6 +1634,17 @@ impl ShellState {
     ) {
         if id == "route.begin" && params.0.is_empty() && !from_cmdline {
             let _ = self.activate_interactive_tool("route");
+            return;
+        }
+        // The menu and palette start a pair on the canvas: the route tool in pair mode.
+        if id == "route.pair" && params.0.is_empty() && !from_cmdline {
+            if self.activate_interactive_tool("route")
+                && let Some(snap) = self.snapshot.clone()
+            {
+                let on = ticad_engine::command::Value::Bool(true);
+                let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
+                let _ = self.editor.on_input(&input, &snap);
+            }
             return;
         }
         if id == "edit.move" && params.0.is_empty() && from_hotkey {
@@ -1837,6 +1885,12 @@ impl ShellState {
             changed = true;
         }
 
+        // A scene or overlay worker finished: draw a frame so its result replaces the previous
+        // image now rather than at the next input (ARCH_REND_002, UIG-108).
+        if self.async_ready.swap(false, Ordering::AcqRel) {
+            changed = true;
+        }
+
         let latest = self.handle.latest();
         let eco_gen = self.handle.pending_eco_gen();
         let has_eco = self.handle.pending_eco().is_some();
@@ -1884,9 +1938,7 @@ impl ShellState {
             self.editor.set_route_settings(rs);
             changed = true;
         }
-        let active_route = self.handle.active_route();
-        self.editor
-            .sync_route(active_route.as_deref(), self.snapshot.as_deref());
+        self.sync_tool_routes();
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
@@ -2010,6 +2062,7 @@ impl ShellState {
         s.snapshot = self.snapshot.clone();
         s.board_path = self.board_path.clone();
         s.scene_cache = self.scene_cache.clone();
+        s.scene_worker = None;
         s.gpu = self.gpu.clone();
         s.fitted = self.fitted;
         s.hover_tracker = self.hover_tracker.clone();
@@ -2040,22 +2093,177 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
     }
 
-    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<Arc<GpuScene>> {
+    pub(crate) fn board_bbox(&mut self) -> ticad_model::units::Rect {
+        let Some(snap) = self.snapshot.as_ref() else {
+            return ticad_model::units::Rect {
+                min: ticad_model::units::Point::ZERO,
+                max: ticad_model::units::Point::ZERO,
+            };
+        };
+        let ptr = Arc::as_ptr(&snap.board) as usize;
+        if let Some((rev, cached_ptr, rect)) = self.board_bbox_cache
+            && rev == snap.rev
+            && cached_ptr == ptr
+        {
+            return rect;
+        }
+        crate::latency::record_ui_item_visit(
+            snap.board.tracks.len()
+                + snap.board.vias.len()
+                + snap.board.footprints.len()
+                + snap.board.zones.len()
+                + snap.board.graphics.len(),
+        );
+        let rect = snap.board.bbox();
+        self.board_bbox_cache = Some((snap.rev, ptr, rect));
+        rect
+    }
+
+    /// `true` while a scene or overlay worker is still building a result the canvas has asked
+    /// for; the canvas shows the previous image until it arrives (UIG-108).
+    pub(crate) fn async_render_pending(&self) -> bool {
+        let scene_pending = match (&self.snapshot, &self.scene_cache, &self.scene_worker) {
+            (Some(snap), Some((rev, board, _)), Some(worker)) => {
+                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, &snap.board))
+            }
+            _ => false,
+        };
+        scene_pending || self.overlays.is_pending()
+    }
+
+    pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
         let snap = self.snapshot.as_ref()?;
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
             && Arc::ptr_eq(board, &snap.board)
         {
-            return Some(scene.clone());
+            return Some((scene.clone(), *rev));
         }
+
+        if let Some(worker) = &mut self.scene_worker
+            && let Some((built_rev, built_board, uploaded)) = worker.poll_latest()
+        {
+            // The worker built and uploaded the scene; the UI thread only swaps it in
+            // (ARCH_REND_002).
+            self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
+            if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
+                return Some((uploaded, built_rev));
+            }
+        }
+
+        // Keep showing the previous GpuScene while a worker builds the new revision off the UI
+        // thread (ARCH_REND_002, UIG-108). Only the very first frame builds synchronously.
+        if let Some((prev_rev, _, prev_scene)) = &self.scene_cache {
+            let prev = prev_scene.clone();
+            let prev_rev = *prev_rev;
+            let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
+            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone(), gpu);
+            return Some((prev, prev_rev));
+        }
+
+        // The very first frame of a document builds and uploads its scene synchronously; both
+        // are board-sized, so the visit counter records them.
+        crate::latency::record_ui_item_visit(
+            snap.board.tracks.len()
+                + snap.board.vias.len()
+                + snap.board.footprints.len()
+                + snap.board.zones.len()
+                + snap.board.graphics.len(),
+        );
         let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
         self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
-        Some(uploaded)
+        Some((uploaded, snap.rev))
+    }
+}
+
+type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>, Gpu);
+
+/// Builds the scene of a revision and uploads it to the GPU on its own thread, so neither
+/// board-sized step runs on the UI thread (ARCH_REND_002). `wgpu` devices are shared between
+/// threads, so buffers created here are drawn by the UI thread's render pass.
+struct SceneWorker {
+    tx: std::sync::mpsc::Sender<SceneJob>,
+    rx: Receiver<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
+    pending: Option<(u64, usize)>,
+    /// Jobs sent but not yet finished by the worker thread. The thread wakes the UI before it
+    /// decrements this, so a zero count means every result is already announced.
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl SceneWorker {
+    fn new() -> Self {
+        let (req_tx, req_rx) = std::sync::mpsc::channel::<SceneJob>();
+        let (res_tx, res_rx) = std::sync::mpsc::channel();
+        let in_flight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let thread_in_flight = in_flight.clone();
+        let _ = std::thread::Builder::new()
+            .name("ticad-scene".into())
+            .spawn(move || {
+                while let Ok(mut job) = req_rx.recv() {
+                    let mut consumed = 1;
+                    while let Ok(newer) = req_rx.try_recv() {
+                        job = newer;
+                        consumed += 1;
+                    }
+                    let (rev, board, wake, gpu) = job;
+                    let built = Scene::build(&board, ticad_model::font::FontDb::system());
+                    let uploaded = Arc::new(gpu.upload(&built));
+                    drop(built);
+                    if res_tx.send((rev, board, uploaded)).is_err() {
+                        break;
+                    }
+                    wake();
+                    thread_in_flight.fetch_sub(consumed, Ordering::AcqRel);
+                }
+            });
+        Self {
+            tx: req_tx,
+            rx: res_rx,
+            pending: None,
+            in_flight,
+        }
+    }
+
+    /// `true` while a requested scene is still being built on the worker thread.
+    fn is_building(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) > 0
+    }
+
+    fn request(
+        &mut self,
+        rev: u64,
+        board: Arc<ticad_model::Board>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+        gpu: &Gpu,
+    ) {
+        let key = (rev, Arc::as_ptr(&board) as usize);
+        if self.pending == Some(key) {
+            return;
+        }
+        self.pending = Some(key);
+        self.in_flight.fetch_add(1, Ordering::AcqRel);
+        if self.tx.send((rev, board, wake, gpu.clone())).is_err() {
+            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+
+    fn poll_latest(&mut self) -> Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)> {
+        let mut latest = None;
+        while let Ok(item) = self.rx.try_recv() {
+            latest = Some(item);
+        }
+        if let Some((rev, ref board, _)) = latest
+            && self.pending == Some((rev, Arc::as_ptr(board) as usize))
+        {
+            self.pending = None;
+        }
+        latest
     }
 }
 
@@ -2195,6 +2403,7 @@ impl Shell {
         };
         shell.palette.warm(&shell.state);
         crate::panels::console::ConsolePanel::register(&mut shell);
+        crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
@@ -2207,6 +2416,7 @@ impl Shell {
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
         crate::panels::search::SearchPanel::register(&mut shell);
         crate::panels::select_filter::SelectFilterPanel::register(&mut shell);
+        crate::panels::unplaced::UnplacedPanel::register(&mut shell);
         crate::panels::violations::ViolationsPanel::register(&mut shell);
         shell.restore_workspace_layout();
         shell
@@ -2857,6 +3067,7 @@ impl Shell {
             self.toolbars.open();
         }
         self.frame_regions = FrameRegions::default();
+        self.state.frame_phases = crate::latency::PhaseTimings::default();
         if let Some(ov) = self
             .workspace
             .panel_mut::<crate::panels::overview::OverviewPanel>(crate::panels::overview::PANEL_ID)
@@ -2881,12 +3092,18 @@ impl Shell {
             || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
+        let t_key = Instant::now();
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
             self.last_canvas_id,
             suppress_keys,
         );
+        self.state.frame_phases.event_handling_ns = self
+            .state
+            .frame_phases
+            .event_handling_ns
+            .saturating_add(t_key.elapsed().as_nanos() as u64);
         let chrome_fill = self.state.ui_tokens.bg_window;
         let bar_alt = self.state.ui_tokens.bg_window_alt;
         let view_fill = self.state.ui_tokens.bg_view;
@@ -3210,13 +3427,17 @@ impl Shell {
         // 7. Vertical toolbox on the leading edge of the central row (UIG-007, UIG-011)
         let r = egui::Panel::left("toolbox")
             .exact_size(38.0)
+            // A fixed width has nothing to resize: publish no resize handle.
+            .resizable(false)
             .frame(bar_frame(bar_alt))
             .show(root, |ui| {
                 ui.set_clip_rect(ui.max_rect());
                 let inner = ui.scope(|ui| {
                     egui::ScrollArea::vertical()
                         .id_salt("toolbox_scroll")
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                        )
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             if let Some(slot) = &mut self.toolbox_slot {
@@ -3698,6 +3919,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                 if self.documents.is_empty() {
                     let rect = ui.available_rect_before_wrap();
                     let resp = ui.allocate_rect(rect, egui::Sense::click());
+                    crate::a11y::label_canvas(&resp, &self.state.active_tool, 0);
                     ui.painter().rect_filled(rect, 0.0, self.state.ui_tokens.bg_view);
                     if let Some(act) =
                         self.documents
@@ -3799,7 +4021,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                     None => egui::Button::new(String::new()),
                                                 }
                                                 .min_size(egui::vec2(24.0, 24.0));
-                                                let btn_resp =
+                                                let (btn_resp, menu) =
                                                     egui::containers::menu::MenuButton::from_button(btn)
                                                         .ui(ui, |ui| {
                                                             draw_panel_actions_menu(
@@ -3808,8 +4030,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                                 self.dock_targets,
                                                                 self.pending_action,
                                                             );
-                                                        })
-                                                        .0;
+                                                        });
                                                 let actions_label = crate::tr!(
                                                     "panel-actions-label",
                                                     context: "Accessible name and tooltip for the panel actions menu button",
@@ -3819,6 +4040,10 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                                                     &btn_resp,
                                                     egui::accesskit::Role::Button,
                                                     &actions_label,
+                                                );
+                                                crate::a11y::label_menu_button(
+                                                    &btn_resp,
+                                                    menu.is_some(),
                                                 );
                                                 btn_resp.on_hover_text(actions_label);
                                             },
@@ -4235,10 +4460,13 @@ impl Core {
         }
 
         let t_scene = Instant::now();
-        let scene = shell.state.scene_for_draw(&self.gpu);
+        let scene_with_rev = shell.state.scene_for_draw_with_rev(&self.gpu);
         let scene_ns = t_scene.elapsed().as_nanos() as u64;
         let t_canvas = Instant::now();
-        let snap_rev = shell.state.snapshot.as_ref().map(|s| s.rev);
+        let (scene_ref, scene_rev) = match scene_with_rev.as_ref() {
+            Some((s, rev)) => (Some(&**s), Some(*rev)),
+            None => (None, None),
+        };
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
             Some((v, c, rev)) => (Some(v), Some(c), *rev),
             None => (None, None, 0),
@@ -4246,11 +4474,11 @@ impl Core {
         self.canvas_dirty = self.canvas.render(
             &self.gpu,
             &mut self.egui_renderer,
-            scene.as_deref(),
+            scene_ref,
             view_ref,
             comp_ref,
             app_rev,
-            snap_rev,
+            scene_rev,
             want_canvas,
             view_changed,
         );
@@ -4265,8 +4493,11 @@ impl Core {
                 .find(|s| s.id == draw.doc_id)
                 && let Some(slot_state) = slot.state.as_mut()
             {
-                let extra_scene = slot_state.scene_for_draw(&self.gpu);
-                let extra_snap_rev = slot_state.snapshot.as_ref().map(|s| s.rev);
+                let extra_scene_with_rev = slot_state.scene_for_draw_with_rev(&self.gpu);
+                let (extra_scene_ref, extra_scene_rev) = match extra_scene_with_rev.as_ref() {
+                    Some((s, rev)) => (Some(&**s), Some(*rev)),
+                    None => (None, None),
+                };
                 let (ev, ec, er) = match draw.view_for_draw.as_ref() {
                     Some((v, c, rev)) => (Some(v), Some(c), *rev),
                     None => (None, None, 0),
@@ -4275,11 +4506,11 @@ impl Core {
                 if renderer.render(
                     &self.gpu,
                     &mut self.egui_renderer,
-                    extra_scene.as_deref(),
+                    extra_scene_ref,
                     ev,
                     ec,
                     er,
-                    extra_snap_rev,
+                    extra_scene_rev,
                     draw.want_canvas,
                     draw.view_changed,
                 ) {
@@ -4330,7 +4561,7 @@ impl Core {
         });
 
         let t_egui_render = Instant::now();
-        render_egui_to_view(
+        let submit_ns = render_egui_to_view(
             &self.gpu,
             &mut self.egui_renderer,
             &self.egui_ctx,
@@ -4344,6 +4575,22 @@ impl Core {
         }
         let egui_render_ns = t_egui_render.elapsed().as_nanos() as u64;
         let total_ns = t0.elapsed().as_nanos() as u64;
+        let ui_accounted_ns = shell
+            .state
+            .frame_phases
+            .event_handling_ns
+            .saturating_add(shell.state.frame_phases.snapshot_access_ns)
+            .saturating_add(shell.state.frame_phases.overlay_build_ns);
+        let phases = crate::latency::PhaseTimings {
+            event_handling_ns: input_ns.saturating_add(shell.state.frame_phases.event_handling_ns),
+            snapshot_access_ns: sync_ns.saturating_add(shell.state.frame_phases.snapshot_access_ns),
+            overlay_build_ns: shell.state.frame_phases.overlay_build_ns,
+            scene_update_ns: scene_ns.saturating_add(canvas_ns),
+            egui_layout_ns: ui_ns
+                .saturating_sub(ui_accounted_ns)
+                .saturating_add(egui_render_ns.saturating_sub(submit_ns)),
+            present_wait_ns: submit_ns,
+        };
         let timings = crate::latency::FrameTimings {
             poll_ns: 0,
             sync_ns,
@@ -4353,6 +4600,7 @@ impl Core {
             canvas_ns,
             egui_render_ns,
             total_ns,
+            phases,
         };
         self.last_frame_timings = timings;
         self.max_frame_timings = crate::latency::FrameTimings::max_of(self.max_frame_timings, timings);
@@ -4379,7 +4627,7 @@ fn render_egui_to_view(
     target_view: &wgpu::TextureView,
     size: [u32; 2],
     clear_color: [f64; 4],
-) {
+) -> u64 {
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
@@ -4418,11 +4666,14 @@ fn render_egui_to_view(
         let mut pass = pass.forget_lifetime();
         egui_renderer.render(&mut pass, &jobs, &sd);
     }
+    let t_submit = Instant::now();
     gpu.queue.submit(extra.into_iter().chain([enc.finish()]));
+    let submit_ns = t_submit.elapsed().as_nanos() as u64;
     for id in &out.textures_delta.free {
         egui_renderer.free_texture(id);
     }
     out.textures_delta.clear();
+    submit_ns
 }
 
 struct ChildViewport {
@@ -4762,7 +5013,22 @@ impl App {
             }
             keep
         });
+        let t_present = Instant::now();
         g.core.gpu.queue.present(frame);
+        let present_ns = t_present.elapsed().as_nanos() as u64;
+        g.core.last_frame_timings.phases.present_wait_ns = g
+            .core
+            .last_frame_timings
+            .phases
+            .present_wait_ns
+            .saturating_add(present_ns);
+        g.core.max_frame_timings.phases.present_wait_ns = g
+            .core
+            .max_frame_timings
+            .phases
+            .present_wait_ns
+            .max(g.core.last_frame_timings.phases.present_wait_ns);
+        self.shell.latency.record_frame_timings(g.core.last_frame_timings);
         self.shell.latency.on_presented();
         self.redraw
             .record_presented(g.core.canvas_dirty, egui_next_repaint, state_changed);
@@ -5405,6 +5671,12 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
+    /// `true` while the scene or an overlay is still being built off the UI thread, so the
+    /// canvas still shows the previous image (UIG-108).
+    pub fn is_async_render_pending(&self) -> bool {
+        self.shell.state.async_render_pending()
+    }
+
     /// Render initial frames until layout and canvas texture settle, then enter idle state.
     pub fn render_initial(&mut self) {
         for i in 0..4 {
@@ -5586,14 +5858,29 @@ impl HeadlessShell {
             self.core
                 .run(&mut self.shell, raw, &self.view, self.size);
         self.core.last_frame_timings.poll_ns = poll_ns;
+        self.core.last_frame_timings.phases.snapshot_access_ns = self
+            .core
+            .last_frame_timings
+            .phases
+            .snapshot_access_ns
+            .saturating_add(poll_ns);
         self.core.last_frame_timings.total_ns =
             self.core.last_frame_timings.total_ns.saturating_add(poll_ns);
         self.core.max_frame_timings.poll_ns = self.core.max_frame_timings.poll_ns.max(poll_ns);
+        self.core.max_frame_timings.phases.snapshot_access_ns = self
+            .core
+            .max_frame_timings
+            .phases
+            .snapshot_access_ns
+            .max(self.core.last_frame_timings.phases.snapshot_access_ns);
         self.core.max_frame_timings.total_ns = self
             .core
             .max_frame_timings
             .total_ns
             .max(self.core.last_frame_timings.total_ns);
+        self.shell
+            .latency
+            .record_frame_timings(self.core.last_frame_timings);
         for cmd in &out.commands {
             if let egui::OutputCommand::CopyText(text) = cmd {
                 self.last_copied_text = Some(text.clone());

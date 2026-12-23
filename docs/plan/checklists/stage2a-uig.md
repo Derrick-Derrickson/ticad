@@ -16,8 +16,10 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `main_window` | MainWindow | Main Window | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `empty_window` | MainWindow | Empty Window | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `console` | Panel | Console | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `constraints` | Panel | Constraints | [ ] | [ ] | [ ] | [ ] | |
 | `design_status` | Panel | Design Status | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `history` | Panel | History | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `history.rows` | Panel | History (with rows) | [ ] | [ ] | [ ] | [ ] | |
 | `versions` | Panel | Versions | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `nets` | Panel | Nets | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
@@ -29,6 +31,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `search` | Panel | Search | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `select_filter` | Panel | Selection Filter | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `netlist_changes` | Panel | Netlist Changes | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `unplaced` | Panel | Unplaced Components | [ ] | [ ] | [ ] | [ ] | |
 | `violations` | Panel | Violations | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `preferences` | Dialog | Configure ticad | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `shortcuts` | Dialog | Configure Keyboard Shortcuts | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

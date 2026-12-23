@@ -20,6 +20,7 @@ use crate::padstack::{BackDrillCut, BackDrillStop, Face, LayerExtra, LayerShape,
 use crate::region::BoardRegion;
 use crate::stack::{LayerUid, Stackup};
 use crate::variant::Variant;
+use crate::wire_bond::{format_points, parse_points, LoopProfile, WireBond};
 use crate::units::{fmt_mm, Nm, Point};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1005,10 +1006,19 @@ impl Reflect for Pad {
 impl Reflect for Footprint {
     const KIND: ItemKind = ItemKind::Footprint;
     fn properties() -> &'static [Property<Footprint>] {
-        static P: [Property<Footprint>; 26] = [
+        static P: [Property<Footprint>; 27] = [
             rw!("Reference", Str, None, reference),
             rw!("Value", Str, None, value),
-            rw!("Library_Id", Str, None, lib_id),
+            // The library identity is set by one function when a footprint is placed from a library
+            // (T3.087), so the panel shows it and the revision but does not edit them.
+            Property { name: "Library_Id", ty: ValueType::Str, unit: Unit::None, get: |t| Value::Str(t.lib_id.clone()), set: None },
+            Property {
+                name: "Library_Revision",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |t| Value::Str(t.revision().unwrap_or("").to_owned()),
+                set: None,
+            },
             rw!("Position", Point, Length, pos),
             rw!("Orientation", Angle, Degrees, angle),
             rw!("Layer", Layer, None, layer),
@@ -1375,6 +1385,68 @@ impl Reflect for Leader {
                     _ => Err(wrong("Text", ValueType::Str)),
                 }),
             },
+            ro_uuid!(),
+        ];
+        &P
+    }
+}
+
+impl Reflect for WireBond {
+    const KIND: ItemKind = ItemKind::WireBond;
+    fn properties() -> &'static [Property<WireBond>] {
+        static P: [Property<WireBond>; 10] = [
+            rw!("Die_Pad", Str, None, die_pad),
+            rw!("Finger_Pad", Str, None, finger_pad),
+            rw!("Diameter", Length, Length, diameter),
+            rw!("Material", Str, None, material),
+            Property {
+                name: "Loop_Profile",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |w| Value::Str(w.loop_profile.format()),
+                set: Some(|w, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Loop_Profile", ValueType::Str)) };
+                    w.loop_profile = LoopProfile::parse(&s).ok_or_else(|| invalid("Loop_Profile", &s))?;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Loop_Kind",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |w| Value::Str(w.loop_profile.kind.clone()),
+                set: Some(|w, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Loop_Kind", ValueType::Str)) };
+                    if s.trim().is_empty() {
+                        return Err(invalid("Loop_Kind", &s));
+                    }
+                    w.loop_profile.kind = s.trim().to_owned();
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Loop_Height",
+                ty: ValueType::Length,
+                unit: Unit::Length,
+                get: |w| Value::Length(w.loop_profile.height),
+                set: Some(|w, v| {
+                    let Value::Length(h) = v else { return Err(wrong("Loop_Height", ValueType::Length)) };
+                    w.loop_profile.height = h;
+                    Ok(())
+                }),
+            },
+            Property {
+                name: "Loop_Points",
+                ty: ValueType::Str,
+                unit: Unit::None,
+                get: |w| Value::Str(format_points(&w.loop_profile.points)),
+                set: Some(|w, v| {
+                    let Value::Str(s) = v else { return Err(wrong("Loop_Points", ValueType::Str)) };
+                    w.loop_profile.points = parse_points(&s).ok_or_else(|| invalid("Loop_Points", &s))?;
+                    Ok(())
+                }),
+            },
+            rw!("Net", Net, None, net),
             ro_uuid!(),
         ];
         &P

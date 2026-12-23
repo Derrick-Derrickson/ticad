@@ -227,7 +227,7 @@ impl StatusBarState {
         // 4. Zoom
         let zoom_text = match self.zoom_pct {
             Some(z) => format!("{z:.0} %"),
-            None => String::new(),
+            None => "--".to_owned(),
         };
         let zoom_width = measure_font_width(ui, tokens, "10000 %", &cursor_font)
             .max(measure_font_width(ui, tokens, &zoom_text, &cursor_font))
@@ -236,6 +236,9 @@ impl StatusBarState {
         // 5. Active layer (size from the open board's layers in the current locale, or current layer)
         let layer_text = self.layer.as_deref().unwrap_or("--").to_owned();
         let mut layer_max = measure_small_width(ui, tokens, "--")
+            .max(measure_small_width(ui, tokens, "B.Silkscreen"))
+            .max(measure_small_width(ui, tokens, "User.Comments"))
+            .max(measure_small_width(ui, tokens, "User.Drawings"))
             .max(measure_small_width(ui, tokens, &layer_text));
         for name in &self.board_layers {
             layer_max = layer_max.max(measure_small_width(ui, tokens, name));
@@ -334,10 +337,9 @@ impl StatusBarState {
             }
         }
 
-        let delta_priority = if self.delta.is_some() { 5 } else { 0 };
         let mut left_items = vec![
             LeftItem::Fixed { width: cursor_width, text: cursor_text, font: CellFont::SmallMono, drop_priority: 11 },
-            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: delta_priority },
+            LeftItem::Fixed { width: delta_width, text: delta_text, font: CellFont::SmallMono, drop_priority: 5 },
             LeftItem::Fixed { width: grid_width, text: grid_text, font: CellFont::SmallMono, drop_priority: 6 },
             LeftItem::Fixed { width: zoom_width, text: zoom_text, font: CellFont::SmallMono, drop_priority: 9 },
             LeftItem::Fixed { width: layer_width, text: layer_text, font: CellFont::Small, drop_priority: 8 },
@@ -428,19 +430,28 @@ impl StatusBarState {
                 + cell_spacing * items.len().saturating_sub(1) as f32
         };
 
-        // Drop empty delta spacer first, then non-UIG-015 right indicators, then left items by priority.
+        // Drop non-UIG-015 indicators before any UIG-015 cell, but reclaim an empty delta
+        // spacer before hiding the recovery journal indicator on narrow windows.
         while left_needed(&left_items) > (total_width - right_item_widths(&journal_text, &sw_text, &live_text)).max(0.0) + 0.5 {
-            if let Some(empty_delta_idx) = left_items
+            if sw_text.is_some() {
+                sw_text = None;
+            } else if live_text.is_some() {
+                live_text = None;
+            } else if let Some(drop_idx) = left_items
                 .iter()
-                .position(|item| matches!(item, LeftItem::Fixed { text, drop_priority: 0, .. } if text.is_empty()))
+                .enumerate()
+                .filter(|(_, item)| item.drop_priority() <= 3)
+                .min_by_key(|(_, item)| item.drop_priority())
+                .map(|(idx, _)| idx)
+            {
+                left_items.remove(drop_idx);
+            } else if let Some(empty_delta_idx) = left_items
+                .iter()
+                .position(|item| matches!(item, LeftItem::Fixed { text, .. } if text.is_empty()))
             {
                 left_items.remove(empty_delta_idx);
             } else if journal_text.is_some() {
                 journal_text = None;
-            } else if sw_text.is_some() {
-                sw_text = None;
-            } else if live_text.is_some() {
-                live_text = None;
             } else if !left_items.is_empty() {
                 let drop_idx = left_items
                     .iter()
@@ -454,16 +465,29 @@ impl StatusBarState {
             }
         }
 
-        // If a tool hint is active and its first part doesn't fit:
+        // If a transient message, tool hint, or hover summary is active and its first part doesn't fit:
         // 1. Drop non-UIG-015 indicators (right-side indicators and priority <= 2 left cells)
-        //    so the hint gets room instead of disappearing.
+        //    so the message gets room instead of disappearing or being cut to one word.
         // 2. If still needed, drop the non-UIG-015 DRC indicator (priority <= 3) ONLY if doing so
-        //    makes the first hint part fit whole (never for a hint that stays elided, and never
+        //    makes the first part fit whole (never for a message that stays elided, and never
         //    drop UIG-015 cells such as PendingKeys/delta/Grid).
-        if self.transient.is_none()
-            && let Some(hint) = &self.tool_hint
+        let middle_message: Option<&str> = if let Some(msg) = &self.transient
+            && !msg.text.is_empty()
+        {
+            Some(msg.text.as_str())
+        } else if let Some(hint) = &self.tool_hint
             && !hint.is_empty()
-            && let Some(&first_part) = crate::status_fields::split_hint_parts(hint).first()
+        {
+            Some(hint.as_str())
+        } else if let Some(hover) = &self.hover_info
+            && !hover.is_empty()
+        {
+            Some(hover.as_str())
+        } else {
+            None
+        };
+        if let Some(msg) = middle_message
+            && let Some(&first_part) = crate::status_fields::split_hint_parts(msg).first()
         {
             let first_w = measure_small_width(ui, tokens, first_part).ceil();
             loop {
@@ -667,9 +691,10 @@ impl StatusBarState {
                         if !remaining.is_zero() {
                             ui.ctx().request_repaint_after(remaining);
                         }
+                        let display_msg = fit_hint_parts(ui, tokens, &msg.text, middle_width);
                         ui.add(
                             egui::Label::new(
-                                RichText::new(&msg.text)
+                                RichText::new(&display_msg)
                                     .font(tokens.text_small.clone())
                                     .color(tokens.fg_text),
                             )
@@ -696,9 +721,10 @@ impl StatusBarState {
                         && !hover.is_empty()
                     {
                         // Hovered object readout (UIG-053)
+                        let display_hover = fit_hint_parts(ui, tokens, hover, middle_width);
                         let resp = ui.add(
                             egui::Label::new(
-                                RichText::new(hover)
+                                RichText::new(&display_hover)
                                     .font(tokens.text_small.clone())
                                     .color(tokens.fg_text),
                             )

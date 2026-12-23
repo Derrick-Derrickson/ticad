@@ -228,6 +228,15 @@ fn edit(kind: ItemKind, s: &mut Session, remove: bool) -> Edit {
             // A leader is a KiCad leader dimension plus its ticad extension property.
             Edit::Settings { expect: "l-new", max: 40 }
         }
+        (ItemKind::WireBond, false) => {
+            b.wire_bonds.push(ticad_model::wire_bond::WireBond {
+                uuid: "wb-new".into(),
+                die_pad: "pad-1".into(),
+                finger_pad: "pad-2".into(),
+                ..Default::default()
+            });
+            Edit::Settings { expect: "wb-new", max: 10 }
+        }
         // Settings with their own writers: the variants, and the keep-in mark of a zone.
         (ItemKind::Variant, false) => {
             b.variants.push(Variant { uuid: "v-new".into(), name: "Alt".into(), active: false, overlay: Default::default() });

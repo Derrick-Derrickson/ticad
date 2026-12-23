@@ -4,6 +4,7 @@
 pub mod annot;
 pub mod area;
 pub mod board;
+pub mod bundle;
 pub mod component;
 pub mod defaults;
 pub mod expr;
@@ -46,6 +47,7 @@ pub mod uuids;
 pub mod variant;
 pub mod via_structure;
 pub mod waivers;
+pub mod wire_bond;
 
 pub use board::*;
 pub use item::{Item, ItemId, ItemKind};

@@ -167,6 +167,9 @@ fn req_ui_177_undo_history_shown_as_list() {
     // Redo back to entry #5, then activate the second row (entry #4) to jump there.
     invoke_and_wait(&mut kit, "edit.redo", Params::new());
     kit.step_frames(4);
+    // The scene for the redone state is built off the UI thread (ARCH_REND_002); the canvas
+    // shows the previous image until it arrives, so wait for it before taking the reference.
+    kit.settle();
 
     let canvas_rect = kit.regions().canvas.expect("canvas region");
     let before_jump = kit.screenshot_region(canvas_rect);

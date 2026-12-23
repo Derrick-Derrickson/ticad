@@ -145,12 +145,12 @@ pub const BACKGROUND: [f32; 3] = [0.02, 0.02, 0.03];
 impl ViewRequest {
     /// Resolve into a concrete [`View`] for a board.
     pub fn resolve(&self, b: &Board, tm: &TokenModel) -> View {
-        let bb = b.bbox();
         let margin = 1.0;
         let (center, size) = match (self.center_mm, self.size_mm) {
             (Some(c), Some(s)) => (c, s),
             (Some(c), None) => (c, (10.0, 10.0)),
             (None, s) => {
+                let bb = b.bbox();
                 let c = (ticad_model::to_mm(bb.center().x), ticad_model::to_mm(bb.center().y));
                 let s = s.unwrap_or((ticad_model::to_mm(bb.width()) + 2.0 * margin, ticad_model::to_mm(bb.height()) + 2.0 * margin));
                 (c, s)

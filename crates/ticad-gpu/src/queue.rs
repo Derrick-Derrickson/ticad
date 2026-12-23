@@ -18,7 +18,6 @@
 //! `LP_NUM_THREADS`, which `ticad_engine::set_default_threads` sets from `--threads N` before the
 //! GPU instance exists (an `LP_NUM_THREADS` already in the environment wins).
 
-use crate::device::{self, DeviceError, DeviceInfo, DeviceKind, Opened};
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -163,6 +162,14 @@ impl ComputeQueue {
         &self.device
     }
 
+    /// The shared handle of this queue, for code handed a `&ComputeQueue` (a stage's GPU path)
+    /// that has to keep it in a pass.
+    pub fn handle(&self) -> Arc<ComputeQueue> {
+        let reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = reg.iter().find(|r| r.id == self.id).and_then(|r| r.queue.upgrade());
+        queue.expect("a live queue is registered")
+    }
+
     /// Queue `pass`; it runs on the poller and its result is ready at once. The receiver yields
     /// the result, or the panic as a [`PassError`].
     pub fn submit<T: Send + 'static>(&self, pass: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> T + Send + 'static) -> Receiver<PassResult<T>> {
@@ -252,37 +259,4 @@ impl Drop for ComputeQueue {
     }
 }
 
-/// The devices of the process: one for rendering, and the compute queues.
-pub struct GpuPool {
-    /// The render device (the UI thread submits the render pass on it).
-    pub render: wgpu::Device,
-    pub render_queue: wgpu::Queue,
-    pub render_info: DeviceInfo,
-    /// Compute queues. One entry on the render device when there is one GPU; one per other
-    /// hardware adapter when there are several.
-    pub compute: Vec<Arc<ComputeQueue>>,
-}
-
-impl GpuPool {
-    /// Select the render device, then the compute devices: every other hardware GPU, each once.
-    pub fn open() -> Result<GpuPool, DeviceError> {
-        let sel = device::select(None)?;
-        let render_adapter = sel.adapter.get_info();
-        let (render, render_queue, render_info) = device::open_selection(sel, true)?;
-        let others = if render_info.kind == DeviceKind::Hardware { device::open_other_hardware(&render_adapter) } else { Vec::new() };
-        Ok(GpuPool::from_devices((render, render_queue, render_info), others))
-    }
-
-    /// Build the pool from already opened devices. Any entry in `others` that is the render
-    /// device itself is dropped; with no other device, compute runs on the render device.
-    pub fn from_devices(render: Opened, others: Vec<Opened>) -> GpuPool {
-        let (render_dev, render_queue, render_info) = render;
-        let others: Vec<Opened> = others.into_iter().filter(|(d, _, _)| *d != render_dev).collect();
-        let compute = if others.is_empty() {
-            vec![ComputeQueue::for_device(&render_dev, &render_queue)]
-        } else {
-            others.iter().map(|(d, q, _)| ComputeQueue::for_device(d, q)).collect()
-        };
-        GpuPool { render: render_dev, render_queue, render_info, compute }
-    }
-}
+pub use crate::pool::GpuPool;

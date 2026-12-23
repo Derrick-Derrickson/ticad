@@ -7,14 +7,18 @@
 
 pub mod arc_corner;
 pub mod auto;
+pub mod bundle;
+pub mod bus;
 pub mod contour;
 pub mod corner;
 pub mod drag;
 pub mod drag_component;
 pub mod drag_multi;
+pub mod edit;
 pub mod endpoints;
 pub mod fence;
 pub mod finish;
+pub mod gpu_stage;
 pub mod hug;
 pub mod layer_change;
 pub mod limits_net;
@@ -29,6 +33,7 @@ pub mod neck;
 pub mod net_tie;
 pub mod optimise;
 pub mod pad_entry;
+pub mod pair;
 pub mod posture;
 pub mod session;
 pub mod session_state;
@@ -42,8 +47,10 @@ pub mod via_structure;
 pub mod walk;
 
 pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSplit};
+pub use bus::{route_bus, BusConnection, BusParams, BusResult, BusRoute, BusWaypoint, OpenMember};
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use multi::{drag_set, MultiRoute};
+pub use pair::{pad_spec, pair_dims, PairDims, PairRoute};
 pub use posture::infer_posture;
 pub use session::*;
 pub use session_state::*;

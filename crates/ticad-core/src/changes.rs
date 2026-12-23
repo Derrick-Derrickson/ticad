@@ -295,6 +295,7 @@ fn item_nets(b: &Board, item: &Item, out: &mut BTreeSet<String>) {
         Item::Pad(p) => insert_net(b, p.net, out),
         Item::Zone(z) => insert_net(b, z.net, out),
         Item::Graphic(g) => insert_net(b, g.net, out),
+        Item::WireBond(w) => insert_net(b, w.net, out),
         Item::Footprint(f) => f.pads.iter().for_each(|p| insert_net(b, p.net, out)),
         // Other kinds carry no net.
         _ => {}
@@ -376,6 +377,8 @@ fn op_layers(b: &Board, op: &Op, out: &mut LayerSet) -> bool {
         Op::SetBoardPart(crate::ops::BoardPart::Origins(_))
         | Op::SetBoardPart(crate::ops::BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(crate::ops::BoardPart::LibTexts(_))
+        | Op::SetBoardPart(crate::ops::BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(crate::ops::BoardPart::Bundles(_))
         | Op::SetBoardPart(crate::ops::BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(crate::ops::BoardPart::Waivers(_)) => {}
         // Settings are not described per layer.

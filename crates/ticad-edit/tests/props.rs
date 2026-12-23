@@ -52,6 +52,7 @@ fn reflect_names(kind: ItemKind) -> Vec<&'static str> {
         ItemKind::Table => names::<Table>(),
         ItemKind::Barcode => names::<Barcode>(),
         ItemKind::Leader => names::<Leader>(),
+        ItemKind::WireBond => names::<ticad_model::wire_bond::WireBond>(),
     }
 }
 

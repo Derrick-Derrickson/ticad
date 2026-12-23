@@ -43,6 +43,7 @@ pub mod overlays;
 pub mod palette;
 pub mod params;
 pub mod prefs;
+pub mod prefs_network;
 pub mod prefs_profiles;
 pub mod pick;
 pub mod props;
