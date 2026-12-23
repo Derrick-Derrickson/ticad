@@ -2,13 +2,16 @@
 //! (REQ_BRD_045, ARCH_OUT_003).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use ticad_fab::drill::excellon::ExcellonSettings;
 use ticad_fab::drill::report::{render_csv, render_text, ReportUnits};
-use ticad_fab::drill::spans::generate_drill_files;
+use ticad_fab::drill::spans::{generate_drill_files, SpanKind};
 use ticad_fab::drill::{
     generate_gerber_drill_files, DrillMap, DrillMapPrimitive, DrillTable, GerberDrillSettings,
 };
+use ticad_fab::fabmodel::{FabModel, FabOptions};
+use ticad_fab::framework::Snapshot;
 use ticad_model::board::{Board, Drill, DrillInfo, Footprint, NetId, Pad, PadKind, PadShape, Via};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::padstack::{Face, Padstack, PostMachining, PostMachiningMode};
@@ -207,6 +210,30 @@ fn req_brd_045_counterbore_and_countersink_in_drill_files_and_table() {
             tool.number
         );
     }
+
+    // FabModel: a drill span per side, with the same tool numbers and feature fields, and each
+    // hit names the pad of its hole.
+    let model = FabModel::from_snapshot(&Snapshot::new(Arc::new(b), "cb"), &FabOptions::default())
+        .expect("fabrication model");
+    let spans: Vec<_> = model.drills.iter().filter(|s| s.kind == SpanKind::PostMachining).collect();
+    assert_eq!(
+        spans.iter().map(|s| (s.span.start, s.span.end)).collect::<Vec<_>>(),
+        vec![(LayerId::F_CU, LayerId::F_CU), (LayerId::B_CU, LayerId::B_CU)]
+    );
+    let tools: Vec<_> = spans.iter().flat_map(|s| &s.tools).collect();
+    assert_eq!(tools.len(), 4);
+    for (tool, want) in tools.iter().zip(&table.tools()[1..]) {
+        assert_eq!(
+            (tool.number, tool.finished_size, tool.tool_size, tool.plated, tool.post_machining),
+            (want.number, want.finished_size, want.tool_size, false, want.post_machining)
+        );
+        let [hit] = tool.hits.as_slice() else { panic!("one hit for T{}", tool.number) };
+        assert_eq!(hit.at, want.hits[0].pos);
+        assert_eq!(hit.attrs.component.as_deref(), Some("H1"));
+        assert_eq!(hit.attrs.pin.as_deref(), Some((tool.number - 1).to_string().as_str()));
+    }
+    let holes = model.drills.iter().flat_map(|s| &s.tools).filter(|t| t.post_machining.is_none());
+    assert_eq!(holes.map(|t| t.number).collect::<Vec<_>>(), vec![1]);
 }
 
 /// Vias are machined too, a countersink without an angle is not written as 0 degrees, a feature
