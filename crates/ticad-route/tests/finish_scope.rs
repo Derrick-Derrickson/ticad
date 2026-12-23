@@ -1,9 +1,10 @@
 //! Autorouting scopes and routing selected connections (T3.018, REQ_RTE_027, REQ_RTE_153).
 
 use std::sync::Arc;
+use ticad_drc::{DrcMode, DrcOptions};
 use ticad_model::*;
 use ticad_route::finish::{finish, FinishOptions, Finished};
-use ticad_route::scope::{RouteScope, SelectedTarget};
+use ticad_route::scope::{selection_targets, RouteScope, SelectedTarget};
 
 const MM: Nm = 1_000_000;
 
@@ -16,7 +17,9 @@ fn smd_pad(num: &str, pos: Point, net: NetId, uuid: &str) -> Pad {
         angle: 0.0,
         size: (600_000, 600_000),
         drill: None,
-        layers: LayerSet::single(LayerId::F_CU),
+        layers: LayerSet::single(LayerId::F_CU)
+            .union(LayerSet::single(LayerId::F_MASK))
+            .union(LayerSet::single(LayerId::F_PASTE)),
         net,
         clearance: None,
         mask_margin: None,
@@ -73,6 +76,9 @@ fn base_board() -> Board {
     for id in [LayerId::F_CU, LayerId::B_CU] {
         b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
     }
+    for id in [LayerId::F_MASK, LayerId::F_PASTE, LayerId::EDGE_CUTS] {
+        b.layers.push(LayerDef { id, kind: "user".into(), user_name: None, function: None });
+    }
     let r = Arc::make_mut(&mut b.rules);
     r.clearance = 200_000;
     r.track_width = 250_000;
@@ -80,6 +86,17 @@ fn base_board() -> Board {
     r.min_via_diameter = 600_000;
     r.min_through_hole = 300_000;
     r.min_annular_ring = 150_000;
+    b.graphics.push(Graphic {
+        geom: GraphicGeom::Simple(Shape::Rect {
+            a: Point::mm(0.0, 0.0),
+            b: Point::mm(60.0, 60.0),
+        }),
+        layer: LayerId::EDGE_CUTS,
+        width: 100_000,
+        filled: false,
+        net: NetId::NONE,
+        uuid: "outline".into(),
+    });
     b
 }
 
@@ -174,6 +191,89 @@ fn req_rte_153_scope_net_class_routes_only_that_class() {
 
     apply_finished(&mut b, &f);
     assert_eq!(unrouted_nets(&b), vec!["PWR".to_string()], "only PWR should remain unrouted");
+
+    // Case 2: F.Cu only, with out-of-scope PWR tracks completely walling off HS1's pad so it can
+    // only be routed by ripping out-of-scope copper.
+    let mut b_wall = base_board();
+    let w_hs1 = b_wall.intern_net("HS1");
+    let w_pwr = b_wall.intern_net("PWR");
+    {
+        let r = Arc::make_mut(&mut b_wall.rules);
+        r.netclasses_mut().push(NetClass {
+            name: "HighSpeed".into(),
+            clearance: None,
+            track_width: None,
+            via_diameter: None,
+            via_drill: None,
+            diff_pair_gap: None,
+            microvia_diameter: None,
+            microvia_drill: None,
+            diff_pair_width: None,
+            diff_pair_via_gap: None,
+            priority: None,
+            patterns: vec!["HS*".into()],
+        });
+    }
+    b_wall.footprints.push(fp(
+        "U1",
+        Point::mm(10.0, 10.0),
+        vec![smd_pad("1", Point::mm(10.0, 10.0), w_hs1, "w-u1-1")],
+    ));
+    b_wall.footprints.push(fp(
+        "U2",
+        Point::mm(20.0, 10.0),
+        vec![smd_pad("1", Point::mm(20.0, 10.0), w_hs1, "w-u2-1")],
+    ));
+    let wall_pts = [
+        (Point::mm(8.0, 8.0), Point::mm(12.0, 8.0), "wall-n"),
+        (Point::mm(12.0, 8.0), Point::mm(12.0, 12.0), "wall-e"),
+        (Point::mm(12.0, 12.0), Point::mm(8.0, 12.0), "wall-s"),
+        (Point::mm(8.0, 12.0), Point::mm(8.0, 8.0), "wall-w"),
+    ];
+    for (a, b_pt, uid) in wall_pts {
+        b_wall.tracks.push(Track {
+            geom: TrackGeom::Segment { a, b: b_pt },
+            width: 250_000,
+            layer: LayerId::F_CU,
+            net: w_pwr,
+            locked: false,
+            uuid: uid.into(),
+        });
+    }
+
+    let f_no_rip = finish(
+        &b_wall,
+        &FinishOptions {
+            layers: Some(vec![LayerId::F_CU]),
+            rip: true,
+            scope: RouteScope::NetClass("HighSpeed".into()),
+            rip_outside: false,
+            ..Default::default()
+        },
+    );
+    assert_eq!(f_no_rip.routed + f_no_rip.routed_by_rip, 0, "must not route through out-of-scope wall when rip_outside=false");
+    assert_eq!(f_no_rip.failed, 1, "blocked in-scope connection should report failed=1");
+    assert!(f_no_rip.removed_tracks.is_empty(), "rip_outside=false must rip nothing outside scope");
+
+    let f_rip = finish(
+        &b_wall,
+        &FinishOptions {
+            layers: Some(vec![LayerId::F_CU]),
+            rip: true,
+            scope: RouteScope::NetClass("HighSpeed".into()),
+            rip_outside: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(f_rip.routed + f_rip.routed_by_rip, 1, "rip_outside=true should rip wall and route HS1: {:?}", f_rip.log);
+    assert_eq!(f_rip.failed, 0);
+    assert!(!f_rip.removed_tracks.is_empty(), "rip_outside=true should rip out-of-scope wall track");
+    apply_finished(&mut b_wall, &f_rip);
+    let drc_wall = ticad_drc::run_board(
+        &b_wall,
+        &DrcOptions { skip_unconnected: true, region: None, mode: DrcMode::Batch },
+    );
+    assert!(drc_wall.is_empty(), "routed board after rip_outside=true should pass DRC: {drc_wall:?}");
 }
 
 // req: REQ_RTE_153
@@ -340,4 +440,53 @@ fn req_rte_027_selected_ratsnest_lines_routed_in_order() {
     // N2 was routed second, so it must detour around N1's pads/track (not a single straight x=20mm line).
     let n2_tracks: Vec<&Track> = f.added_tracks.iter().filter(|t| t.net == n2).collect();
     assert!(n2_tracks.len() > 1, "second-selected N2 should detour around N1, got {} segment(s)", n2_tracks.len());
+
+    // Replayed through the DRC checker: no clearance, crossing, or unconnected violations.
+    apply_finished(&mut b, &f);
+    let violations = ticad_drc::run_board(
+        &b,
+        &DrcOptions { skip_unconnected: false, region: None, mode: DrcMode::Batch },
+    );
+    assert!(violations.is_empty(), "routed board must obey interactive router rules (DRC): {violations:?}");
+}
+
+#[test]
+fn selection_ratsnest_matches_partly_routed_net_and_rejects_unknown() {
+    let mut b = base_board();
+    let n1 = b.intern_net("N1");
+    b.footprints.push(fp(
+        "A",
+        Point::mm(10.0, 10.0),
+        vec![smd_pad("1", Point::mm(10.0, 10.0), n1, "a-1")],
+    ));
+    b.footprints.push(fp(
+        "B",
+        Point::mm(20.0, 10.0),
+        vec![smd_pad("1", Point::mm(20.0, 10.0), n1, "b-1")],
+    ));
+    // Partial stub from A.1 to (13, 10), so the ratsnest edge runs from track-end (13, 10) to B.1 (20, 10).
+    b.tracks.push(Track {
+        geom: TrackGeom::Segment { a: Point::mm(10.0, 10.0), b: Point::mm(13.0, 10.0) },
+        width: 250_000,
+        layer: LayerId::F_CU,
+        net: n1,
+        locked: false,
+        uuid: "stub-1".into(),
+    });
+
+    let err = selection_targets(&b, &["A.1".into(), "not_a_pad".into()]).unwrap_err();
+    assert!(err.contains("not_a_pad"), "unknown selection item should be rejected, got: {err}");
+
+    let targets = selection_targets(&b, &["A.1->B.1".into()]).expect("valid ratsnest selection");
+    let f = finish(
+        &b,
+        &FinishOptions {
+            rip: false,
+            layers: Some(vec![LayerId::F_CU]),
+            scope: RouteScope::Selection(targets),
+            ..Default::default()
+        },
+    );
+    assert_eq!(f.routed, 1, "partly routed A.1->B.1 should still match and route: {:?}", f.log);
+    assert_eq!(f.failed, 0);
 }

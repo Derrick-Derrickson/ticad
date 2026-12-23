@@ -737,3 +737,89 @@ fn req_rte_021_layer_pair_commands_toggle_via_and_survive_save_reload() {
     assert_eq!(e2.route.as_ref().unwrap().layer, ticad_model::LayerId::B_CU);
     assert!(!e2.invoke("route.abort", Params::new()).is_error);
 }
+
+// req: REQ_RTE_027
+#[test]
+fn req_rte_027_command_route_selected_uses_engine_selection_in_order() {
+    use ticad_model::Nm;
+    const MM: Nm = 1_000_000;
+
+    let dir = std::env::temp_dir().join(format!("ticad_rte_027_cmd_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+
+    let src = r#"(kicad_pcb (version 20240108) (generator "ticad")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "N1")
+  (net 2 "N2")
+  (footprint "Test:P" (layer "F.Cu") (at 16 15) (uuid "fp-A1")
+    (property "Reference" "A1" (at 0 0 0) (layer "F.SilkS") (uuid "ref-A1"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "N1") (uuid "pad-a1"))
+  )
+  (footprint "Test:P" (layer "F.Cu") (at 24 15) (uuid "fp-A2")
+    (property "Reference" "A2" (at 0 0 0) (layer "F.SilkS") (uuid "ref-A2"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "N1") (uuid "pad-a2"))
+  )
+  (footprint "Test:P" (layer "F.Cu") (at 20 12) (uuid "fp-B1")
+    (property "Reference" "B1" (at 0 0 0) (layer "F.SilkS") (uuid "ref-B1"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 2 "N2") (uuid "pad-b1"))
+  )
+  (footprint "Test:P" (layer "F.Cu") (at 20 18) (uuid "fp-B2")
+    (property "Reference" "B2" (at 0 0 0) (layer "F.SilkS") (uuid "ref-B2"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 2 "N2") (uuid "pad-b2"))
+  )
+)
+"#;
+    let pcb_path = dir.join("sel.kicad_pcb");
+    std::fs::write(&pcb_path, src).unwrap();
+
+    let reg = Arc::new(commands::registry());
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::clone(&reg) as Arc<dyn ticad_engine::command::Dispatch>);
+    e.open(&pcb_path).unwrap();
+
+    // Select N1's pad first, then N2's pad; route.selected (no items arg) must route in that order.
+    reg.selection().replace(["pad-a1".to_owned(), "pad-b1".to_owned()]);
+    let r1 = e.invoke("route.selected", Params::new().text("on", "F.Cu"));
+    assert!(!r1.is_error, "route.selected failed: {}", r1.text);
+    assert!(r1.text.contains("2 routed, 0 failed, 0 ripped"), "unexpected reply: {}", r1.text);
+    let b1 = e.board().unwrap();
+    let n1_id = b1.net("N1").unwrap();
+    let n2_id = b1.net("N2").unwrap();
+    let n1_straight = b1.tracks.iter().any(|t| {
+        t.net == n1_id && {
+            let (p, q) = t.endpoints();
+            p.y == 15 * MM && q.y == 15 * MM
+        }
+    });
+    assert!(n1_straight, "first-selected N1 should route straight along y=15mm");
+    assert!(b1.tracks.iter().filter(|t| t.net == n2_id).count() > 1, "second-selected N2 should detour");
+
+    // Undo and reverse the selection order: now N2 must get the straight x=20mm path and N1 detours.
+    assert_eq!(e.undo().unwrap(), "undone");
+    reg.selection().replace(["pad-b1".to_owned(), "pad-a1".to_owned()]);
+    let r2 = e.invoke("route.selected", Params::new().text("on", "F.Cu"));
+    assert!(!r2.is_error, "route.selected (reversed) failed: {}", r2.text);
+    let b2 = e.board().unwrap();
+    let n2_straight = b2.tracks.iter().any(|t| {
+        t.net == n2_id && {
+            let (p, q) = t.endpoints();
+            p.x == 20 * MM && q.x == 20 * MM
+        }
+    });
+    assert!(n2_straight, "first-selected N2 should route straight along x=20mm");
+    assert!(b2.tracks.iter().filter(|t| t.net == n1_id).count() > 1, "second-selected N1 should detour");
+}

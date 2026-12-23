@@ -1,8 +1,8 @@
 //! Autorouting scopes for the finishing router (T3.018, REQ_RTE_027, REQ_RTE_153).
 
-use std::collections::HashSet;
-use ticad_conn::RatsnestEdge;
-use ticad_geom::ItemRef;
+use std::collections::{HashMap, HashSet};
+use ticad_conn::{Connectivity, RatsnestEdge};
+use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::netclass::classes_of_net;
 use ticad_model::numeric::{parse_length, LengthUnit};
 use ticad_model::{Board, NetId, Point, Rect};
@@ -118,6 +118,9 @@ pub fn selection_targets(board: &Board, items: &[String]) -> Result<Vec<Selected
             out.push(SelectedTarget::PadSpec(item.to_owned()));
             continue;
         }
+        return Err(format!(
+            "unknown selection item '{item}': expected a pad, footprint, or 'FROM->TO' ratsnest line"
+        ));
     }
     if out.is_empty() {
         return Err("selection contains no pads or ratsnest lines".into());
@@ -156,11 +159,46 @@ fn parse_area(val: &str) -> Result<Rect, String> {
     ))
 }
 
+struct ClusterLookup {
+    clusters: HashMap<ItemRef, u32>,
+}
+
+impl ClusterLookup {
+    fn for_scope(board: &Board, scope: &RouteScope) -> Option<Self> {
+        let RouteScope::Selection(targets) = scope else { return None };
+        if !targets.iter().any(|t| matches!(t, SelectedTarget::Ratsnest { .. })) {
+            return None;
+        }
+        let idx = CopperIndex::build(board);
+        let conn: Connectivity = ticad_conn::compute(board, &idx);
+        let mut clusters = HashMap::with_capacity(idx.items.len());
+        for (i, it) in idx.items.iter().enumerate() {
+            clusters.insert(it.item, conn.cluster[i]);
+        }
+        Some(Self { clusters })
+    }
+
+    fn cluster_of_pad_at(&self, board: &Board, net: NetId, pt: Point) -> Option<u32> {
+        for (fi, fp) in board.footprints.iter().enumerate() {
+            for (pi, p) in fp.pads.iter().enumerate() {
+                if p.net == net && p.pos == pt {
+                    let r = ItemRef::Pad { fp: fi as u32, pad: pi as u32 };
+                    if let Some(&c) = self.clusters.get(&r) {
+                        return Some(c);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Filter and order `edges` according to `scope`.
 ///
 /// For [`RouteScope::Selection`], matching edges are returned in selection order (preserving the
 /// caller's sequence). For all other scopes, matching edges keep their incoming order.
 pub(crate) fn filter_edges(board: &Board, edges: Vec<RatsnestEdge>, scope: &RouteScope) -> Vec<RatsnestEdge> {
+    let lookup = ClusterLookup::for_scope(board, scope);
     match scope {
         RouteScope::All => edges,
         RouteScope::Selection(targets) => {
@@ -168,7 +206,7 @@ pub(crate) fn filter_edges(board: &Board, edges: Vec<RatsnestEdge>, scope: &Rout
             let mut seen = HashSet::new();
             for target in targets {
                 for edge in &edges {
-                    if target_matches(board, edge, target) {
+                    if target_matches(board, edge, target, lookup.as_ref()) {
                         let k = (edge.net, edge.a, edge.b);
                         if seen.insert(k) {
                             out.push(edge.clone());
@@ -180,7 +218,7 @@ pub(crate) fn filter_edges(board: &Board, edges: Vec<RatsnestEdge>, scope: &Rout
         }
         _ => edges
             .into_iter()
-            .filter(|e| edge_in_scope(board, e, scope))
+            .filter(|e| edge_in_scope(board, e, scope, lookup.as_ref()))
             .collect(),
     }
 }
@@ -204,13 +242,16 @@ pub(crate) fn scope_nets(board: &Board, edges: &[RatsnestEdge], scope: &RouteSco
                 .filter(|&net| !net.is_none() && net_in_class(board, net, class_name))
                 .collect(),
         ),
-        _ => Some(
-            edges
-                .iter()
-                .filter(|e| edge_in_scope(board, e, scope))
-                .map(|e| e.net)
-                .collect(),
-        ),
+        _ => {
+            let lookup = ClusterLookup::for_scope(board, scope);
+            Some(
+                edges
+                    .iter()
+                    .filter(|e| edge_in_scope(board, e, scope, lookup.as_ref()))
+                    .map(|e| e.net)
+                    .collect(),
+            )
+        }
     }
 }
 
@@ -223,7 +264,7 @@ fn net_in_class(board: &Board, net: NetId, class_name: &str) -> bool {
     classes.into_iter().any(|i| table[i].name == class_name)
 }
 
-fn edge_in_scope(board: &Board, edge: &RatsnestEdge, scope: &RouteScope) -> bool {
+fn edge_in_scope(board: &Board, edge: &RatsnestEdge, scope: &RouteScope, lookup: Option<&ClusterLookup>) -> bool {
     match scope {
         RouteScope::All => true,
         RouteScope::Net(name) => board.net_name(edge.net) == name,
@@ -239,7 +280,7 @@ fn edge_in_scope(board: &Board, edge: &RatsnestEdge, scope: &RouteScope) -> bool
                 || (endpoint_matches(board, edge.a_item, edge.a, to)
                     && endpoint_matches(board, edge.b_item, edge.b, from))
         }
-        RouteScope::Selection(targets) => targets.iter().any(|t| target_matches(board, edge, t)),
+        RouteScope::Selection(targets) => targets.iter().any(|t| target_matches(board, edge, t, lookup)),
     }
 }
 
@@ -273,7 +314,7 @@ fn endpoint_matches(board: &Board, item: ItemRef, pt: Point, spec: &str) -> bool
     false
 }
 
-fn target_matches(board: &Board, edge: &RatsnestEdge, target: &SelectedTarget) -> bool {
+fn target_matches(board: &Board, edge: &RatsnestEdge, target: &SelectedTarget, lookup: Option<&ClusterLookup>) -> bool {
     match target {
         SelectedTarget::PadUuid(uuid) => {
             pad_uuid_of(board, edge.a_item) == Some(uuid.as_str())
@@ -288,7 +329,23 @@ fn target_matches(board: &Board, edge: &RatsnestEdge, target: &SelectedTarget) -
                 || footprint_uuid_of(board, edge.b_item) == Some(uuid.as_str())
         }
         SelectedTarget::Ratsnest { net, a, b } => {
-            edge.net == *net && ((edge.a == *a && edge.b == *b) || (edge.a == *b && edge.b == *a))
+            if edge.net != *net {
+                return false;
+            }
+            if (edge.a == *a && edge.b == *b) || (edge.a == *b && edge.b == *a) {
+                return true;
+            }
+            if let Some(lu) = lookup
+                && let (Some(ca), Some(cb), Some(&ea), Some(&eb)) = (
+                    lu.cluster_of_pad_at(board, *net, *a),
+                    lu.cluster_of_pad_at(board, *net, *b),
+                    lu.clusters.get(&edge.a_item),
+                    lu.clusters.get(&edge.b_item),
+                )
+            {
+                return ca != cb && ((ea == ca && eb == cb) || (ea == cb && eb == ca));
+            }
+            false
         }
     }
 }

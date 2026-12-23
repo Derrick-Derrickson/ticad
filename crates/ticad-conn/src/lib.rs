@@ -302,6 +302,35 @@ struct NetFinal {
 
 /// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
 /// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
+fn item_kind_rank(item: ItemRef) -> (u8, u32, u32) {
+    match item {
+        ItemRef::Pad { fp, pad } => (0, fp, pad),
+        ItemRef::Via(_) => (1, 0, 0),
+        ItemRef::Track(_) => (2, 0, 0),
+        ItemRef::Graphic(_) => (3, 0, 0),
+        ItemRef::FpGraphic { fp, idx } => (4, fp, idx),
+        ItemRef::ZoneFill { .. } => (5, 0, 0),
+        ItemRef::Text(_) => (6, 0, 0),
+        ItemRef::Barcode(_) => (7, 0, 0),
+        ItemRef::FpBarcode { fp, idx } => (8, fp, idx),
+        ItemRef::Footprint(fp) => (9, fp, 0),
+    }
+}
+
+fn canonical_anchor_key(a: &(Point, ItemRef)) -> ((u8, u32, u32), i64, i64) {
+    (item_kind_rank(a.1), a.0.x, a.0.y)
+}
+
+/// Sort each cluster's anchors and the cluster list by geometry/item kind so MST tie-breaking is
+/// independent of track/via/zone list order.
+fn canonicalize_clusters(owned: &mut Vec<Vec<(Point, ItemRef)>>) {
+    owned.retain(|v| !v.is_empty());
+    for v in owned.iter_mut() {
+        v.sort_by_key(canonical_anchor_key);
+    }
+    owned.sort_by(|a, b| a.iter().map(canonical_anchor_key).cmp(b.iter().map(canonical_anchor_key)));
+}
+
 #[allow(clippy::too_many_arguments)] // private helper joining per-net cluster state
 fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize) -> NetFinal {
     // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
@@ -315,7 +344,7 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     let mut labels = Vec::with_capacity(members.len());
     let mut dangling = Vec::new();
     
-    let owned: Vec<Vec<(Point, ItemRef)>> = if members.len() >= par_min {
+    let mut owned: Vec<Vec<(Point, ItemRef)>> = if members.len() >= par_min {
         // One task per member for its label and anchors; the clusters are then the anchors grouped
         // by label in ascending label order, each in member order, which is what the map below
         // gives (T1.153: this pass was serial for a ground net of tens of thousands of members).
@@ -366,7 +395,8 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
         }
         clusters.into_values().collect()
     };
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
+    canonicalize_clusters(&mut owned);
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().collect();
     let mut ratsnest = mst_edges(net, &cl);
     // A stable sort by length within the net equals the (net, length) sort over all nets.
     if ratsnest.len() >= PAR_NET_MIN {
@@ -433,7 +463,9 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
         }
         (labels, dangling, groups)
     })?;
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
+    let mut owned = owned;
+    canonicalize_clusters(&mut owned);
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().collect();
     let mut ratsnest = mst_edges_in(net, &cl, ctx)?;
     one_task(ctx, move || {
         ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));

@@ -2759,8 +2759,9 @@ impl Engine {
 
     fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
         self.finish_apply_ops(&f)?;
+        let failed = if f.failed > 0 { format!(", {} failed", f.failed) } else { String::new() };
         let mut o = format!(
-            "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
+            "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others{failed}; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
             took,
             f.before,
             f.after,
