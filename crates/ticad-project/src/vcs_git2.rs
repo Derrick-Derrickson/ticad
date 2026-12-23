@@ -1,15 +1,20 @@
 //! [`Vcs`] on libgit2. This is the only module that names `git2` types.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{ErrorCode, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions};
+use git2::{ErrorCode, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions, TreeWalkMode, TreeWalkResult};
 
-use crate::vcs::{Change, CommitInfo, Committed, FileStatus, Vcs, VcsError, VcsResult};
+use crate::vcs::{Change, CommitInfo, Committed, FileStatus, Monitor, Vcs, VcsError, VcsResult};
 
 /// Files ticad and KiCad keep beside a board for this machine only. They are ignored in ticad's
 /// view of a repository without writing to it; files already tracked are not affected.
 const LOCAL_FILES: &str = ".*.ticad-history/\n.*.ticad-journal\n.*.ticad-journal.tmp\n~*.lck\n";
+
+/// `status` asks libgit2 about this many groups of paths, checking for cancel between them.
+const STATUS_STEPS: usize = 20;
 
 pub struct VcsRepo {
     repo: Repository,
@@ -59,6 +64,10 @@ fn unstaged_change(s: Status) -> Option<Change> {
     }
 }
 
+fn check(monitor: &dyn Monitor) -> VcsResult<()> {
+    if monitor.cancelled() { Err(VcsError::Cancelled) } else { Ok(()) }
+}
+
 /// Whether the file `path` is `under` itself or below the directory `under`; `""` is the root.
 fn is_under(path: &str, under: &str) -> bool {
     under.is_empty() || path.strip_prefix(under).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -95,8 +104,8 @@ impl VcsRepo {
 
     /// The changed files that `paths` select, by the side of the status `side` looks at. A path
     /// that selects nothing must at least name something Git tracks or a directory.
-    fn selected(&self, paths: &[&Path], side: fn(&FileStatus) -> Option<Change>) -> VcsResult<Vec<String>> {
-        let status = self.status()?;
+    fn selected(&self, paths: &[&Path], side: fn(&FileStatus) -> Option<Change>, monitor: &dyn Monitor) -> VcsResult<Vec<String>> {
+        let status = self.status_with(monitor)?;
         let index = self.repo.index().map_err(git)?;
         let mut out = Vec::new();
         for path in paths {
@@ -110,6 +119,70 @@ impl VcsRepo {
         }
         out.sort();
         out.dedup();
+        Ok(out)
+    }
+
+    /// Paths that together cover every file `status` can list: each file HEAD or the index
+    /// tracks, and each other entry of the directories that hold them. An untracked directory
+    /// or a submodule is one path.
+    fn status_paths(&self, monitor: &dyn Monitor) -> VcsResult<Vec<Vec<u8>>> {
+        let mut index = self.repo.index().map_err(git)?;
+        index.read(false).map_err(git)?;
+        let mut tracked: BTreeSet<Vec<u8>> = index.iter().map(|e| e.path).collect();
+        if let Some(commit) = self.head_commit()? {
+            let walk = commit.tree().and_then(|t| {
+                t.walk(TreeWalkMode::PreOrder, |dir, entry| {
+                    if entry.kind() != Some(ObjectType::Tree) {
+                        tracked.insert([dir.as_bytes(), entry.name_bytes()].concat());
+                    }
+                    TreeWalkResult::Ok
+                })
+            });
+            walk.map_err(git)?;
+        }
+        // The names tracked in each directory; `""` is the root.
+        let mut dirs: BTreeMap<&[u8], BTreeSet<&[u8]>> = BTreeMap::new();
+        for path in &tracked {
+            let mut rest = path.as_slice();
+            while let Some(slash) = rest.iter().rposition(|&b| b == b'/') {
+                dirs.entry(&rest[..slash]).or_default().insert(&rest[slash + 1..]);
+                rest = &rest[..slash];
+            }
+            dirs.entry(b"").or_default().insert(rest);
+        }
+        dirs.entry(b"").or_default();
+
+        let mut out = Vec::new();
+        let mut pending = vec![(Vec::new(), self.root.clone())];
+        while let Some((dir, on_disk)) = pending.pop() {
+            check(monitor)?;
+            // Each name, with its name on disk if it is there.
+            let mut names: BTreeMap<Vec<u8>, Option<OsString>> = dirs.get(dir.as_slice()).into_iter().flatten().map(|n| (n.to_vec(), None)).collect();
+            // A directory that is gone, or has become a file or a link, has only its tracked names.
+            if on_disk.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+                let entries = std::fs::read_dir(&on_disk).map_err(|e| VcsError::Git(format!("{}: {e}", on_disk.display())))?;
+                for entry in entries {
+                    let name = entry.map_err(|e| VcsError::Git(e.to_string()))?.file_name();
+                    if name != ".git" {
+                        names.insert(name.as_encoded_bytes().to_vec(), Some(name));
+                    }
+                }
+            }
+            for (name, disk) in names {
+                let path = if dir.is_empty() { name.clone() } else { [&dir[..], b"/", &name[..]].concat() };
+                // A directory that is not on disk is not read, whatever path it is given.
+                let child = disk.as_ref().map_or_else(|| on_disk.join(String::from_utf8_lossy(&name).as_ref()), |d| on_disk.join(d));
+                // A file or link where a directory was is a path of its own, and covers what
+                // was tracked under it.
+                let replaced = disk.is_some() && !child.symlink_metadata().is_ok_and(|m| m.is_dir());
+                if dirs.contains_key(path.as_slice()) && !tracked.contains(&path) && !replaced {
+                    pending.push((path, child));
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+        out.sort();
         Ok(out)
     }
 
@@ -157,27 +230,45 @@ impl Vcs for VcsRepo {
         &self.root
     }
 
-    fn status(&self) -> VcsResult<Vec<FileStatus>> {
-        let mut options = StatusOptions::new();
-        options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(false);
-        let statuses = self.repo.statuses(Some(&mut options)).map_err(git)?;
-        let mut out: Vec<FileStatus> = statuses
-            .iter()
-            .map(|e| {
+    fn status_with(&self, monitor: &dyn Monitor) -> VcsResult<Vec<FileStatus>> {
+        let paths = self.status_paths(monitor)?;
+        let mut out = Vec::new();
+        let mut done = 0;
+        // No paths means nothing to list; libgit2 would take an empty list for everything.
+        for group in paths.chunks(paths.len().div_ceil(STATUS_STEPS).max(1)) {
+            check(monitor)?;
+            monitor.progress(done, paths.len());
+            let mut options = StatusOptions::new();
+            options.include_untracked(true).recurse_untracked_dirs(true).include_ignored(false).disable_pathspec_match(true);
+            for path in group {
+                options.pathspec(path.as_slice()).map_err(git)?;
+            }
+            let statuses = self.repo.statuses(Some(&mut options)).map_err(git)?;
+            out.extend(statuses.iter().map(|e| {
                 let path = String::from_utf8_lossy(e.path_bytes()).into_owned();
                 FileStatus { path, staged: staged_change(e.status()), unstaged: unstaged_change(e.status()) }
-            })
-            .collect();
+            }));
+            done += group.len();
+            monitor.progress(done, paths.len());
+        }
+        check(monitor)?;
         out.sort_by(|a, b| a.path.cmp(&b.path));
+        out.dedup();
         Ok(out)
     }
 
-    fn stage(&mut self, paths: &[&Path]) -> VcsResult<usize> {
-        let files = self.selected(paths, |f| f.unstaged)?;
+    fn stage_with(&mut self, paths: &[&Path], monitor: &dyn Monitor) -> VcsResult<usize> {
+        let files = self.selected(paths, |f| f.unstaged, monitor)?;
         let mut index = self.repo.index().map_err(git)?;
         index.read(false).map_err(git)?;
         let mut staged = 0;
-        for file in &files {
+        for (done, file) in files.iter().enumerate() {
+            if monitor.cancelled() {
+                // Drop the entries changed in memory; nothing has been written.
+                index.read(true).map_err(git)?;
+                return Err(VcsError::Cancelled);
+            }
+            monitor.progress(done, files.len());
             let path = Path::new(file);
             // A repository inside this one that is not a submodule is left out.
             if file.ends_with('/') {
@@ -206,12 +297,17 @@ impl Vcs for VcsRepo {
         Ok(staged)
     }
 
-    fn unstage(&mut self, paths: &[&Path]) -> VcsResult<usize> {
-        let files = self.selected(paths, |f| f.staged)?;
+    fn unstage_with(&mut self, paths: &[&Path], monitor: &dyn Monitor) -> VcsResult<usize> {
+        let files = self.selected(paths, |f| f.staged, monitor)?;
         let tree = self.head_commit()?.map(|c| c.tree()).transpose().map_err(git)?;
         let mut index = self.repo.index().map_err(git)?;
         index.read(false).map_err(git)?;
-        for file in &files {
+        for (done, file) in files.iter().enumerate() {
+            if monitor.cancelled() {
+                index.read(true).map_err(git)?;
+                return Err(VcsError::Cancelled);
+            }
+            monitor.progress(done, files.len());
             let path = Path::new(file);
             index.remove_path(path).map_err(git)?;
             // HEAD may have a directory where the index has a file; its files are listed apart.
@@ -265,14 +361,19 @@ impl Vcs for VcsRepo {
         Ok(Committed { id: id.to_string(), warnings: self.commit_warnings() })
     }
 
-    fn log(&self, limit: usize) -> VcsResult<Vec<CommitInfo>> {
+    fn log_with(&self, limit: usize, monitor: &dyn Monitor) -> VcsResult<Vec<CommitInfo>> {
         if self.head_commit()?.is_none() {
             return Ok(Vec::new());
         }
         let mut walk = self.repo.revwalk().map_err(git)?;
         walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME).map_err(git)?;
         walk.push_head().map_err(git)?;
-        walk.take(limit)
+        // Sorting visits the whole history before the first commit comes out. libgit2 asks this
+        // about each commit on the way; hiding them all is how a cancel ends the walk.
+        let mut hide = |_| monitor.cancelled();
+        let walk = walk.with_hide_callback(&mut hide).map_err(git)?;
+        let commits = walk
+            .take(limit)
             .map(|id| {
                 let commit = self.repo.find_commit(id.map_err(git)?).map_err(git)?;
                 let author = commit.author();
@@ -285,7 +386,9 @@ impl Vcs for VcsRepo {
                     summary: commit.summary_bytes().map(|s| String::from_utf8_lossy(s).into_owned()).unwrap_or_default(),
                 })
             })
-            .collect()
+            .collect::<VcsResult<Vec<_>>>()?;
+        check(monitor)?;
+        Ok(commits)
     }
 
     fn read_blob(&self, revision: &str, path: &Path) -> VcsResult<Vec<u8>> {

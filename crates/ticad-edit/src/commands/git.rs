@@ -1,15 +1,19 @@
 //! Git commands (T4.010, REQ_UI_240, ARCH_IO_007): `git.init`, `git.status`, `git.stage`,
 //! `git.unstage`, `git.commit` and `git.log`, on the repository that holds the open board. Paths
 //! are relative to the repository root. They act on the files on disk and never change the board,
-//! so they make no history entry.
+//! so they make no history entry. The ones that walk the tree or the history run as foreground
+//! jobs keyed by the command ID, so the status bar shows them and can cancel them.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
+use ticad_core::jobs::JobCtx;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
-use ticad_project::{Change, CommitInfo, FileStatus, Vcs, VcsError, VcsRepo, VcsResult};
+use ticad_project::{Change, CommitInfo, FileStatus, Monitor, Vcs, VcsError, VcsRepo, VcsResult};
 
 fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
     let mut s = CommandSpec::new(id, title);
@@ -104,26 +108,65 @@ fn init(e: &mut Engine, p: &Params) -> Reply {
     }
 }
 
-/// `git.status` and `git.log` answer, rather than fail, where there is no repository.
-fn query(e: &Engine, f: impl FnOnce(VcsRepo) -> VcsResult<String>) -> Reply {
-    let Some(dir) = project_dir(e) else { return Reply::error("no board is open") };
-    match VcsRepo::open(&dir).and_then(f) {
-        Ok(text) => Reply::text(text),
-        Err(e @ VcsError::NotARepository(_)) => Reply::text(e.to_string()),
-        Err(e) => fail(e),
+struct Watch<'a>(&'a JobCtx);
+
+impl Monitor for Watch<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.cancelled()
+    }
+
+    fn progress(&self, done: usize, total: usize) {
+        self.0.progress(done, total);
     }
 }
 
+/// The repositories whose index a command is changing. A job leaves the commit thread free, so a
+/// commit sent before `git.stage` has answered would otherwise miss what is being staged.
+static CHANGING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+struct IndexClaim(PathBuf);
+
+impl IndexClaim {
+    fn new(repo: &VcsRepo) -> Result<IndexClaim, Reply> {
+        let root = repo.root().to_path_buf();
+        if !CHANGING.lock().unwrap().insert(root.clone()) {
+            return Err(Reply::error("another git command is still changing the index: try again when it has finished"));
+        }
+        Ok(IndexClaim(root))
+    }
+}
+
+impl Drop for IndexClaim {
+    fn drop(&mut self) {
+        CHANGING.lock().unwrap().remove(&self.0);
+    }
+}
+
+/// `git.status` and `git.log` answer, rather than fail, where there is no repository.
+fn query(e: &mut Engine, key: &str, title: &str, unsaved: bool, f: impl FnOnce(&VcsRepo, &dyn Monitor) -> VcsResult<String> + Send + 'static) -> Reply {
+    let repo = match project_dir(e).map(|dir| VcsRepo::open(&dir)) {
+        None => return Reply::error("no board is open"),
+        Some(Err(err @ VcsError::NotARepository(_))) => return Reply::text(err.to_string()),
+        Some(Err(err)) => return fail(err),
+        Some(Ok(repo)) => repo,
+    };
+    e.run_job(key, title, move |ctx| f(&repo, &Watch(ctx)), move |e, out| match out {
+        Ok(Ok(text)) if unsaved => warn_unsaved(e, Reply::text(text), Vec::new()),
+        Ok(Ok(text)) => Reply::text(text),
+        Ok(Err(err)) => fail(err),
+        Err(err) => Reply::error(err),
+    })
+}
+
 fn status(e: &mut Engine, _: &Params) -> Reply {
-    let reply = query(e, |repo| {
-        let files = repo.status()?;
+    query(e, "git.status", "Git status", true, |repo, monitor| {
+        let files = repo.status_with(monitor)?;
         Ok(if files.is_empty() {
             "nothing to commit, working tree clean".to_owned()
         } else {
             files.iter().map(|f| format!("{} {}", code(f), f.path)).collect::<Vec<_>>().join("\n")
         })
-    });
-    warn_unsaved(e, reply, Vec::new())
+    })
 }
 
 fn log(e: &mut Engine, p: &Params) -> Reply {
@@ -131,32 +174,53 @@ fn log(e: &mut Engine, p: &Params) -> Reply {
         Some(n) if n >= 1 => n as usize,
         _ => return Reply::error("git.log limit must be at least 1"),
     };
-    query(e, |repo| {
-        let commits = repo.log(limit)?;
+    query(e, "git.log", "Git log", false, move |repo, monitor| {
+        let commits = repo.log_with(limit, monitor)?;
         let line = |c: &CommitInfo| format!("{}  {}  {}  {}", short(&c.id), date(c.time, c.offset_minutes), c.author, c.summary);
         Ok(if commits.is_empty() { "no commits yet".to_owned() } else { commits.iter().map(line).collect::<Vec<_>>().join("\n") })
     })
 }
 
 /// `git.stage` and `git.unstage`.
-fn index_change(e: &Engine, p: &Params, verb: &str, f: fn(&mut VcsRepo, &[&Path]) -> VcsResult<usize>) -> Reply {
+fn index_change(e: &mut Engine, p: &Params, key: &str, title: &str, verb: &'static str, f: fn(&mut VcsRepo, &[&Path], &dyn Monitor) -> VcsResult<usize>) -> Reply {
     let mut repo = match open(e) {
         Ok(r) => r,
         Err(reply) => return reply,
     };
-    let path = p.str("path").unwrap_or_default();
-    if path.is_empty() {
+    let path = PathBuf::from(p.str("path").unwrap_or_default());
+    if path.as_os_str().is_empty() {
         return Reply::error("the path is empty (use . for the whole repository)");
     }
-    match f(&mut repo, &[Path::new(path)]) {
-        Ok(n) => Reply::text(format!("{verb} {n} file{}", if n == 1 { "" } else { "s" })),
-        Err(e) => fail(e),
-    }
+    let claim = match IndexClaim::new(&repo) {
+        Ok(c) => c,
+        Err(reply) => return reply,
+    };
+    e.run_job(
+        key,
+        title,
+        move |ctx| {
+            let out = f(&mut repo, &[path.as_path()], &Watch(ctx));
+            drop(claim);
+            out
+        },
+        move |e, out| match out {
+            Ok(Ok(n)) => {
+                let reply = Reply::text(format!("{verb} {n} file{}", if n == 1 { "" } else { "s" }));
+                if verb == "staged" { warn_unsaved(e, reply, Vec::new()) } else { reply }
+            }
+            Ok(Err(err)) => fail(err),
+            Err(err) => Reply::error(err),
+        },
+    )
 }
 
 fn commit(e: &mut Engine, p: &Params) -> Reply {
     let mut repo = match open(e) {
         Ok(r) => r,
+        Err(reply) => return reply,
+    };
+    let _claim = match IndexClaim::new(&repo) {
+        Ok(c) => c,
         Err(reply) => return reply,
     };
     match repo.commit(p.str("message").unwrap_or_default()) {
@@ -189,13 +253,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 
     let mut s = spec("git.stage", "Git Stage", "Stage the changes of a file or directory for the next commit.", vec![path_param()], "git.stage .");
     s.long = true;
-    r.register(s, Box::new(|e: &mut Engine, p: &Params| {
-        let reply = index_change(e, p, "staged", |r, paths| r.stage(paths));
-        if reply.is_error { reply } else { warn_unsaved(e, reply, Vec::new()) }
-    }))?;
+    r.register(s, Box::new(|e: &mut Engine, p: &Params| index_change(e, p, "git.stage", "Git stage", "staged", |r, paths, m| r.stage_with(paths, m))))?;
 
-    let s = spec("git.unstage", "Git Unstage", "Take the changes of a file or directory out of the next commit, leaving the files as they are.", vec![path_param()], "git.unstage .");
-    r.register(s, Box::new(|e: &mut Engine, p: &Params| index_change(e, p, "unstaged", |r, paths| r.unstage(paths))))?;
+    let mut s = spec("git.unstage", "Git Unstage", "Take the changes of a file or directory out of the next commit, leaving the files as they are.", vec![path_param()], "git.unstage .");
+    s.long = true;
+    r.register(s, Box::new(|e: &mut Engine, p: &Params| index_change(e, p, "git.unstage", "Git unstage", "unstaged", |r, paths, m| r.unstage_with(paths, m))))?;
 
     r.register(
         spec(

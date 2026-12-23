@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use ticad_engine::Engine;
 use ticad_engine::command::Params;
-use ticad_project::{Change, Vcs, VcsError, VcsRepo};
+use ticad_project::{Change, Monitor, Vcs, VcsError, VcsRepo};
 
 struct TempDir(PathBuf);
 
@@ -220,4 +220,115 @@ fn vcs_commit_warns_about_hooks_wherever_they_are() {
     repo.stage(&[Path::new(".")]).unwrap();
     let done = repo.commit("Add a hook").unwrap();
     assert!(done.warnings.iter().any(|w| w.contains("hooks")), "{:?}", done.warnings);
+}
+
+/// Records progress, and asks to stop from the `stop_after`th cancel check on.
+struct Watcher {
+    checks: std::cell::Cell<usize>,
+    stop_after: usize,
+    reports: std::cell::RefCell<Vec<(usize, usize)>>,
+}
+
+impl Watcher {
+    fn new(stop_after: usize) -> Watcher {
+        Watcher { checks: Default::default(), stop_after, reports: Default::default() }
+    }
+}
+
+impl Monitor for Watcher {
+    fn cancelled(&self) -> bool {
+        self.checks.set(self.checks.get() + 1);
+        self.checks.get() > self.stop_after
+    }
+
+    fn progress(&self, done: usize, total: usize) {
+        self.reports.borrow_mut().push((done, total));
+    }
+}
+
+#[test]
+fn vcs_status_in_steps_agrees_with_git() {
+    let names: Vec<String> = (0..150).map(|i| format!("lib/f{i:03}.txt")).collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), n.as_str())).collect();
+    files.extend([("top", "t"), ("swap", "file"), ("dir/inner/x", "x"), ("gone/y", "y"), (".gitignore", "*.log\nout/\n")]);
+    let (dir, mut repo) = committed("steps", &files);
+    let write = |name: &str| {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "changed").unwrap();
+    };
+    write("lib/f007.txt");
+    write("lib/f140.txt");
+    write("lib/new.txt");
+    write("fresh/deep/z.txt");
+    write("dir/inner/x.log");
+    write("out/built.txt");
+    write("dir/added");
+    repo.stage(&[Path::new("dir/added")]).unwrap();
+    git(&dir.0, &["rm", "-q", "lib/f003.txt"]);
+    std::fs::remove_file(dir.0.join("swap")).unwrap();
+    write("swap/now");
+    std::fs::remove_dir_all(dir.0.join("gone")).unwrap();
+
+    let watcher = Watcher::new(usize::MAX);
+    let ours: Vec<String> = repo
+        .status_with(&watcher)
+        .unwrap()
+        .into_iter()
+        .map(|f| {
+            let letter = |c: Option<Change>| match c {
+                None => ' ',
+                Some(Change::New) => 'A',
+                Some(Change::Modified) => 'M',
+                Some(Change::Deleted) => 'D',
+                _ => '!',
+            };
+            match (f.staged, f.unstaged) {
+                (None, Some(Change::New)) => format!("?? {}", f.path),
+                (s, u) => format!("{}{} {}", letter(s), letter(u), f.path),
+            }
+        })
+        .collect();
+    let out = git(&dir.0, &["status", "--porcelain", "--no-renames", "-uall"]);
+    let mut theirs: Vec<&str> = out.lines().collect();
+    theirs.sort_by_key(|line| &line[3..]);
+    assert_eq!(ours, theirs);
+
+    let reports = watcher.reports.borrow();
+    let total = reports[0].1;
+    assert!(total > 150 && reports.len() > 20, "{total} paths, {} reports", reports.len());
+    assert!(reports.windows(2).all(|w| w[0].0 <= w[1].0 && w[1].1 == total));
+    assert_eq!(reports.last(), Some(&(total, total)));
+}
+
+#[test]
+fn vcs_cancelled_operations_stop_and_leave_the_index_alone() {
+    let names: Vec<String> = (0..20).map(|i| format!("f{i:02}")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "1")).collect();
+    let (dir, mut repo) = committed("cancel", &files);
+    for name in &names {
+        std::fs::write(dir.0.join(name), "22").unwrap();
+    }
+    let all = [Path::new(".")];
+    let cancelled = |r: Result<(), VcsError>| assert!(matches!(r, Err(VcsError::Cancelled)), "{r:?}");
+
+    // Every point a cancel can arrive at, until the operation gets through.
+    let mut stops = 0;
+    while let Err(e) = repo.stage_with(&all, &Watcher::new(stops)) {
+        assert!(matches!(e, VcsError::Cancelled), "{e}");
+        assert_eq!(staged_names(&dir.0), "", "after {stops} checks");
+        stops += 1;
+    }
+    assert!(stops > 20, "{stops}");
+    assert_eq!(staged_names(&dir.0).lines().count(), 20);
+
+    cancelled(repo.status_with(&Watcher::new(3)).map(drop));
+    cancelled(repo.unstage_with(&all, &Watcher::new(stops - 1)).map(drop));
+    assert_eq!(staged_names(&dir.0).lines().count(), 20);
+    assert_eq!(repo.unstage_with(&all, &Watcher::new(usize::MAX)).unwrap(), 20);
+
+    repo.stage(&all).unwrap();
+    repo.commit("Second").unwrap();
+    cancelled(repo.log_with(1, &Watcher::new(0)).map(drop));
+    assert_eq!(repo.log_with(10, &Watcher::new(usize::MAX)).unwrap().len(), 2);
 }

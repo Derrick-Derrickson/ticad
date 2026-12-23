@@ -58,6 +58,8 @@ pub enum VcsError {
     NoSuchPath(PathBuf),
     NothingStaged,
     EmptyMessage,
+    /// The [`Monitor`] asked a long operation to stop.
+    Cancelled,
     /// A merge, rebase or similar is unfinished.
     OperationInProgress,
     NoIdentity,
@@ -73,6 +75,7 @@ impl fmt::Display for VcsError {
             VcsError::OutsideRepository(p) => write!(f, "{} is outside the repository", p.display()),
             VcsError::NoSuchPath(p) => write!(f, "no file to stage or unstage at {} (missing or ignored)", p.display()),
             VcsError::NothingStaged => write!(f, "nothing is staged"),
+            VcsError::Cancelled => write!(f, "cancelled"),
             VcsError::EmptyMessage => write!(f, "the commit message is empty"),
             VcsError::OperationInProgress => write!(f, "a merge, rebase or similar is unfinished; finish it with Git first"),
             VcsError::NoIdentity => write!(f, "set user.name and user.email in your Git configuration"),
@@ -85,7 +88,27 @@ impl std::error::Error for VcsError {}
 
 pub type VcsResult<T> = Result<T, VcsError>;
 
-/// One method per Git operation.
+/// Watches a long operation: it hears how far the walk has come and can stop it.
+pub trait Monitor {
+    /// True once the operation should stop with [`VcsError::Cancelled`].
+    fn cancelled(&self) -> bool;
+    /// `done` of `total` steps are finished. An operation with several walks restarts the count.
+    fn progress(&self, done: usize, total: usize);
+}
+
+/// The [`Monitor`] of an operation nothing watches.
+pub struct Unwatched;
+
+impl Monitor for Unwatched {
+    fn cancelled(&self) -> bool {
+        false
+    }
+
+    fn progress(&self, _done: usize, _total: usize) {}
+}
+
+/// One method per Git operation. The ones that walk the tree or the history take a [`Monitor`]
+/// in their `_with` form.
 pub trait Vcs {
     /// Opens the repository that holds `path`, searching its parent directories.
     fn open(path: &Path) -> VcsResult<Self>
@@ -98,16 +121,33 @@ pub trait Vcs {
     /// The root of the working tree.
     fn root(&self) -> &Path;
     /// Every file that differs from HEAD or is untracked, sorted by path.
-    fn status(&self) -> VcsResult<Vec<FileStatus>>;
+    fn status(&self) -> VcsResult<Vec<FileStatus>> {
+        self.status_with(&Unwatched)
+    }
+    /// [`Vcs::status`], watched.
+    fn status_with(&self, monitor: &dyn Monitor) -> VcsResult<Vec<FileStatus>>;
     /// Stages the changes to the files at or under `paths`; returns how many files were staged.
-    fn stage(&mut self, paths: &[&Path]) -> VcsResult<usize>;
+    fn stage(&mut self, paths: &[&Path]) -> VcsResult<usize> {
+        self.stage_with(paths, &Unwatched)
+    }
+    /// [`Vcs::stage`], watched. A cancelled call leaves the index as it was.
+    fn stage_with(&mut self, paths: &[&Path], monitor: &dyn Monitor) -> VcsResult<usize>;
     /// Returns the index entries at or under `paths` to HEAD, leaving the working tree alone;
     /// returns how many files were unstaged.
-    fn unstage(&mut self, paths: &[&Path]) -> VcsResult<usize>;
+    fn unstage(&mut self, paths: &[&Path]) -> VcsResult<usize> {
+        self.unstage_with(paths, &Unwatched)
+    }
+    /// [`Vcs::unstage`], watched. A cancelled call leaves the index as it was.
+    fn unstage_with(&mut self, paths: &[&Path], monitor: &dyn Monitor) -> VcsResult<usize>;
     /// Commits the index on the current branch.
     fn commit(&mut self, message: &str) -> VcsResult<Committed>;
     /// Up to `limit` commits reachable from HEAD, newest first, children before parents.
-    fn log(&self, limit: usize) -> VcsResult<Vec<CommitInfo>>;
+    fn log(&self, limit: usize) -> VcsResult<Vec<CommitInfo>> {
+        self.log_with(limit, &Unwatched)
+    }
+    /// [`Vcs::log`], watched. The length of the history is not known in advance, so it reports
+    /// no progress.
+    fn log_with(&self, limit: usize, monitor: &dyn Monitor) -> VcsResult<Vec<CommitInfo>>;
     /// The content of the file `path` in the commit `revision`.
     fn read_blob(&self, revision: &str, path: &Path) -> VcsResult<Vec<u8>>;
 }

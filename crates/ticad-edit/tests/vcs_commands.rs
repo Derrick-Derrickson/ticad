@@ -1,9 +1,12 @@
 //! The `git.*` commands through tl and the MCP server (T4.010, REQ_UI_240, ARCH_IO_007).
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+use ticad_core::jobs::{JobClass, Jobs};
 use ticad_edit::commands::registry;
 use ticad_engine::Engine;
+use ticad_engine::command::Params;
 use ticad_mcp::TicadServer;
 
 struct TempDir(PathBuf);
@@ -93,4 +96,38 @@ fn git_commands_warn_about_unsaved_edits_and_leave_the_history_alone() {
     tl(&mut e, "place.move U3 x=140 y=60");
     let r = ticad_dsl::exec_line(&mut e, "git.status").unwrap().reply;
     assert!(r.warning.is_some_and(|w| w.contains("unsaved")));
+}
+
+// req: REQ_UI_240
+#[test]
+fn vcs_long_commands_are_jobs_that_can_be_cancelled() {
+    let (dir, mut e) = project("jobs");
+    tl(&mut e, "git.init");
+    identity(&dir.0);
+    // One worker, held busy, so the command's job stays queued while the test looks at it.
+    let jobs = Arc::new(Jobs::new(1));
+    e.set_jobs(Arc::clone(&jobs));
+    let (release, held) = mpsc::channel::<()>();
+    let blocker = jobs.spawn(JobClass::Foreground, "test.blocker", move |_| held.recv());
+    let handle = ticad_engine::handle::EngineHandle::spawn(e);
+    let stage = handle.invoke("git.stage", Params::new().text("path", "."));
+
+    // The commit thread is free while the job waits, and will not commit half a stage.
+    let commit = handle.invoke("git.commit", Params::new().text("message", "too soon")).recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(commit.is_error && commit.text.contains("still changing the index"), "{}", commit.text);
+    let start = Instant::now();
+    while !jobs.cancel("git.stage") {
+        assert!(start.elapsed() < Duration::from_secs(60), "no git.stage job: {:?}", jobs.list());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    release.send(()).unwrap();
+    let _ = blocker.recv();
+    let r = stage.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert!(r.is_error && r.text == "cancelled", "{}", r.text);
+
+    let status = handle.invoke_wait("git.status", Params::new());
+    assert!(status.text.contains("?? pic_programmer.kicad_pcb"), "{}", status.text);
+    let staged = handle.invoke_wait("git.stage", Params::new().text("path", "."));
+    assert_eq!(staged.text, "staged 1 file");
+    let _ = handle.close_clean();
 }
