@@ -10,10 +10,21 @@ use ticad_model::{Point, Rect};
 
 const PITCH: i64 = 20_000;
 
+/// The software adapter, or the best one. The release run of scripts/perf_release.sh names the
+/// latter in `TICAD_STAGE_GPU` (empty: the best hardware one).
 fn pool(software: bool) -> Option<Arc<GpuPool>> {
-    let opened = if software { GpuPool::open_with_prefs(Some(device::SOFTWARE), &[]) } else { GpuPool::open() };
+    let named = std::env::var("TICAD_STAGE_GPU").ok();
+    let compute: Vec<String> = named.iter().cloned().collect();
+    let opened = if software {
+        GpuPool::open_with_prefs(Some(device::SOFTWARE), &[])
+    } else {
+        GpuPool::open_with_prefs(named.as_deref(), &compute)
+    };
     match opened {
-        Ok(pool) => Some(Arc::new(pool)),
+        Ok(pool) => {
+            eprintln!("stage adapter: {}", pool.render_info.name);
+            Some(Arc::new(pool))
+        }
         Err(e) => {
             assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no Vulkan adapter available (set TICAD_ALLOW_NO_ADAPTER=1 to skip): {e}");
             None

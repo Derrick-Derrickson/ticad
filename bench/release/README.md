@@ -24,7 +24,12 @@ drops that requirement: CPU load is still guarded, GPU load is not, and each of 
 | `latency-*` | `bench latency --gui`: input latency, idle and with the worker pool saturated | maximum, REQ_UI_281 |
 | `fps-*` | `bench fps`: pan and zoom tour of the reference board | slowest frame, REQ_UI_253 |
 | `scale-*` | `bench scale` of the reference board at 1, 2, 4 and 8 threads, workers pinned to physical cores | serial fraction and identity, REQ_UI_293 |
-| `gpu-*` | each GPU compute stage on and off, results compared | identity, REQ_UI_297 |
+| `gpu-*` | each GPU compute stage on and off on each GPU, results compared (DRC clearance on every board) | identity, REQ_UI_297 |
+
+The GPU stages are the `req_gpu_*` tests and the `gpu_drc` example. The script names the adapter to
+them in `TICAD_STAGE_GPU` (tests; unset, they use the software adapter) and `TICAD_COMPUTE_GPU`
+(example). A comparison that ran on no hardware adapter is `not measured`. These stages have no
+timing limit and no load guard.
 
 The limits are read from `docs/requirements/source/ui.md` each time a report is made. The scaling
 limit is REQ_UI_293's serial fraction; the speed-up at each count is printed beside it. On a machine

@@ -119,7 +119,7 @@ if [ -z "$BOARDS" ]; then
     else
         BOARDS="$TARGET/perf-release/refboard.kicad_pcb"
         mkdir -p "$TARGET/perf-release"
-        [ -f "$BOARDS" ] || "$TICAD" bench refboard "$BOARDS"
+        "$TICAD" bench refboard "$BOARDS"
         # The largest corpus board, when the corpus is present: real geometry for the latency probe.
         if [ -d corpus/boards ]; then
             largest=$(find -H corpus/boards -name '*.kicad_pcb' -exec wc -c {} + | grep -v ' total$' | sort -rn | head -n 1 | sed 's/^ *[0-9]* //')
@@ -166,19 +166,23 @@ measure() {
     printf 'kind %s\nboard %s\nexit %s\n' "$kind" "$(basename "$board")" "$rc" > "$dir/meta.txt"
 }
 
+# An adapter's name as part of a directory name (empty: the default adapter).
+slug() {
+    printf '%s' "${1:-default}" | tr ' /:()' '______'
+}
+
 # The GUI latency probe and the frame-rate tour of BOARD on one GPU (empty: the default).
 gpu_measurements() {
     board="$1" gpu="$2"
     stem=$(basename "$board" .kicad_pcb)
-    slug=$(printf '%s' "${gpu:-default}" | tr ' /:()' '______')
-    name="latency-$stem-$slug"
+    name="latency-$stem-$(slug "$gpu")"
     # shellcheck disable=SC2086
     measure "$name" latency "$board" "$GPU_QUIET" \
         "$TICAD" bench latency "$board" --gui ${gpu:+--gpu "$gpu"} $GPU_QUIET \
         --report "$RUN/$name/report.txt" --out "$RUN/$name/quiet"
     # REQ_UI_253 is about a large board: only the reference board is toured.
     if [ "$board" = "$REF" ]; then
-        name="fps-$stem-$slug"
+        name="fps-$stem-$(slug "$gpu")"
         # shellcheck disable=SC2086
         measure "$name" fps "$board" "$GPU_QUIET" \
             "$TICAD" bench fps "$board" ${gpu:+--gpu "$gpu"} $GPU_QUIET \
@@ -228,20 +232,47 @@ if [ -f "$RUN/$name/output.log" ]; then
     cp "$RUN/$name/output.log" "$RUN/$name/report.txt"
 fi
 
-# Each GPU compute stage on and off with a result comparison: the stages' own identity tests, and
-# the DRC clearance comparison on the reference board. Identity does not depend on timing, so these
-# wait for a quiet machine like every measurement but cannot be voided by load.
+# Each GPU compute stage on and off with a result comparison, on each GPU: the stages' own
+# identity tests, and the DRC clearance comparison on every board. TICAD_STAGE_GPU names the adapter
+# to the tests and TICAD_COMPUTE_GPU to the example; empty is the best hardware one. Identity does
+# not depend on timing, so these wait for a quiet machine but cannot be voided by load.
 gpu_stage() {
-    name="gpu-$1"
-    shift
-    measure "$name" gpu "$REF" "$SCALE_QUIET" env -u TICAD_ALLOW_NO_ADAPTER "$CARGO_CMD" "$@"
+    stage="$1" board="$2" gpu="$3"
+    shift 3
+    measure "gpu-$stage-$(slug "$gpu")" gpu "$board" "$SCALE_QUIET" env -u TICAD_ALLOW_NO_ADAPTER \
+        "TICAD_STAGE_GPU=$gpu" "TICAD_COMPUTE_GPU=$gpu" "$CARGO_CMD" "$@"
 }
-gpu_stage conn.touch test --release -p ticad-conn --test req_gpu_conn
-gpu_stage zone.cull-spoke-island test --release -p ticad-zone --test req_gpu_zone
-gpu_stage route.raster-field test --release -p ticad-route --test req_gpu_route
-gpu_stage place.score test --release -p ticad-engine --test req_gpu_place
-gpu_stage fab.layer_raster test --release -p ticad-fab --test req_gpu_output
-gpu_stage drc.clearance run --release -p ticad-drc --example gpu_drc -- "$REF"
+
+gpu_stages() {
+    gpu="$1"
+    for spec in conn.touch:ticad-conn:req_gpu_conn zone.cull-spoke-island:ticad-zone:req_gpu_zone \
+        route.raster-field:ticad-route:req_gpu_route place.score:ticad-engine:req_gpu_place \
+        fab.layer_raster:ticad-fab:req_gpu_output; do
+        stage=${spec%%:*}
+        spec=${spec#*:}
+        gpu_stage "$stage" "$REF" "$gpu" test --release -p "${spec%:*}" --test "${spec#*:}" -- --nocapture
+    done
+    # The generated reference board has no clearance violations: the corpus board gives the
+    # comparison something to differ in.
+    IFS="$NL"
+    for drc_board in $BOARDS; do
+        IFS="$IFS_WAS"
+        gpu_stage "drc.clearance-$(basename "$drc_board" .kicad_pcb)" "$drc_board" "$gpu" \
+            run --release -p ticad-drc --example gpu_drc -- "$drc_board"
+    done
+    IFS="$IFS_WAS"
+}
+
+if [ -z "$GPUS" ]; then
+    gpu_stages ""
+else
+    IFS="$NL"
+    for adapter in $GPUS; do
+        IFS="$IFS_WAS"
+        gpu_stages "$adapter"
+    done
+    IFS="$IFS_WAS"
+fi
 
 echo "complete yes" >> "$RUN/run.txt"
 rc=0

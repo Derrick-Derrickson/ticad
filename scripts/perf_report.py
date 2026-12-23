@@ -163,13 +163,31 @@ def scale_rows(name, report, cores, dry, lim):
     return rows
 
 
-def gpu_rows(name, log, exit_code):
+def software_adapter(name):
+    """As `ticad_gpu::device::kind_of_name` classifies it."""
+    return any(s in name.lower() for s in ("llvmpipe", "lavapipe", "swiftshader", "software", "softpipe"))
+
+
+def gpu_rows(name, log, exit_code, dry):
     what = f"{name}: GPU compute on and off"
     tests = [int(n) for n in re.findall(r"test result: ok\. (\d+) passed", log)]
     compared = re.findall(r"identical: (true|false)", log)
-    ran = bool(compared) if name.endswith("drc.clearance") else sum(tests) > 0
-    ok = exit_code == 0 and ran and "false" not in compared
-    return [(what, "same" if ok else f"differs or did not run (exit {exit_code})", "identical", PASS if ok else FAIL)]
+    ran = bool(compared) if name.startswith("gpu-drc.clearance") else sum(tests) > 0
+    if exit_code != 0 or not ran or "false" in compared:
+        return [(what, f"differs or did not run (exit {exit_code})", "identical", FAIL)]
+    adapters = sorted(set(re.findall(r"stage adapter: (.+?)\s*$", log, re.M)))
+    hardware = [a for a in adapters if not software_adapter(a)]
+    measured = "same"
+    # The violation count of each side, so that a comparison of two empty lists shows as one.
+    violations = re.search(r"gpu-all \S+ \((\d+)\)", log)
+    if violations:
+        measured += f", {violations[1]} violations"
+    # A dry run only proves that the stages run.
+    if dry:
+        return [(what, measured, "identical", PASS)]
+    if not hardware:
+        return [(what, measured + ", no hardware adapter named", "identical", NOT_MEASURED)]
+    return [(what, f"{measured} on {', '.join(hardware)}", "identical", PASS)]
 
 
 def measurement_rows(directory, dry, cores, unguarded, lim):
@@ -190,7 +208,7 @@ def measurement_rows(directory, dry, cores, unguarded, lim):
     elif kind == "scale":
         rows = scale_rows(name, report, cores, dry, lim)
     elif kind == "gpu":
-        return gpu_rows(name, log, exit_code)
+        return gpu_rows(name, log, exit_code, dry)
     else:
         return [(name, "measurement did not finish", "-", NOT_MEASURED)]
     rows = [timing_row(r, state, dry) for r in rows]

@@ -181,6 +181,31 @@ fn perf_report_flags_slow_frames_slow_scaling_and_differences() {
 }
 
 #[test]
+fn perf_report_does_not_count_a_software_stage_as_measured() {
+    let tmp = TmpDir::new("adapters");
+    write(&tmp.0.join("run.txt"), "dry_run 0\ncomplete yes\n");
+    let stage = |adapter: &str| {
+        let m = tmp.0.join("gpu-drc.clearance-ref-default");
+        write(&m.join("meta.txt"), "kind gpu\nboard ref.kicad_pcb\nexit 0\n");
+        write(
+            &m.join("output.log"),
+            &format!("stage adapter: {adapter}\n{adapter}: cpu 1ms (7), gpu-all 2ms (7) identical: true | gpu-caps 1ms identical: true\n"),
+        );
+    };
+    stage("llvmpipe (LLVM 20.1, 256 bits)");
+    let out = report(&tmp.0, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(77), "{text}");
+    assert!(row(&text, "gpu-drc.clearance").contains("| not measured |"), "{text}");
+
+    stage("AMD Radeon Graphics (RADV)");
+    let out = report(&tmp.0, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(row(&text, "gpu-drc.clearance").contains("same, 7 violations on AMD Radeon Graphics (RADV) | identical | pass |"), "{text}");
+}
+
+#[test]
 fn perf_release_dry_run_on_lavapipe() {
     let tmp = TmpDir::new("dry-run");
     // Stands in for cargo: the GPU stage tests are built and run by their own test targets, and a
@@ -188,7 +213,7 @@ fn perf_release_dry_run_on_lavapipe() {
     let cargo = tmp.0.join("cargo.sh");
     write(
         &cargo,
-        "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/cargo.log\"\necho 'identical: true | gpu-caps identical: true'\necho 'test result: ok. 3 passed; 0 failed'\n",
+        "#!/bin/sh\necho \"$TICAD_STAGE_GPU: $*\" >> \"$(dirname \"$0\")/cargo.log\"\necho 'identical: true | gpu-caps identical: true'\necho 'test result: ok. 3 passed; 0 failed'\n",
     );
     let out = Command::new("sh")
         .arg("-c")
@@ -225,6 +250,7 @@ fn perf_release_dry_run_on_lavapipe() {
     }
     let calls = std::fs::read_to_string(tmp.0.join("cargo.log")).unwrap();
     for stage in ["req_gpu_conn", "req_gpu_zone", "req_gpu_route", "req_gpu_place", "req_gpu_output", "gpu_drc"] {
-        assert!(calls.contains(stage), "{stage} was not run:\n{calls}");
+        let line = calls.lines().find(|l| l.contains(stage)).unwrap_or_else(|| panic!("{stage} was not run:\n{calls}"));
+        assert!(line.starts_with("software: "), "{stage} was not given the adapter:\n{calls}");
     }
 }

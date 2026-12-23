@@ -38,9 +38,16 @@ fn stripped(rel: &str) -> Board {
     b
 }
 
+/// The software adapter, or what `TICAD_STAGE_GPU` names (empty: the best hardware one), which
+/// the release run of scripts/perf_release.sh sets to measure on the machine's GPUs.
 fn pool_or_skip() -> Option<Arc<GpuPool>> {
-    match GpuPool::open_with_prefs(Some(device::SOFTWARE), &[]) {
-        Ok(pool) => Some(Arc::new(pool)),
+    let named = std::env::var("TICAD_STAGE_GPU").ok();
+    let compute: Vec<String> = named.iter().cloned().collect();
+    match GpuPool::open_with_prefs(Some(named.as_deref().unwrap_or(device::SOFTWARE)), &compute) {
+        Ok(pool) => {
+            eprintln!("stage adapter: {}", pool.render_info.name);
+            Some(Arc::new(pool))
+        }
         Err(e) => {
             assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no software Vulkan adapter available (set TICAD_ALLOW_NO_ADAPTER=1 to skip): {e}");
             None
