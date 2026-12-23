@@ -141,6 +141,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "lib.pin" => {
+            let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
+            assert!(!r.is_error, "setup lib.table_add: {}", r.text);
+            Params::new().text("library", "Mine")
+        }
+        "lib.unpin" => Params::new().text("library", "Mine"),
         "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
         id if id.starts_with("lib.") && id != "lib.search" => {
             // A library with one footprint and a second, empty one; deletes are permanent so that
