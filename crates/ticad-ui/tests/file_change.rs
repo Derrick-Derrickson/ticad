@@ -190,7 +190,7 @@ fn watch_indicator_stays_while_a_background_job_is_listed() {
     let dir = temp_board_dir("job-indicator");
     let pcb = create_saved_board(&dir, "demo.kicad_pcb");
 
-    let mut shell = HeadlessShell::new_with_live(
+    let mut shell = HeadlessShell::new_with_live_and_private_jobs(
         Some(pcb),
         [1280, 720],
         Live {

@@ -1,6 +1,7 @@
 //! Status bar and non-modal message bar API (T2.006, ARCH_UI_013, UIG-015, UIG-024,
 //! UIG-110, UIG-113 to UIG-116, UIG-133).
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use egui::{
@@ -398,6 +399,18 @@ impl StatusBarState {
         let total_width = ui.available_width().max(1.0);
         let (row_rect, _) = ui.allocate_exact_size(Vec2::new(total_width, tokens.row), egui::Sense::hover());
 
+        // Compact job progress is one job: the newest that is still wanted, so a superseded job
+        // that is winding down does not take the place of its replacement.
+        let compact_jobs = Cell::new(false);
+        let shown_jobs = || -> Vec<&JobProgress> {
+            if compact_jobs.get() {
+                let newest = self.jobs.iter().rfind(|j| !j.cancelled).or(self.jobs.last());
+                newest.into_iter().collect()
+            } else {
+                self.jobs.iter().collect()
+            }
+        };
+
         let right_item_widths = |journal: &Option<String>, sw: &Option<String>, live: &Option<String>| -> f32 {
             let mut widths: Vec<f32> = Vec::new();
             if let Some(t) = journal {
@@ -409,7 +422,7 @@ impl StatusBarState {
             if let Some(t) = live {
                 widths.push(measure_small_width(ui, tokens, t).ceil());
             }
-            for job in &self.jobs {
+            for job in shown_jobs() {
                 if !job.cancelled
                     && let Some(cl) = &cancel_label
                 {
@@ -431,8 +444,9 @@ impl StatusBarState {
         };
 
         // Drop non-UIG-015 indicators before any UIG-015 cell, but reclaim an empty delta
-        // spacer before hiding the live-mode indicator (permanent, UIG-024; background job
-        // progress must not push it out) or the recovery journal indicator on narrow windows.
+        // spacer before hiding the live-mode indicator or the recovery journal indicator on
+        // narrow windows. Background job progress is compacted before it can push out the
+        // live-mode indicator (permanent, UIG-024) or anything after it.
         let is_empty_cell =
             |item: &LeftItem| matches!(item, LeftItem::Fixed { text, .. } if text.is_empty());
         while left_needed(&left_items) > (total_width - right_item_widths(&journal_text, &sw_text, &live_text)).max(0.0) + 0.5 {
@@ -442,6 +456,8 @@ impl StatusBarState {
                 && let Some(empty_delta_idx) = left_items.iter().position(is_empty_cell)
             {
                 left_items.remove(empty_delta_idx);
+            } else if !self.jobs.is_empty() && !compact_jobs.get() {
+                compact_jobs.set(true);
             } else if live_text.is_some() {
                 live_text = None;
             } else if let Some(drop_idx) = left_items
@@ -606,7 +622,7 @@ impl StatusBarState {
                                 .color(tokens.accent),
                         );
                     }
-                    for job in &self.jobs {
+                    for job in shown_jobs() {
                         if !job.cancelled
                             && let Some(cl) = &cancel_label
                             && ui.small_button(cl).clicked()

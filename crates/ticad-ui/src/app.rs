@@ -98,6 +98,9 @@ pub struct ShellState {
     pub(crate) grid_settings: crate::overlays::GridSettingsHandle,
     pub(crate) hover_settings: crate::overlays::HoverSettingsHandle,
     pub(crate) hover_tracker: crate::overlays::HoverTrackerHandle,
+    /// Set by screenshot captures: the hover card waits on the wall clock, so whether it shows
+    /// would depend on how fast the machine is. The user's preference is left alone.
+    pub(crate) hover_card_suppressed: bool,
     pub fitted: bool,
     pub scrollbars: bool,
     pub rulers: bool,
@@ -416,6 +419,7 @@ impl ShellState {
             grid_settings,
             hover_settings,
             hover_tracker,
+            hover_card_suppressed: false,
             fitted: false,
             scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
             rulers: view_handle.as_ref().is_some_and(ViewHandle::rulers),
@@ -5208,6 +5212,23 @@ impl HeadlessShell {
             board,
             size,
             Live::default(),
+            None,
+            Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+            None,
+        )
+    }
+
+    /// [`Self::new_with_live`] with the isolated `Jobs` scheduler of
+    /// [`Self::new_with_private_jobs`].
+    pub fn new_with_live_and_private_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            board,
+            size,
+            live,
             None,
             Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
             None,
