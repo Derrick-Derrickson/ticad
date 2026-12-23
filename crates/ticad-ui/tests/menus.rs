@@ -165,8 +165,10 @@ fn menubar_has_guide_menus_in_order() {
 
     let mut prev_x = -1.0f32;
     for title in GUIDE_MENUS {
+        // The Route menu's name differs from the toolbox's Route tool (UIG-131).
+        let published = if title == "Route" { "Route menu" } else { title };
         let node = kit
-            .find_by_name(title)
+            .find_by_name(published)
             .unwrap_or_else(|| panic!("top-level menu {title:?} missing from menubar"));
         let bounds = node.bounds.expect("menu button has bounds");
         assert!(

@@ -1,11 +1,21 @@
 //! Footprint, padstack, and design-block libraries and resolution.
 
 pub mod identity;
+pub mod index;
 pub mod library;
+pub mod managed;
 pub mod pretty;
+pub mod provider;
+pub mod search;
 pub mod table;
 
 pub use identity::{identity_of, load_stamped, stamp_identity, RevisionSource};
+pub use index::{FootprintMeta, LibraryIndex, RefreshStats};
 pub use library::{FootprintLibs, LibError, LibId, Library};
+pub use managed::{
+    managed_entry, managed_location, Access, InMemoryLibrary, ItemRevision, LifecycleState, Lock, ManagedLibrary,
+    Permission, Principal, Usage, MANAGED_FORMAT,
+};
 pub use pretty::PrettyLibrary;
+pub use search::{Pattern, SearchFilters, SearchHit, search};
 pub use table::{EntryEdit, LibTable, ResolvedEntry, Resolver, TableEntry, TableError, TableScope};

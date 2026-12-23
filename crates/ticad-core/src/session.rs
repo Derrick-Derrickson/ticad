@@ -7,7 +7,7 @@ use crate::history::{EntryId, History, Kind, Payload, Touched};
 pub use crate::history::Entry;
 use crate::snapshot::{Latest, Part, Snapshot};
 use crate::ops::{self, BoardPart, ItemRef, Op, OpError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use ticad_geom::CopperIndex;
@@ -15,6 +15,9 @@ use ticad_model::{Board, Item, ItemKind};
 use ticad_sexpr::Sexpr;
 
 type Subscriber = (mpsc::Sender<Arc<ChangeSet>>, Option<Arc<dyn Fn() + Send + Sync>>);
+
+/// Why a read-only session refuses an edit.
+pub const READ_ONLY_REASON: &str = "Board is open read-only";
 
 pub struct Session {
     pub board: Board,
@@ -78,6 +81,13 @@ pub struct Session {
     ck_logs: BTreeMap<String, Option<Vec<Op>>>,
     /// A working copy was restored to an inherited checkpoint, so its log no longer describes it.
     log_foreign: bool,
+    /// Only review commits are accepted (see [`Session::set_read_only`]).
+    read_only: bool,
+    /// On a session over a snapshot, which has no history: the undo and redo answers of the
+    /// session the snapshot came from.
+    snapshot_moves: Option<(bool, bool)>,
+    /// History entries made of review commits only: a read-only session may undo and redo them.
+    review_entries: BTreeSet<EntryId>,
 }
 
 /// One commit made inside a scope: its flip payload and the net names it interned.
@@ -85,6 +95,8 @@ struct ScopedCommit {
     payload: Payload,
     nets: Vec<String>,
     touched: Touched,
+    /// Made by [`Session::apply_review`].
+    review: bool,
 }
 
 /// Bounding box of the geometry an op refers to on board `b` (None = unknown or everywhere).
@@ -134,6 +146,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::Bundles(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
@@ -170,6 +183,7 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::Bundles(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => false,
         Op::AddTrack(_)
@@ -307,6 +321,9 @@ impl Session {
             log: None,
             ck_logs: BTreeMap::new(),
             log_foreign: false,
+            read_only: false,
+            snapshot_moves: None,
+            review_entries: BTreeSet::new(),
         })
     }
 
@@ -369,6 +386,9 @@ impl Session {
             log: None,
             ck_logs: BTreeMap::new(),
             log_foreign: false,
+            read_only: false,
+            snapshot_moves: None,
+            review_entries: BTreeSet::new(),
         }
     }
 
@@ -415,6 +435,9 @@ impl Session {
             log: Some(Vec::new()),
             ck_logs: self.checkpoints.keys().map(|k| (k.clone(), None)).collect(),
             log_foreign: false,
+            read_only: self.read_only,
+            snapshot_moves: None,
+            review_entries: BTreeSet::new(),
         }
     }
 
@@ -472,6 +495,9 @@ impl Session {
             log: None,
             ck_logs: BTreeMap::new(),
             log_foreign: false,
+            read_only: snap.read_only.is_some(),
+            snapshot_moves: snap.read_only,
+            review_entries: BTreeSet::new(),
         }
     }
 
@@ -588,8 +614,56 @@ impl Session {
         self.rev != self.saved_rev
     }
 
+    /// Make the session read-only: from now on the commit layer refuses every change except
+    /// review commits ([`Session::apply_review`]), with [`READ_ONLY_REASON`]. There is no way
+    /// back: an editable session is a new one, so no command can clear the flag.
+    pub fn set_read_only(&mut self) {
+        self.read_only = true;
+        self.publish_read_only();
+    }
+
+    /// Readers on other threads ask the registry over the snapshot, so it carries the flag.
+    fn publish_read_only(&self) {
+        if self.read_only {
+            self.latest.set_read_only((self.undo_allowed(), self.redo_allowed()));
+        }
+    }
+
+    /// Whether only review commits are accepted.
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// May [`Session::undo`] move the history? On a read-only session only over a review entry.
+    pub fn undo_allowed(&self) -> bool {
+        if let Some((undo, _)) = self.snapshot_moves {
+            return undo;
+        }
+        !self.read_only || self.hist.applied().checked_sub(1).is_some_and(|i| self.is_review_entry(i))
+    }
+
+    /// May [`Session::redo`] move the history? On a read-only session only over a review entry.
+    pub fn redo_allowed(&self) -> bool {
+        if let Some((_, redo)) = self.snapshot_moves {
+            return redo;
+        }
+        !self.read_only || (self.hist.redo_len() > 0 && self.is_review_entry(self.hist.applied()))
+    }
+
+    fn is_review_entry(&self, i: usize) -> bool {
+        self.review_entries.contains(&self.hist.commit(i).entry.id)
+    }
+
+    fn refuse_if_read_only(&self) -> Result<(), SessionError> {
+        if self.read_only {
+            return Err(SessionError(READ_ONLY_REASON.into()));
+        }
+        Ok(())
+    }
+
     /// Re-read the project rules (`.kicad_pro` netclasses, `.kicad_dru`) next to the board.
     pub fn reload_rules(&mut self) -> Result<(), SessionError> {
+        self.refuse_if_read_only()?;
         if self.log.is_some() {
             return Err(SessionError("the project rules cannot be re-read on a working copy".into()));
         }
@@ -650,7 +724,7 @@ impl Session {
         }
         let prev_user = self.user;
         self.user = author;
-        let res = self.commit(Some(title), ops, true);
+        let res = self.commit(Some(title), ops, true, false);
         self.user = prev_user;
         res?;
         if removed_nets > 0 {
@@ -663,25 +737,36 @@ impl Session {
 
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group, false)
+        self.commit(None, group, false, false)
     }
 
     /// Apply a group of ops atomically, overriding object locks (for authorized system commands
     /// such as netlist updates).
     pub fn apply_with_lock_override(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group, true)
+        self.commit(None, group, true, false)
     }
 
     /// Apply a group of ops atomically as one history entry with the given title (the command).
     /// Inside a commit scope the scope names the entry and this title is not used.
     pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(Some(title), group, false)
+        self.commit(Some(title), group, false, false)
     }
 
-    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, override_lock: bool) -> Result<(), SessionError> {
+    /// Like [`Session::apply_named`], for a commit of the review kind (comments, review records
+    /// and markup, which leave the design as it is). A read-only session accepts these.
+    pub fn apply_review(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
+        self.commit(Some(title), group, false, true)
+    }
+
+    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, override_lock: bool, review: bool) -> Result<(), SessionError> {
         // Nothing to change (a refill that found no difference): no revision and no undo step.
         if group.is_empty() {
             return Ok(());
+        }
+        if !review && let Err(e) = self.refuse_if_read_only() {
+            // As for a locked object: the names interned for this commit go with it.
+            self.board.truncate_nets(self.net_mark);
+            return Err(e);
         }
         let (inv, mut changes) = self.apply_group(group, override_lock)?;
         let nets = self.new_net_names();
@@ -690,9 +775,12 @@ impl Session {
         changes.author = self.user;
         changes.added_nets = nets.clone();
         if self.scope_depth > 0 {
-            self.scope.push(ScopedCommit { payload: Payload::Ops(inv), nets, touched: touched_of(&changes) });
+            self.scope.push(ScopedCommit { payload: Payload::Ops(inv), nets, touched: touched_of(&changes), review });
         } else {
-            self.hist.push(resolved_title, self.user, inv, nets, touched_of(&changes), Kind::Change);
+            let id = self.hist.push(resolved_title, self.user, inv, nets, touched_of(&changes), Kind::Change);
+            if review {
+                self.review_entries.insert(id);
+            }
         }
         self.touch(changes);
         Ok(())
@@ -765,9 +853,13 @@ impl Session {
             let c = self.hist.commit(i);
             (c.entry.id, c.entry.title.clone())
         };
+        let review = self.review_entries.contains(&id);
+        if !review {
+            self.refuse_if_read_only()?;
+        }
         self.check_clashes(i, user, &format!("undo user {user}'s change '{title}'"))?;
         let flip = self.hist.flip_payload(i);
-        self.commit_flip(user, flip, format!("Undo {title}"), Kind::Undo(id))?;
+        self.commit_flip(user, flip, format!("Undo {title}"), Kind::Undo(id), review)?;
         Ok(true)
     }
 
@@ -780,11 +872,15 @@ impl Session {
             let c = self.hist.commit(i);
             (c.entry.id, c.entry.title.clone())
         };
+        let review = self.review_entries.contains(&id);
+        if !review {
+            self.refuse_if_read_only()?;
+        }
         let base = title.strip_prefix("Undo ").unwrap_or(&title).to_owned();
         self.check_clashes(i, user, &format!("redo user {user}'s change '{base}'"))?;
         // The undo's flip operations are the ones that apply its reverted edit again.
         let flip = self.hist.flip_payload(i);
-        self.commit_flip(user, flip, format!("Redo {base}"), Kind::Redo(id))?;
+        self.commit_flip(user, flip, format!("Redo {base}"), Kind::Redo(id), review)?;
         Ok(true)
     }
 
@@ -806,7 +902,7 @@ impl Session {
 
     /// Apply the stored flip payload of a per-user undo or redo all or nothing, and record the
     /// result as a commit by `user` of kind `kind`. The board is unchanged when this fails.
-    fn commit_flip(&mut self, user: u32, flip: Payload, title: String, kind: Kind) -> Result<(), SessionError> {
+    fn commit_flip(&mut self, user: u32, flip: Payload, title: String, kind: Kind, review: bool) -> Result<(), SessionError> {
         match flip {
             Payload::WholeBoard(b) => {
                 self.board.truncate_nets(self.net_mark);
@@ -826,7 +922,10 @@ impl Session {
                 changes.title = title.clone();
                 changes.author = user;
                 changes.added_nets = nets.clone();
-                self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
+                let id = self.hist.push(title, user, inv, nets, touched_of(&changes), kind);
+                if review {
+                    self.review_entries.insert(id);
+                }
                 self.touch(changes);
                 Ok(())
             }
@@ -890,6 +989,7 @@ impl Session {
             );
             return;
         }
+        let review = commits.iter().all(|c| c.review);
         let mut inv = Vec::new();
         let mut nets = Vec::new();
         let mut touched = Touched::default();
@@ -904,7 +1004,11 @@ impl Session {
                 inv.extend(ops);
             }
         }
-        self.hist.push(title.to_owned(), self.user, inv, nets, touched, Kind::Change);
+        let id = self.hist.push(title.to_owned(), self.user, inv, nets, touched, Kind::Change);
+        if review {
+            self.review_entries.insert(id);
+        }
+        self.publish_read_only();
     }
 
     /// Close a scope opened by [`Session::begin_scope`] whose command failed: the commits made
@@ -961,7 +1065,11 @@ impl Session {
     }
 
     /// Replace the whole board (e.g. accepting an agent's branch) as one revision.
-    pub fn replace_board(&mut self, b: Board) {
+    /// False, leaving the board as it was, on a read-only session.
+    pub fn replace_board(&mut self, b: Board) -> bool {
+        if self.read_only {
+            return false;
+        }
         self.scope.clear();
         self.board = b;
         self.net_mark = self.board.nets.len();
@@ -970,10 +1078,15 @@ impl Session {
         ticad_model::annot::table_gen::refresh_all(&mut self.board);
         self.hist.clear();
         self.touch_whole_board();
+        true
     }
 
     /// Replace the whole board as one undoable history entry (REQ_UI_185, REQ_UI_186).
-    pub fn replace_board_undoable(&mut self, title: &str, b: Board) {
+    /// False, leaving the board as it was, on a read-only session.
+    pub fn replace_board_undoable(&mut self, title: &str, b: Board) -> bool {
+        if self.read_only {
+            return false;
+        }
         let old_board = std::mem::replace(&mut self.board, b);
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -984,6 +1097,7 @@ impl Session {
                 payload: Payload::WholeBoard(Box::new(old_board)),
                 nets: Vec::new(),
                 touched: Touched::whole(),
+                review: false,
             });
         } else {
             self.hist.push_payload(
@@ -997,6 +1111,7 @@ impl Session {
         }
         let c = self.whole_board_changeset(title.to_owned(), self.user);
         self.touch(c);
+        true
     }
 
     /// Mark the current revision as matching the saved file on disk.
@@ -1065,7 +1180,7 @@ impl Session {
 
     pub fn undo(&mut self) -> bool {
         // Commits held by an open scope are not in the history yet.
-        if !self.scope.is_empty() {
+        if !self.scope.is_empty() || !self.undo_allowed() {
             return false;
         }
         let Some((i, payload, nets)) = self.hist.step_back() else { return false };
@@ -1096,7 +1211,7 @@ impl Session {
     }
 
     pub fn redo(&mut self) -> bool {
-        if !self.scope.is_empty() {
+        if !self.scope.is_empty() || !self.redo_allowed() {
             return false;
         }
         let Some((i, payload, nets)) = self.hist.step_forward() else { return false };
@@ -1134,6 +1249,11 @@ impl Session {
             return false;
         }
         let Some(target) = self.hist.index_of(id).map(|i| i + 1) else { return false };
+        // All or nothing: a read-only session crosses review entries only.
+        let applied = self.hist.applied();
+        if self.read_only && !(applied.min(target)..applied.max(target)).all(|i| self.is_review_entry(i)) {
+            return false;
+        }
         while self.hist.applied() > target {
             self.undo();
         }
@@ -1166,7 +1286,9 @@ impl Session {
         self.rev += 1;
         changes.rev = self.rev;
         self.dirty.push((self.rev, changes.area));
-        self.latest.store(Arc::new(Snapshot::new(self.rev, Arc::new(self.board.clone()))));
+        let mut snap = Snapshot::new(self.rev, Arc::new(self.board.clone()));
+        snap.read_only = self.read_only.then(|| (self.undo_allowed(), self.redo_allowed()));
+        self.latest.store(Arc::new(snap));
         if self.dirty.len() > 4096 {
             let cut = self.dirty.len() - 2048;
             self.dirty_floor = self.dirty[cut - 1].0;
@@ -1196,6 +1318,7 @@ impl Session {
     }
 
     pub fn restore(&mut self, name: &str) -> Result<(), SessionError> {
+        self.refuse_if_read_only()?;
         let b = self.checkpoints.get(name).ok_or_else(|| SessionError(format!("no checkpoint '{name}'")))?;
         self.scope.clear();
         if self.log.is_some() {
