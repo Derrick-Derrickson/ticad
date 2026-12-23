@@ -56,7 +56,7 @@ use ticad_drc::courtyard::{courtyard_box, courtyard_shape, shapes_overlap, Court
 pub use ticad_drc::courtyard::{courtyard_gaps, CourtyardGap, Hit, Trial};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
-use ticad_route::{Outcome, Route, Start};
+use ticad_route::{Outcome, PairRoute, Route, Start};
 pub use ticad_route::{arc_corner, layer_change, sizes, ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
 /// How long a query waits for a pipeline stage before it reports a stall.
@@ -93,6 +93,7 @@ pub mod place_auto;
 pub mod place_region;
 pub mod reuse;
 pub mod room_move;
+mod route_pair;
 pub mod setup;
 pub mod shape_boolean;
 pub mod silk;
@@ -215,6 +216,8 @@ pub struct Engine {
     gpu: Option<Gpu>,
     scene: Option<(u64, Arc<Board>, Arc<GpuScene>)>,
     pub route: Option<Route>,
+    /// The differential pair route in progress. At most one of `route` and this is set.
+    pub pair_route: Option<PairRoute>,
     pub tokens: TokenModel,
     pub route_image: RouteImage,
     pub route_settings: ticad_route::RouteSettings,
@@ -390,7 +393,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -1035,6 +1038,8 @@ impl Engine {
     }
 
     pub fn persist_route_to_journal(&self) {
+        // A pair route (`pair_route`) has no serialised form yet: it is not written to the
+        // journal, so it is not resumed after a crash (the board itself is recovered as usual).
         #[derive(serde::Serialize)]
         enum RouteToolEnvelope {
             Route(ticad_route::session_state::RouteSessionState),
@@ -1055,7 +1060,8 @@ impl Engine {
     }
 
     pub(crate) fn discard_route(&mut self) {
-        if self.route.take().is_some() {
+        let single = self.route.take().is_some();
+        if self.pair_route.take().is_some() || single {
             self.clear_tool_state_in_journal();
         }
     }
@@ -1063,7 +1069,7 @@ impl Engine {
     /// Whether a route session is currently active on this engine (including one resumed from a
     /// recovery journal).
     pub fn has_active_route(&self) -> bool {
-        self.route.is_some()
+        self.route.is_some() || self.pair_route.is_some()
     }
 
     /// Number of fixed segments in the active route session, if any.
@@ -2556,7 +2562,7 @@ impl Engine {
     /// Route the remaining connections automatically, ripping up and re-routing other nets'
     /// tracks where a connection has no free path (`rip`). One undoable change.
     pub fn finish(&mut self, secs: f64, rip: bool) -> R<String> {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Err(EngineError("a route is active: commit (.) or abort (x) it first".into()));
         }
         let b = self.board()?.clone();
@@ -2573,7 +2579,7 @@ impl Engine {
     /// board, and its result is applied on the commit thread when it finishes. If the board moved
     /// on meanwhile nothing is applied: the routes were made for another board.
     pub fn finish_reply(&mut self, secs: f64, rip: bool) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let (board, rev) = match self.s() {
@@ -2590,7 +2596,7 @@ impl Engine {
             },
             move |e, (f, took)| {
                 let same_board = e.s().is_ok_and(|s| s.rev() == rev);
-                if !same_board || e.route.is_some() {
+                if !same_board || e.has_active_route() {
                     return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
                 }
                 text_reply(e.finish_apply(f, took))
@@ -2683,7 +2689,7 @@ impl Engine {
         selection: &[String],
         effort: ticad_route::OptimiserEffort,
     ) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let generated_uuids = match self.s() {
@@ -2712,7 +2718,7 @@ impl Engine {
                 })
             },
             move |e, ops| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && !e.has_active_route();
                 if !same_board {
                     return Reply::error("the board changed while route.optimise ran, so nothing was changed: run route.optimise again");
                 }
@@ -2737,7 +2743,7 @@ impl Engine {
         free_angle: bool,
         conflict_override: Option<ticad_route::ConflictMode>,
     ) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let item_trimmed = item.trim();
@@ -2778,7 +2784,7 @@ impl Engine {
                 })
             },
             move |e, ops| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && !e.has_active_route();
                 if !same_board {
                     return Reply::error("the board changed while route.drag ran, so nothing was changed: run route.drag again");
                 }
@@ -2809,7 +2815,7 @@ impl Engine {
         via_size: Option<Nm>,
         via_drill: Option<Nm>,
     ) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let target_trimmed = target.trim();
@@ -2857,7 +2863,7 @@ impl Engine {
                 })
             },
             move |e, res| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && !e.has_active_route();
                 if !same_board {
                     return Reply::error("the board changed while via.fence ran, so nothing was changed: run via.fence again");
                 }
@@ -2891,7 +2897,7 @@ impl Engine {
         via_drill: Option<Nm>,
         layers: Option<&str>,
     ) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let net_trimmed = net.trim();
@@ -2948,7 +2954,7 @@ impl Engine {
                 })
             },
             move |e, res| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && !e.has_active_route();
                 if !same_board {
                     return Reply::error("the board changed while via.stitch ran, so nothing was changed: run via.stitch again");
                 }
@@ -2981,7 +2987,7 @@ impl Engine {
         via_drill: Option<Nm>,
         net: Option<&str>,
     ) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let group_trimmed = group.trim();
@@ -3008,7 +3014,7 @@ impl Engine {
                 })
             },
             move |e, res| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && e.route.is_none();
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev) && !e.has_active_route();
                 if !same_board {
                     return Reply::error("the board changed while via.stitch_edit ran, so nothing was changed");
                 }
@@ -3031,7 +3037,7 @@ impl Engine {
 
     /// Remove a stitching group and all of its vias in one commit.
     pub fn via_stitch_remove_reply(&mut self, group: &str) -> Reply {
-        if self.route.is_some() {
+        if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
         let group_trimmed = group.trim();
@@ -4510,14 +4516,14 @@ impl Engine {
         if let Some((r, b, s)) = &self.scene
             && *r == rev
             && Arc::ptr_eq(b, &snap.board)
-            && self.route.is_none()
+            && !self.has_active_route()
         {
             return Ok(s.clone());
         }
         let gpu = self.gpu()?;
         // Include the pending route so the model sees what it is drawing.
         let mut b = (*snap.board).clone();
-        if let Some(r) = &self.route {
+        for r in self.route.iter().chain(self.pair_route.iter().flat_map(|p| p.routes())) {
             r.tracks.iter().cloned().for_each(|t| {
                 b.tracks.push(t);
             });
@@ -4526,7 +4532,7 @@ impl Engine {
             });
         }
         let s = Arc::new(gpu.upload(&Scene::build(&b, ticad_model::font::FontDb::system())));
-        if self.route.is_none() {
+        if !self.has_active_route() {
             self.scene = Some((rev, snap.board.clone(), s.clone()));
         }
         Ok(s)
@@ -4548,7 +4554,7 @@ impl Engine {
         let b = self.board()?;
         let mut req = req.clone();
         if req.active.is_none() {
-            req.active = self.route.as_ref().map(|r| r.layer);
+            req.active = self.route_active_layer();
         }
         let v = req.resolve(b, &self.tokens);
         let mut img = gpu.render(&scene, &v);
@@ -4557,8 +4563,8 @@ impl Engine {
         for (p, label) in markers {
             overlay::draw_marker(&mut img, &v, (to_mm(p.x), to_mm(p.y)), [255, 255, 0], Some(label));
         }
-        if let Some(r) = &self.route {
-            overlay::draw_marker(&mut img, &v, (to_mm(r.head.x), to_mm(r.head.y)), [0, 255, 255], if req.labels { Some("head") } else { None });
+        if let Some(head) = self.route_head() {
+            overlay::draw_marker(&mut img, &v, (to_mm(head.x), to_mm(head.y)), [0, 255, 255], if req.labels { Some("head") } else { None });
         }
         let heat_note = if req.heat { Some(draw_heat(&mut img, &v, b)) } else { None };
         if req.labels {
@@ -4625,6 +4631,7 @@ impl Engine {
             mm(r.via_drill),
             self.route_targets(b, &r)?
         );
+        self.pair_route = None;
         self.route = Some(r);
         self.route_reply(msg, false)
     }
@@ -4653,7 +4660,7 @@ impl Engine {
             self.persist_route_to_journal();
         }
         if self.route_image.terse && !is_error {
-            let Some(h) = self.route.as_ref().map(|r| r.head) else { return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error }) };
+            let Some(h) = self.route_head() else { return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error }) };
             if !self.route_image.enabled {
                 return Ok(Reply { text: String::new(), png: None, warning: None, indicator: None, is_error });
             }
@@ -4673,7 +4680,7 @@ impl Engine {
         if !self.route_image.enabled {
             return Ok(Reply { text: msg, png: None, warning: None, indicator: None, is_error });
         }
-        let head = self.route.as_ref().map(|r| r.head);
+        let head = self.route_head();
         let mut rep = match head {
             Some(h) => {
                 let sz = self.route_image.size_mm;
@@ -4692,6 +4699,9 @@ impl Engine {
     }
 
     pub fn route_to_pad(&mut self, spec: &str) -> R<Reply> {
+        if self.pair_route.is_some() {
+            return self.pair_step(|p| p.to_pads(spec));
+        }
         let b = self.board()?;
         // Several pads share the number (e.g. a switch's two "1" pads): without /K, the nearest.
         let all = b.find_pads(spec);
@@ -4714,6 +4724,9 @@ impl Engine {
     }
 
     pub fn route_to_pt(&mut self, p: Point) -> R<Reply> {
+        if self.pair_route.is_some() {
+            return self.pair_step(|pair| pair.to(p));
+        }
         let ix = self.item_index()?;
         let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
@@ -4753,6 +4766,9 @@ impl Engine {
     /// everything as one undo step (or reject if any repair fails).
     pub fn route_to_shove(&mut self, x: f64, y: f64) -> R<Reply> {
         let target = Point::mm(x, y);
+        if self.pair_route.is_some() {
+            return self.pair_shove_to(target);
+        }
         let ix = self.item_index()?;
         let idx = ix.copper();
         let b = self.session.as_ref().unwrap().board.clone();
@@ -4922,6 +4938,20 @@ impl Engine {
             Some(name) => Some(self.layer(name)?),
             None => None,
         };
+        if let Some(pair) = &self.pair_route {
+            if structure.is_some_and(|n| !n.trim().is_empty()) {
+                return Ok(Reply::error("via structures are not available while routing a pair"));
+            }
+            let target = match l {
+                Some(id) => id,
+                None => self
+                    .board()?
+                    .route_layer_pairs
+                    .toggle_target(pair.layer())
+                    .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
+            };
+            return self.pair_step(|p| p.via(target));
+        }
         let ix = self.item_index()?;
         let idx = ix.copper();
         let s = self.session.as_ref().unwrap();
@@ -5123,11 +5153,15 @@ impl Engine {
         }
         let r = self.variants.swap_remove(i);
         self.variants.clear();
+        self.pair_route = None;
         self.route = Some(r);
         self.route_reply(format!("variant {i} is now the active route; commit with route_commit / '.'"), false)
     }
 
     pub fn route_undo(&mut self, n: usize) -> R<Reply> {
+        if self.pair_route.is_some() {
+            return self.pair_undo(n);
+        }
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
         let k = r.undo(n);
         let m = format!("undid {k} step(s); head {} on {}", r.head, r.layer);
@@ -5135,6 +5169,9 @@ impl Engine {
     }
 
     pub fn route_commit(&mut self) -> R<String> {
+        if self.pair_route.is_some() {
+            return self.pair_commit();
+        }
         if self.route.as_ref().is_some_and(|r| r.pending_len() == 0) {
             return Err(EngineError("nothing to commit: the route has no segments yet (add with route_to, or route_abort)".into()));
         }
@@ -5154,6 +5191,10 @@ impl Engine {
     }
 
     pub fn route_abort(&mut self) -> R<String> {
+        if let Some(p) = self.pair_route.take() {
+            self.clear_tool_state_in_journal();
+            return Ok(format!("route aborted ({} pending steps discarded)", p.pending_len()));
+        }
         Ok(match self.route.take() {
             Some(r) => {
                 self.clear_tool_state_in_journal();

@@ -111,6 +111,7 @@ route.mode
 route.next_mode
 route.optimise
 route.options
+route.pair
 route.pick
 route.shove
 route.to

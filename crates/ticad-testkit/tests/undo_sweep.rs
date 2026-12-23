@@ -57,6 +57,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("history.", "history command: it lists or jumps through the history"),
     ("route.arc_radius", "adjusts the interactive route-session arc radius without changing the board or history"),
     ("route.begin", "starts an interactive route, which the history does not hold: the sweep does not leave a route open"),
+    ("route.pair", "starts an interactive pair route, which the history does not hold: the sweep does not leave a route open"),
     ("tool.back", "steps back an active interactive tool or route, which the sweep does not start"),
 ];
 
