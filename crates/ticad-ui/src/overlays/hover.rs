@@ -568,12 +568,43 @@ pub fn show_hover_card(
     tracker.last_card_size = Some(area_resp.response.rect.size());
 }
 
+#[derive(Clone, PartialEq)]
+struct NetHoverWorkerKey {
+    rev: u64,
+    board_ptr: usize,
+    net: NetId,
+    cursor: Point,
+    visible: Option<(Nm, Nm, Nm, Nm)>,
+    max_items: usize,
+    color: OverlayColor,
+}
+
 /// Canvas overlay provider that outlines the hovered object or its net (`REQ_UI_133`, `UIG-049`).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone)]
 pub struct HoverProvider {
     settings: HoverSettingsHandle,
     tracker: Option<HoverTrackerHandle>,
     appearance: Option<AppearanceHandle>,
+    worker: Arc<crate::overlays::OverlayWorker<NetHoverWorkerKey>>,
+}
+
+impl std::fmt::Debug for HoverProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HoverProvider")
+            .field("settings", &self.settings)
+            .finish()
+    }
+}
+
+impl Default for HoverProvider {
+    fn default() -> Self {
+        Self {
+            settings: HoverSettingsHandle::default(),
+            tracker: None,
+            appearance: None,
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
+        }
+    }
 }
 
 impl HoverProvider {
@@ -586,6 +617,7 @@ impl HoverProvider {
             settings,
             tracker: None,
             appearance: None,
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -598,6 +630,7 @@ impl HoverProvider {
             settings,
             tracker: Some(tracker),
             appearance: Some(appearance),
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -621,6 +654,14 @@ impl HoverProvider {
 }
 
 impl OverlayProvider for HoverProvider {
+    fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.worker.set_wake(wake);
+    }
+
+    fn is_pending(&self) -> bool {
+        self.worker.is_pending()
+    }
+
     fn build(
         &self,
         snapshot: &Snapshot,
@@ -680,15 +721,59 @@ impl OverlayProvider for HoverProvider {
                 if let Some(net) = item_net(board, candidate.id)
                     && net.0 != 0
                 {
-                    emit_net_outlines(
-                        board,
-                        net,
-                        cursor.raw,
-                        visible,
-                        settings.max_net_items,
-                        color,
-                        out,
-                    );
+                    let board_items = board.tracks.len()
+                        + board.vias.len()
+                        + board.footprints.len()
+                        + board.zones.len();
+                    if board_items <= 1024 {
+                        emit_net_outlines(
+                            board,
+                            net,
+                            cursor.raw,
+                            visible,
+                            settings.max_net_items,
+                            color,
+                            out,
+                            true,
+                        );
+                    } else {
+                        let key = NetHoverWorkerKey {
+                            rev: snapshot.rev,
+                            board_ptr: Arc::as_ptr(&snapshot.board) as usize,
+                            net,
+                            cursor: cursor.raw,
+                            visible: visible
+                                .as_ref()
+                                .map(|r| (r.min.x, r.min.y, r.max.x, r.max.y)),
+                            max_items: settings.max_net_items,
+                            color,
+                        };
+                        let snap_clone = snapshot.clone();
+                        let cursor_raw = cursor.raw;
+                        let max_items = settings.max_net_items;
+                        if let Some(cached) = self.worker.get_or_request_matching(
+                            key,
+                            |prev_key| prev_key.net == net,
+                            move || {
+                                let mut list = OverlayList::new();
+                                emit_net_outlines(
+                                    &snap_clone.board,
+                                    net,
+                                    cursor_raw,
+                                    visible,
+                                    max_items,
+                                    color,
+                                    &mut list,
+                                    false,
+                                );
+                                list
+                            },
+                        ) {
+                            out.primitives.extend(cached.primitives);
+                        } else {
+                            emit_item_outline(board, candidate.id, color, out);
+                        }
+                    }
                 } else {
                     emit_item_outline(board, candidate.id, color, out);
                 }
@@ -777,6 +862,7 @@ enum NetOutlineItem<'a> {
     Zone(&'a ticad_model::board::Zone),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn emit_net_outlines(
     board: &Board,
     net: NetId,
@@ -785,6 +871,7 @@ fn emit_net_outlines(
     max_items: usize,
     color: OverlayColor,
     out: &mut OverlayList,
+    record_ui: bool,
 ) {
     if max_items == 0 {
         return;
@@ -792,6 +879,9 @@ fn emit_net_outlines(
     let mut candidates: Vec<(i128, NetOutlineItem<'_>)> = Vec::new();
 
     for t in &board.tracks {
+        if record_ui {
+            crate::latency::record_ui_item_visit(1);
+        }
         if t.net != net {
             continue;
         }
@@ -803,6 +893,9 @@ fn emit_net_outlines(
     }
 
     for v in &board.vias {
+        if record_ui {
+            crate::latency::record_ui_item_visit(1);
+        }
         if v.net != net {
             continue;
         }
@@ -818,6 +911,9 @@ fn emit_net_outlines(
     }
 
     for fp in board.footprints.iter() {
+        if record_ui {
+            crate::latency::record_ui_item_visit(1);
+        }
         for p in &fp.pads {
             if p.net != net {
                 continue;
@@ -831,6 +927,9 @@ fn emit_net_outlines(
     }
 
     for z in &board.zones {
+        if record_ui {
+            crate::latency::record_ui_item_visit(1);
+        }
         if z.net != net || z.outline.is_empty() {
             continue;
         }
@@ -1179,8 +1278,7 @@ fn summarize_candidate(board: &Board, c: &Candidate, unit: LengthUnit) -> HoverS
         Item::Pad(p) => {
             let fp_ref = board
                 .footprints
-                .iter()
-                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .nth(c.id.index as usize)
                 .map(|fp| fp.reference.as_str())
                 .unwrap_or("");
             let net = net_display_name(board, p.net);
@@ -1409,20 +1507,13 @@ fn direct_copper_ref(board: &Board, id: ItemId) -> Option<(ticad_geom::ItemRef, 
             },
             z.net,
         )),
-        Item::Pad(p) => {
-            for (fp_idx, fp) in board.footprints.iter().enumerate() {
-                if let Some(pad_idx) = fp.pads.iter().position(|cand| cand.uuid == p.uuid) {
-                    return Some((
-                        ticad_geom::ItemRef::Pad {
-                            fp: fp_idx as u32,
-                            pad: pad_idx as u32,
-                        },
-                        p.net,
-                    ));
-                }
-            }
-            None
-        }
+        Item::Pad(p) => Some((
+            ticad_geom::ItemRef::Pad {
+                fp: id.index,
+                pad: id.sub,
+            },
+            p.net,
+        )),
         _ => None,
     }
 }
