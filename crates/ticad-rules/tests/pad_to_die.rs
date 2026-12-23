@@ -33,6 +33,7 @@ fn pad(number: &str, net: NetId, pad_to_die: Option<Nm>) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: format!("p-{number}"),
     }

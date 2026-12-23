@@ -9,3 +9,8 @@ ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-core = { path = "../ticad-core" }
+ticad-rules = { path = "../ticad-rules" }
+toml = "0.8"
+
+[dev-dependencies]
+ticad-sexpr = { path = "../ticad-sexpr" }

@@ -375,6 +375,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::layerdefs::read(&mut b, root);
     crate::grid::read(&mut b, root);
     crate::guides::read(&mut b, root);
+    crate::bundle::read(&mut b, root);
     crate::via_structure::read(&mut b, root);
     crate::sheet::read(&mut b, root);
     crate::diffpair::read(&mut b, root);
@@ -497,6 +498,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::items::read(&mut b, root);
     crate::area::read(&mut b, root);
     crate::footprint::read_lib_texts(&mut b, root);
+    crate::footprint::read_never_moved(&mut b, root);
     crate::defaults::read_zone_defaults(&mut b, root);
     crate::padstack::read_board(&mut b, root);
     crate::padstack::read_drills(&mut b, root);
@@ -790,7 +792,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut value = String::new();
     let mut fields = Vec::new();
     for p in e.children("property") {
-        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:")) else { continue };
+        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:") || *n == crate::footprint::REVISION_PROP) else { continue };
         let text = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();
         match name {
             "Reference" => reference = text.clone(),
@@ -835,10 +837,9 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     // Pad-to-die lengths and per-side mask and paste switches are footprint extension properties
     // keyed by pad uuid (see pad.rs).
     for p in pads.iter_mut().filter(|p: &&mut Pad| !p.uuid.is_empty()) {
-        p.pad_to_die = match crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
-            Some(crate::ext::Value::Length(n)) => Some(n),
-            _ => None,
-        };
+        if let Some(crate::ext::Value::Length(n)) = crate::ext::get_value(e, &crate::pad::pad_to_die_key(&p.uuid)) {
+            p.pad_to_die = Some(n);
+        }
         if let Some(v) = crate::ext::get_value(e, &crate::pad::pad_sides_key(&p.uuid)) {
             (p.mask_paste.mask_on, p.mask_paste.paste_on) = crate::pad::sides_from_value(&v);
         }
@@ -1019,7 +1020,8 @@ fn read_pad(ctx: &mut Ctx, e: &Sexpr, fp: Xf) -> Pad {
         thermal_bridge_angle: e.child_f64("thermal_bridge_angle"),
         pin_function: e.child_str("pinfunction").map(str::to_owned),
         pin_type: e.child_str("pintype").map(str::to_owned),
-        pad_to_die: None,
+        pad_to_die: e.child("die_length").map(|c| mm(c.arg(0))),
+        pad_to_die_delay: e.child_f64("die_delay").map(|ps| (ps * 1000.0).round() as i64),
         fab_property,
         uuid: e.child_str("uuid").unwrap_or("").to_owned(),
     }

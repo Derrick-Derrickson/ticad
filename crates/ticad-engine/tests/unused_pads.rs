@@ -96,6 +96,7 @@ fn make_thru_pad(pos: Point, unused: UnusedLayers, uuid: &str) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::None,
         uuid: uuid.into(),
     }

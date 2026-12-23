@@ -67,6 +67,19 @@ pub enum RuleKind {
     ParallelLength,
     /// Spacing enforced once parallel length exceeds `ParallelLength` (`parallel_clearance`), in nanometres.
     ParallelClearance,
+    /// Assembly spacing matrix (`assembly_spacing`): minimum body-to-body spacing by package class
+    /// pair, board side and relative orientation. The matrix cells are the `choices` words, see
+    /// `crate::assembly` (REQ_RUL_055).
+    AssemblySpacing,
+    /// Signal integrity: overshoot voltage (`overshoot`), in microvolts. The four signal
+    /// integrity limits are stored and exported, not checked (see `crate::si_limits`).
+    Overshoot,
+    /// Signal integrity: undershoot voltage (`undershoot`), in microvolts.
+    Undershoot,
+    /// Signal integrity: edge rate (`slope`), in microvolts per nanosecond.
+    Slope,
+    /// Signal integrity: flight time (`flight_time`), in picoseconds.
+    FlightTime,
     Other(String),
 }
 
@@ -101,6 +114,11 @@ impl RuleKind {
             RuleKind::ViaCount => "via_count",
             RuleKind::ParallelLength => "parallel_length",
             RuleKind::ParallelClearance => "parallel_clearance",
+            RuleKind::AssemblySpacing => "assembly_spacing",
+            RuleKind::Overshoot => "overshoot",
+            RuleKind::Undershoot => "undershoot",
+            RuleKind::Slope => "slope",
+            RuleKind::FlightTime => "flight_time",
             RuleKind::Other(s) => s,
         }
     }
@@ -138,6 +156,11 @@ impl std::str::FromStr for RuleKind {
             "via_count" => RuleKind::ViaCount,
             "parallel_length" => RuleKind::ParallelLength,
             "parallel_clearance" => RuleKind::ParallelClearance,
+            "assembly_spacing" => RuleKind::AssemblySpacing,
+            "overshoot" => RuleKind::Overshoot,
+            "undershoot" => RuleKind::Undershoot,
+            "slope" => RuleKind::Slope,
+            "flight_time" => RuleKind::FlightTime,
             o => RuleKind::Other(o.to_owned()),
         })
     }

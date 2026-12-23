@@ -1986,6 +1986,54 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   distinguishable from tracks by pattern, not colour alone); the Gerber and drill outputs do not
   contain bonds.
 
+#### T3.200 Input latency follow-up: first overlay frame, palette open and menu refresh [M]
+- Requirements: none (infrastructure; the stage 2 input-latency requirement, carried over)
+- Architecture: ARCH_UI_001, ARCH_REND_002
+- Depends on: T3.195
+- Files: crates/ticad-ui/src/overlays/, crates/ticad-ui/src/palette.rs, crates/ticad-ui/src/menus.rs,
+  crates/ticad-ui/src/app.rs, crates/ticad-ui/src/latency.rs, crates/ticad-ui/tests/latency.rs,
+  bench/t3195-latency-2026-12-22.txt (read)
+- Do: T3.195 brought the reference board's worst input-to-present time from 859 ms to 13-15 ms
+  idle and 7-10 ms loaded, but `refboard_input_latency_within_bound` still fails the 5 ms bound on
+  both RTX cards. Its report (`bench/t3195-latency-2026-12-22.txt`, "What remains") names the
+  phases left; fix these three. Overlay build (`ovl`) spikes of 2.3-8.0 ms on pointer move, wheel
+  and click: the hover and label providers build on the UI thread on the first frame of a new view
+  before their worker result arrives; show the previous result (or nothing) on that frame instead,
+  as the other providers do (UIG-108). The first Command Palette open (~12 ms once per session):
+  build the palette's match list off the UI thread or at start-up, and preload the palette font's
+  glyphs so the first open uploads no new glyph texture. The menu bar's per-selection-change
+  `Menus::refresh` (1.7-2.5 ms, every registry command's enabled state and tooltip): evaluate only
+  the open menu, or cache the results per selection revision. Record the per-phase numbers before
+  and after with `scripts/gpu_bench.sh` on both cards in the PR. Do not loosen the bound or the
+  quiet guard.
+- Tests: overlay_first_frame_does_not_build_on_ui_thread (the UI-thread visit counter stays bounded
+  on the first frame after a zoom on a synthetic 200,000-track board);
+  palette_first_open_within_frame_budget; menus_refresh_bounded_per_selection_change;
+  refboard_input_latency_within_bound (hardware GPU only) improves on the T3.195 numbers.
+- Review focus: no deferred result is held indefinitely (a pending result shows the previous image,
+  UIG-108); the 5 ms bound and the quiet guard unchanged.
+
+#### T3.201 Input latency follow-up: Search filter and the baseline frame [M]
+- Requirements: none (infrastructure; the stage 2 input-latency requirement, carried over)
+- Architecture: ARCH_UI_001, ARCH_REND_002
+- Depends on: T3.195
+- Files: crates/ticad-ui/src/panels/search.rs, crates/ticad-ui/src/widgets/item_table.rs,
+  crates/ticad-ui/src/app.rs, crates/ticad-ui/src/panels/, crates/ticad-ui/tests/latency.rs,
+  bench/t3195-latency-2026-12-22.txt (read)
+- Do: The rest of what T3.195's report lists over 5 ms on the reference board. The Search panel's
+  filter keystroke filters the 20,000-row table on the UI thread (`build_projection`, 1.3-1.7 ms,
+  board-sized): move the filtering to the Search worker and show the previous rows until the new
+  projection arrives. The baseline frame costs 3-4 ms on every input on this board (egui layout
+  ~2 ms, tessellation and upload ~1.1 ms): find which docked panels lay out rows they do not show
+  and clip them to the visible rows, so the baseline leaves room for the 5 ms bound. Run
+  `scripts/gpu_bench.sh` on both cards; if the bound still fails, the PR names the phases left and
+  by how much. Do not loosen the bound or the quiet guard.
+- Tests: search_filter_keystroke_off_ui_thread (the UI-thread visit counter stays bounded on a
+  20,000-row table); baseline_frame_lays_out_visible_rows_only;
+  refboard_input_latency_within_bound (hardware GPU only) passes on both cards.
+- Review focus: the 5 ms bound and the quiet guard unchanged; the Search panel still shows the
+  previous rows while a filter is pending (UIG-108).
+
 ### Wave 3
 
 #### T3.109 Impedance profiles and impedance-driven geometry [M]
@@ -3457,7 +3505,7 @@ Stage 3 ends when every item below holds on `main`.
    1, 2 and 3 as pass (no fail, no missing): the 247 requirements of this stage and the 705 of
    the earlier stages. REQ_UI_281 (input latency within 5 ms), which failed at the stage 2 gate and
    was carried over by the maintainer's decision of 2026-12-20, passes on both RTX cards of the GPU
-   machine through `scripts/gpu_bench.sh` (T3.195).
+   machine through `scripts/gpu_bench.sh` (T3.195, with the follow-ups T3.200 and T3.201).
 2. **Plan check.** `python3 scripts/plan_check.py --reqs docs/plan/parts/stage3.txt
    docs/plan/stages/stage3.md` reports 0 problems.
 3. **Workspace tests.** `cargo test --workspace` passes, including the kicad-cli parity tests

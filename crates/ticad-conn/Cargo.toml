@@ -8,3 +8,4 @@ license.workspace = true
 rayon = "1"
 ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
+ticad-gpu = { path = "../ticad-gpu" }

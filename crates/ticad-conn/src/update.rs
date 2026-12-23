@@ -162,7 +162,7 @@ impl Connectivity {
         let mut s: BTreeSet<NetId> = touched.iter().copied().filter(|n| !n.is_none()).collect();
         let joined = loop {
             close(&self.memo.ties, &mut s);
-            let j = run(b, idx, &Scope { nets: Some(&s), reverse: true, netless: &netless, split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN });
+            let j = run(b, idx, &Scope { nets: Some(&s), reverse: true, netless: &netless, split_min: SPLIT_MIN_ITEMS, par_min: PAR_NET_MIN, touch: None });
             let before = s.len();
             for &(a, c) in &j.adjacency {
                 for x in [a, c] {

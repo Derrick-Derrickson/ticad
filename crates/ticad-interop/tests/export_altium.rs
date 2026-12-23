@@ -847,6 +847,7 @@ fn native_board_for_format_and_geometry() -> Board {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "pad-1".into(),
     });
@@ -876,6 +877,7 @@ fn native_board_for_format_and_geometry() -> Board {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "pad-2".into(),
     });
@@ -3173,6 +3175,7 @@ fn altium_export_paste_only_pad_keeps_its_layer() {
             pin_function: None,
             pin_type: None,
             pad_to_die: None,
+            pad_to_die_delay: None,
             fab_property: Default::default(),
             uuid: format!("paste-pad-{n}"),
         });

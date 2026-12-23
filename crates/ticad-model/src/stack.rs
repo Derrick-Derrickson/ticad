@@ -252,6 +252,17 @@ pub struct UnresolvedSpan {
     pub to: String,
 }
 
+/// The override value that says a layer has no reference plane on that side.
+pub const NO_REFERENCE: &str = "none";
+
+/// The user's choice of reference layers for one copper layer (REQ_RTE_171). A side holds a copper
+/// layer name or [`NO_REFERENCE`]; a side left `None` is derived from the stack.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReferenceOverride {
+    pub above: Option<String>,
+    pub below: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct LayerStack {
     /// Top to bottom.
@@ -270,6 +281,19 @@ pub struct LayerStack {
     uid_next: u32,
     /// When true, stack edits mirror to the symmetric layer about the stack centre.
     pub symmetric: bool,
+    /// Whether the via barrel (z-axis) length and delay count in net totals (REQ_RTE_071). On
+    /// unless switched off; stored in the `ticad:stack` property only when off.
+    pub via_length_in_totals: bool,
+    /// Per-layer override of the effective dielectric constant used for propagation velocity,
+    /// by copper layer name (REQ_RTE_071); a layer without an entry derives it from the stack.
+    pub er_eff_override: BTreeMap<String, f64>,
+    /// Effective dielectric constant of the pad-to-die (package) path, used to turn a pad's
+    /// package length into a delay where the pad gives no delay of its own (REQ_RTE_072). `None`
+    /// takes the default FR4 value.
+    pub package_er_eff: Option<f64>,
+    /// Per-layer override of the reference planes, by copper layer name (REQ_RTE_171). The planes
+    /// themselves are derived, never stored.
+    pub reference_override: BTreeMap<String, ReferenceOverride>,
 }
 
 impl PartialEq for LayerStack {
@@ -281,6 +305,10 @@ impl PartialEq for LayerStack {
             && self.copper_finish == o.copper_finish
             && self.dielectric_constraints == o.dielectric_constraints
             && self.symmetric == o.symmetric
+            && self.via_length_in_totals == o.via_length_in_totals
+            && self.er_eff_override == o.er_eff_override
+            && self.package_er_eff == o.package_er_eff
+            && self.reference_override == o.reference_override
             && self.layers == o.layers
             && self.unresolved_spans == o.unresolved_spans
             && self.span_keys() == o.span_keys()
@@ -341,6 +369,10 @@ impl LayerStack {
             unresolved_spans: Vec::new(),
             uid_next: 0,
             symmetric: false,
+            via_length_in_totals: true,
+            er_eff_override: BTreeMap::new(),
+            package_er_eff: None,
+            reference_override: BTreeMap::new(),
         };
         st.assign_uids();
         st
@@ -581,6 +613,35 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
         if let Some(Value::Bool(sym)) = m.get("symmetric") {
             st.symmetric = *sym;
         }
+        if let Some(Value::Bool(on)) = m.get("via_length") {
+            st.via_length_in_totals = *on;
+        }
+        if let Some(e) = getf(&m, "package_er").filter(|e| e.is_finite()) {
+            st.package_er_eff = Some(e);
+        }
+        if let Some(Value::Map(o)) = m.get("er_eff") {
+            for (name, v) in o {
+                if let Value::Str(t) = v
+                    && let Ok(e) = t.parse::<f64>()
+                    && e.is_finite()
+                {
+                    st.er_eff_override.insert(name.clone(), e);
+                }
+            }
+        }
+        if let Some(Value::Map(o)) = m.get("reference") {
+            for (name, v) in o {
+                let Value::Map(v) = v else { continue };
+                let side = |k: &str| match v.get(k) {
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let chosen = ReferenceOverride { above: side("above"), below: side("below") };
+                if chosen != ReferenceOverride::default() {
+                    st.reference_override.insert(name.clone(), chosen);
+                }
+            }
+        }
         if let Some(Value::List(ls)) = m.get("layers") {
             for e in ls {
                 let Value::Map(e) = e else { continue };
@@ -716,6 +777,24 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
     m.insert("via_plating".to_string(), Value::Length(st.via_plating));
     if st.symmetric {
         m.insert("symmetric".to_string(), Value::Bool(true));
+    }
+    if !st.via_length_in_totals {
+        m.insert("via_length".to_string(), Value::Bool(false));
+    }
+    if let Some(e) = st.package_er_eff {
+        m.insert("package_er".to_string(), fval(e));
+    }
+    if !st.er_eff_override.is_empty() {
+        let o = st.er_eff_override.iter().map(|(k, v)| (k.clone(), fval(*v))).collect();
+        m.insert("er_eff".to_string(), Value::Map(o));
+    }
+    if !st.reference_override.is_empty() {
+        let o = st.reference_override.iter().map(|(name, r)| {
+            let sides = [("above", &r.above), ("below", &r.below)];
+            let v = sides.into_iter().filter_map(|(k, s)| s.as_ref().map(|s| (k.to_string(), Value::Str(s.clone())))).collect();
+            (name.clone(), Value::Map(v))
+        });
+        m.insert("reference".to_string(), Value::Map(o.collect()));
     }
     let mut extras = Vec::new();
     for l in &st.layers {

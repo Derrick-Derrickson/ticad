@@ -214,7 +214,13 @@ Outputs, documentation and release
    **Design.** A Gerber reader and rasteriser exist, used to verify ticad's own output. The
    viewer loads parsed layers as a read-only board of graphics, so navigation, measurement
    and layer control are the canvas's own. Comparison with the board is the check that the
-   files say what the design says.
+   files say what the design says. Rasterising a layer to a bitmap (``raster_stage``) is a
+   ``Stage`` (:need:`ARCH_REND_006`): the CPU scan converter and the GPU compute kernel both
+   sample pixel centres without anti-aliasing, the GPU leaves pixels on or near a shape edge
+   undecided, and the CPU decides those with an integer predicate, so the bitmaps are equal
+   pixel for pixel. A comparison rasterises both layers, groups differing pixels into candidate
+   regions and confirms each with exact geometry at finer sample points. Writers of text formats
+   stay on the CPU.
 
 .. arch:: Test and stencil data
    :id: ARCH_OUT_011
