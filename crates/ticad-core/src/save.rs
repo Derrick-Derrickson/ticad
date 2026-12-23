@@ -515,6 +515,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::guides::changed(orig_board, b) {
         let _ = ticad_model::guides::write(b, &mut root);
     }
+    if ticad_model::bundle::changed(orig_board, b) {
+        let _ = ticad_model::bundle::write(b, &mut root);
+    }
     if ticad_model::via_structure::changed(orig_board, b) {
         let _ = ticad_model::via_structure::write(b, &mut root);
     }

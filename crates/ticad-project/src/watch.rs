@@ -278,6 +278,11 @@ mod tests {
             got.iter().any(|e| e.kind == WatchedKind::Library && e.path == lib),
             "expected Library FileChanged event, got {got:?}"
         );
+        // The service thread wakes after sending (so the woken reader finds the events), so the
+        // last event can arrive here before the callback has run.
+        while wakes.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(wakes.load(Ordering::Relaxed) >= 1, "wake callback should fire");
 
         let _ = std::fs::remove_dir_all(&dir);

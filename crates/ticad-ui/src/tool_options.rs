@@ -232,7 +232,7 @@ impl ToolOptionsState {
                         egui::vec2(more_arrow_w, more_arrow_w),
                     ),
                 ));
-                let (btn_resp, _) = egui::containers::menu::MenuButton::from_button(btn).ui(
+                let (btn_resp, menu) = egui::containers::menu::MenuButton::from_button(btn).ui(
                     ui,
                     |ui| {
                         ui.spacing_mut().item_spacing.y = tokens.space_s;
@@ -277,6 +277,7 @@ impl ToolOptionsState {
                     egui::accesskit::Role::Button,
                     &more_label,
                 );
+                crate::a11y::label_menu_button(&btn_resp, menu.is_some());
             }
         });
 
