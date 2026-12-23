@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{ErrorCode, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions, TreeWalkMode, TreeWalkResult};
+use git2::{ErrorCode, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions};
 
 use crate::vcs::{Change, CommitInfo, Committed, FileStatus, Monitor, Vcs, VcsError, VcsResult};
 
@@ -129,16 +129,21 @@ impl VcsRepo {
         let mut index = self.repo.index().map_err(git)?;
         index.read(false).map_err(git)?;
         let mut tracked: BTreeSet<Vec<u8>> = index.iter().map(|e| e.path).collect();
+        // Not `Tree::walk`, which fails on a directory whose name is not UTF-8.
+        let mut trees = Vec::new();
         if let Some(commit) = self.head_commit()? {
-            let walk = commit.tree().and_then(|t| {
-                t.walk(TreeWalkMode::PreOrder, |dir, entry| {
-                    if entry.kind() != Some(ObjectType::Tree) {
-                        tracked.insert([dir.as_bytes(), entry.name_bytes()].concat());
-                    }
-                    TreeWalkResult::Ok
-                })
-            });
-            walk.map_err(git)?;
+            trees.push((Vec::new(), commit.tree().map_err(git)?));
+        }
+        while let Some((dir, tree)) = trees.pop() {
+            check(monitor)?;
+            for entry in &tree {
+                let path = [&dir[..], entry.name_bytes()].concat();
+                if entry.kind() == Some(ObjectType::Tree) {
+                    trees.push(([&path[..], b"/"].concat(), self.repo.find_tree(entry.id()).map_err(git)?));
+                } else {
+                    tracked.insert(path);
+                }
+            }
         }
         // The names tracked in each directory; `""` is the root.
         let mut dirs: BTreeMap<&[u8], BTreeSet<&[u8]>> = BTreeMap::new();
