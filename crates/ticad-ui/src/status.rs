@@ -431,10 +431,17 @@ impl StatusBarState {
         };
 
         // Drop non-UIG-015 indicators before any UIG-015 cell, but reclaim an empty delta
-        // spacer before hiding the recovery journal indicator on narrow windows.
+        // spacer before hiding the live-mode indicator (permanent, UIG-024; background job
+        // progress must not push it out) or the recovery journal indicator on narrow windows.
+        let is_empty_cell =
+            |item: &LeftItem| matches!(item, LeftItem::Fixed { text, .. } if text.is_empty());
         while left_needed(&left_items) > (total_width - right_item_widths(&journal_text, &sw_text, &live_text)).max(0.0) + 0.5 {
             if sw_text.is_some() {
                 sw_text = None;
+            } else if live_text.is_some()
+                && let Some(empty_delta_idx) = left_items.iter().position(is_empty_cell)
+            {
+                left_items.remove(empty_delta_idx);
             } else if live_text.is_some() {
                 live_text = None;
             } else if let Some(drop_idx) = left_items
@@ -445,10 +452,7 @@ impl StatusBarState {
                 .map(|(idx, _)| idx)
             {
                 left_items.remove(drop_idx);
-            } else if let Some(empty_delta_idx) = left_items
-                .iter()
-                .position(|item| matches!(item, LeftItem::Fixed { text, .. } if text.is_empty()))
-            {
+            } else if let Some(empty_delta_idx) = left_items.iter().position(is_empty_cell) {
                 left_items.remove(empty_delta_idx);
             } else if journal_text.is_some() {
                 journal_text = None;
