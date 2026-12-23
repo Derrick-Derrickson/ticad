@@ -6,8 +6,9 @@ use std::sync::Arc;
 use ticad_core::{new_uuid, Session, Snapshot};
 use ticad_model::board::{
     Board, Footprint, Graphic, GraphicGeom, LayerDef, Pad, PadKind, PadShape, Shape, Track,
-    TrackGeom, Via,
+    TrackGeom, Via, Zone, ZoneConnection,
 };
+use ticad_model::geom::pad_bbox;
 use ticad_model::{LayerId, LayerSet, NetId, Nm, Point, UnusedLayers};
 use ticad_route::edit::teardrop::{
     teardrops_remove_with_report, teardrops_with_report, TeardropParams, TeardropScope,
@@ -399,6 +400,191 @@ fn teardrop_blocked_by_clearance_is_skipped_and_counted() {
     assert_eq!(report.added, 0);
     assert_eq!(report.skipped.len(), 1);
     assert!(ops.is_empty());
+}
+
+#[test]
+fn oblong_pad_teardrop_extends_beyond_pad_outline() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    // 1.55 x 0.60 mm oblong pad at (0, 0), track leaving along its long (+X) axis.
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        (1_550_000, 600_000),
+        LayerId::F_CU,
+        sig,
+    ));
+    b.tracks.push(seg_track(
+        Point::new(0, 0),
+        Point::new(10 * MM, 0),
+        250_000,
+        LayerId::F_CU,
+        sig,
+    ));
+
+    let pad_box = pad_bbox(&b.footprints[0].pads[0]);
+    let snap = snap_of(&b);
+    let (ops, report) =
+        teardrops_with_report(&snap, &TeardropScope::Board, &TeardropParams::default());
+    assert_eq!(report.added, 1, "expected 1 teardrop, got {report:?}");
+
+    let sess = apply_ops(b, ops);
+    let td_zone = sess
+        .board
+        .zones
+        .iter()
+        .find(|z| z.teardrop)
+        .expect("teardrop zone");
+    let pts = &td_zone.outline[0];
+    let max_x = pts.iter().map(|p| p.x).max().unwrap();
+    let min_y = pts.iter().map(|p| p.y).min().unwrap();
+    let max_y = pts.iter().map(|p| p.y).max().unwrap();
+    assert!(
+        max_x > pad_box.max.x,
+        "teardrop tip ({max_x}) must extend beyond pad outline ({})",
+        pad_box.max.x
+    );
+    assert!(
+        max_y - min_y <= 600_000,
+        "teardrop width ({}) must not exceed pad extent across track (600000)",
+        max_y - min_y
+    );
+}
+
+#[test]
+fn ownerless_kicad_teardrop_zone_is_skipped() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        (MM, MM),
+        LayerId::F_CU,
+        sig,
+    ));
+    // Track going right: already has a native KiCad teardrop zone (no Generated owner).
+    b.tracks.push(seg_track(
+        Point::new(0, 0),
+        Point::new(10 * MM, 0),
+        250_000,
+        LayerId::F_CU,
+        sig,
+    ));
+    b.zones.push(Zone {
+        net: sig,
+        layers: LayerSet::single(LayerId::F_CU),
+        name: String::new(),
+        priority: 0,
+        outline: vec![vec![
+            Point::new(0, -500_000),
+            Point::new(0, 500_000),
+            Point::new(1_000_000, 125_000),
+            Point::new(1_000_000, -125_000),
+        ]],
+        fills: Arc::new(vec![]),
+        clearance: 0,
+        min_thickness: 100_000,
+        thermal_gap: 500_000,
+        thermal_bridge_width: 500_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Full,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: true,
+        smoothing: None,
+        uuid: new_uuid(),
+    });
+
+    // Only the covered junction exists -> 0 added, no ops.
+    let (ops_only_covered, rep_only_covered) = teardrops_with_report(
+        &snap_of(&b),
+        &TeardropScope::Board,
+        &TeardropParams::default(),
+    );
+    assert_eq!(rep_only_covered.added, 0);
+    assert!(ops_only_covered.is_empty());
+
+    // Add a second track leaving the same pad to the left (uncovered) -> only that 1 gets a teardrop.
+    b.tracks.push(seg_track(
+        Point::new(0, 0),
+        Point::new(-10 * MM, 0),
+        250_000,
+        LayerId::F_CU,
+        sig,
+    ));
+    let (ops, rep) = teardrops_with_report(
+        &snap_of(&b),
+        &TeardropScope::Board,
+        &TeardropParams::default(),
+    );
+    assert_eq!(rep.added, 1, "only the uncovered left track should get a teardrop");
+    let sess = apply_ops(b, ops);
+    assert_eq!(sess.board.zones.iter().filter(|z| z.teardrop).count(), 2);
+}
+
+#[test]
+fn repeated_teardrop_runs_produce_unique_generated_names() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        (MM, MM),
+        LayerId::F_CU,
+        sig,
+    ));
+    b.tracks.push(seg_track(
+        Point::new(0, 0),
+        Point::new(10 * MM, 0),
+        250_000,
+        LayerId::F_CU,
+        sig,
+    ));
+
+    let (ops1, rep1) = teardrops_with_report(
+        &snap_of(&b),
+        &TeardropScope::Board,
+        &TeardropParams::default(),
+    );
+    assert_eq!(rep1.added, 1);
+    let mut sess = apply_ops(b, ops1);
+
+    // Add a second pad + track and run again.
+    let fp2 = smd_footprint("U2", Point::new(20 * MM, 0), (MM, MM), LayerId::F_CU, sig);
+    let t2 = seg_track(
+        Point::new(20 * MM, 0),
+        Point::new(30 * MM, 0),
+        250_000,
+        LayerId::F_CU,
+        sig,
+    );
+    sess.apply(vec![
+        ticad_core::Op::Add(ticad_model::Item::Footprint(fp2)),
+        ticad_core::Op::Add(ticad_model::Item::Track(t2)),
+    ])
+    .expect("add second pad+track");
+
+    let (ops2, rep2) = teardrops_with_report(
+        &sess.snapshot(),
+        &TeardropScope::Board,
+        &TeardropParams::default(),
+    );
+    assert_eq!(rep2.added, 1);
+    sess.apply(ops2).expect("apply second teardrop");
+
+    let mut names: Vec<&str> = sess
+        .board
+        .generated
+        .iter()
+        .filter(|g| g.kind == "teardrop")
+        .map(|g| g.name.as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["teardrop_1", "teardrop_2"]);
 }
 
 #[test]

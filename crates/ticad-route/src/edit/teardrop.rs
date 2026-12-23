@@ -7,7 +7,7 @@ use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::index::via_layers;
 use ticad_geom::prim::{gap, ArcC, P};
 use ticad_geom::{CopperIndex, ItemRef, Prim};
-use ticad_model::board::{Board, Zone, ZoneConnection};
+use ticad_model::board::{Board, Pad, PadShape, Zone, ZoneConnection};
 use ticad_model::geom::pad_bbox;
 use ticad_model::group::Generated;
 use ticad_model::{Item, ItemKind, LayerId, LayerSet, NetId, Nm, Point, Track, TrackGeom};
@@ -104,12 +104,14 @@ pub fn teardrops_with_report(
     };
 
     let existing = existing_teardrop_keys(board);
+    let ownerless = ownerless_teardrop_zones(board);
     let candidates = collect_candidates(board);
     let idx = CopperIndex::build(board);
     let mut res = Resolver::new(board);
 
     let mut ops = Vec::new();
     let mut accepted_prims: Vec<(LayerId, NetId, Prim)> = Vec::new();
+    let mut next_name_idx = next_teardrop_index(board);
 
     for cand in candidates {
         if !in_scope(
@@ -128,9 +130,12 @@ pub fn teardrops_with_report(
             continue;
         }
 
-        let Some(poly_pts) = build_teardrop_polygon(&cand, params) else {
+        let Some((poly_pts, tip_dist)) = build_teardrop_polygon(&cand, params) else {
             continue;
         };
+        if covered_by_ownerless(&cand, tip_dist, &ownerless) {
+            continue;
+        }
         let poly_prim = Prim::Poly {
             pts: poly_pts.iter().map(|p| P::from(*p)).collect(),
         };
@@ -181,7 +186,7 @@ pub fn teardrops_with_report(
         let generated = Generated {
             uuid: gen_uuid,
             kind: "teardrop".to_owned(),
-            name: format!("teardrop_{}", report.added + 1),
+            name: format!("teardrop_{next_name_idx}"),
             params: vec![
                 Sexpr::List(vec![
                     Sexpr::atom("layer"),
@@ -210,6 +215,7 @@ pub fn teardrops_with_report(
         ops.push(Op::Add(Item::Zone(zone)));
         ops.push(Op::Add(Item::Generated(generated)));
         report.added += 1;
+        next_name_idx += 1;
     }
 
     (ops, report)
@@ -324,10 +330,129 @@ struct Candidate {
     track_len: f64,
     track_width: Nm,
     target_size: Nm,
+    base_offset: f64,
     is_pad_or_via: bool,
     track_uuid: String,
     target_uuid: String,
     footprint_uuid: Option<String>,
+}
+
+fn next_teardrop_index(board: &Board) -> usize {
+    board
+        .generated
+        .iter()
+        .filter(|g| g.kind == "teardrop")
+        .filter_map(|g| g.name.strip_prefix("teardrop_")?.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+fn ownerless_teardrop_zones(board: &Board) -> Vec<(LayerSet, NetId, Vec<Prim>)> {
+    let owned: HashSet<&str> = board
+        .generated
+        .iter()
+        .filter(|g| g.kind == "teardrop")
+        .flat_map(|g| g.members.iter().map(String::as_str))
+        .collect();
+    let mut out = Vec::new();
+    for z in &board.zones {
+        if !z.teardrop || owned.contains(z.uuid.as_str()) {
+            continue;
+        }
+        let mut prims: Vec<Prim> = z
+            .outline
+            .iter()
+            .filter(|r| r.len() >= 3)
+            .map(|r| Prim::Poly {
+                pts: r.iter().map(|p| P::from(*p)).collect(),
+            })
+            .collect();
+        if prims.is_empty() {
+            for (_, ring) in z.fills.iter() {
+                if ring.len() >= 3 {
+                    prims.push(Prim::Poly {
+                        pts: ring.iter().map(|p| P::from(*p)).collect(),
+                    });
+                }
+            }
+        }
+        if !prims.is_empty() {
+            out.push((z.layers, z.net, prims));
+        }
+    }
+    out
+}
+
+fn covered_by_ownerless(
+    cand: &Candidate,
+    tip_dist: f64,
+    ownerless: &[(LayerSet, NetId, Vec<Prim>)],
+) -> bool {
+    if ownerless.is_empty() {
+        return false;
+    }
+    let probe_s = cand.base_offset + (tip_dist - cand.base_offset) * 0.2;
+    let probe = P::new(
+        cand.junction.x as f64 + cand.dir_u.0 * probe_s,
+        cand.junction.y as f64 + cand.dir_u.1 * probe_s,
+    );
+    let probe_prim = Prim::Cap {
+        a: probe,
+        b: probe,
+        r: 0.0,
+    };
+    let tol = (cand.track_width as f64) * 0.25;
+    ownerless.iter().any(|(layers, net, prims)| {
+        *net == cand.net
+            && layers.contains(cand.layer)
+            && prims.iter().any(|zp| gap(&probe_prim, zp) <= tol)
+    })
+}
+
+fn pad_extents_for_track(pad: &Pad, layer: LayerId, dir_u: (f64, f64)) -> (f64, f64) {
+    let layer_shape = pad.padstack.layer_shape(layer);
+    let (w, h) = layer_shape
+        .map(|s| s.size)
+        .filter(|&(w, h)| w > 0 && h > 0)
+        .unwrap_or(pad.size);
+    let shape = layer_shape.map(|s| &s.shape).unwrap_or(&pad.shape);
+    let (w, h) = (w as f64, h as f64);
+    if matches!(shape, PadShape::Circle) {
+        let d = w.max(h);
+        return (d, d);
+    }
+
+    let d = pad.angle.rem_euclid(360.0);
+    let (ex, ey) = match d {
+        0.0 => ((1.0, 0.0), (0.0, 1.0)),
+        90.0 => ((0.0, -1.0), (1.0, 0.0)),
+        180.0 => ((-1.0, 0.0), (0.0, -1.0)),
+        270.0 => ((0.0, 1.0), (-1.0, 0.0)),
+        _ => {
+            let (s, c) = d.to_radians().sin_cos();
+            ((c, -s), (s, c))
+        }
+    };
+    let (ux, uy) = dir_u;
+    let (nx, ny) = (-uy, ux);
+    let u_lx = (ux * ex.0 + uy * ex.1).abs();
+    let u_ly = (ux * ey.0 + uy * ey.1).abs();
+    let n_lx = (nx * ex.0 + ny * ex.1).abs();
+    let n_ly = (nx * ey.0 + ny * ey.1).abs();
+
+    if matches!(shape, PadShape::Oval) {
+        let (major_u, major_n, minor, major) = if w >= h {
+            (u_lx, n_lx, h, w)
+        } else {
+            (u_ly, n_ly, w, h)
+        };
+        let along = (major - minor) * major_u + minor;
+        let across = (major - minor) * major_n + minor;
+        return (along, across);
+    }
+
+    (w * u_lx + h * u_ly, w * n_lx + h * n_ly)
 }
 
 fn existing_teardrop_keys(board: &Board) -> HashSet<(String, String, String)> {
@@ -423,12 +548,10 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
                 for pad in &fp.pads {
                     if pad.net == t.net && pad.layers.contains(t.layer) && pad_bbox(pad).contains(p)
                     {
-                        let target_size = pad
-                            .padstack
-                            .layer_shape(t.layer)
-                            .map(|s| s.size.0.min(s.size.1))
-                            .filter(|&d| d > 0)
-                            .unwrap_or_else(|| pad.size.0.min(pad.size.1));
+                        let (along, across) = pad_extents_for_track(pad, t.layer, dir_u);
+                        let s_pad = (pad.pos.x - p.x) as f64 * dir_u.0
+                            + (pad.pos.y - p.y) as f64 * dir_u.1;
+                        let base_offset = (0.5 * along + s_pad).max(0.0);
                         cands.push(Candidate {
                             layer: t.layer,
                             net: t.net,
@@ -436,7 +559,8 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
                             dir_u,
                             track_len,
                             track_width: t.width,
-                            target_size,
+                            target_size: across.round() as Nm,
+                            base_offset,
                             is_pad_or_via: true,
                             track_uuid: t.uuid.clone(),
                             target_uuid: pad.uuid.clone(),
@@ -457,6 +581,7 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
             // 2. Check via at `p`.
             for v in &board.vias {
                 if v.net == t.net && v.pos == p && via_layers(&stack, v).contains(t.layer) {
+                    let target_size = v.size_on(t.layer);
                     cands.push(Candidate {
                         layer: t.layer,
                         net: t.net,
@@ -464,7 +589,8 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
                         dir_u,
                         track_len,
                         track_width: t.width,
-                        target_size: v.size_on(t.layer),
+                        target_size,
+                        base_offset: (target_size as f64) * 0.5,
                         is_pad_or_via: true,
                         track_uuid: t.uuid.clone(),
                         target_uuid: v.uuid.clone(),
@@ -497,6 +623,7 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
                         track_len,
                         track_width: t.width,
                         target_size: other.width,
+                        base_offset: 0.0,
                         is_pad_or_via: false,
                         track_uuid: t.uuid.clone(),
                         target_uuid: other.uuid.clone(),
@@ -527,7 +654,7 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
     cands
 }
 
-fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<Vec<Point>> {
+fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<(Vec<Point>, f64)> {
     if cand.track_width <= 0 || cand.target_size <= cand.track_width {
         return None;
     }
@@ -545,11 +672,7 @@ fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<V
 
     let raw_len = ((cand.target_size as f64) * params.best_length_ratio)
         .min(params.max_length as f64);
-    let base_offset = if cand.is_pad_or_via {
-        (cand.target_size as f64) * 0.5
-    } else {
-        0.0
-    };
+    let base_offset = cand.base_offset;
     let tip_dist = (base_offset + raw_len).min(cand.track_len * 0.9);
     if tip_dist <= base_offset + 1_000.0 {
         return None;
@@ -570,12 +693,15 @@ fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<V
     };
 
     if !params.curved_edges {
-        return Some(vec![
-            pt(0.0, -hw_base),
-            pt(0.0, hw_base),
-            pt(tip_dist, hw_tip),
-            pt(tip_dist, -hw_tip),
-        ]);
+        return Some((
+            vec![
+                pt(0.0, -hw_base),
+                pt(0.0, hw_base),
+                pt(tip_dist, hw_tip),
+                pt(tip_dist, -hw_tip),
+            ],
+            tip_dist,
+        ));
     }
 
     // Curved edges: quadratic Bezier from base to tip, tangent to the track at the tip.
@@ -602,7 +728,7 @@ fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<V
             (0.0, -hw_base),
         ));
     }
-    Some(pts)
+    Some((pts, tip_dist))
 }
 
 #[allow(clippy::too_many_arguments)]
