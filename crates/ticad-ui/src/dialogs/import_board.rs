@@ -295,8 +295,8 @@ impl ImportBoardDialog {
 
     fn header(&mut self, ui: &mut egui::Ui, column: SortColumn, title: String) {
         let arrow = match self.sort {
-            Some((c, true)) if c == column => " ⏶",
-            Some((c, false)) if c == column => " ⏷",
+            Some((c, true)) if c == column => " ^",
+            Some((c, false)) if c == column => " v",
             _ => "",
         };
         let text = format!("{title}{arrow}");
