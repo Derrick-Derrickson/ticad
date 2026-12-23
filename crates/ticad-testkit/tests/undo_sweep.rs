@@ -522,6 +522,36 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
 /// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
+/// Normalize `unrouted` lines so unique-length edges on a net keep their exact endpoints while
+/// tied-length edges (e.g. a stitching-via grid whose list order differs after `place_new`)
+/// compare by `(net, length)` multiplicity.
+fn canonical_ratsnest(raw: &str) -> Vec<String> {
+    let mut header = Vec::new();
+    let mut by_net_len: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
+    for line in raw.lines() {
+        if let Some(rest) = line.strip_prefix('[')
+            && let Some((net, tail)) = rest.split_once("] ")
+            && let Some((_, len)) = tail.rsplit_once(" (")
+        {
+            by_net_len.entry((net, len)).or_default().push(line);
+        } else {
+            header.push(line.to_owned());
+        }
+    }
+    let mut out = header;
+    for ((net, len), lines) in by_net_len {
+        if lines.len() == 1 {
+            out.push(lines[0].to_owned());
+        } else {
+            for _ in 0..lines.len() {
+                out.push(format!("[{net}] ({len}"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -541,8 +571,7 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
-    ratsnest.sort();
+    let ratsnest = canonical_ratsnest(&e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)));
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();
     let mut tiles: Vec<(u8, i64, i64, Vec<String>)> = idx
