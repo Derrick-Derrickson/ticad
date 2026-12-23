@@ -611,6 +611,7 @@ impl Eco {
         if touched {
             engine.scene = None;
             engine.route = None;
+            engine.pair_route = None;
             engine.invalidate_drc();
             if let Ok(s) = engine.s()
                 && let Some(entry_id) = s.entries().into_iter().rfind(|e| e.applied).map(|e| e.id)

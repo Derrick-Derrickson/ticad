@@ -898,6 +898,7 @@ route-settings-section-behaviour = [Řøŭŧīñğ Þēħåvīøŭř ·····]
 route-settings-section-geometry = [Čøřñēř & Şīžīñğ ·····]
 route-settings-section-other = [Åđđīŧīøñåŀ Øpŧīøñş ······]
 route-settings-opt-mode = [Řøŭŧēř møđē: ····]
+route-settings-opt-pair = [Đīƒƒēřēñŧīåŀ Påīř ········]
 route-settings-opt-shove-vias = [Vīå şħøvīñğ: ····]
 route-settings-opt-loop-removal = [Ŀøøp řēmøvåŀ: ····]
 route-settings-opt-pad-optimisation = [Påđ øpŧīmīşåŧīøñ: ·····]
@@ -1164,6 +1165,7 @@ design-status-refill-zones = [Řēfīŀŀ Øŭŧ-øf-Đåŧē Žøñēş ···�
 
 ## Tool options bar labels and choices (UIG-012, UIG-118, UIG-127)
 tool-opt-route-width = [Ŧřåčķ Ŵīđŧħ ···]
+tool-opt-route-pair = [Đīƒƒēřēñŧīåŀ Påīř ········]
 tool-opt-via-size = [Vīå Şīžē ···]
 tool-opt-layer-pair = [Ŀåŷēř Påīř ···]
 tool-opt-mode = [Møđē ·]
