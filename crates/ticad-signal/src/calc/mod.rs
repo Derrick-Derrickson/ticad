@@ -6,6 +6,7 @@
 //! read; none of them decides geometry.
 
 pub mod current;
+pub mod via;
 
 use std::fmt;
 
@@ -54,6 +55,12 @@ quantity!(/// Potential difference in volts.
     Volts, "V");
 quantity!(/// Power in watts.
     Watts, "W");
+quantity!(/// Thermal resistance, kelvin of temperature difference per watt of heat flow.
+    ThermalResistance, "K/W");
+quantity!(/// Capacitance in farads.
+    Farads, "F");
+quantity!(/// Inductance in henries.
+    Henries, "H");
 
 /// A temperature in degrees Celsius.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
@@ -100,11 +107,13 @@ pub fn positive(name: &str, value: f64) -> Result<f64, CalcError> {
     }
 }
 
-/// `value` to four significant digits with a µ, m or k prefix and a space before the unit.
+/// `value` to four significant digits with a p, n, µ, m or k prefix and a space before the unit.
 pub fn format_si(value: f64, unit: &str) -> String {
     let magnitude = value.abs();
     let (scale, prefix) = match magnitude {
         m if m == 0.0 || !m.is_finite() => (1.0, ""),
+        m if m < 0.999_95e-9 => (1e12, "p"),
+        m if m < 0.999_95e-6 => (1e9, "n"),
         m if m < 0.999_95e-3 => (1e6, "µ"),
         m if m < 0.999_95 => (1e3, "m"),
         m if m < 999.95 => (1.0, ""),
@@ -134,5 +143,8 @@ mod tests {
         assert_eq!(format_si(12_345.6, "V"), "12.35 kV");
         assert_eq!(format_si(100.0, "A"), "100 A");
         assert_eq!(format_si(0.0, "A"), "0 A");
+        assert_eq!(format_si(0.599_53e-12, "F"), "0.5995 pF");
+        assert_eq!(format_si(1.299_29e-9, "H"), "1.299 nH");
+        assert_eq!(format_si(999.99e-9, "H"), "1 µH");
     }
 }
