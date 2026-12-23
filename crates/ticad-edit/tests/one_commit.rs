@@ -855,6 +855,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r1.is_error, "setup track: {}", r1.text);
             Params::new().text("scope", "board")
         }
+        "route.teardrops_add" => Params::new().text("scope", "board"),
+        "route.teardrops_remove" => {
+            let r = e.invoke("route.teardrops_add", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.teardrops_add: {}", r.text);
+            Params::new().text("scope", "board")
+        }
         "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),
         "via.fence" => {
             let ft = first_track(e);
