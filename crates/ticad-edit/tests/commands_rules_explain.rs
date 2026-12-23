@@ -175,3 +175,40 @@ fn req_rul_174_explain_item_lists_every_rule() {
     let resolved = Resolver::new(b).explain_item(b, ticad_rules::resolver::copper_subject(item), e.layer("F.Cu").ok());
     assert_eq!(kinds.len(), resolved.len(), "{text}");
 }
+
+// req: REQ_RUL_141
+#[test]
+fn req_rul_141_rule_add_reads_si_limits_in_their_units() {
+    let (_dir, pcb) = corpus_copy("vme-wren", "rul141");
+    let mut e = open(&pcb);
+    e.set_dispatch(std::sync::Arc::new(ticad_edit::commands::registry()));
+    let add = |e: &mut Engine, name: &str, kind: &str, values: &str| {
+        e.invoke("rule.add", Params::new().text("name", name).text("kind", kind).text("values", values))
+    };
+    for (name, kind, values) in [
+        ("si_over", "overshoot", "max=0.5"),
+        ("si_under", "undershoot", "max=0.3V"),
+        ("si_slope", "slope", "min=1V/ns max=4.5"),
+        ("si_time", "flight_time", "max=600"),
+    ] {
+        let r = add(&mut e, name, kind, values);
+        assert!(!r.is_error, "{kind}: {}", r.text);
+    }
+    let text = e.board().unwrap().custom_rules.clone();
+    for want in ["(max 0.5V)", "(max 0.3V)", "(min 1V/ns) (max 4.5V/ns)", "(max 600ps)"] {
+        assert!(text.contains(want), "{want} missing from the rule file");
+    }
+    let bad = add(&mut e, "si_bad", "flight_time", "max=1ns");
+    assert!(bad.is_error && bad.text.contains("is not a value in ps"), "{}", bad.text);
+    assert_eq!(e.board().unwrap().custom_rules, text);
+
+    let shown = e.invoke("rules.explain_item", Params::new().text("target", "IC13.K2"));
+    assert!(!shown.is_error, "{}", shown.text);
+    for want in [
+        "overshoot: min - max 0.5V",
+        "slope: min 1V/ns max 4.5V/ns",
+        "flight_time: min - max 600ps",
+    ] {
+        assert!(shown.text.contains(want), "{want} missing from {}", shown.text);
+    }
+}
