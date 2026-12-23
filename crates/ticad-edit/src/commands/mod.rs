@@ -55,6 +55,7 @@ pub mod history;
 pub mod netlist;
 pub mod object;
 pub mod outline;
+pub mod panel;
 pub mod room;
 pub mod rules;
 pub mod route;
@@ -147,6 +148,7 @@ pub(crate) fn build_registry_with_macro(
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
+    panel::register(&mut reg).expect("panel command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");

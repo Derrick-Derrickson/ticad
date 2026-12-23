@@ -3783,6 +3783,7 @@ dependencies = [
  "serde_json",
  "ticad-conn",
  "ticad-core",
+ "ticad-doc",
  "ticad-drc",
  "ticad-dsl",
  "ticad-engine",

@@ -456,3 +456,6 @@ lib.table_list
 lib.table_remove
 place.reannotate
 lib.search
+panel.add_instance
+panel.array
+panel.new

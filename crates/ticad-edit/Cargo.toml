@@ -8,6 +8,7 @@ license.workspace = true
 ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
+ticad-doc = { path = "../ticad-doc" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-model = { path = "../ticad-model" }
