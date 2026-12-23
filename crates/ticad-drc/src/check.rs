@@ -74,6 +74,8 @@ pub type Region = Option<Rect>;
 pub enum Unit {
     Tile,
     Net,
+    /// One task per matched group or differential pair (see `net_check`).
+    Group,
     Board,
 }
 
@@ -87,7 +89,8 @@ pub struct Ctx<'a> {
     pub library: Option<&'a LibraryComparison>,
     pub parity: Option<&'a NetlistParity>,
     pub conn: Option<&'a ticad_conn::Connectivity>,
-    /// Optional net filter for `Unit::Net` checks (`None` means all nets).
+    /// Optional net filter for `Unit::Net` checks, and for `Unit::Group` checks the groups with a
+    /// member in it (`None` means all nets).
     pub nets: Option<&'a [NetId]>,
 }
 
@@ -202,13 +205,13 @@ impl Registry {
     pub fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
         let enabled = self.enabled_checks(ctx);
         let parts: Vec<Vec<Violation>> = if ctx.task.scheduled() {
-            // Tile/Net checks fan out internally across workers; run them one at a time so each
+            // Tile/Net/Group checks fan out internally across workers; run them one at a time so each
             // gets the pool, then fan out coarse Unit::Board checks in parallel.
             let mut out = Vec::with_capacity(enabled.len());
             let mut board_checks = Vec::new();
             for check in enabled {
                 match check.unit() {
-                    Unit::Tile | Unit::Net => out.push(check.run_in(ctx, scope)?),
+                    Unit::Tile | Unit::Net | Unit::Group => out.push(check.run_in(ctx, scope)?),
                     Unit::Board => board_checks.push(check),
                 }
             }

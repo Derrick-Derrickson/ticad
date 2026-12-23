@@ -13,6 +13,7 @@ pub mod checks;
 pub mod config;
 pub mod courtyard;
 pub mod findings;
+pub mod net_check;
 pub mod report;
 pub mod rules;
 pub mod violation;
@@ -37,6 +38,7 @@ pub use checks::holes::{hole_to_hole, hole_to_hole_in, holes};
 pub use checks::pour::starved_thermals;
 pub use checks::silk;
 pub use config::{DrcConfig, DrcMode, EnableState};
+pub use net_check::{check_groups, changed_group_nets, CheckGroup, GroupCheck, GroupKind, NetCheck, PerGroup, PerNet};
 pub use ticad_rules::Resolver;
 pub use violation::{
     describe, fmt_mm_readout, item_uuid, Severity, Violation, ViolationKey, ViolationState,
