@@ -3,4 +3,5 @@
 pub mod pack;
 pub mod reannotate;
 pub mod score_stage;
+pub mod spread;
 pub mod unplaced;
