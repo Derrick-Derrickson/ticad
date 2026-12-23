@@ -270,7 +270,7 @@ node! {
 
 impl Identifier {
     /// This method returns true if the five fields of the two identifiers are equal. Use it to find
-    /// the item that a change names. The `==` operator also compares the description and name.
+    /// a change's item. The `==` operator also compares the description and name.
     pub fn same_as(&self, other: &Identifier) -> bool {
         self.system_scope == other.system_scope
             && self.number == other.number
