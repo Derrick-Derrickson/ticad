@@ -228,7 +228,7 @@ pub struct Engine {
     /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
     broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
     /// Render and compute devices, built once on first GPU compute use.
-    pool: Option<ticad_gpu::GpuPool>,
+    pool: Option<Arc<ticad_gpu::GpuPool>>,
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
@@ -3945,7 +3945,7 @@ impl Engine {
                 region: None,
                 from: None,
                 epoch: self.drc_shared.epoch(),
-                search: None,
+                dispatch: self.drc_dispatch("cpu"),
                 diff: None,
             };
             check
@@ -4338,6 +4338,7 @@ impl Engine {
         // Copper search on the GPU for a whole-board check of a large board, or when asked for.
         if full && (mode == "gpu" || mode == "both" || (mode == "auto" && large)) {
             self.ensure_broadphase();
+            self.drc_shared.set_dispatch(Some(self.drc_dispatch(&mode)));
         }
         let board_path = self.s()?.path.clone();
         let check = pipeline::drc::Check {
@@ -4346,7 +4347,7 @@ impl Engine {
             region,
             from,
             epoch: self.drc_shared.epoch(),
-            search: if full && gpu_mode { self.broadphase.clone() } else { None },
+            dispatch: self.drc_dispatch(&mode),
             diff: if mode == "both" { self.broadphase.clone() } else { None },
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
@@ -4417,6 +4418,22 @@ impl Engine {
         Some(out.all.iter().map(|f| f.key()).collect())
     }
 
+    /// The dispatch table of the DRC copper search for a `TICAD_DRC` mode, over the device pool
+    /// when one has been built. Under `auto` only the search of a large board (or of a re-check
+    /// covering as much) goes to the GPU: on a medium one the CPU pool is as fast.
+    fn drc_dispatch(&self, mode: &str) -> Arc<ticad_gpu::Dispatch> {
+        use ticad_gpu::{ComputeMode, Dispatch, SizeClass};
+        let mut d = Dispatch::new(self.pool.clone());
+        d.set_mode(match mode {
+            "gpu" => ComputeMode::On,
+            "auto" => ComputeMode::Auto,
+            // `cpu`, and `both`, whose GPU search is the separate differential.
+            _ => ComputeMode::Off,
+        });
+        d.set(ticad_drc::broadphase_stage::BROADPHASE_STAGE, SizeClass::Medium, ticad_gpu::Path::Cpu);
+        Arc::new(d)
+    }
+
     // ------------------------------------------------------------------ view
     /// The DRC broadphase, created on first use. With a render device already set and no
     /// explicit `TICAD_COMPUTE_GPU`, compute shares that device (one GPU: one device);
@@ -4424,7 +4441,7 @@ impl Engine {
     pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
         if self.broadphase.is_none() {
             if self.pool.is_none() {
-                self.pool = self.build_pool();
+                self.pool = self.build_pool().map(Arc::new);
             }
             if let Some(q) = self.pool.as_ref().and_then(|p| p.compute.first()) {
                 self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
@@ -4462,6 +4479,7 @@ impl Engine {
         self.gpu = Some(gpu);
         self.broadphase = None;
         self.pool = None;
+        self.drc_shared.set_dispatch(None);
         self.scene = None;
     }
 
