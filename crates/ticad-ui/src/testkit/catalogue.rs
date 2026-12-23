@@ -1286,7 +1286,9 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        color.r >= 200 && color.g < 100 && color.b < 100
+        // The canvas error token, or a tool's own red.
+        *color == ticad_edit::tool::OverlayColor::CANVAS_ERROR
+            || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
 }
 
@@ -1638,6 +1640,14 @@ fn settle(shell: &mut HeadlessShell) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    // The hover card's delay follows the wall clock, not the frame time, so it would show or not
+    // with the load on the machine. No screen is a hover card: hold its timer back.
+    let not_due = std::time::Instant::now() + Duration::from_secs(3600);
+    shell
+        .shell
+        .state
+        .hover_tracker
+        .with_lock(|tracker| tracker.last_move_at = not_due);
     for time in [1_000_000, 1_001_000] {
         set_time(time);
         shell.render_frame(Duration::from_millis(time));
