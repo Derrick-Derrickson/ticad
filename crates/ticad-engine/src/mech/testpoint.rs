@@ -182,6 +182,7 @@ fn pad_footprint(reference: String, opts: &TestPointOptions, size: Nm) -> Footpr
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::TestPoint,
         uuid: new_uuid(),
     };
