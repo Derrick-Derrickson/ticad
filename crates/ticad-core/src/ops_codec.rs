@@ -45,8 +45,8 @@ use ticad_model::diffpair::{DiffPair, PairSource};
 use ticad_model::reflect::Value;
 use ticad_model::region::{BendLine, BoardRegion, RegionKind};
 use ticad_model::stack::{
-    LayerStack, LayerUid, Roughness, RoughnessModel, Slab, StackKind, StackLayer, Stackup,
-    UnresolvedSpan, ViaKind, ViaSpan,
+    LayerStack, LayerUid, ReferenceOverride, Roughness, RoughnessModel, Slab, StackKind,
+    StackLayer, Stackup, UnresolvedSpan, ViaKind, ViaSpan,
 };
 use ticad_model::variant::{Overlay, Variant};
 use ticad_model::{Item, ItemKind, LayerId, LayerSet, NetId, Nm, Point};
@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 5;
+pub const CODEC_VERSION: u16 = 6;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -3207,6 +3207,19 @@ impl Codec for UnresolvedSpan {
     }
 }
 
+impl Codec for ReferenceOverride {
+    fn encode(&self, enc: &mut Encoder) {
+        self.above.encode(enc);
+        self.below.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ReferenceOverride {
+            above: Option::decode(dec)?,
+            below: Option::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for LayerStack {
     fn encode(&self, enc: &mut Encoder) {
         self.layers.encode(enc);
@@ -3219,6 +3232,7 @@ impl Codec for LayerStack {
         self.via_length_in_totals.encode(enc);
         self.er_eff_override.encode(enc);
         self.package_er_eff.encode(enc);
+        self.reference_override.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -3232,6 +3246,7 @@ impl Codec for LayerStack {
         s.via_length_in_totals = bool::decode(dec)?;
         s.er_eff_override = BTreeMap::decode(dec)?;
         s.package_er_eff = Option::decode(dec)?;
+        s.reference_override = BTreeMap::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }

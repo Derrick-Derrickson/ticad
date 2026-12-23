@@ -123,12 +123,17 @@ impl PairsTicket {
     /// The candidate pairs, sorted and without duplicates. Reruns with a larger output when the
     /// first pass overflowed. Panics with the pass error when the GPU pass failed.
     pub fn join(self) -> Vec<(u32, u32)> {
+        self.try_join().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// [`PairsTicket::join`] with the pass error returned, for a caller that has a CPU fallback.
+    pub fn try_join(self) -> Result<Vec<(u32, u32)>, PassError> {
         let (plan, mut rx, mut capacity, mut started) = match self.0 {
-            Ticket::Ready(p) => return p,
+            Ticket::Ready(p) => return Ok(p),
             Ticket::Running { plan, rx, capacity, started } => (plan, rx, capacity, started),
         };
         loop {
-            let (pairs, total) = rx.recv().expect("gpu compute queue closed").unwrap_or_else(|e| panic!("{e}"));
+            let (pairs, total) = rx.recv().map_err(|_| PassError("gpu compute queue closed".to_owned()))??;
             if std::env::var("TICAD_PROF").is_ok() {
                 eprintln!("    gpu dispatch+readback {:?} ({total} raw)", started.elapsed());
             }
@@ -136,7 +141,7 @@ impl PairsTicket {
                 let mut p = pairs;
                 p.par_sort_unstable();
                 p.dedup();
-                return p;
+                return Ok(p);
             }
             capacity = total.next_power_of_two();
             plan.last_ratio.store(((capacity as u64 / plan.caps.len().max(1) as u64) + 1) as u32, Ordering::Relaxed);
@@ -164,38 +169,12 @@ impl CapsuleBroadphase {
     /// A broadphase that submits through an existing compute queue (e.g. one from a [`GpuPool`]);
     /// it runs on that queue's device.
     pub fn with_queue(compute: Arc<ComputeQueue>) -> Self {
-        let device = compute.device().clone();
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("broadphase"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("broadphase.wgsl").into()),
-        });
-        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::COMPUTE,
-            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
-            count: None,
-        };
-        let ro = wgpu::BufferBindingType::Storage { read_only: true };
-        let rw = wgpu::BufferBindingType::Storage { read_only: false };
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("broadphase"),
-            entries: &[entry(0, ro), entry(1, ro), entry(2, ro), entry(3, wgpu::BufferBindingType::Uniform), entry(4, rw)],
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("broadphase"),
-            layout: Some(&layout),
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
         CapsuleBroadphase {
             margin: 0.002,
             rule_mins: std::sync::Mutex::new([0.0; 32]),
             last_ratio: Arc::new(AtomicU32::new(8)),
+            kernel: Kernel::for_device(compute.device()),
             compute,
-            kernel: Kernel { pipeline, bgl },
         }
     }
 
@@ -288,7 +267,50 @@ impl CapsuleBroadphase {
     }
 }
 
+/// Compiled kernels by device: a broadphase made for a stage run must not compile one each time.
+static KERNELS: std::sync::Mutex<Vec<(wgpu::Device, Kernel)>> = std::sync::Mutex::new(Vec::new());
+
 impl Kernel {
+    /// The pair-finding kernel of `d`, compiled on first use.
+    fn for_device(d: &wgpu::Device) -> Kernel {
+        let mut known = KERNELS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, kernel)) = known.iter().find(|(dev, _)| dev == d) {
+            return kernel.clone();
+        }
+        let kernel = Kernel::compile(d);
+        known.push((d.clone(), kernel.clone()));
+        kernel
+    }
+
+    fn compile(d: &wgpu::Device) -> Kernel {
+        let module = d.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("broadphase"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("broadphase.wgsl").into()),
+        });
+        let entry = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let ro = wgpu::BufferBindingType::Storage { read_only: true };
+        let rw = wgpu::BufferBindingType::Storage { read_only: false };
+        let bgl = d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("broadphase"),
+            entries: &[entry(0, ro), entry(1, ro), entry(2, ro), entry(3, wgpu::BufferBindingType::Uniform), entry(4, rw)],
+        });
+        let layout = d.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
+        let pipeline = d.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("broadphase"),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        Kernel { pipeline, bgl }
+    }
+
     /// Submit the pair search for `caps` on `d`/`q`. Returns at once; the flight is ready when the
     /// read-back maps have completed, which the queue's poller observes without waiting.
     #[allow(clippy::too_many_arguments)]
