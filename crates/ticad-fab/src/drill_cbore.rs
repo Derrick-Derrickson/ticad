@@ -55,18 +55,23 @@ impl PartialOrd for PostMachiningInfo {
     }
 }
 
-/// The features of `padstack` to machine, each with its diameter. A feature without a positive
-/// diameter and depth cannot be machined and is left out; board integrity reports it.
-pub fn post_machined(padstack: &Padstack) -> impl Iterator<Item = (Nm, PostMachiningInfo)> + '_ {
-    padstack.post_machining.iter().filter(|p| p.size > 0 && p.depth > 0).map(info)
+/// The features of `padstack` to machine in a finished hole of diameter `hole`, each with its
+/// diameter. A countersink without a depth gets the depth its angle gives. A feature without a
+/// positive diameter and depth cannot be machined and is left out; board integrity reports it.
+pub fn post_machined(padstack: &Padstack, hole: Nm) -> impl Iterator<Item = (Nm, PostMachiningInfo)> + '_ {
+    padstack
+        .post_machining
+        .iter()
+        .filter(|p| p.size > 0)
+        .filter_map(move |p| Some(info(p, p.machined_depth(hole)?)))
 }
 
-fn info(p: &PostMachining) -> (Nm, PostMachiningInfo) {
+fn info(p: &PostMachining, depth: Nm) -> (Nm, PostMachiningInfo) {
     let angle_mdeg = match p.mode {
         PostMachiningMode::Counterbore => 0,
         PostMachiningMode::Countersink => (p.angle * 1000.0).round() as i64,
     };
-    (p.size, PostMachiningInfo { face: p.face, mode: p.mode, depth: p.depth, angle_mdeg })
+    (p.size, PostMachiningInfo { face: p.face, mode: p.mode, depth, angle_mdeg })
 }
 
 /// The span of a feature: the outer copper layer of its side, at both ends.

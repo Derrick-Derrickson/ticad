@@ -214,7 +214,8 @@ pub enum PostMachiningMode {
 }
 
 /// A counterbore or countersink made from one face: diameter, depth and angle (degrees; zero
-/// for a counterbore).
+/// for a counterbore). A countersink may have a zero depth: its diameter and angle then give it
+/// (see [`PostMachining::machined_depth`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostMachining {
     pub face: Face,
@@ -222,6 +223,23 @@ pub struct PostMachining {
     pub size: Nm,
     pub depth: Nm,
     pub angle: f64,
+}
+
+impl PostMachining {
+    /// The depth to machine in a finished hole of diameter `hole`: the stated depth, or for a
+    /// countersink without one the depth at which its cone narrows to the hole. `None` if the
+    /// feature does not give a positive depth.
+    pub fn machined_depth(&self, hole: Nm) -> Option<Nm> {
+        if self.depth != 0 {
+            return (self.depth > 0).then_some(self.depth);
+        }
+        let cone = self.mode == PostMachiningMode::Countersink && self.angle > 0.0 && self.angle < 180.0;
+        if !cone || hole <= 0 || self.size <= hole {
+            return None;
+        }
+        let depth = ((self.size - hole) as f64 / 2.0 / (self.angle / 2.0).to_radians().tan()).round() as Nm;
+        (depth > 0).then_some(depth)
+    }
 }
 
 /// How one side of a via is protected. Each flag is one KiCad node: `open` is the solder mask
@@ -686,8 +704,11 @@ impl Padstack {
                     PostMachiningMode::Countersink => "countersink",
                 };
                 // KiCad 10: `(front_post_machining counterbore (size X) (depth Y))`; the angle is
-                // only there for a countersink.
-                let mut v = vec![a(head), a(mode), l(vec![a("size"), a(&fmt_mm(p.size))]), l(vec![a("depth"), a(&fmt_mm(p.depth))])];
+                // only there for a countersink, and a countersink may have no depth.
+                let mut v = vec![a(head), a(mode), l(vec![a("size"), a(&fmt_mm(p.size))])];
+                if p.depth != 0 || p.mode == PostMachiningMode::Counterbore {
+                    v.push(l(vec![a("depth"), a(&fmt_mm(p.depth))]));
+                }
                 if p.mode == PostMachiningMode::Countersink {
                     v.push(l(vec![a("angle"), a(&fmt_f(p.angle))]));
                 }
@@ -876,7 +897,13 @@ fn post_machining_from_node(c: &Sexpr, head: &str) -> Option<PostMachining> {
         _ => return None,
     };
     let length = |h: &str| c.child(h).and_then(|s| s.arg(0)).and_then(|a| a.as_str()).and_then(parse_mm);
-    Some(PostMachining { face, mode, size: length("size")?, depth: length("depth")?, angle: c.child_f64("angle").unwrap_or(0.0) })
+    // KiCad writes no depth for a countersink given by its diameter and angle.
+    let depth = match length("depth") {
+        Some(d) => d,
+        None if mode == PostMachiningMode::Countersink && c.child("depth").is_none() => 0,
+        None => return None,
+    };
+    Some(PostMachining { face, mode, size: length("size")?, depth, angle: c.child_f64("angle").unwrap_or(0.0) })
 }
 
 /// Load the stub back-drill cuts of the pads and vias of `b` from the board node `root`.

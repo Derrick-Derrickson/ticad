@@ -314,10 +314,10 @@ fn check_drills(board: &Board) -> Vec<Finding> {
             if p.size <= 0 {
                 out.push(bad(format!("has a diameter of {} nm, which is not positive", p.size)));
             }
-            if p.depth <= 0 {
-                out.push(bad(format!("has a depth of {} nm, which is not positive", p.depth)));
-            } else if p.depth > total {
-                out.push(bad(format!("has a depth of {} nm, deeper than the board's barrel of {total} nm", p.depth)));
+            match p.machined_depth(drill.unwrap_or(0)) {
+                None => out.push(bad(format!("has a depth of {} nm, which is not positive", p.depth))),
+                Some(d) if d > total => out.push(bad(format!("has a depth of {d} nm, deeper than the board's barrel of {total} nm"))),
+                Some(_) => {}
             }
             if ps.post_machining[..i].iter().any(|q| q.face == p.face) {
                 out.push(bad("is a second one on this face".to_owned()));

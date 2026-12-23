@@ -278,3 +278,34 @@ fn req_brd_045_via_features_incomplete_features_and_boards_without_any() {
     assert!(top.contains("diameter=0.8 mm, depth=0.2 mm\n") && !top.contains("angle"), "{top}");
     assert!(top.contains("X5Y-5\n"), "{top}");
 }
+
+/// A countersink as `pcbnew` 10.0.9 saves one given by diameter and angle: no `depth` node. The
+/// depth is that of a cone from the diameter down to the hole.
+// req: REQ_BRD_045
+#[test]
+fn req_brd_045_kicad_countersink_without_a_depth() {
+    let text = r#"(kicad_pcb (version 20260206) (generator "pcbnew")
+	(general (thickness 1.6))
+	(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+	(footprint "Lib:H" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 10)
+		(property "Reference" "H1" (at 0 0 0) (layer "F.Cu") (uuid "22222222-2222-2222-2222-222222222222"))
+		(pad "1" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "F&B.Cu" "*.Mask")
+			(front_post_machining countersink (size 6.2) (angle 90))
+			(uuid "33333333-3333-3333-3333-333333333333"))))"#;
+    let tree = ticad_model::read::parse_parallel(text).expect("parse");
+    let b = ticad_model::read::from_sexpr(&tree).expect("board");
+    let padstack = &b.footprints[0].pads[0].padstack;
+    let [post] = padstack.post_machining.as_slice() else { panic!("{:?}", padstack.post_machining) };
+    assert_eq!((post.size, post.depth, post.angle), (6_200_000, 0, 90.0));
+    let written = format!("{:?}", padstack.post_machining_nodes());
+    assert!(written.contains("size") && !written.contains("depth"), "{written}");
+    use ticad_model::integrity::{check_integrity, Kind};
+    assert!(!check_integrity(&b).iter().any(|f| f.kind == Kind::PostMachiningImpossible));
+
+    // (6.2 - 3.2) / 2 / tan(45 deg)
+    let table = DrillTable::from_board(&b, 0);
+    let tool = table.tools().iter().find(|t| t.post_machining.is_some()).expect("countersink");
+    assert_eq!(tool.post_machining.map(|p| p.depth), Some(1_500_000));
+    let text = render_text(&table, "cs", ReportUnits::Mm);
+    assert!(text.contains("Top countersink, 90 deg, depth 1.5000 mm"), "{text}");
+}

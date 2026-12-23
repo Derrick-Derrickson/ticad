@@ -267,9 +267,10 @@ fn push_post_machining(
     pos: Point,
     origin: HoleOrigin,
     padstack: &Padstack,
+    hole: Nm,
 ) {
     let info = DrillInfo::default();
-    for (size, post) in post_machined(padstack) {
+    for (size, post) in post_machined(padstack, hole) {
         push_hole(
             groups,
             0,
@@ -337,7 +338,7 @@ impl DrillTable {
                 },
             );
             push_backdrills(&mut groups, board, &copper, allowance, v.pos, HoleOrigin::Via, &v.padstack);
-            push_post_machining(&mut groups, v.pos, HoleOrigin::Via, &v.padstack);
+            push_post_machining(&mut groups, v.pos, HoleOrigin::Via, &v.padstack, v.drill);
         }
 
         for f in &board.footprints {
@@ -378,7 +379,7 @@ impl DrillTable {
                     },
                 );
                 push_backdrills(&mut groups, board, &copper, allowance, c, HoleOrigin::Pad, &p.padstack);
-                push_post_machining(&mut groups, c, HoleOrigin::Pad, &p.padstack);
+                push_post_machining(&mut groups, c, HoleOrigin::Pad, &p.padstack, finished_size);
             }
         }
 
