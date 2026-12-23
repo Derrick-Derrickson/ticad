@@ -342,7 +342,8 @@ impl Builder {
         }
         // Inner layers are contiguous: a stack with In2.Cu also has In1.Cu.
         let used_inner = (1..=30u8).rev().find(|&n| used.contains(&LayerId::inner(n))).unwrap_or(0);
-        let top_inner = used_inner.max(inner);
+        // A board has an even number of copper layers: KiCad does not open any other.
+        let top_inner = used_inner.max(inner).next_multiple_of(2);
         used.extend((1..=top_inner).map(LayerId::inner));
         for &id in &used {
             let kind = if id.is_copper() { "signal" } else { "user" };
@@ -1178,11 +1179,15 @@ impl Std {
             }
         }
         let smd_on = |l| parts.pads.iter().any(|p| p.kind == PadKind::Smd && p.layers.contains(l));
-        let bottom = if smd_on(LayerId::F_CU) {
-            false
-        } else {
-            smd_on(LayerId::B_CU) || parts.bottom_text
+        // The header names the footprint's side; without it, the pads and the designator do.
+        let bottom = match head.get(7).map(|v| v.trim()) {
+            Some("1") => false,
+            Some("2") => true,
+            _ => !smd_on(LayerId::F_CU) && (smd_on(LayerId::B_CU) || parts.bottom_text),
         };
+        // The file mirrors a bottom footprint left to right. ticad, like KiCad, flips top to
+        // bottom, which is the same after a half turn. Pads and drawings are already placed.
+        let angle = if bottom { (angle + 180.0).rem_euclid(360.0) } else { angle };
         let package = param("package").unwrap_or("unknown");
         let value = param("value").map_or(parts.value, str::to_owned);
         self.b.footprint(package, parts.reference, value, pos, angle, bottom, parts.pads, parts.graphics);
@@ -1448,7 +1453,8 @@ impl Placement {
 
     /// A footprint point in source board coordinates (y up).
     fn apply(&self, p: (f64, f64)) -> (f64, f64) {
-        let p = if self.bottom { (-p.0, p.1) } else { p };
+        // The professional edition flips a bottom footprint top to bottom, as ticad does.
+        let p = if self.bottom { (p.0, -p.1) } else { p };
         let r = rotate(p, self.angle);
         (self.at.0 + r.0, self.at.1 + r.1)
     }
@@ -1526,6 +1532,25 @@ fn pro_paths(v: &Value, place: Placement) -> Option<Vec<Vec<Piece>>> {
             Some(vec![out])
         }
     }
+}
+
+/// The strokes of the path or paths in `v`. A circle stays one circle.
+fn pro_shapes(v: &Value, place: Placement) -> Option<Vec<Shape>> {
+    let a = v.as_array()?;
+    if a.first()?.is_array() {
+        let mut out = Vec::new();
+        for sub in a {
+            out.extend(pro_shapes(sub, place)?);
+        }
+        return Some(out);
+    }
+    if a.first()?.as_str() == Some("CIRCLE") {
+        let num = |i: usize| a.get(i).and_then(number);
+        let center = pro_point(place.apply((num(1)?, num(2)?)))?;
+        let radius = scaled(num(3)?, PRO_UNIT_NM).filter(|&r| r > 0)?;
+        return Some(vec![Shape::Circle { center, radius }]);
+    }
+    pro_paths(v, place)?.into_iter().flatten().map(|p| piece_shape(p, &pro_point)).collect()
 }
 
 struct Pro {
@@ -1624,7 +1649,7 @@ impl Pro {
                 }
                 "POLY" | "FILL" => self.footprint_graphic(r, place, &mut graphics, &item),
                 "DOCTYPE" | "HEAD" | "CANVAS" | "LAYER" | "LAYER_PHYS" | "ACTIVE_LAYER" | "ATTR" | "NET"
-                | "PRIMITIVE" | "CONNECT" => Some(()),
+                | "PRIMITIVE" | "CONNECT" | "FONT" => Some(()),
                 _ => {
                     self.b.dropped(&item, "unsupported footprint record");
                     Some(())
@@ -1641,25 +1666,31 @@ impl Pro {
     }
 
     fn footprint_graphic(&mut self, r: &[Value], place: Placement, out: &mut Vec<Graphic>, item: &str) -> Option<()> {
-        let filled = text_of(r, 0) == "FILL";
+        let fill = text_of(r, 0) == "FILL";
         let id = num_of(r, 4)? as u32;
-        let Some(layer) = self.layer(Some(f64::from(if place.bottom { flipped(id) } else { id })), item) else {
-            return Some(());
+        // A fill on layer 12 (multi) is a hole through the board.
+        let cutout = fill && id == 12;
+        let layer = if cutout {
+            Some(LayerId::EDGE_CUTS)
+        } else {
+            self.layer(Some(f64::from(if place.bottom { flipped(id) } else { id })), item)
         };
-        let width = scaled(num_of(r, 5)?, PRO_UNIT_NM)?;
-        for path in pro_paths(r.get(if filled { 7 } else { 6 })?, place)? {
-            let geoms = if filled {
-                vec![GraphicGeom::Poly(polygon(&path, &pro_point)?)]
-            } else {
-                path.iter()
-                    .map(|&p| piece_shape(p, &pro_point).map(GraphicGeom::Simple))
-                    .collect::<Option<Vec<_>>>()?
-            };
-            for geom in geoms {
-                let uuid = self.b.next_uuid();
-                out.push(Graphic { geom, layer, width, filled, net: NetId::NONE, uuid });
-                self.b.count();
-            }
+        let Some(layer) = layer else { return Some(()) };
+        let width = if cutout { mm_f64(0.1) } else { scaled(num_of(r, 5)?, PRO_UNIT_NM)? };
+        let geoms: Vec<GraphicGeom> = if cutout {
+            pro_shapes(r.get(7)?, place)?.into_iter().map(GraphicGeom::Simple).collect()
+        } else if fill {
+            pro_paths(r.get(7)?, place)?
+                .iter()
+                .map(|path| polygon(path, &pro_point).map(GraphicGeom::Poly))
+                .collect::<Option<Vec<_>>>()?
+        } else {
+            pro_shapes(r.get(6)?, place)?.into_iter().map(GraphicGeom::Simple).collect()
+        };
+        for geom in geoms {
+            let uuid = self.b.next_uuid();
+            out.push(Graphic { geom, layer, width, filled: fill && !cutout, net: NetId::NONE, uuid });
+            self.b.count();
         }
         Some(())
     }
@@ -1696,13 +1727,8 @@ impl Pro {
                 }
             }
             "POLY" => {
-                let paths = pro_paths(r.get(6)?, Placement::BOARD)?;
+                let shapes = pro_shapes(r.get(6)?, Placement::BOARD)?;
                 let width = len(5)?;
-                let shapes = paths
-                    .iter()
-                    .flatten()
-                    .map(|&p| piece_shape(p, &pro_point))
-                    .collect::<Option<Vec<_>>>()?;
                 if let Some(layer) = self.layer(num_of(r, 4), item) {
                     for shape in shapes {
                         self.b.stroke(shape, width, layer, text_of(r, 3));
@@ -1759,7 +1785,7 @@ impl Pro {
             }
             "DOCTYPE" | "HEAD" | "CANVAS" | "LAYER" | "LAYER_PHYS" | "ACTIVE_LAYER" | "NET" | "PAD_NET"
             | "COMPONENT" | "ATTR" | "RULE" | "RULE_SELECTOR" | "RULE_TEMPLATE" | "PRIMITIVE" | "SILK_OPTS"
-            | "PREFERENCE" | "CONNECT" => {}
+            | "PREFERENCE" | "CONNECT" | "FONT" => {}
             other => {
                 let reason = format!("unsupported record '{other}'");
                 self.b.dropped(item, &reason);
@@ -1768,9 +1794,9 @@ impl Pro {
         Some(())
     }
 
-    /// `["RULE", category, name, isDefault, [unit, …]]` with the categories `Safe` (clearance
-    /// table), `Track` (min, default, max) and `Via Size` (outer min, default, max, hole min,
-    /// default, max). Every other rule is reported.
+    /// `["RULE", category, name, isDefault, [unit, …]]` with the categories `"1"` (clearance
+    /// table by layer set), `"3"` (track width: min, default, max by layer set) and `"5"` (via:
+    /// outer min, default, max, hole min, default, max). Every other rule is reported.
     fn rules(&mut self, records: &[Vec<Value>]) {
         // (category, rule name) -> nets selecting it.
         let mut selected: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
@@ -1809,19 +1835,19 @@ impl Pro {
             let key = (!is_default).then(|| name.to_owned());
             let mut v = RuleValues::default();
             let known = match category {
-                "Safe" => {
-                    let mut first = data.get(1);
+                "1" => {
+                    let mut first = data.get(1).and_then(|d| d.as_object()?.values().next());
                     while let Some(a) = first.and_then(Value::as_array) {
                         first = a.first();
                     }
                     v.clearance = value(first);
                     v.clearance.is_some()
                 }
-                "Track" => {
-                    v.track_width = value(data.get(2));
+                "3" => {
+                    v.track_width = value(data.get(1).and_then(|d| d.as_object()?.values().next()?.get(1)));
                     v.track_width.is_some()
                 }
-                "Via Size" => {
+                "5" => {
                     v.via_diameter = value(data.get(2));
                     v.via_drill = value(data.get(5));
                     v.via_diameter.is_some() || v.via_drill.is_some()
@@ -1834,7 +1860,7 @@ impl Pro {
                 self.b.report.drop_rule(&what, loc, "no equivalent, or an unrecognised rule layout");
                 continue;
             }
-            if category == "Safe" && data.get(1).and_then(Value::as_array).is_some() {
+            if category == "1" {
                 let what = format!("{category}/{name}");
                 let loc = self.b.loc(&format!("rule/{what}"));
                 self.b.report.approx_rule(&what, loc, "clearance table reduced to its first (track to track) value");

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ticad_interop::import::{ImportError, ImportOptions, ImportReport, ImporterRegistry};
 use ticad_model::integrity::check_integrity;
-use ticad_model::{Board, LayerId, PadKind, Point, TrackGeom};
+use ticad_model::{Board, GraphicGeom, LayerId, PadKind, PadShape, Point, Shape, TrackGeom};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/easyeda").join(name)
@@ -62,10 +62,14 @@ fn save_and_reopen(board: &Board) -> Board {
 // req: REQ_LIB_169
 #[test]
 fn req_lib_169_easyeda_file_import() {
-    let expected: BTreeMap<String, BTreeMap<String, usize>> =
+    // KiCad's counts of the same files, and where ticad differs (see PROVENANCE.md).
+    let samples: BTreeMap<String, BTreeMap<String, BTreeMap<String, usize>>> =
         serde_json::from_slice(&std::fs::read(fixture("counts.json")).unwrap()).unwrap();
-    assert_eq!(expected.len(), 2);
-    for (name, expected) in &expected {
+    assert_eq!(samples.len(), 2);
+    for (name, sample) in &samples {
+        let mut expected = sample["kicad"].clone();
+        expected.extend(sample["differs"].clone());
+        let expected = &expected;
         let (board, report) = import(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(report.format, "easyeda");
         assert_eq!(&counts(&board), expected, "{name}: {:#?}", report.entries());
@@ -81,7 +85,9 @@ fn req_lib_169_easyeda_file_import() {
         assert_eq!(fp("R1").value, "10k");
         assert_eq!(fp("R2").layer, LayerId::B_CU);
         assert_eq!(fp("R2").value, "1k");
-        assert_eq!(fp("R2").angle, 90.0);
+        // Both files turn R2 by 90 degrees. The standard edition mirrors a bottom footprint left to
+        // right, which is 270 in the top to bottom flip that KiCad and ticad use.
+        assert_eq!(fp("R2").angle, if name.ends_with(".json") { 270.0 } else { 90.0 });
         let j1 = fp("J1");
         assert!(j1.pads.iter().all(|p| p.kind == PadKind::ThruHole && p.layers.contains(LayerId::inner(1))));
         let slot = j1.pads[1].drill.as_ref().unwrap().size;
@@ -135,8 +141,9 @@ fn easyeda_positions_and_arcs() {
     let fp = |r: &str| board.footprints.iter().find(|f| f.reference == r).unwrap();
     assert_eq!(fp("R1").pos, mm(10.16, 10.16));
     assert_eq!(fp("R1").pads[0].pos, mm(9.398, 10.16));
-    // Bottom side, turned 90 degrees: pad 1 is mirrored to +x, then turned to +y (up).
-    assert_eq!(fp("R2").pads[0].pos, mm(20.32, 9.398));
+    // Bottom side, turned 90 degrees: pad 1 stays at -x when flipped top to bottom, then turns to
+    // -y (down), where KiCad puts it.
+    assert_eq!(fp("R2").pads[0].pos, mm(20.32, 10.922));
     assert!(fp("R2").pads[0].layers.contains(LayerId::B_PASTE));
     let mid = board
         .tracks
@@ -170,7 +177,7 @@ fn req_lib_172_easyeda_rules_translated() {
     }
     // A rule with no equivalent is reported.
     let (_, report) = import(&fixture("board_pro.epro")).unwrap();
-    assert_eq!(reported(&report, "Plane/plane"), 1, "{:#?}", report.entries());
+    assert_eq!(reported(&report, "7/plane"), 1, "{:#?}", report.entries());
 }
 
 #[test]
@@ -267,6 +274,47 @@ fn easyeda_partial_net_class_falls_back_to_board_rules() {
     let net = board.tracks[0].net;
     let p = board.net_params(net).unwrap();
     assert_eq!((p.track_width, p.clearance, p.via_diameter, p.via_drill), (508_000, 152_400, 609_600, 304_800));
+}
+
+/// Polygon pads keep their shape through a save, and the save is not refused.
+#[test]
+fn easyeda_polygon_pads_survive_a_save() {
+    let doc = br#"{"head":{"docType":"3"},"shape":["LIB~0~0~package`P`~~~g0~1#@$PAD~POLYGON~10~10~8~8~1~A~1~0~6 6 14 6 14 14~90~g1~0~~Y~0"]}"#;
+    let (board, _) = import_bytes(doc).unwrap();
+    assert!(ticad_core::save::unwritable(&Board::new(), &board).is_empty());
+    let points = |b: &Board| match &b.footprints[0].pads[0].shape {
+        PadShape::Custom { prims, .. } => match &prims[0].geom {
+            GraphicGeom::Poly(points) => points.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(points(&board), [mm(1.524, 1.524), mm(3.556, 1.524), mm(3.556, 3.556)]);
+    assert_eq!(points(&save_and_reopen(&board)), points(&board));
+}
+
+/// The footprint header names its side, whatever layer its pads are on.
+#[test]
+fn easyeda_footprint_side_comes_from_the_header() {
+    let doc = br#"{"head":{"docType":"3"},"shape":["LIB~0~0~package`P`~~~g0~1#@$PAD~RECT~0~0~4~4~2~A~1~0~~0~g1~0"]}"#;
+    let (board, _) = import_bytes(doc).unwrap();
+    assert_eq!(board.footprints[0].layer, LayerId::F_CU);
+}
+
+#[test]
+fn easyeda_footprint_holes_and_circles_stay_circles() {
+    let pcb = "[\"COMPONENT\",\"c\",0,1,100,100,0,{\"Footprint\":\"f\"},0]\n\
+               [\"POLY\",\"o\",0,\"\",11,4,[\"CIRCLE\",0,0,500],0]\n";
+    let footprint = "[\"FILL\",\"h\",0,\"\",12,0.2,0,[\"CIRCLE\",0,0,40],0]\n";
+    let (board, report) = import_bytes(&zip(&[("PCB/b.epcb", pcb), ("FOOTPRINT/f.efoo", footprint)])).unwrap();
+    let edge: Vec<_> = board
+        .graphics
+        .iter()
+        .chain(&board.footprints[0].graphics)
+        .filter(|g| g.layer == LayerId::EDGE_CUTS)
+        .collect();
+    assert_eq!(edge.len(), 2, "{:#?}", report.entries());
+    assert!(edge.iter().all(|g| !g.filled && matches!(g.geom, GraphicGeom::Simple(Shape::Circle { .. }))), "{edge:?}");
 }
 
 #[test]

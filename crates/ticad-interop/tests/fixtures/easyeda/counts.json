@@ -1,4 +1,10 @@
 {
-  "board_std.json": {"copper_layers": 3, "footprints": 4, "pads": 7, "tracks": 5, "vias": 2, "zones": 2, "outline": 5, "texts": 1, "nets": 3},
-  "board_pro.epro": {"copper_layers": 3, "footprints": 4, "pads": 7, "tracks": 4, "vias": 2, "zones": 1, "outline": 5, "texts": 1, "nets": 3}
+  "board_std.json": {
+    "kicad": {"copper_layers": 4, "footprints": 4, "pads": 7, "tracks": 4, "vias": 2, "zones": 3, "outline": 5, "texts": 1, "nets": 3},
+    "differs": {"tracks": 5, "zones": 2}
+  },
+  "board_pro.epro": {
+    "kicad": {"copper_layers": 4, "footprints": 4, "pads": 7, "tracks": 4, "vias": 2, "zones": 2, "outline": 4, "texts": 1, "nets": 3},
+    "differs": {"zones": 1, "outline": 5}
+  }
 }
