@@ -16,6 +16,7 @@ pub mod holes;
 pub mod interlayer;
 pub mod library;
 pub mod mask;
+pub mod mask_sliver;
 pub mod outline;
 pub mod parity;
 pub mod paste;
@@ -54,6 +55,7 @@ pub fn register(reg: &mut Registry) {
     interlayer::register(reg);
     library::register(reg);
     mask::register(reg);
+    mask_sliver::register(reg);
     outline::register(reg);
     parity::register(reg);
     paste::register(reg);
