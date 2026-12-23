@@ -907,6 +907,7 @@ impl Codec for BoardPart {
                 enc.u8(19);
                 n.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
+            BoardPart::Bundles(v) => { enc.u8(20); ticad_model::bundle::to_value(v).encode().encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -931,6 +932,11 @@ impl Codec for BoardPart {
             17 => Ok(BoardPart::Guides(GuideSet::decode(dec)?)),
             18 => Ok(BoardPart::ViaStructures(ticad_model::via_structure::ViaStructureSet::decode(dec)?)),
             19 => Ok(BoardPart::NeverMoved(Vec::<String>::decode(dec)?.into_iter().collect())),
+            20 => {
+                let s = String::decode(dec)?;
+                let bundles = ticad_model::ext::Value::decode(&s).as_ref().and_then(ticad_model::bundle::from_value);
+                Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
+            }
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }

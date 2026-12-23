@@ -455,5 +455,9 @@ lib.table_edit
 lib.table_list
 lib.table_remove
 place.reannotate
+route.bundle_add
+route.bundle_edit
+route.bundle_remove
+route.bundle_route
 lib.search
 plot.layers

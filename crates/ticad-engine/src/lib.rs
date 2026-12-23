@@ -2597,6 +2597,51 @@ impl Engine {
         )
     }
 
+    /// `route.bundle_route` as a command reply: the members of the bundle are routed through its
+    /// channel off the commit thread, and applied as one undoable change.
+    pub fn route_bundle_reply(&mut self, name: &str) -> Reply {
+        if self.route.is_some() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        let name = name.to_owned();
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || (route_job_uuids(caller, rev, || ticad_route::bundle::route(&board, &name)), name),
+            move |e, (routed, name)| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.route.is_some() {
+                    return Reply::error("the board changed while route.bundle_route ran, so nothing was changed: run it again");
+                }
+                let done = match routed {
+                    Ok(done) => done,
+                    Err(why) => return Reply::error(why),
+                };
+                if !done.ops.is_empty()
+                    && let Err(err) = e.apply(done.ops)
+                {
+                    return Reply::error(err.0);
+                }
+                let mut o = format!(
+                    "BUNDLE {name}: {} routed, {} already connected, {} did not fit",
+                    done.routed.len(),
+                    done.connected.len(),
+                    done.unrouted.len()
+                );
+                for net in &done.routed {
+                    let _ = write!(o, "\n  {net}: routed");
+                }
+                for (net, why) in &done.unrouted {
+                    let _ = write!(o, "\n  {net}: not routed: {why}");
+                }
+                Reply::text(o)
+            },
+        )
+    }
+
     /// Apply the connections `finish` routed, as one undoable change, and report them.
     fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
         let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();

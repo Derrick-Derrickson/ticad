@@ -146,6 +146,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::Bundles(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
@@ -182,6 +183,7 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::Bundles(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => false,
         Op::AddTrack(_)
