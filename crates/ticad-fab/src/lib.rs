@@ -13,6 +13,7 @@ pub mod bom;
 pub mod bom_formats;
 pub mod compose;
 pub mod drill;
+pub mod fabmodel;
 pub mod fixture;
 pub mod framework;
 pub mod gerber;
