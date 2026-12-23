@@ -109,11 +109,8 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             }
             match (p.length("x"), p.length("y"), p.length("dx"), p.length("dy")) {
                 (Some(x), Some(y), None, None) => rp(e.route_to(to_mm(x), to_mm(y))),
-                (None, None, Some(dx), Some(dy)) => match e.route.as_ref() {
-                    Some(r) => {
-                        let h = r.head;
-                        rp(e.route_to_pt(Point::new(h.x + dx, h.y + dy)))
-                    }
+                (None, None, Some(dx), Some(dy)) => match e.route_head() {
+                    Some(h) => rp(e.route_to_pt(Point::new(h.x + dx, h.y + dy))),
                     None => Reply::error("no active route"),
                 },
                 _ => Reply::error("route.to needs x and y, dx and dy, pad, or at"),

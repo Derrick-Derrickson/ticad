@@ -340,6 +340,7 @@ fn field_width(kind: &FieldKind, tokens: &Tokens) -> f32 {
 fn option_label(tool_id: &str, name: &str) -> String {
     match (tool_id, name) {
         ("route", "width") => tr!("tool-opt-route-width", context: "Tool option: Track width"),
+        ("route", "pair") => tr!("tool-opt-route-pair", context: "Tool option: route a differential pair"),
         (_, "width") => tr!("tool-opt-width", context: "Tool option: Width"),
         (_, "via_size") => tr!("tool-opt-via-size", context: "Tool option: Via size"),
         (_, "layer_pair") => tr!("tool-opt-layer-pair", context: "Tool option: Layer pair"),

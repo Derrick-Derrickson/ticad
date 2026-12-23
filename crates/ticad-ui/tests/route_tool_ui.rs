@@ -287,3 +287,70 @@ fn interactive_route_tool_activates_from_ui() {
         "pressing X on canvas must activate RouteTool"
     );
 }
+
+#[test]
+fn route_pair_from_the_menu_routes_both_legs_on_the_canvas() {
+    let dir = TempDir::new("pair");
+    let pcb_path = dir.0.join("board.kicad_pcb");
+    let mut eng = BoardBuilder::new()
+        .header("J1", 2, 20.0, 40.0)
+        .header("J2", 2, 55.0, 40.0)
+        .net("D_P", &[("J1", "1"), ("J2", "1")])
+        .net("D_N", &[("J1", "2"), ("J2", "2")])
+        .build();
+    eng.save(Some(&pcb_path)).unwrap();
+
+    let mut kit = UiTestKit::with_corpus_board(&pcb_path, [1280, 800])
+        .expect("headless UiTestKit opens board");
+    let settings = "clearance=0.15 width=0.3 via=0.6/0.3 diffwidth=0.2 diffgap=0.25 viagap=0.3 nets=D_P,D_N";
+    let reply = kit.shell().state.handle.invoke_wait(
+        "netclass.set",
+        Params::new().text("name", "DP").text("settings", settings),
+    );
+    assert!(!reply.is_error, "netclass.set failed: {}", reply.text);
+    settle_async(&mut kit);
+
+    // The menu and palette send `route.pair` with no pad: the route tool opens in pair mode.
+    kit.shell_mut().state.send_command("route.pair", Params::new());
+    settle_async(&mut kit);
+    assert!(active_route_tool(&kit).pair_mode());
+    assert!(kit.shell().state.handle.active_pair_route().is_none());
+
+    // A pair started elsewhere reaches the tool through the per-poll sync.
+    let reply = kit
+        .shell()
+        .state
+        .handle
+        .invoke_wait("route.pair", Params::new().text("from", "J1.1"));
+    assert!(!reply.is_error, "route.pair failed: {}", reply.text);
+    let reply = kit.shell().state.handle.invoke_wait(
+        "route.to",
+        Params::new()
+            .with("x", Value::Length(Point::mm(30.0, 40.0).x))
+            .with("y", Value::Length(Point::mm(30.0, 40.0).y)),
+    );
+    assert!(!reply.is_error, "route.to failed: {}", reply.text);
+    settle_async(&mut kit);
+    let head = |kit: &UiTestKit| active_route_tool(kit).pair_route().map(|p| p.head());
+    assert_eq!(head(&kit), Some(Point::mm(30.0, 40.0)));
+
+    // 'V' is the route via, not the view's layer-pair toggle, and Backspace takes it back.
+    let vias = |kit: &UiTestKit| {
+        active_route_tool(kit)
+            .pair_route()
+            .map_or(0, |p| p.routes().iter().map(|r| r.vias.len()).sum())
+    };
+    press_canvas_key(&mut kit, egui::Key::V);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while vias(&kit) != 2 && Instant::now() < deadline {
+        settle_async(&mut kit);
+    }
+    assert_eq!(vias(&kit), 2);
+    press_canvas_key(&mut kit, egui::Key::Backspace);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while vias(&kit) != 0 && Instant::now() < deadline {
+        settle_async(&mut kit);
+    }
+    assert_eq!(vias(&kit), 0);
+    assert_eq!(head(&kit), Some(Point::mm(30.0, 40.0)));
+}
