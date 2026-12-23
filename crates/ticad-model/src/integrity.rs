@@ -268,20 +268,21 @@ pub fn check_integrity(board: &Board) -> Vec<Finding> {
 fn check_drills(board: &Board) -> Vec<Finding> {
     let stack = &board.stack;
     let total = padstack::barrel_length(stack);
-    // Each pad or via with its finished drill, if it has one.
-    let mut items: Vec<(String, &Padstack, Option<Nm>)> = Vec::new();
+    // Each pad or via with its finished drill, if it has one: the long and the narrow side.
+    let mut items: Vec<(String, &Padstack, Option<Nm>, Option<Nm>)> = Vec::new();
     for fp in &board.footprints {
         for p in &fp.pads {
             let drill = p.drill.as_ref().map(|d| d.size.0.max(d.size.1));
-            items.push((format!("{} pad {}", label(fp), p.number), &p.padstack, drill));
+            let narrow = p.drill.as_ref().map(|d| d.size.0.min(d.size.1));
+            items.push((format!("{} pad {}", label(fp), p.number), &p.padstack, drill, narrow));
         }
     }
     for v in &board.vias {
-        items.push((format!("via {}", v.uuid), &v.padstack, Some(v.drill)));
+        items.push((format!("via {}", v.uuid), &v.padstack, Some(v.drill), Some(v.drill)));
     }
 
     let mut out = Vec::new();
-    for (object, ps, drill) in items {
+    for (object, ps, drill, narrow) in items {
         for (side, cut) in [("top", &ps.back_drill.top), ("bottom", &ps.back_drill.bottom)] {
             let Some(cut) = cut else { continue };
             let bad = |m: String| Finding::new(Kind::BackDrillImpossible, &object, format!("{side} back-drill {m}"));
@@ -314,7 +315,7 @@ fn check_drills(board: &Board) -> Vec<Finding> {
             if p.size <= 0 {
                 out.push(bad(format!("has a diameter of {} nm, which is not positive", p.size)));
             }
-            match p.machined_depth(drill.unwrap_or(0)) {
+            match p.machined_depth(narrow.unwrap_or(0)) {
                 None => out.push(bad(format!("has a depth of {} nm, which is not positive", p.depth))),
                 Some(d) if d > total => out.push(bad(format!("has a depth of {d} nm, deeper than the board's barrel of {total} nm"))),
                 Some(_) => {}

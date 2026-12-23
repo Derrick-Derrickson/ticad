@@ -308,4 +308,12 @@ fn req_brd_045_kicad_countersink_without_a_depth() {
     assert_eq!(tool.post_machining.map(|p| p.depth), Some(1_500_000));
     let text = render_text(&table, "cs", ReportUnits::Mm);
     assert!(text.contains("Top countersink, 90 deg, depth 1.5000 mm"), "{text}");
+
+    // On a slot, integrity and the drill table both take the narrow side as the hole.
+    let mut slot = b.clone();
+    let drill = slot.footprints[0].pads[0].drill.as_mut().expect("drill");
+    drill.size = (3_200_000, 8_000_000);
+    assert!(!check_integrity(&slot).iter().any(|f| f.kind == Kind::PostMachiningImpossible));
+    let table = DrillTable::from_board(&slot, 0);
+    assert!(table.tools().iter().any(|t| t.post_machining.is_some_and(|p| p.depth == 1_500_000)));
 }
