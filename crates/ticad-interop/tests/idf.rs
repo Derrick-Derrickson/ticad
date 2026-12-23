@@ -629,3 +629,35 @@ fn an_output_entry_runs_the_idf_generator() {
     assert!(emn.contains("\"sample\" THOU"), "{emn}");
     assert!(out.join("sample.emp").exists());
 }
+
+#[test]
+fn import_reports_a_changed_footprint_cutout_and_does_not_copy_it() {
+    let dir = TempDir::new("fpcutout");
+    let mut e = sample_engine(&dir);
+    let file = dir.0.join("out.emn");
+    e.export_idf(&file, "mm").unwrap();
+    let data = idf::read(&std::fs::read_to_string(&file).unwrap(), "").unwrap();
+    let before = idf::write(e.board().unwrap()).unwrap();
+
+    // The last loop is the slot of J1. The file moves it, or leaves it out.
+    let mut moved = data.clone();
+    moved.outline[2].iter_mut().for_each(|v| v.pos.x += 3_000_000);
+    let mut removed = data.clone();
+    removed.outline.pop();
+    for changed in [moved, removed] {
+        std::fs::write(&file, idf::format(&changed).0).unwrap();
+        let reply = e.import_idf(&file).unwrap();
+        assert!(reply.contains("outline unchanged"), "{reply}");
+        assert!(reply.contains("cut-out of J1 differs"), "{reply}");
+        assert_eq!(idf::write(e.board().unwrap()).unwrap(), before);
+    }
+
+    // J1 and its slot move together, so there is nothing to report.
+    let mut both = data;
+    both.outline[2].iter_mut().for_each(|v| v.pos.x += 3_000_000);
+    both.placements.iter_mut().filter(|p| p.refdes == "J1").for_each(|p| p.pos.x += 3_000_000);
+    std::fs::write(&file, idf::format(&both).0).unwrap();
+    let reply = e.import_idf(&file).unwrap();
+    assert!(reply.contains("1 component(s) moved, outline unchanged"), "{reply}");
+    assert!(!reply.contains("differs"), "{reply}");
+}

@@ -384,6 +384,18 @@ fn slot_loops(f: &Footprint) -> impl Iterator<Item = BoardLoop> + '_ {
     })
 }
 
+/// This function returns the loops that a footprint forms alone: its closed `Edge.Cuts` shapes
+/// and its slots.
+fn own_loops(f: &Footprint) -> Vec<BoardLoop> {
+    let edge = || f.board_graphics().map(|(_, g)| g).filter(|g| g.layer == LayerId::EDGE_CUTS);
+    let open = |g: &&Graphic| matches!(g.geom, GraphicGeom::Simple(Shape::Segment { .. } | Shape::Arc { .. }));
+    let mut out = join(edge().filter(|g| !open(g)).map(|g| (g, None))).unwrap_or_default();
+    // Pieces that stay open here belong to a loop with board graphics.
+    out.extend(join(edge().filter(open).map(|g| (g, None))).unwrap_or_default());
+    out.extend(slot_loops(f));
+    out
+}
+
 /// This struct separates the exported loops from the loops with no IDF form.
 struct Outlines {
     /// The outline, then the cut-outs.
@@ -1096,7 +1108,8 @@ pub struct OutlinePlan {
 /// This function compares the outline of `idf` with the board. The `before` argument is the
 /// current board, and `after` is a copy with the new placements.
 ///
-/// Cut-outs of a footprint are matched at both positions and are never edited.
+/// Cut-outs of a footprint are matched at both positions and are never edited. If the file has
+/// a cut-out at neither position, the outline stays as it is.
 pub fn plan_outline(before: &Board, after: &Board, idf: &IdfBoard) -> Result<OutlinePlan, IdfError> {
     let mut plan = OutlinePlan::default();
     if idf.outline.is_empty() {
@@ -1117,6 +1130,25 @@ pub fn plan_outline(before: &Board, after: &Board, idf: &IdfBoard) -> Result<Out
     // Slots come from pads, also on a board whose outline cannot be read.
     let slots: Vec<BoardLoop> = before.footprints.iter().chain(after.footprints.iter()).flat_map(slot_loops).collect();
     let owned: Vec<&BoardLoop> = current.iter().chain(&moved).filter(|l| l.footprint).chain(&slots).collect();
+    // A cut-out of a footprint alone cannot be edited. A file that changes or omits one would
+    // otherwise get a second cut-out, so the reply names the footprint.
+    let in_file = |l: &BoardLoop| wanted.iter().any(|w| l.matches(w, 2.0 * SAME_EPS));
+    let changed: Vec<&str> = before
+        .footprints
+        .iter()
+        .zip(after.footprints.iter())
+        .filter(|(b, a)| {
+            let new = own_loops(a);
+            own_loops(b).iter().enumerate().any(|(i, old)| {
+                current.iter().any(|c| c.graphics.is_empty() && c.matches(old, SAME_EPS)) && !in_file(old) && !new.get(i).is_some_and(in_file)
+            })
+        })
+        .map(|(b, _)| b.reference.as_str())
+        .collect();
+    if !changed.is_empty() {
+        plan.notes.push(format!("the cut-out of {} differs from the file: the outline is unchanged", changed.join(", ")));
+        return Ok(plan);
+    }
     let add: Vec<&BoardLoop> = wanted
         .iter()
         .filter(|w| !current.iter().any(|c| c.matches(w, 2.0 * SAME_EPS)) && !owned.iter().any(|c| c.matches(w, 2.0 * SAME_EPS)))
