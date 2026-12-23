@@ -129,18 +129,16 @@ impl OverlayProvider for BackdrillProvider {
             };
             let mut via_indices = Vec::new();
             let mut entries = Vec::new();
-            for (layer, _) in &view.layers {
-                if let SceneLayer::Board(l) = layer
-                    && l.is_copper()
-                {
-                    entries.clear();
-                    idx.query_nonfill(*l, &query_rect, &mut entries);
-                    for &(item_idx, _) in &entries {
-                        if let Some(cit) = idx.items.get(item_idx as usize)
-                            && let ticad_geom::ItemRef::Via(vi) = cit.item
-                        {
-                            via_indices.push(vi);
-                        }
+            // Query every copper layer, not only visible ones, so the marks match the
+            // whole-board path; the emitter applies the visibility rules itself.
+            for l in snapshot.board.copper_layers().iter() {
+                entries.clear();
+                idx.query_nonfill(l, &query_rect, &mut entries);
+                for &(item_idx, _) in &entries {
+                    if let Some(cit) = idx.items.get(item_idx as usize)
+                        && let ticad_geom::ItemRef::Via(vi) = cit.item
+                    {
+                        via_indices.push(vi);
                     }
                 }
             }
@@ -148,7 +146,8 @@ impl OverlayProvider for BackdrillProvider {
             via_indices.dedup();
             let vias = via_indices
                 .into_iter()
-                .filter_map(|i| snapshot.board.vias.get(ticad_model::store::ItemId(i)));
+                // Index numbers are live positions (`iter().enumerate()`), not slot ids.
+                .filter_map(|i| snapshot.board.vias.nth(i as usize));
             emit_backdrills_from_iter(
                 vias,
                 &snapshot.board,

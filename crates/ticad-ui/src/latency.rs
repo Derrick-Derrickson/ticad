@@ -1099,6 +1099,13 @@ thread_local! {
 }
 
 /// Record `n` board items visited on the UI thread during the current frame (T3.195).
+///
+/// The counter is opt-in: only call sites that call this are counted, so
+/// `no_board_sized_work_on_ui_thread` bounds the board-sized loops that are instrumented (the
+/// overlay providers' synchronous paths and the first-frame scene build and upload), not every
+/// loop the UI thread could run. A new loop over board items on the UI thread must record its
+/// visits here; the hardware latency run (`refboard_input_latency_within_bound`) is the
+/// end-to-end check for anything the counter misses.
 #[inline]
 pub(crate) fn record_ui_item_visit(n: usize) {
     UI_ITEMS_VISITED.with(|c| c.set(c.get().saturating_add(n)));
@@ -1135,6 +1142,7 @@ mod tests {
     }
 
     // Infrastructure test, no requirement (T3.195: UI thread must not scan board-sized lists per input).
+    // It counts only the call sites that record their visits (see `record_ui_item_visit`).
     #[test]
     fn no_board_sized_work_on_ui_thread() {
         use ticad_model::{Board, LayerId, NetId, Point, Track, TrackGeom};

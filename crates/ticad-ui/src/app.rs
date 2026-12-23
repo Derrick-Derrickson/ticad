@@ -2126,9 +2126,10 @@ impl ShellState {
         }
 
         if let Some(worker) = &mut self.scene_worker
-            && let Some((built_rev, built_board, built_scene)) = worker.poll_latest()
+            && let Some((built_rev, built_board, uploaded)) = worker.poll_latest()
         {
-            let uploaded = Arc::new(gpu.upload(&built_scene));
+            // The worker built and uploaded the scene; the UI thread only swaps it in
+            // (ARCH_REND_002).
             self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
             if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
                 return Some((uploaded, built_rev));
@@ -2141,10 +2142,12 @@ impl ShellState {
             let prev = prev_scene.clone();
             let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
-            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone());
+            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone(), gpu);
             return Some((prev, prev_rev));
         }
 
+        // The very first frame of a document builds and uploads its scene synchronously; both
+        // are board-sized, so the visit counter records them.
         crate::latency::record_ui_item_visit(
             snap.board.tracks.len()
                 + snap.board.vias.len()
@@ -2159,11 +2162,14 @@ impl ShellState {
     }
 }
 
-type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>);
+type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>, Gpu);
 
+/// Builds the scene of a revision and uploads it to the GPU on its own thread, so neither
+/// board-sized step runs on the UI thread (ARCH_REND_002). `wgpu` devices are shared between
+/// threads, so buffers created here are drawn by the UI thread's render pass.
 struct SceneWorker {
     tx: std::sync::mpsc::Sender<SceneJob>,
-    rx: Receiver<(u64, Arc<ticad_model::Board>, Scene)>,
+    rx: Receiver<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     pending: Option<(u64, usize)>,
     /// Jobs sent but not yet finished by the worker thread. The thread wakes the UI before it
     /// decrements this, so a zero count means every result is already announced.
@@ -2185,9 +2191,11 @@ impl SceneWorker {
                         job = newer;
                         consumed += 1;
                     }
-                    let (rev, board, wake) = job;
+                    let (rev, board, wake, gpu) = job;
                     let built = Scene::build(&board, ticad_model::font::FontDb::system());
-                    if res_tx.send((rev, board, built)).is_err() {
+                    let uploaded = Arc::new(gpu.upload(&built));
+                    drop(built);
+                    if res_tx.send((rev, board, uploaded)).is_err() {
                         break;
                     }
                     wake();
@@ -2212,6 +2220,7 @@ impl SceneWorker {
         rev: u64,
         board: Arc<ticad_model::Board>,
         wake: Arc<dyn Fn() + Send + Sync>,
+        gpu: &Gpu,
     ) {
         let key = (rev, Arc::as_ptr(&board) as usize);
         if self.pending == Some(key) {
@@ -2219,12 +2228,12 @@ impl SceneWorker {
         }
         self.pending = Some(key);
         self.in_flight.fetch_add(1, Ordering::AcqRel);
-        if self.tx.send((rev, board, wake)).is_err() {
+        if self.tx.send((rev, board, wake, gpu.clone())).is_err() {
             self.in_flight.fetch_sub(1, Ordering::AcqRel);
         }
     }
 
-    fn poll_latest(&mut self) -> Option<(u64, Arc<ticad_model::Board>, Scene)> {
+    fn poll_latest(&mut self) -> Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)> {
         let mut latest = None;
         while let Ok(item) = self.rx.try_recv() {
             latest = Some(item);

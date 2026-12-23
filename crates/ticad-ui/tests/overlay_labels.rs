@@ -879,6 +879,156 @@ fn large_board_wide_view_worker_populates_after_wake() {
 }
 
 
+// Infrastructure test, no requirement (T3.195 review: the zoomed-in label and backdrill paths
+// resolve copper-index numbers by live position, so they stay right after items are removed).
+#[test]
+fn zoomed_labels_and_backdrill_after_removal() {
+    use std::collections::BTreeSet;
+    use ticad_model::padstack::{BackDrill, BackDrillCut, BackDrillStop};
+    use ticad_ui::overlays::backdrill::BackdrillProvider;
+
+    let mut board = Board::new();
+    board.layers = vec![
+        ticad_model::board::LayerDef {
+            id: LayerId::F_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+        ticad_model::board::LayerDef {
+            id: LayerId::B_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+    ];
+    board.stack = ticad_model::stack::LayerStack::default_for(
+        &["F.Cu".into(), "B.Cu".into()],
+        1_600_000,
+    );
+    let back_drill = BackDrill {
+        top: None,
+        bottom: Some(BackDrillCut {
+            stop: BackDrillStop::Stub(200_000),
+            size: 2_000_000,
+        }),
+    };
+    for i in 0..3i64 {
+        let y = i as f64 * 6.0;
+        let trk_net = board.intern_net(&format!("TRK{i}"));
+        board.tracks.push(make_track(
+            Point::mm(0.0, y),
+            Point::mm(8.0, y),
+            1_000_000,
+            trk_net,
+            &format!("rm-trk-{i}"),
+        ));
+        let pad_net = board.intern_net(&format!("PADNET{i}"));
+        let mut pad = make_pad(
+            &format!("N{i}"),
+            Point::mm(12.0, y),
+            (3_000_000, 3_000_000),
+            0.0,
+            pad_net,
+        );
+        pad.layers.insert(LayerId::F_MASK);
+        pad.uuid = format!("rm-pad-{i}");
+        board
+            .footprints
+            .push(make_footprint(&format!("U{i}"), Point::mm(12.0, y), vec![pad]));
+        let via_net = board.intern_net(&format!("VIA{i}"));
+        let mut via = make_via(
+            Point::mm(18.0, y),
+            3_000_000,
+            (LayerId::F_CU, LayerId::B_CU),
+            via_net,
+            &format!("rm-via-{i}"),
+        );
+        via.padstack.back_drill = back_drill.clone();
+        board.vias.push(via);
+    }
+    // Remove the first of each kind: the stores keep a hole at slot 0, so slot numbers and
+    // live positions differ for every remaining item.
+    let first_trk = board.tracks.id_at(0).expect("track 0");
+    board.tracks.remove(first_trk).expect("remove track 0");
+    let first_fp = board.footprints.id_at(0).expect("footprint 0");
+    board.footprints.remove(first_fp).expect("remove footprint 0");
+    let first_via = board.vias.id_at(0).expect("via 0");
+    board.vias.remove(first_via).expect("remove via 0");
+
+    let mut session = ticad_core::Session::from_board(board);
+    let _ = session.index();
+    let snapshot = session.snapshot();
+    assert!(snapshot.index().is_some(), "expected copper index on snapshot");
+
+    let editor = EditorState::new();
+    // 40 mm x 40 mm <= 50 mm, so both providers take the copper-index (zoomed-in) path.
+    let mut view = test_view((10.0, 6.0), (40.0, 40.0), (1600, 1600));
+    view.layers = vec![
+        (ticad_render::SceneLayer::Board(LayerId::F_CU), [1.0; 4]),
+        (ticad_render::SceneLayer::Board(LayerId::B_CU), [1.0; 4]),
+    ];
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: true,
+        via_nets: true,
+        pad_numbers: true,
+        via_spans: false,
+    });
+    let label_set = |view: &View| -> BTreeSet<String> {
+        let mut list = OverlayList::new();
+        provider.build(&snapshot, &editor, view, &mut list);
+        list.primitives
+            .iter()
+            .filter_map(|p| match p {
+                OverlayPrimitive::TextLabel { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let texts = label_set(&view);
+    let expected: BTreeSet<String> = [
+        "TRK1", "TRK2", "N1", "N2", "PADNET1", "PADNET2", "VIA1", "VIA2",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(texts, expected, "labels must belong to the remaining items only");
+
+    // Copper hidden, mask shown: the pads are still labelled through their mask layer and the
+    // vias are labelled regardless of copper visibility, as on the whole-board path.
+    let mut mask_view = view.clone();
+    mask_view.layers = vec![(ticad_render::SceneLayer::Board(LayerId::F_MASK), [1.0; 4])];
+    let mask_texts = label_set(&mask_view);
+    let mask_expected: BTreeSet<String> =
+        ["N1", "N2", "PADNET1", "PADNET2", "VIA1", "VIA2"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(
+        mask_texts, mask_expected,
+        "pads with visible mask and all vias must be labelled with copper hidden"
+    );
+
+    // Backdrill marks sit on the remaining vias only.
+    let mut marks = OverlayList::new();
+    BackdrillProvider::default().build(&snapshot, &editor, &view, &mut marks);
+    let centres: BTreeSet<(i64, i64)> = marks
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::Circle { center_mm, .. } => Some((
+                (center_mm.0 * 1000.0).round() as i64,
+                (center_mm.1 * 1000.0).round() as i64,
+            )),
+            _ => None,
+        })
+        .collect();
+    let want: BTreeSet<(i64, i64)> = [(18_000, 6_000), (18_000, 12_000)].into_iter().collect();
+    assert_eq!(centres, want, "backdrill marks must sit on the remaining vias");
+}
+
 // Infrastructure test, no requirement (T2.085 review: default registry includes labels and prefs sync works).
 #[test]
 fn default_registry_includes_labels_and_prefs_sync() {

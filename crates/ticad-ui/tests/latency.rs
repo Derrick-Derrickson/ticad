@@ -378,6 +378,8 @@ fn latency_report_has_phase_breakdown() {
 }
 
 // Infrastructure test, no requirement (T3.195: reference board input latency <= 5 ms on hardware GPU).
+// Expected to fail on a quiet hardware-GPU run until the follow-ups T3.200 and T3.201 land (idle
+// worst case 13-15 ms after T3.195; see bench/t3195-latency-2026-12-22.txt). The bound stays.
 #[test]
 fn refboard_input_latency_within_bound() {
     if hardware_adapters().is_empty() {

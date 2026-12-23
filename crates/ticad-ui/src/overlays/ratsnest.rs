@@ -37,6 +37,26 @@ const CURVE_SAGITTA_RATIO: f64 = 0.14;
 /// Maximum sagitta in millimetres so very long airwires stay tidy.
 const MAX_CURVE_SAGITTA_MM: f64 = 6.0;
 
+/// Identity of the items an in-progress move touches, for [`RatsnestWorkerKey`].
+#[derive(Clone, PartialEq)]
+struct MovingKey {
+    footprints: Vec<String>,
+    track_ends: Vec<(String, TrackEnd)>,
+}
+
+impl MovingKey {
+    fn from_context(ctx: &MoveContext) -> Self {
+        Self {
+            footprints: ctx.footprints.clone(),
+            track_ends: ctx
+                .track_ends
+                .iter()
+                .map(|t| (t.track_uuid.clone(), t.end))
+                .collect(),
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct RatsnestWorkerKey {
     rev: u64,
@@ -45,7 +65,10 @@ struct RatsnestWorkerKey {
     max_lines: usize,
     settings: RatsnestViewSettings,
     selection: Vec<String>,
-    moving: bool,
+    /// Which items an in-progress move touches (footprint UUIDs and track ends). The cached
+    /// list hides the airwires of exactly these items, so a move of other items at the same
+    /// revision must not reuse it. The move offset is left out: the list does not depend on it.
+    moving: Option<MovingKey>,
     center_mm: (u64, u64),
     size_mm: (u64, u64),
     px: (u32, u32),
@@ -152,7 +175,7 @@ impl OverlayProvider for RatsnestProvider {
             max_lines: self.max_lines,
             settings: settings.clone(),
             selection: selection_items.clone(),
-            moving: move_ctx.is_some(),
+            moving: move_ctx.as_ref().map(MovingKey::from_context),
             center_mm: (view.center_mm.0.to_bits(), view.center_mm.1.to_bits()),
             size_mm: (view.size_mm.0.to_bits(), view.size_mm.1.to_bits()),
             px: view.px,
@@ -601,4 +624,34 @@ fn curved_points(a: (f64, f64), b: (f64, f64)) -> Vec<(f64, f64)> {
         pts.push((x, y));
     }
     pts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_edit::tool::MovedTrackEnd;
+
+    // Infrastructure test, no requirement (T3.195 review: the ratsnest worker cache is keyed by
+    // which items move, so a move of other items at the same revision rebuilds the list).
+    #[test]
+    fn moving_key_tracks_moved_items_not_offset() {
+        let ctx = |fps: &[&str], track: &str, end: TrackEnd, dx: i64| MoveContext {
+            footprints: fps.iter().map(|s| (*s).to_owned()).collect(),
+            offset: Point::new(dx, 0),
+            track_ends: vec![MovedTrackEnd {
+                track_uuid: track.to_owned(),
+                end,
+                new_pos: Point::new(dx, 0),
+            }],
+        };
+        let a = MovingKey::from_context(&ctx(&["fp-a"], "t-1", TrackEnd::Start, 0));
+        let a_moved_further = MovingKey::from_context(&ctx(&["fp-a"], "t-1", TrackEnd::Start, 5));
+        let b = MovingKey::from_context(&ctx(&["fp-b"], "t-1", TrackEnd::Start, 0));
+        let other_end = MovingKey::from_context(&ctx(&["fp-a"], "t-1", TrackEnd::End, 0));
+        let other_track = MovingKey::from_context(&ctx(&["fp-a"], "t-2", TrackEnd::Start, 0));
+        assert!(a == a_moved_further, "the offset alone must not invalidate the cached list");
+        assert!(a != b, "a move of another footprint must not reuse the cached list");
+        assert!(a != other_end, "a drag of the other track end must not reuse the cached list");
+        assert!(a != other_track, "a drag of another track must not reuse the cached list");
+    }
 }

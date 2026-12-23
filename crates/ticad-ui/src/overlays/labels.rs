@@ -284,11 +284,11 @@ impl OverlayProvider for LabelsProvider {
             let start_len = out.len();
             let mut emitted = 0usize;
             let (track_indices, pad_indices, via_indices) =
-                query_view_items(idx, view, bounds, settings);
+                query_view_items(idx, &snapshot.board, view, bounds, settings);
             if settings.track_nets {
                 let tracks = track_indices
                     .into_iter()
-                    .filter_map(|i| snapshot.board.tracks.get(ticad_model::store::ItemId(i)));
+                    .filter_map(|i| snapshot.board.tracks.nth(i as usize));
                 emitted = emit_tracks_from_iter(
                     tracks,
                     snapshot,
@@ -303,7 +303,7 @@ impl OverlayProvider for LabelsProvider {
             }
             if (settings.pad_numbers || settings.pad_nets) && emitted < self.max_labels {
                 let pads = pad_indices.into_iter().filter_map(|(fi, pi)| {
-                    let fp = snapshot.board.footprints.get(ticad_model::store::ItemId(fi))?;
+                    let fp = snapshot.board.footprints.nth(fi as usize)?;
                     fp.pads.get(pi as usize)
                 });
                 emitted = emit_pads_from_iter(
@@ -322,7 +322,7 @@ impl OverlayProvider for LabelsProvider {
             if (settings.via_nets || settings.via_spans) && emitted < self.max_labels {
                 let vias = via_indices
                     .into_iter()
-                    .filter_map(|i| snapshot.board.vias.get(ticad_model::store::ItemId(i)));
+                    .filter_map(|i| snapshot.board.vias.nth(i as usize));
                 let _ = emit_vias_from_iter(
                     vias,
                     snapshot,
@@ -431,8 +431,18 @@ fn deoverlap_labels(
     }
 }
 
+/// Find the tracks, pads and vias near the view through the copper index.
+///
+/// Index numbers are live positions in the board's stores (as `CopperIndex` builds them with
+/// `iter().enumerate()`), so callers resolve them with `Store::nth`, never `Store::get`.
+///
+/// Every copper layer of the board is queried, not only the visible ones: a pad whose copper
+/// is hidden but whose mask is shown, or a via when no copper layer is shown, is still labelled
+/// (the emit functions apply the same visibility rules as the whole-board path). Tracks sit on
+/// one layer, so they are only collected from visible layers.
 fn query_view_items(
     idx: &ticad_geom::CopperIndex,
+    board: &ticad_model::Board,
     view: &View,
     bounds: (f64, f64, f64, f64),
     settings: LabelSettings,
@@ -454,22 +464,22 @@ fn query_view_items(
     let mut pads = Vec::new();
     let mut vias = Vec::new();
     let mut entries = Vec::new();
-    for (layer, _) in &view.layers {
-        if let ticad_render::SceneLayer::Board(l) = layer
-            && l.is_copper()
-        {
-            entries.clear();
-            idx.query_nonfill(*l, &query_rect, &mut entries);
-            for &(item_idx, _) in &entries {
-                if let Some(cit) = idx.items.get(item_idx as usize) {
-                    match cit.item {
-                        ticad_geom::ItemRef::Track(ti) if want_tracks => tracks.push(ti),
-                        ticad_geom::ItemRef::Pad { fp, pad } if want_pads => {
-                            pads.push((fp, pad));
-                        }
-                        ticad_geom::ItemRef::Via(vi) if want_vias => vias.push(vi),
-                        _ => {}
+    for l in board.copper_layers().iter() {
+        let tracks_here = want_tracks && layer_visible(view, l);
+        if !tracks_here && !want_pads && !want_vias {
+            continue;
+        }
+        entries.clear();
+        idx.query_nonfill(l, &query_rect, &mut entries);
+        for &(item_idx, _) in &entries {
+            if let Some(cit) = idx.items.get(item_idx as usize) {
+                match cit.item {
+                    ticad_geom::ItemRef::Track(ti) if tracks_here => tracks.push(ti),
+                    ticad_geom::ItemRef::Pad { fp, pad } if want_pads => {
+                        pads.push((fp, pad));
                     }
+                    ticad_geom::ItemRef::Via(vi) if want_vias => vias.push(vi),
+                    _ => {}
                 }
             }
         }

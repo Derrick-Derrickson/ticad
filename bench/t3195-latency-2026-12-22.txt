@@ -71,3 +71,16 @@ From the per-section profile of the reference board after the fix (RTX 4070, ms 
   (`build_projection`), board-sized.
 - Baseline frame: 3-4 ms on every input on this board (egui layout ~2, egui tessellation and
   upload ~1.1, overlays ~0.3-1), which leaves ~1-2 ms for any of the above.
+- Scene upload: after each scene the worker built, the UI thread uploaded the whole scene to the
+  GPU (`gpu.upload`, board-sized: every layer's capsule and triangle buffers). It was not counted
+  by the UI-thread visit counter and is not split out in the phases above (it falls in `scn`).
+  Review fix: the scene worker now builds and uploads on its own thread, and the UI thread only
+  swaps the uploaded scene in; only a document's very first frame still builds and uploads
+  synchronously (counted). The runs above predate this change.
+
+The bound is not met yet: `refboard_input_latency_within_bound` fails on a quiet hardware-GPU
+run (idle worst case 13-15 ms against 5 ms). The plan's follow-up tasks are T3.200 (first overlay
+frame, first palette open, menu refresh) and T3.201 (Search filter keystroke, baseline frame).
+
+The UI-thread visit counter (`no_board_sized_work_on_ui_thread`) counts only the call sites that
+record their visits; the hardware latency run is the end-to-end check for anything it misses.
