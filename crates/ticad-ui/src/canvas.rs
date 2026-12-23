@@ -182,6 +182,19 @@ pub fn canvas_overlay_palette(
     canvas_theme.to_overlay_palette()
 }
 
+/// Convert egui's simulated/frame clock (`input.time`) into a monotonic `Instant` so hover
+/// delays stay deterministic in headless tests and match real elapsed time interactively.
+fn frame_instant(ui: &egui::Ui) -> std::time::Instant {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let epoch = *EPOCH.get_or_init(std::time::Instant::now);
+    let secs = ui.input(|i| i.time);
+    if secs.is_finite() && secs >= 0.0 {
+        epoch + std::time::Duration::from_secs_f64(secs)
+    } else {
+        epoch
+    }
+}
+
 /// Draw the board canvas, handle pan/zoom/tool input, paint overlays and the UIG-041 focus frame.
 pub(crate) fn canvas_ui(
     ui: &mut egui::Ui,
@@ -385,9 +398,10 @@ pub(crate) fn canvas_ui(
         state
             .cursor_readout
             .set_canvas_scale(state.scale.effective_canvas_scale());
-        let now = std::time::Instant::now();
+        let now = frame_instant(ui);
         let hover_settings = state.hover_settings.get();
-        let pointer_on_canvas = ui.rect_contains_pointer(rect) && !pan_drag_active;
+        let pointer_on_canvas =
+            ui.rect_contains_pointer(rect) && !pan_drag_active && !state.suppress_hover;
         let pointer_board = if pointer_on_canvas {
             state.editor.cursor().map(|c| c.raw)
         } else {
