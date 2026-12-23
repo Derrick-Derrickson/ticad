@@ -478,3 +478,4 @@ lib.footprint_save_as
 lib.move
 lib.rename
 lib.save_as
+lib.from_board
