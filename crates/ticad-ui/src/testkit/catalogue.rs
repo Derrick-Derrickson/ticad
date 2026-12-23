@@ -1269,7 +1269,7 @@ fn click(shell: &mut HeadlessShell, pos: egui::Pos2) {
     send_pointer_button(shell, pos, false);
 }
 
-/// Whether the active tool's preview draws anything in its error red.
+/// Whether the active tool's preview draws anything in its error red or the canvas error token.
 fn preview_shows_error(shell: &HeadlessShell) -> bool {
     use ticad_edit::tool::OverlayPrimitive as P;
     let Some(tool) = shell.shell.state.editor.active_tool() else {
@@ -1286,7 +1286,8 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        // The canvas error token, or a tool's own red.
+        // The canvas error token, which the canvas draws in the theme's error colour, or a
+        // tool's own red.
         *color == ticad_edit::tool::OverlayColor::CANVAS_ERROR
             || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
@@ -1640,14 +1641,13 @@ fn settle(shell: &mut HeadlessShell) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    // The hover card's delay follows the wall clock, not the frame time, so it would show or not
-    // with the load on the machine. No screen is a hover card: hold its timer back.
-    let not_due = std::time::Instant::now() + Duration::from_secs(3600);
+    // The hover card appears once the pointer has rested for its delay of wall-clock time, so
+    // whether a slow run shows it is chance. Restart that wait: no screen shows the card.
     shell
         .shell
         .state
         .hover_tracker
-        .with_lock(|tracker| tracker.last_move_at = not_due);
+        .with_lock(|t| t.last_move_at = std::time::Instant::now());
     for time in [1_000_000, 1_001_000] {
         set_time(time);
         shell.render_frame(Duration::from_millis(time));
