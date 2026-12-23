@@ -3887,6 +3887,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-fetch"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-fetch",
+ "ticad-platform",
+ "ureq",
+]
+
+[[package]]
 name = "ticad-geom"
 version = "0.3.0"
 dependencies = [
