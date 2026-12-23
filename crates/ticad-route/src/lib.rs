@@ -33,6 +33,7 @@ pub mod neck;
 pub mod net_tie;
 pub mod optimise;
 pub mod pad_entry;
+pub mod pair;
 pub mod posture;
 pub mod session;
 pub mod session_state;
@@ -49,6 +50,7 @@ pub use endpoints::{head_ratsnest, snap_end, HeadRatsnest, SnapTarget, TrackSpli
 pub use bus::{route_bus, BusConnection, BusParams, BusResult, BusRoute, BusWaypoint, OpenMember};
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use multi::{drag_set, MultiRoute};
+pub use pair::{pad_spec, pair_dims, PairDims, PairRoute};
 pub use posture::infer_posture;
 pub use session::*;
 pub use session_state::*;
