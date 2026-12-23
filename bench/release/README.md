@@ -13,6 +13,10 @@ Every measurement first waits with `ticad bench wait-quiet`, so a run can take m
 signals and re-prioritises no process. `TICAD` names a `ticad` binary to use instead of building
 one; `TICAD_GPU` restricts the GPU measurements to one adapter.
 
+The quiet-machine guard reads GPU load with `nvidia-smi` only, so on a machine without it every
+latency and frame-rate measurement waits out its time and is `not measured`. `PERF_GPU_UNGUARDED=1`
+drops that requirement: CPU load is still guarded, GPU load is not, and each of those rows says so.
+
 ## What is measured
 
 | Directory | Measurement | Limit, from |
@@ -26,8 +30,9 @@ The limits are read from `docs/requirements/source/ui.md` each time a report is 
 limit is REQ_UI_293's serial fraction; the speed-up at each count is printed beside it. On a machine
 with fewer than 8 physical cores the counts above its cores are replaced by its core count.
 
-The probe records one maximum for the idle phase and one for the loaded phase, not one per input
-class.
+The latency probe gives the maximum of each input class (pointer move, click, drag, wheel, key,
+palette keystroke, panel edit, command start), idle and loaded, and each class is judged against the
+limit. The Escape that closes the overlap chooser after a click counts as a key press.
 
 ## Results
 

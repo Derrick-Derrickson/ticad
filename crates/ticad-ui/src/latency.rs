@@ -283,6 +283,18 @@ pub const ALL_INPUT_CLASSES: [InputClass; 8] = [
     InputClass::CommandStart,
 ];
 
+/// Maximum latency in ns of each input class, in [`ALL_INPUT_CLASSES`] order; `None` when no
+/// event of the class was presented.
+pub type ClassMaxima = [Option<u64>; ALL_INPUT_CLASSES.len()];
+
+/// Fold into `maxima[class]` the events the probe recorded since it held `from` latencies.
+fn note_class(maxima: &mut ClassMaxima, class: InputClass, probe: &LatencyProbe, from: &mut usize) {
+    let new = probe.latencies().get(*from..).unwrap_or_default();
+    let at = ALL_INPUT_CLASSES.iter().position(|c| *c == class).unwrap_or(0);
+    maxima[at] = maxima[at].max(new.iter().copied().max());
+    *from = probe.latencies().len();
+}
+
 /// Configuration for [`run_gui_latency`].
 #[derive(Clone, Debug)]
 pub struct GuiLatencyConfig {
@@ -315,6 +327,10 @@ pub struct GuiLatencyResult {
     pub combined: LatencyReport,
     pub max_frame_timings: FrameTimings,
     pub classes_covered: Vec<InputClass>,
+    /// Maximum latency of each input class in the idle phase, in [`ALL_INPUT_CLASSES`] order.
+    pub idle_class_max_ns: ClassMaxima,
+    /// As `idle_class_max_ns`, under load.
+    pub loaded_class_max_ns: ClassMaxima,
     pub load_tasks_completed: u64,
     pub load_tasks_overlapped: u64,
 }
@@ -352,6 +368,22 @@ impl GuiLatencyResult {
             self.load_tasks_completed,
             self.load_tasks_overlapped,
         )
+    }
+
+    /// One `class-max NAME idle_ns N loaded_ns N` line per input class (`none`: no event).
+    pub fn class_lines(&self) -> String {
+        let ns = |v: Option<u64>| v.map_or_else(|| "none".to_owned(), |v| v.to_string());
+        ALL_INPUT_CLASSES
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                format!(
+                    "class-max {c:?} idle_ns {} loaded_ns {}\n",
+                    ns(self.idle_class_max_ns[i]),
+                    ns(self.loaded_class_max_ns[i]),
+                )
+            })
+            .collect()
     }
 
     /// Input classes that were not covered.
@@ -572,8 +604,12 @@ fn inject_all_input_classes(
     shell: &mut crate::app::HeadlessShell,
     canvas_rect: egui::Rect,
     t_ms: &mut u64,
+    maxima: &mut ClassMaxima,
 ) -> Vec<InputClass> {
     use std::time::Duration;
+
+    // Every event injected below is followed by a `note_class` for the class it belongs to.
+    let mut seen = shell.shell.latency.probe().latencies().len();
 
     let mut classes_covered = Vec::with_capacity(ALL_INPUT_CLASSES.len());
     let mut record_class = |class: InputClass| {
@@ -591,6 +627,7 @@ fn inject_all_input_classes(
     {
         record_class(InputClass::PointerMove);
     }
+    note_class(maxima, InputClass::PointerMove, shell.shell.latency.probe(), &mut seen);
 
     // 2. Click: click an unobscured pickable board item and verify selection/tool changed this round.
     let before_sel_items = current_selection_items(shell);
@@ -628,6 +665,7 @@ fn inject_all_input_classes(
     if down && up && click_effect {
         record_class(InputClass::Click);
     }
+    note_class(maxima, InputClass::Click, shell.shell.latency.probe(), &mut seen);
     if chooser_opened {
         for pressed in [true, false] {
             *t_ms += 16;
@@ -642,6 +680,7 @@ fn inject_all_input_classes(
                 Duration::from_millis(*t_ms),
             );
         }
+        note_class(maxima, InputClass::Key, shell.shell.latency.probe(), &mut seen);
     }
 
     // 3. Drag (middle-button pan): verify view center changed.
@@ -674,6 +713,7 @@ fn inject_all_input_classes(
     if d1 && d2 && d3 && shell.shell.state.editor.view.center != before_center {
         record_class(InputClass::Drag);
     }
+    note_class(maxima, InputClass::Drag, shell.shell.latency.probe(), &mut seen);
 
     // 4. Wheel (zoom): verify view zoom scale changed.
     let before_zoom = shell.shell.state.editor.view.nm_per_px;
@@ -691,6 +731,7 @@ fn inject_all_input_classes(
     {
         record_class(InputClass::Wheel);
     }
+    note_class(maxima, InputClass::Wheel, shell.shell.latency.probe(), &mut seen);
 
     // 5. Key: press Home (view.fit) and verify view state changed.
     let before_view = shell.shell.state.editor.view.clone();
@@ -719,6 +760,7 @@ fn inject_all_input_classes(
     if k1 && k2 && shell.shell.state.editor.view != before_view {
         record_class(InputClass::Key);
     }
+    note_class(maxima, InputClass::Key, shell.shell.latency.probe(), &mut seen);
 
     // 6. PaletteKeystroke: open palette and filter to view.zoom_in, verifying palette state & query.
     *t_ms += 16;
@@ -745,6 +787,7 @@ fn inject_all_input_classes(
     {
         record_class(InputClass::PaletteKeystroke);
     }
+    note_class(maxima, InputClass::PaletteKeystroke, shell.shell.latency.probe(), &mut seen);
 
     // 8. CommandStart: execute the filtered palette command with Enter and verify palette closed + command ran.
     let before_view = shell.shell.state.editor.view.clone();
@@ -763,6 +806,7 @@ fn inject_all_input_classes(
     {
         record_class(InputClass::CommandStart);
     }
+    note_class(maxima, InputClass::CommandStart, shell.shell.latency.probe(), &mut seen);
 
     // 7. PanelEdit: focus the Search panel filter box, type "R", then Backspace, verifying filter text changes.
     if let Some(filter_id) = shell
@@ -802,6 +846,7 @@ fn inject_all_input_classes(
     if pe1 && pe2 && after_type.as_deref() == Some("R") && after_bs.as_deref() == Some("") {
         record_class(InputClass::PanelEdit);
     }
+    note_class(maxima, InputClass::PanelEdit, shell.shell.latency.probe(), &mut seen);
     classes_covered
 }
 
@@ -855,8 +900,10 @@ pub fn run_gui_latency(
     let mut classes_covered = ALL_INPUT_CLASSES.to_vec();
 
     // Idle phase.
+    let mut idle_class_max_ns = ClassMaxima::default();
     for _ in 0..cfg.rounds.max(1) {
-        let round_classes = inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms);
+        let round_classes =
+            inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms, &mut idle_class_max_ns);
         classes_covered.retain(|c| round_classes.contains(c));
     }
     shell.wait_gpu();
@@ -926,8 +973,10 @@ pub fn run_gui_latency(
     let tasks_before_inject = completed.load(Ordering::Acquire);
     let started_before_inject = started.load(Ordering::Acquire);
     let in_flight_at_start = in_flight.load(Ordering::Acquire);
+    let mut loaded_class_max_ns = ClassMaxima::default();
     for _ in 0..cfg.rounds.max(1) {
-        let round_classes = inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms);
+        let round_classes =
+            inject_all_input_classes(&mut shell, canvas_rect, &mut t_ms, &mut loaded_class_max_ns);
         classes_covered.retain(|c| round_classes.contains(c));
     }
     shell.wait_gpu();
@@ -963,6 +1012,8 @@ pub fn run_gui_latency(
         combined,
         max_frame_timings,
         classes_covered,
+        idle_class_max_ns,
+        loaded_class_max_ns,
         load_tasks_completed,
         load_tasks_overlapped,
     })

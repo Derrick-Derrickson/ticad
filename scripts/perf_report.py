@@ -16,6 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PASS, FAIL, VOID, NOT_MEASURED = "pass", "FAIL", "void", "not measured"
+CLASSES = ("PointerMove", "Click", "Drag", "Wheel", "Key", "PaletteKeystroke", "PanelEdit", "CommandStart")
+CLASS_MAX = re.compile(r"^class-max (\w+) idle_ns (\d+) loaded_ns (\d+)$", re.M)
 ROW = re.compile(r"^(drc|zone_fill|connectivity|fab_output)\s+(\d+)\s+([\d.]+)\s+([\d.]+)x\s+\S+\s+(same|DIFFERENT)\s*$")
 
 
@@ -80,13 +82,29 @@ def latency_rows(name, report, log, exit_code, lim):
     ms = int(m.group(1)) / 1e6
     phases = re.search(r"idle max ([\d.]+) ms \| loaded max ([\d.]+) ms", log)
     measured = f"{ms:.6f} ms" + (f" (idle {phases[1]}, loaded {phases[2]})" if phases else "")
-    if "(Software)" in log:
-        rows = [(what, measured + ", software renderer", limit, NOT_MEASURED)]
-    else:
-        rows = [(what, measured, limit, PASS if ms <= lim["latency_ms"] else FAIL)]
+    software = "(Software)" in log
+
+    def judged(what, measured, ms):
+        if software:
+            return (what, measured + ", software renderer", limit, NOT_MEASURED)
+        return (what, measured, limit, PASS if ms <= lim["latency_ms"] else FAIL)
+
+    rows = [judged(what, measured, ms)]
+    # A log holds several lines per class when several boards were measured: the largest counts.
+    classes = {}
+    for name_, idle, loaded in CLASS_MAX.findall(log):
+        was = classes.get(name_, (0, 0))
+        classes[name_] = (max(was[0], int(idle)), max(was[1], int(loaded)))
+    for cls in CLASSES:
+        row = f"{name}: {cls}, maximum"
+        if cls not in classes:
+            rows.append((row, "no report", limit, FAIL))
+            continue
+        idle, loaded = (v / 1e6 for v in classes[cls])
+        rows.append(judged(row, f"idle {idle:.3f} ms, loaded {loaded:.3f} ms", max(idle, loaded)))
     # The probe also fails on uncovered input classes, missing load and its UI-thread bound.
     missed = re.search(r"bound missed: (.*)$", log, re.M)
-    if exit_code != 0 and missed and rows[0][3] != FAIL:
+    if exit_code != 0 and missed and FAIL not in [r[3] for r in rows]:
         rows.append((f"{name}: latency probe's own checks", missed[1], "all met", FAIL))
     return rows
 
@@ -154,7 +172,7 @@ def gpu_rows(name, log, exit_code):
     return [(what, "same" if ok else f"differs or did not run (exit {exit_code})", "identical", PASS if ok else FAIL)]
 
 
-def measurement_rows(directory, dry, cores, lim):
+def measurement_rows(directory, dry, cores, unguarded, lim):
     name = directory.name
     meta = fields(directory / "meta.txt")
     kind, exit_code = meta.get("kind"), int(meta.get("exit", -1))
@@ -175,7 +193,10 @@ def measurement_rows(directory, dry, cores, lim):
         return gpu_rows(name, log, exit_code)
     else:
         return [(name, "measurement did not finish", "-", NOT_MEASURED)]
-    return [timing_row(r, state, dry) for r in rows]
+    rows = [timing_row(r, state, dry) for r in rows]
+    if unguarded and kind in ("latency", "fps"):
+        rows = [(w, m + ", GPU load not guarded", limit, result) for w, m, limit, result in rows]
+    return rows
 
 
 def timing_row(row, state, dry):
@@ -206,7 +227,8 @@ def main(argv):
     cores = int(fields(run / "machine.txt").get("physical_cores", 0))
     rows = []
     for directory in sorted(p for p in run.iterdir() if p.is_dir()):
-        rows += measurement_rows(directory, info.get("dry_run") == "1", cores, lim)
+        rows += measurement_rows(
+            directory, info.get("dry_run") == "1", cores, info.get("gpu_load") == "unguarded", lim)
     if info.get("complete") != "yes" or not rows:
         rows.append(("run", "did not finish", "-", NOT_MEASURED))
     print("| measurement | measured | limit | result |")

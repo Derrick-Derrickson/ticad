@@ -665,6 +665,7 @@ fn bench_latency(args: &[String]) {
         }
         for r in &runs {
             sayln!("{}", r.summary());
+            say!("{}", r.class_lines());
             if let Err(e) = r.check().and_then(|()| r.check_ui_thread_1ms()) {
                 eprintln!("ticad bench latency: {} bound missed: {e}", r.board);
                 std::process::exit(1)
@@ -888,11 +889,15 @@ fn combine_gui_latency_runs(
     let mut combined_loaded = first.loaded.clone();
     let mut combined_all = first.combined.clone();
     let mut max_timings = first.max_frame_timings;
+    let mut idle_classes = first.idle_class_max_ns;
+    let mut loaded_classes = first.loaded_class_max_ns;
     for r in runs.iter().skip(1) {
         combined_idle = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_idle, &r.idle);
         combined_loaded = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_loaded, &r.loaded);
         combined_all = ticad_ui::latency::GuiLatencyResult::merge_reports(&combined_all, &r.combined);
         max_timings = ticad_ui::latency::FrameTimings::max_of(max_timings, r.max_frame_timings);
+        idle_classes = std::array::from_fn(|i| idle_classes[i].max(r.idle_class_max_ns[i]));
+        loaded_classes = std::array::from_fn(|i| loaded_classes[i].max(r.loaded_class_max_ns[i]));
     }
     Some(ticad_ui::latency::GuiLatencyResult {
         board: format!("{} boards (max)", runs.len()),
@@ -903,6 +908,8 @@ fn combine_gui_latency_runs(
         combined: combined_all,
         max_frame_timings: max_timings,
         classes_covered: first.classes_covered.clone(),
+        idle_class_max_ns: idle_classes,
+        loaded_class_max_ns: loaded_classes,
         load_tasks_completed: runs.iter().map(|r| r.load_tasks_completed).min().unwrap_or(0),
         load_tasks_overlapped: runs.iter().map(|r| r.load_tasks_overlapped).min().unwrap_or(0),
     })

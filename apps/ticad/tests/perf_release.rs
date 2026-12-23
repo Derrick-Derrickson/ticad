@@ -30,6 +30,8 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+const CLASSES: [&str; 8] = ["PointerMove", "Click", "Drag", "Wheel", "Key", "PaletteKeystroke", "PanelEdit", "CommandStart"];
+
 /// A complete run directory holding one GUI latency measurement on a hardware GPU.
 fn latency_run(dir: &Path, max_ns: u64, quiet: &str, exit: u32) {
     write(&dir.join("run.txt"), "dry_run 0\ncomplete yes\n");
@@ -40,6 +42,13 @@ fn latency_run(dir: &Path, max_ns: u64, quiet: &str, exit: u32) {
         &m.join("output.log"),
         "RTX (Hardware) | ref.kicad_pcb | 1000 events | idle max 1.00 ms | loaded max 5.00 ms | max 5.00 ms | ui-section x 0.10 ms | load tasks 9 (overlapped 3)\n",
     );
+    let mut log = std::fs::read_to_string(m.join("output.log")).unwrap();
+    for class in CLASSES {
+        // The wheel is the slowest class under load: it alone carries the run's maximum.
+        let loaded = if class == "Wheel" { max_ns } else { 1_000_000 };
+        log += &format!("class-max {class} idle_ns 900000 loaded_ns {loaded}\n");
+    }
+    write(&m.join("output.log"), &log);
     write(&m.join("quiet/quiet.json"), quiet);
 }
 
@@ -60,6 +69,11 @@ fn perf_report_flags_single_event_over_5ms() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{text}{}", String::from_utf8_lossy(&out.stderr));
     assert!(row(&text, "input latency").contains("| FAIL |"), "{text}");
+    // Each event class is judged by itself.
+    assert!(row(&text, ": Wheel, maximum").contains("| FAIL |"), "{text}");
+    for class in CLASSES.iter().filter(|c| **c != "Wheel") {
+        assert!(row(&text, &format!(": {class}, maximum")).contains("| pass |"), "{text}");
+    }
 
     latency_run(&tmp.0, 5_000_000, r#"{"status":"valid","attempts":[]}"#, 0);
     let out = report(&tmp.0, &[]);
@@ -73,6 +87,29 @@ fn perf_report_flags_single_event_over_5ms() {
     write(&stricter, &reqs.replace("within 5 milliseconds on any board", "within 4 milliseconds on any board"));
     let out = report(&tmp.0, &["--requirements", stricter.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn perf_report_requires_a_maximum_for_every_event_class() {
+    let tmp = TmpDir::new("classes");
+    latency_run(&tmp.0, 1_000_000, r#"{"status":"valid","attempts":[]}"#, 0);
+    let log = tmp.0.join("latency-ref-gpu/output.log");
+    let text = std::fs::read_to_string(&log).unwrap().replace("class-max Drag", "class-max Other");
+    write(&log, &text);
+    let out = report(&tmp.0, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(row(&text, ": Drag, maximum").contains("| no report |"), "{text}");
+}
+
+#[test]
+fn perf_report_says_when_gpu_load_was_not_guarded() {
+    let tmp = TmpDir::new("unguarded");
+    latency_run(&tmp.0, 1_000_000, r#"{"status":"valid","attempts":[]}"#, 0);
+    write(&tmp.0.join("run.txt"), "dry_run 0\ngpu_load unguarded\ncomplete yes\n");
+    let out = report(&tmp.0, &[]);
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(row(&text, "input latency").contains("GPU load not guarded"), "{text}");
 }
 
 #[test]

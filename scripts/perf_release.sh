@@ -59,7 +59,11 @@ if [ "$DRY" = 1 ]; then
     GPU_QUIET="$LOOSE"
     SCALE_QUIET="$LOOSE"
 else
-    GPU_QUIET="--wait-quiet $WAIT_S --require-gpu --settle 20 --quiet-attempts 5 --quiet-span 3"
+    # The guard reads GPU load with nvidia-smi only. PERF_GPU_UNGUARDED=1 measures a GPU it cannot
+    # read, and the report says that GPU load was not guarded.
+    REQUIRE_GPU=--require-gpu
+    [ "${PERF_GPU_UNGUARDED:-0}" != 1 ] || REQUIRE_GPU=""
+    GPU_QUIET="--wait-quiet $WAIT_S $REQUIRE_GPU --settle 20 --quiet-attempts 5 --quiet-span 3"
     SCALE_QUIET="--wait-quiet $WAIT_S --quiet-cpu 20 --quiet-gpu 101 --quiet-run-queue 6 --settle 20 --quiet-attempts 5"
 fi
 
@@ -96,6 +100,7 @@ fi
 {
     echo "dry_run $DRY"
     echo "commit $(git rev-parse HEAD 2>/dev/null || echo unknown)"
+    [ "${PERF_GPU_UNGUARDED:-0}" != 1 ] || echo "gpu_load unguarded"
 } > "$RUN/run.txt"
 
 # The boards. Generated boards are large and never go into the run directory or the repository.
