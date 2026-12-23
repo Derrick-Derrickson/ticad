@@ -73,7 +73,8 @@ fn code(f: &FileStatus) -> String {
 
 /// `seconds` since the epoch at `offset` minutes from UTC, as `YYYY-MM-DD HH:MM +hhmm`.
 fn date(seconds: i64, offset: i32) -> String {
-    let local = seconds + i64::from(offset) * 60;
+    // A commit can claim any time at all.
+    let local = seconds.saturating_add(i64::from(offset) * 60);
     let (days, rest) = (local.div_euclid(86_400), local.rem_euclid(86_400));
     // Howard Hinnant's civil_from_days.
     let z = days + 719_468;
@@ -293,5 +294,7 @@ mod tests {
         assert_eq!(date(951_868_799, 0), "2000-02-29 23:59 +0000");
         assert_eq!(date(0, -90), "1969-12-31 22:30 -0130");
         assert_eq!(date(1_800_000_000, 330), "2027-01-15 13:30 +0530");
+        assert!(date(i64::MAX, 60).ends_with("+0100"));
+        assert!(date(i64::MIN, -60).ends_with("-0100"));
     }
 }

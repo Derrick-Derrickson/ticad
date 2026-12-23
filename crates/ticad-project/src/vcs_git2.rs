@@ -84,7 +84,8 @@ impl VcsRepo {
             let link = path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
             let real = match path.canonicalize() {
                 Ok(whole) if !link || whole == root => Some(whole),
-                _ => path.parent().and_then(|p| p.canonicalize().ok()).zip(path.file_name()).map(|(p, n)| p.join(n)),
+                // Resolve the nearest directory that exists, and keep the rest as written.
+                _ => path.ancestors().skip(1).find_map(|dir| Some(dir.canonicalize().ok()?.join(path.strip_prefix(dir).ok()?))),
             };
             let real = real.unwrap_or_else(|| path.to_path_buf());
             real.strip_prefix(root).map_err(|_| outside())?.to_path_buf()

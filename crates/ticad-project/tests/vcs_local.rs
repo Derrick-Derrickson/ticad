@@ -142,6 +142,12 @@ fn vcs_stage_and_unstage_follow_deletions_and_directories() {
     assert_eq!(git(&dir.0, &["diff", "--cached", "--name-status"]), "");
     assert!(!dir.0.join("lib/b.txt").exists(), "unstaging leaves the working tree alone");
 
+    // An absolute path still works when its directory is gone too. The temporary directory is
+    // reached through a link on some systems.
+    std::fs::remove_dir_all(dir.0.join("lib")).unwrap();
+    assert_eq!(repo.stage(&[&dir.0.join("lib/b.txt")]).unwrap(), 1);
+    assert_eq!(git(&dir.0, &["diff", "--cached", "--name-status"]), "D\tlib/b.txt\n");
+
     assert!(matches!(repo.stage(&[Path::new("missing.txt")]), Err(VcsError::NoSuchPath(_))));
     assert!(matches!(repo.stage(&[Path::new("../outside")]), Err(VcsError::OutsideRepository(_))));
 }
