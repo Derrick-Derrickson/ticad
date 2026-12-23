@@ -3740,6 +3740,7 @@ version = "0.3.0"
 dependencies = [
  "ticad-core",
  "ticad-drc",
+ "ticad-fab",
  "ticad-model",
  "ticad-project",
  "ticad-sexpr",

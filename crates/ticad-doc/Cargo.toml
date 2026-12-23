@@ -12,3 +12,4 @@ ticad-sexpr = { path = "../ticad-sexpr" }
 
 [dev-dependencies]
 ticad-drc = { path = "../ticad-drc" }
+ticad-fab = { path = "../ticad-fab" }

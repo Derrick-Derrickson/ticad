@@ -379,3 +379,92 @@ fn panel_refuses_bad_positions_and_a_file_beside_other_boards() {
     panel.add_instance(&name, Transform::default()).unwrap();
     assert!(panel_file::save(&panel, &elsewhere.0.join("p.ticad_panel")).is_err());
 }
+
+#[test]
+fn panel_drill_placement_and_flashes_are_those_of_the_sources_moved() {
+    let dir = Dir::new("outputs");
+    let Some(name) = corpus_board(&dir, PIC) else { return };
+    let source = load(dir.0.join(&name)).unwrap().0;
+    // Offsets in mm, with a quarter turn on one copy and a mirror on the other.
+    let copies = [(400.0, 0.0, 90.0, false), (800.0, 0.0, 0.0, true)];
+    let mut panel = Panel::new(&dir.0);
+    for &(x, y, rotation, mirror) in &copies {
+        panel.add_instance(&name, Transform { offset: Point::mm(x, y), rotation, mirror }).unwrap();
+    }
+    let files = |b: &Board| ticad_fab::framework::fab_files(b, "b");
+    let (before, after) = (files(&source), files(&panel.flatten()));
+    let text = |set: &[ticad_fab::framework::FabFile], suffix: &str| {
+        set.iter().find(|f| f.name.ends_with(suffix)).unwrap_or_else(|| panic!("no {suffix} in {:?}", set.iter().map(|f| &f.name).collect::<Vec<_>>())).text.clone()
+    };
+    // Output files have y upward; a point is kept in whole micrometres.
+    let um = |mm: f64| (mm * 1000.0).round() as i64;
+    let moved = |(x, y): (i64, i64), (dx, dy, rotation, mirror): (f64, f64, f64, bool)| {
+        let x = if mirror { -x } else { x };
+        let (x, y) = if rotation == 90.0 { (-y, x) } else { (x, y) };
+        (x + um(dx), y - um(dy))
+    };
+    let holes = |drill: &str| {
+        let mut out = Vec::new();
+        for line in drill.lines().filter(|l| l.starts_with('X')) {
+            // A slot is `X..Y..G85X..Y..`: both its ends.
+            for end in line.split("G85") {
+                let (x, y) = end.trim_start_matches('X').split_once('Y').unwrap();
+                out.push((um(x.parse().unwrap()), um(y.parse().unwrap())));
+            }
+        }
+        out.sort();
+        out
+    };
+    let expect = |points: &[(i64, i64)], copy: (f64, f64, f64, bool)| points.iter().map(|&p| moved(p, copy)).collect::<Vec<_>>();
+    let mut drills = 0;
+    for f in before.iter().filter(|f| f.name.ends_with(".drl")) {
+        let once = holes(&f.text);
+        drills += once.len();
+        let mut want: Vec<_> = copies.iter().flat_map(|&c| expect(&once, c)).collect();
+        want.sort();
+        assert_eq!(holes(&text(&after, &f.name)), want, "{}", f.name);
+    }
+    assert!(drills > 0, "the source has holes");
+
+    let flashes = |gerber: &str| ticad_fab::gerber_read::read_flashes(gerber).iter().map(|f| (um(f.x_mm), um(f.y_mm))).collect::<Vec<_>>();
+    for (layer, partner) in [("F_Cu.gbr", "B_Cu.gbr"), ("B_Cu.gbr", "F_Cu.gbr"), ("F_Mask.gbr", "B_Mask.gbr")] {
+        let (same, other) = (flashes(&text(&before, layer)), flashes(&text(&before, partner)));
+        assert!(!same.is_empty() && !other.is_empty(), "{layer}");
+        let mut want = expect(&same, copies[0]);
+        want.extend(expect(&other, copies[1]));
+        want.sort();
+        let mut got = flashes(&text(&after, layer));
+        got.sort();
+        assert_eq!(got, want, "{layer}");
+    }
+
+    // One placement row for each copy of each part, on the copy's side and at its position.
+    let rows = |csv: &str| {
+        csv.lines()
+            .skip(1)
+            .map(|l| {
+                // A quoted value may hold commas, so the last columns are counted from the end.
+                let c: Vec<&str> = l.rsplit(',').collect();
+                let reference = l.split(',').next().unwrap().trim_matches('"').to_owned();
+                (reference, (um(c[3].parse().unwrap()), um(c[2].parse().unwrap())), c[0].to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    let once = rows(&text(&before, "pos.csv"));
+    assert!(!once.is_empty());
+    let mut want = Vec::new();
+    for (id, &copy) in copies.iter().enumerate() {
+        for (reference, at, side) in &once {
+            let side = match (copy.3, side.as_str()) {
+                (true, "top") => "bottom",
+                (true, _) => "top",
+                (false, s) => s,
+            };
+            want.push((format!("{reference}_{}", id + 1), moved(*at, copy), side.to_owned()));
+        }
+    }
+    want.sort();
+    let mut got = rows(&text(&after, "pos.csv"));
+    got.sort();
+    assert_eq!(got, want);
+}
