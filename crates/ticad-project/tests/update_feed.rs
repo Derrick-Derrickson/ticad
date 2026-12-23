@@ -161,17 +161,23 @@ fn release_list_rejects_malformed_document_without_panic() {
     // of the list is still read.
     let page = "https://example.invalid/r";
     let text = format!(
-        "[{},{},{},{},{},{}]",
+        "[{},{},{},{},{},{},{},{}]",
         entry("nightly", false, page),
         entry("v99999999999999999999.0.0", false, page),
         entry("v3.0.0", false, "file:///etc/passwd"),
         entry("v3.1.0", false, "javascript:alert(1)"),
         entry("v3.2.0", false, "https://example.invalid/a b"),
+        entry("v3.3.0", false, "http://example.invalid/r"),
+        entry("v3.4.0", false, r"https://example.invalid/a\u001bb"),
         entry("v2.0.0", false, page),
     );
     let list = ReleaseList::parse(text.as_bytes()).unwrap();
     assert_eq!(tags(&list.newer_than_with_prereleases(&version("1.0.0"))), ["v2.0.0"]);
     assert!(ReleaseList::parse(b"[]").unwrap().newer_than(&version("1.0.0")).is_empty());
+    // The publication date may be left out as well as null.
+    let text = format!(r#"[{{"tag_name":"v2.0.0","draft":false,"prerelease":false,"html_url":"{page}"}}]"#);
+    let list = ReleaseList::parse(text.as_bytes()).unwrap();
+    assert_eq!(list.newer_than(&version("1.0.0"))[0].published_at, None);
 }
 
 #[test]
