@@ -444,6 +444,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("items", "zu1")
         }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
+        "route.pair" => {
+            let r = e.invoke("diffpair.define", Params::new().text("name", "P").text("positive", "Net-(R15-Pad1)").text("negative", "Net-(R16-Pad1)"));
+            assert!(!r.is_error, "setup diffpair.define: {}", r.text);
+            Params::new().text("from", "R15.1")
+        }
         "stack.insert_layer" => core_layer_params(),
         "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
             let r = e.invoke("stack.insert_layer", core_layer_params());
