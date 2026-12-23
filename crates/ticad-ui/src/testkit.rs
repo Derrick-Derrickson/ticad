@@ -8,6 +8,8 @@ use std::time::Duration;
 use egui::accesskit::{Node, NodeId, Role, TreeUpdate};
 pub use ticad_render::gpu::DeviceKind;
 
+pub mod a11y;
+
 use crate::app::{HeadlessShell, RegionRects, Shell};
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
@@ -223,6 +225,7 @@ pub struct AccessibleNode {
     pub bounds: Option<egui::Rect>,
     pub disabled: bool,
     pub toggled: Option<bool>,
+    pub expanded: Option<bool>,
 }
 
 /// Incremental AccessKit tree state maintained across frames.
@@ -271,6 +274,7 @@ impl AccessKitTree {
                 bounds,
                 disabled: node.is_disabled(),
                 toggled: node.toggled().map(|t| t == egui::accesskit::Toggled::True),
+                expanded: node.is_expanded(),
             });
             for &child in node.children() {
                 if visited.insert(child) {

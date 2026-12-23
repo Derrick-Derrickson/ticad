@@ -113,6 +113,22 @@ pub fn parse_length(text: &str, default_unit: LengthUnit) -> Result<Nm, NumError
     scaled(&s, unit.nm() as i128)
 }
 
+/// Parse a quantity of a unit that is not a length or an angle, such as `0.5V`, `2V/ns` or a
+/// bare number. The suffix, when written, must be `unit` (any letter case). The result is the
+/// number times `factor`, so `0.5V` with a factor of 1_000_000 is 500_000 microvolts.
+pub fn parse_quantity(text: &str, unit: &str, factor: i64) -> Result<i64, NumError> {
+    let t = text.trim_end_matches([' ', '\t']);
+    let number = match t.len().checked_sub(unit.len()).and_then(|i| Some((t.get(..i)?, t.get(i..)?))) {
+        Some((number, suffix)) if suffix.eq_ignore_ascii_case(unit) => number,
+        _ => t,
+    };
+    let s = split(number, true)?;
+    if !s.suffix.is_empty() {
+        return err(s.suffix_col, format!("unknown unit '{}' (use {unit})", s.suffix));
+    }
+    scaled(&s, factor as i128)
+}
+
 /// Parse a bare decimal number of `unit` with no suffix and no whitespace (file-format literals).
 pub fn parse_length_plain(text: &str, unit: LengthUnit) -> Result<Nm, NumError> {
     let s = split(text, false)?;
