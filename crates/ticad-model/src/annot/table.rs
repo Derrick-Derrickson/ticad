@@ -236,6 +236,46 @@ impl Table {
         own
     }
 
+    /// The text of each non-empty cell as a text item in board coordinates, in row-major order,
+    /// with the variables substituted against `board`. [`Table::layout`] draws exactly these.
+    pub fn cell_texts(&self, board: &Board) -> Vec<TextItem> {
+        let (rows, cols) = (self.rows(), self.columns());
+        let xs = edges(self.at.x, &self.column_widths);
+        let ys = edges(self.at.y, &self.row_heights);
+        let own = self.owners();
+        let mut texts = Vec::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let Some(cell) = self.cell(r, c) else { continue };
+                // Only the owner of a merged block (or a plain cell) carries its text.
+                if cell.span.0 == 0 || cell.span.1 == 0 || cell.text.is_empty() || own[r * cols + c] != (r, c) {
+                    continue;
+                }
+                let ec = (c + cell.span.0 as usize).min(cols);
+                let er = (r + cell.span.1 as usize).min(rows);
+                let at = Point::new((xs[c] + xs[ec]) / 2, (ys[r] + ys[er]) / 2);
+                let item = TextItem {
+                    uuid: String::new(),
+                    text: cell.text.clone(),
+                    at,
+                    angle: 0.0,
+                    layer: self.layer,
+                    size: self.text_size,
+                    thickness: self.text_thickness,
+                    h: HAlign::Center,
+                    v: VAlign::Center,
+                    style: TextStyle::default(),
+                    frame: None,
+                    font: None,
+                    outline: None,
+                };
+                let item = resolved_text(board, None, &item);
+                texts.push(item.into_owned());
+            }
+        }
+        texts
+    }
+
     /// The table's rules and the laid-out text of its cells. A rule is drawn between two grid
     /// cells only when they belong to different merges, so a merged cell has no rule inside it.
     /// Each cell's text has its variables substituted against `board` (see
@@ -285,36 +325,7 @@ impl Table {
             }
         }
 
-        let mut texts = Vec::new();
-        for r in 0..rows {
-            for c in 0..cols {
-                let Some(cell) = self.cell(r, c) else { continue };
-                // Only the owner of a merged block (or a plain cell) carries its text.
-                if cell.span.0 == 0 || cell.span.1 == 0 || cell.text.is_empty() || own[r * cols + c] != (r, c) {
-                    continue;
-                }
-                let ec = (c + cell.span.0 as usize).min(cols);
-                let er = (r + cell.span.1 as usize).min(rows);
-                let at = Point::new((xs[c] + xs[ec]) / 2, (ys[r] + ys[er]) / 2);
-                let item = TextItem {
-                    uuid: String::new(),
-                    text: cell.text.clone(),
-                    at,
-                    angle: 0.0,
-                    layer: self.layer,
-                    size: self.text_size,
-                    thickness: self.text_thickness,
-                    h: HAlign::Center,
-                    v: VAlign::Center,
-                    style: TextStyle::default(),
-                    frame: None,
-                    font: None,
-                    outline: None,
-                };
-                let item = resolved_text(board, None, &item);
-                texts.push(item.layout(Point::ZERO, 0.0));
-            }
-        }
+        let texts = self.cell_texts(board).iter().map(|t| t.layout(Point::ZERO, 0.0)).collect();
         TableLayout { lines, line_width: self.line_width, texts }
     }
 
