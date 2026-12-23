@@ -129,6 +129,7 @@ pub fn place_fiducial(board: &Board, o: &FiducialOptions) -> Result<PlacedFiduci
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: match o.kind {
             FiducialKind::Global => FabProperty::GlobalFiducial,
             FiducialKind::Local => FabProperty::LocalFiducial,
