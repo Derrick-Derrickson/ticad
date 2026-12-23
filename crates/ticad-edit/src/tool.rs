@@ -79,6 +79,10 @@ impl OverlayColor {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
+
+    /// Stands for the canvas theme's `canvas.error` token: the canvas draws it in the current
+    /// theme's colour. Its own value is the dark theme's, told apart by the alpha.
+    pub const CANVAS_ERROR: Self = Self::rgba(0xF0, 0x66, 0x74, 0xFE);
 }
 
 /// Pure-data geometry primitive emitted by a tool's `preview()`.
