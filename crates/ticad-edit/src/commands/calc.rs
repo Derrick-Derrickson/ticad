@@ -1,9 +1,11 @@
 //! The calculator commands (ARCH_SIG_004): `calc.track_current` (REQ_RUL_209),
-//! `calc.fusing_current` (REQ_RUL_214) and `calc.via` (REQ_RUL_210). The formulas are in
+//! `calc.fusing_current` (REQ_RUL_214), `calc.via` (REQ_RUL_210), `calc.spacing_ipc2221`
+//! (REQ_RUL_212) and `calc.creepage_iec60664` (REQ_RUL_213). The formulas are in
 //! `ticad_signal::calc`; these commands take typed parameters and make no commit. Only `calc.via`
 //! reads the board, to fill the parameters left out from a selected via.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
@@ -15,11 +17,15 @@ use ticad_signal::calc::current::{
     current_for_width, fusing_current, fusing_time, losses, width_for_current, ChartData, Conductor,
     Method, ONDERDONK_LONGEST,
 };
+use ticad_signal::calc::spacing::{
+    Iec60664, InsulationInput, Ipc2221Spacing, MaterialGroup, OvervoltageCategory,
+    PollutionDegree, SpacingCase,
+};
 use ticad_signal::calc::via::{
     from_via, properties, AntiPadSource, ViaGeometry, CAPACITANCE_SOURCE, CURRENT_SOURCE,
     INDUCTANCE_SOURCE, RESISTANCE_SOURCE, THERMAL_SOURCE,
 };
-use ticad_signal::calc::{Amps, CalcError, Celsius, Rise, Seconds};
+use ticad_signal::calc::{Amps, CalcError, Celsius, Rise, Seconds, Volts};
 
 /// 1 oz copper, nanometres.
 const ONE_OZ: i64 = 35_000;
@@ -224,6 +230,91 @@ fn via(units: &DisplayUnits, board: Option<&Board>, selected: &[String], p: &Par
     Ok(lines.join("\n"))
 }
 
+/// The user's table file named by `table=`, if any.
+fn own_table(p: &Params) -> Option<&Path> {
+    p.str("table").map(str::trim).filter(|s| !s.is_empty()).map(Path::new)
+}
+
+fn spacing_ipc2221(units: &DisplayUnits, p: &Params) -> Result<String, CalcError> {
+    let voltage = Volts(p.num("voltage").unwrap_or_default());
+    let cases = match p.str("case").map(str::trim).filter(|s| !s.is_empty()) {
+        None => SpacingCase::ALL.to_vec(),
+        Some(name) => {
+            let case = SpacingCase::ALL.into_iter().find(|c| c.name() == name).ok_or_else(|| {
+                let names = SpacingCase::ALL.map(SpacingCase::name).join(", ");
+                CalcError(format!("case must be one of {names}; got '{name}'"))
+            })?;
+            vec![case]
+        }
+    };
+    let data = match own_table(p) {
+        Some(path) => Ipc2221Spacing::load(path)?,
+        None => Ipc2221Spacing::builtin(),
+    };
+    let mut lines = vec![format!("IPC-2221 minimum spacing at {} V (DC or AC peak)", voltage.0)];
+    let mut per_volt = false;
+    for case in cases {
+        let spacing = data.spacing(voltage, case)?;
+        per_volt |= spacing.per_volt;
+        lines.push(format!(
+            "{}, {} ({}): {}",
+            case.name(),
+            case.label(),
+            case.column(),
+            units.format_readout(spacing.distance)
+        ));
+    }
+    if per_volt {
+        lines.push("note: the voltage is above the table: the per-volt rule is added to the last row".into());
+    }
+    if let Some(path) = own_table(p) {
+        lines.push(format!("table: {}", path.display()));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn creepage_iec60664(units: &DisplayUnits, p: &Params) -> Result<String, CalcError> {
+    let working = Volts(p.num("voltage").unwrap_or_default());
+    let input = InsulationInput {
+        working,
+        mains: p.num("mains").map(Volts).unwrap_or(working),
+        pollution: PollutionDegree::new(p.int("pollution").unwrap_or_default())?,
+        group: MaterialGroup::parse(p.str("material").unwrap_or_default())?,
+        category: OvervoltageCategory::parse(p.str("category").unwrap_or_default())?,
+        printed: p.bool("printed").unwrap_or_default(),
+    };
+    let data = match own_table(p) {
+        Some(path) => Iec60664::load(path)?,
+        None => Iec60664::builtin(),
+    };
+    let result = data.insulation(&input)?;
+    let mut lines = vec![
+        format!(
+            "IEC 60664-1 basic insulation: clearance {}, creepage {}",
+            units.format_readout(result.clearance),
+            units.format_readout(result.creepage)
+        ),
+        format!(
+            "working voltage {} V, pollution degree {}, material group {}, overvoltage category {}, rated impulse voltage {} (mains {} V)",
+            input.working.0,
+            input.pollution.number(),
+            input.group.name(),
+            input.category.name(),
+            result.impulse,
+            input.mains.0
+        ),
+        "up to 2000 m altitude, inhomogeneous field; reinforced insulation needs more".into(),
+    ];
+    if input.printed {
+        lines.push("creepage for printed wiring material, where table F.4 has a column for it".into());
+    }
+    lines.extend(result.notes.iter().map(|n| format!("note: {n}")));
+    if let Some(path) = own_table(p) {
+        lines.push(format!("table: {}", path.display()));
+    }
+    Ok(lines.join("\n"))
+}
+
 fn answer(id: &str, result: Result<String, CalcError>) -> Reply {
     match result {
         Ok(text) => Reply::text(text),
@@ -313,10 +404,70 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         "calc.via drill=0.3mm pad=0.6mm antipad=1mm length=1.6mm",
     );
     let selection = reg.selection();
+    let via_units = units.clone();
     reg.register(
         via_spec,
         Box::new(move |e: &mut Engine, p: &Params| {
-            answer("calc.via", via(&units.get(), e.board().ok(), &selection.items(), p))
+            answer("calc.via", via(&via_units.get(), e.board().ok(), &selection.items(), p))
+        }),
+    )?;
+
+    let table = |file: &str| {
+        ParamSpec::optional_keep("table", ParamType::Text)
+            .doc(&format!("Path of your own table file, shaped like {file}; the built-in table when left out."))
+    };
+    let ipc = spec(
+        "calc.spacing_ipc2221",
+        "Calculate Electrical Spacing (IPC-2221)",
+        "Find the minimum spacing between conductors for a voltage, on internal and external, coated and uncoated conductors, by IPC-2221.",
+        vec![
+            ParamSpec::required("voltage", ParamType::Num)
+                .unit("V")
+                .doc("Voltage between the conductors, DC or AC peak."),
+            ParamSpec::optional_keep("case", ParamType::Text)
+                .choices(SpacingCase::ALL.map(SpacingCase::name))
+                .doc("Conductor case; every case when left out."),
+            table("ipc2221_spacing.toml"),
+        ],
+        "calc.spacing_ipc2221 100",
+    );
+    let ipc_units = units.clone();
+    reg.register(
+        ipc,
+        Box::new(move |_: &mut Engine, p: &Params| {
+            answer("calc.spacing_ipc2221", spacing_ipc2221(&ipc_units.get(), p))
+        }),
+    )?;
+
+    let iec = spec(
+        "calc.creepage_iec60664",
+        "Calculate Creepage and Clearance (IEC 60664)",
+        "Find the clearance and creepage distance of a basic insulation by IEC 60664-1, from the working voltage, pollution degree, material group and overvoltage category.",
+        vec![
+            ParamSpec::required("voltage", ParamType::Num)
+                .unit("V")
+                .doc("Working voltage across the insulation, rms or DC."),
+            ParamSpec::optional("pollution", ParamType::Int, Value::Int(2))
+                .doc("Pollution degree: 1, 2 or 3."),
+            ParamSpec::optional("material", ParamType::Text, Value::Text("iiia".into()))
+                .choices(["i", "ii", "iiia", "iiib"])
+                .doc("Material group by tracking index: i, ii, iiia (usual FR-4) or iiib."),
+            ParamSpec::optional("category", ParamType::Text, Value::Text("ii".into()))
+                .choices(["i", "ii", "iii", "iv"])
+                .doc("Overvoltage category: i, ii, iii or iv."),
+            ParamSpec::optional_keep("mains", ParamType::Num)
+                .unit("V")
+                .doc("Line-to-neutral voltage of the supply, for the impulse voltage; the working voltage when left out."),
+            ParamSpec::optional("printed", ParamType::Bool, Value::Bool(false))
+                .doc("Use the creepage columns for printed wiring material."),
+            table("iec60664.toml"),
+        ],
+        "calc.creepage_iec60664 230",
+    );
+    reg.register(
+        iec,
+        Box::new(move |_: &mut Engine, p: &Params| {
+            answer("calc.creepage_iec60664", creepage_iec60664(&units.get(), p))
         }),
     )?;
     Ok(())
