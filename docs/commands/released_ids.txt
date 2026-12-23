@@ -464,3 +464,17 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+lib.copy
+lib.create
+lib.delete
+lib.footprint_copy
+lib.footprint_create
+lib.footprint_cut
+lib.footprint_delete
+lib.footprint_move
+lib.footprint_paste
+lib.footprint_rename
+lib.footprint_save_as
+lib.move
+lib.rename
+lib.save_as

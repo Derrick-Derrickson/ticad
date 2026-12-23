@@ -830,49 +830,6 @@ fn writeln_s(o: &mut String, s: String) -> std::fmt::Result {
     writeln!(o, "{s}")
 }
 
-/// Lay newly added footprints out in rows to the right of the board, by courtyard size.
-fn arrange_positions(board: &Board, added: &mut [Footprint]) {
-    let new: BTreeSet<&str> = added.iter().map(|f| f.reference.as_str()).collect();
-    let others = board.footprints.iter().filter(|f| !new.contains(f.reference.as_str()));
-    let mut area = board
-        .graphics
-        .iter()
-        .filter(|g| g.layer == LayerId::EDGE_CUTS)
-        .fold(Rect::EMPTY, |r, g| r.union(&ticad_model::geom::graphic_bbox(g)));
-    if area.is_empty() {
-        area = others.fold(Rect::EMPTY, |r, f| r.union(&crate::courtyard(f)));
-    }
-    let (x0, y0, row_w) = if area.is_empty() {
-        (0, 0, 80_000_000)
-    } else {
-        (area.max.x + 5_000_000, area.min.y, area.width().max(area.height()).max(60_000_000))
-    };
-    let mut items: Vec<(usize, Rect)> = added.iter().enumerate().map(|(i, f)| (i, crate::courtyard(f))).collect();
-    items.sort_by_key(|(i, r)| (std::cmp::Reverse(r.height()), added[*i].reference.clone()));
-    let gap = 1_000_000;
-    let (mut x, mut y, mut row_h) = (x0, y0, 0);
-    for (i, r) in items {
-        let f = &mut added[i];
-        let (w, h) = (r.width().max(1_000_000), r.height().max(1_000_000));
-        if x > x0 && x + w > x0 + row_w {
-            x = x0;
-            y += row_h + gap;
-            row_h = 0;
-        }
-        let off = Point::new(f.pos.x - r.min.x, f.pos.y - r.min.y);
-        let p = if r.is_empty() { Point::new(x, y) } else { Point::new(x + off.x, y + off.y) };
-        let mut tmp = Board::new();
-        tmp.footprints.push(f.clone());
-        let _ = ticad_core::ops::apply(
-            &mut tmp,
-            Op::PlaceFootprint { reference: f.reference.clone(), pos: p, angle: f.angle },
-        );
-        *f = tmp.footprints[0].clone();
-        x += w + gap;
-        row_h = row_h.max(h);
-    }
-}
-
 fn parse_lib_footprint(board: &Board, m: &Sexpr, c: &NetComp, fields: &ticad_fab::outputs::Fields) -> Result<Footprint, String> {
     let node = footprint_node(m, c, (0.0, 0.0), fields)?;
     let mut scratch = Board::new();
@@ -1000,21 +957,18 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
 
     let mut added_uuids: BTreeSet<String> = BTreeSet::new();
     let mut added_by_ref: BTreeMap<String, String> = BTreeMap::new();
-    if !added_fps.is_empty() {
-        arrange_positions(b, &mut added_fps);
-        for fp in added_fps {
-            added_uuids.insert(fp.uuid.clone());
-            added_by_ref.insert(fp.reference.clone(), fp.uuid.clone());
-            changes.push(Change {
-                id: ChangeId(format!("add:{}", fp.reference)),
-                kind: ChangeKind::AddFootprint {
-                    reference: fp.reference.clone(),
-                    lib_id: fp.lib_id.clone(),
-                    footprint: Box::new(fp),
-                },
-                included: true,
-            });
-        }
+    for fp in added_fps {
+        added_uuids.insert(fp.uuid.clone());
+        added_by_ref.insert(fp.reference.clone(), fp.uuid.clone());
+        changes.push(Change {
+            id: ChangeId(format!("add:{}", fp.reference)),
+            kind: ChangeKind::AddFootprint {
+                reference: fp.reference.clone(),
+                lib_id: fp.lib_id.clone(),
+                footprint: Box::new(fp),
+            },
+            included: true,
+        });
     }
 
     // Matched footprints: reference re-annotation, symbol path link, value, fields, replacement.
@@ -1212,6 +1166,9 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
             extra.push(f.reference.clone());
         }
     }
+
+    // Positions of the added footprints, once everything else that moves or goes is known.
+    crate::place_auto::spread::spread_added(b, &mut changes, options.group_new_by)?;
 
     // Build a local planned board to compute pad pin-info and pad-net diffs.
     let mut planned: Board = (**b).clone();
