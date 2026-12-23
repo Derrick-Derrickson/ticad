@@ -569,7 +569,7 @@ impl MenuChrome {
                 if let Node::Menu { name, children } = node {
                     let label = localized_menu_name(name);
                     let is_settings = name == "Settings";
-                    ui.menu_button(label, |ui| {
+                    let button = ui.menu_button(label, |ui| {
                         self.draw_menu_nodes(
                             ui,
                             children,
@@ -587,6 +587,14 @@ impl MenuChrome {
                             },
                         );
                     });
+                    crate::a11y::label_menu_button(&button.response, button.inner.is_some());
+                    // The toolbox has a `Route` tool, and names are unique in a window (UIG-131).
+                    if name == "Route" {
+                        button.response.accessible_name(crate::tr!(
+                            "menu-route-accessible",
+                            context: "Screen-reader name of the top-level Route menu"
+                        ));
+                    }
                 }
             }
         });
@@ -677,6 +685,7 @@ impl MenuChrome {
                         egui::accesskit::Role::Button,
                         btn_a11y,
                     );
+                    crate::a11y::label_menu_button(&resp.response, resp.inner.is_some());
                 });
             }
         });
