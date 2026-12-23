@@ -4,6 +4,7 @@ pub mod identity;
 pub mod index;
 pub mod library;
 pub mod managed;
+pub mod ops;
 pub mod pretty;
 pub mod provider;
 pub mod search;

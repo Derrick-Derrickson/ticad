@@ -39,6 +39,7 @@ pub mod group;
 pub mod import;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_ops;
 pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
@@ -152,6 +153,7 @@ pub(crate) fn build_registry_with_macro(
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
+    lib_ops::register(&mut reg).expect("library editing command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
