@@ -40,6 +40,7 @@ measure.idle,Tool,crates/ticad-edit/src/tools/measure.rs,T5.075
 message.error,MessageBar,crates/ticad-ui/src/status.rs,T5.058
 message.info,MessageBar,crates/ticad-ui/src/status.rs,T5.058
 message.warning,MessageBar,crates/ticad-ui/src/status.rs,T5.058
+model_paths,Panel,crates/ticad-ui/src/panels/model_paths.rs,T5.062
 move.busy,Tool,crates/ticad-edit/src/tools/move_tool.rs,T5.075
 move.idle,Tool,crates/ticad-edit/src/tools/move_tool.rs,T5.075
 move.rejected,Tool,crates/ticad-edit/src/tools/move_tool.rs,T5.075
