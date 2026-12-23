@@ -220,6 +220,51 @@ fn idx_reader_reports_unknown_item_types() {
     // Types of the XSD that are not board items are not unknown.
     let layer = BASELINE.replace("GeometryType=\"HOLE_NON_PLATED\"", "GeometryType=\"LAYER_DIELECTRIC\"");
     assert!(read(&layer).unknown_items().iter().all(|u| u.id.as_deref() != Some("HOLE-A")));
+    // Neither are body objects of the XSD without a typed structure.
+    let names = [
+        "HistoryEntryAddComment",
+        "HistoryEntryAddItemInstance",
+        "HistoryEntryChangeAcceptance",
+        "HistoryEntryChangeItemInstance",
+        "HistoryEntryChangeOwnership",
+        "UnitCapacitance",
+        "UnitSurface",
+        "UnitVolume",
+    ];
+    let objects: String =
+        names.iter().map(|n| format!("<foundation:{n} id=\"{n}\" xsi:type=\"pdm:EDMD{n}\"/>")).collect();
+    let more = BASELINE.replace("  </foundation:Body>", &format!("{objects}</foundation:Body>"));
+    assert_eq!(round_trips(&more).unknown_items(), []);
+}
+
+#[test]
+fn idx_feature_types_of_the_schema_are_categorised_or_known() {
+    use ItemCategory::*;
+    // The milled cut-out feature of the baseline is the shape of `CUTOUT`.
+    let typed = |name: &str| {
+        let feature = format!("<pdm:InterStratumFeatureType>{name}</pdm:InterStratumFeatureType>");
+        let sample = BASELINE.replace("<pdm:InterStratumFeatureType>MilledCutout</pdm:InterStratumFeatureType>", &feature);
+        assert!(sample.contains(&feature));
+        sample
+    };
+    for (name, category) in [
+        ("UnsupportedPassage", Some(Hole)),
+        ("PlatedInterStratumFeature", Some(Hole)),
+        ("CutoutEdgeSegment", Some(Cutout)),
+        ("PlatedCutoutEdgeSegment", Some(Cutout)),
+        ("CustomElectroMechanicalComponent", Some(Component)),
+        ("StratumFeatureTemplateComponent", None),
+    ] {
+        let document = read(&typed(name));
+        let found = document.item_categories().into_iter().find(|(i, _)| i.id.as_deref() == Some("CUTOUT"));
+        assert_eq!(found.unwrap().1, category, "{name}");
+        assert_eq!(document.unknown_items(), [], "{name}");
+    }
+    let unknown = read(&typed("Widget")).unknown_items();
+    assert!(unknown.iter().any(|u| u.id.as_deref() == Some("CUTOUT")), "{unknown:?}");
+    // A documentation layer is none of the categories, but its type is known.
+    let documentation = BASELINE.replace("DesignLayerStratum", "DocumentationLayerStratum");
+    assert_eq!(read(&documentation).unknown_items(), []);
 }
 
 /// Read `input`; whatever is accepted must be written as a file that reads back the same.
@@ -251,6 +296,8 @@ fn idx_reader_never_panics_on_malformed_xml() {
         format!("{root}<f:Header a=\"&undefined;\"/>{end}"),
         format!("{root}<f:Header a=\"1\" a=\"2\"/>{end}"),
         format!("{root}&#0;{end}"),
+        // It would be written back with an undeclared prefix.
+        format!("{root}<f:Header xmlns:a=\"http://www.w3.org/XML/1998/namespace\" a:b=\"1\"/>{end}"),
         format!("{root}{}{}{end}", "<f:a>".repeat(100_000), "</f:a>".repeat(100_000)),
         format!("{root}<f:Header {}/>{end}", (0..100_000).map(|i| format!("a{i}=\"\" ")).collect::<String>()),
         // Entity expansion: a DTD is refused outright.

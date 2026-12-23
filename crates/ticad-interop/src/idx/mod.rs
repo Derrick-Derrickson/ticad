@@ -10,7 +10,7 @@
 
 pub mod xml;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 pub use xml::{Element, IdxError, Namespace};
 
@@ -690,19 +690,31 @@ fn category_of_feature(feature: &Feature, on_layer: bool) -> Option<ItemCategory
         }),
         // In the guidelines a plated cut-out is a plated hole.
         FeatureKind::InterStratumFeature => match purpose? {
-            "Cutout" | "MilledCutout" | "BoardCutout" | "PartiallyPlatedCutout"
-            | "PhysicalConnectivityInterruptingCutout" => Some(ItemCategory::Cutout),
-            "Via" | "FilledVia" | "PlatedCutout" | "PlatedPassage" | "ComponentTerminationPassage" => {
-                Some(ItemCategory::Hole)
-            }
-            "MechanicalComponent" => Some(ItemCategory::Component),
+            "Cutout" | "MilledCutout" | "BoardCutout" | "PartiallyPlatedCutout" | "CutoutEdgeSegment"
+            | "PlatedCutoutEdgeSegment" | "PhysicalConnectivityInterruptingCutout" => Some(ItemCategory::Cutout),
+            "Via" | "FilledVia" | "PlatedCutout" | "PlatedPassage" | "UnsupportedPassage"
+            | "PlatedInterStratumFeature" | "ComponentTerminationPassage" => Some(ItemCategory::Hole),
+            "MechanicalComponent" | "CustomElectroMechanicalComponent" => Some(ItemCategory::Component),
             _ => None,
         },
     }
 }
 
+/// Whether the XSD names the feature's type, so that an item with this shape is not unknown even
+/// where it is none of the categories.
+fn is_known_feature(feature: &Feature) -> bool {
+    let purpose = feature.purpose.as_deref().map(str::trim);
+    match feature.kind {
+        FeatureKind::Stratum => matches!(purpose, Some("DesignLayerStratum" | "DocumentationLayerStratum")),
+        FeatureKind::InterStratumFeature => {
+            purpose == Some("StratumFeatureTemplateComponent") || category_of_feature(feature, false).is_some()
+        }
+        _ => true,
+    }
+}
+
 /// Body objects of the XSD that have no typed structure here.
-const OTHER_BODY_TYPES: [&str; 38] = [
+const OTHER_BODY_TYPES: [&str; 46] = [
     "3DMasterModelType",
     "3DModel",
     "AngleProperty",
@@ -716,6 +728,11 @@ const OTHER_BODY_TYPES: [&str; 38] = [
     "GeneralClassification",
     "History",
     "HistoryEntry",
+    "HistoryEntryAddComment",
+    "HistoryEntryAddItemInstance",
+    "HistoryEntryChangeAcceptance",
+    "HistoryEntryChangeItemInstance",
+    "HistoryEntryChangeOwnership",
     "Hyperbola",
     "ItemConstraint",
     "Line",
@@ -735,10 +752,13 @@ const OTHER_BODY_TYPES: [&str; 38] = [
     "System",
     "TrimmedCurve",
     "UnitAmperage",
+    "UnitCapacitance",
     "UnitLength",
     "UnitPower",
     "UnitResistance",
+    "UnitSurface",
     "UnitVoltage",
+    "UnitVolume",
     "UnitWeight",
     "UnitWork",
 ];
@@ -925,8 +945,8 @@ impl Document {
     }
 
     /// The items and body objects whose type is not known: a body object that the XSD does not
-    /// name, an item with an unknown geometry type, or a shaped item that nothing places in a
-    /// category. All are kept and written back.
+    /// name, an item with an unknown geometry type, or a shaped item that has neither a category
+    /// nor a feature of a known type. All are kept and written back.
     pub fn unknown_items(&self) -> Vec<UnknownItem> {
         let others = self.objects.iter().filter_map(|o| match &o.object {
             Object::Other(e) => {
@@ -936,11 +956,22 @@ impl Document {
             }
             _ => None,
         });
+        let known: HashSet<&str> = self
+            .objects
+            .iter()
+            .filter_map(|o| match &o.object {
+                Object::Feature(f) if is_known_feature(f) => Some(f.id.as_deref()?.trim()),
+                _ => None,
+            })
+            .collect();
         let items = self.item_categories().into_iter().filter_map(|(item, category)| {
             let type_name = match item.geometry_type() {
                 Some(name) if !is_known_geometry_type(name) => name,
                 Some(_) => return None,
-                None if category.is_none() && !item.shapes.is_empty() => {
+                None if category.is_none()
+                    && !item.shapes.is_empty()
+                    && !item.shapes.iter().any(|id| known.contains(id.trim())) =>
+                {
                     item.raw.attribute("xsi:type").unwrap_or("Item")
                 }
                 None => return None,
