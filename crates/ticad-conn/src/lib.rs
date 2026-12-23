@@ -300,6 +300,31 @@ struct NetFinal {
     ratsnest: Vec<RatsnestEdge>,
 }
 
+/// Item kind rank for canonical anchor ordering (independent of list indices).
+fn anchor_kind_rank(it: ItemRef) -> u8 {
+    match it {
+        ItemRef::Pad { .. } => 0,
+        ItemRef::Via(_) => 1,
+        ItemRef::Track(_) => 2,
+        ItemRef::ZoneFill { .. } => 3,
+        _ => 4,
+    }
+}
+
+/// Sort each cluster's anchors and the clusters themselves by geometric position and item kind
+/// (never by list index), so the ratsnest is invariant to board list reordering across undo/redo.
+fn canonicalize_clusters(owned: &mut Vec<Vec<(Point, ItemRef)>>) {
+    owned.retain(|v| !v.is_empty());
+    for v in owned.iter_mut() {
+        v.sort_by_key(|&(p, it)| (p.x, p.y, anchor_kind_rank(it)));
+    }
+    owned.sort_by(|a, b| {
+        a.iter()
+            .map(|&(p, it)| (p.x, p.y, anchor_kind_rank(it)))
+            .cmp(b.iter().map(|&(p, it)| (p.x, p.y, anchor_kind_rank(it))))
+    });
+}
+
 /// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
 /// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
 #[allow(clippy::too_many_arguments)] // private helper joining per-net cluster state
@@ -366,7 +391,9 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
         }
         clusters.into_values().collect()
     };
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
+    let mut owned = owned;
+    canonicalize_clusters(&mut owned);
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().collect();
     let mut ratsnest = mst_edges(net, &cl);
     // A stable sort by length within the net equals the (net, length) sort over all nets.
     if ratsnest.len() >= PAR_NET_MIN {
@@ -433,7 +460,9 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
         }
         (labels, dangling, groups)
     })?;
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
+    let mut owned = owned;
+    canonicalize_clusters(&mut owned);
+    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().collect();
     let mut ratsnest = mst_edges_in(net, &cl, ctx)?;
     one_task(ctx, move || {
         ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
