@@ -47,6 +47,8 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.table_add", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_edit", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_remove", "edits a library table file beside the board: the table is not part of the board or its history"),
+    ("lib.pin", "edits the user's favourite libraries: they are not part of the board or its history"),
+    ("lib.unpin", "edits the user's favourite libraries: they are not part of the board or its history"),
     ("lib.create", "edits library files and tables: they are not part of the board or its history"),
     ("lib.rename", "edits library files and tables: they are not part of the board or its history"),
     ("lib.copy", "edits library files and tables: they are not part of the board or its history"),

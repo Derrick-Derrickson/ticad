@@ -57,6 +57,8 @@ const CASES: &[Case] = &[
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
+    Case { id: "lib.pin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.pin Mine") },
+    Case { id: "lib.unpin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty", "lib.pin Mine"], line: Some("lib.unpin Mine") },
     Case { id: "lib.rename", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
     Case { id: "lib.copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
     Case { id: "lib.move", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },

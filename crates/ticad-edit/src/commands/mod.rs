@@ -41,6 +41,7 @@ pub mod import;
 pub mod layer_content;
 pub mod layers;
 pub mod lib_ops;
+pub mod lib_recent;
 pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
@@ -129,6 +130,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
         let _ = reg.query_store().attach_user_dir(dir);
     }
+    if let Some(file) = ticad_lib::UserLibraries::default_path() {
+        reg.user_libraries().attach(file);
+    }
     reg
 }
 
@@ -154,6 +158,7 @@ pub(crate) fn build_registry_with_macro(
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
+    lib_recent::register(&mut reg).expect("library favourites command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
