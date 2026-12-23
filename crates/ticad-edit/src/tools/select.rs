@@ -10,7 +10,7 @@ use crate::prefs::{PrefType, PrefValue, PrefsHandle, Schema as PrefSchema, Setti
 use crate::select_filter::{filter_allows_uuid, SelectFilterHandle};
 use crate::selection::Selection;
 use crate::tool::{
-    Input, Modifiers, MouseButton, MoveContext, Overlay, OverlayColor, OverlayPrimitive, Tool,
+    Input, Key, Modifiers, MouseButton, MoveContext, Overlay, OverlayColor, OverlayPrimitive, Tool,
     ToolCommand, ToolStep,
 };
 use crate::tools::select_rect::{
@@ -458,6 +458,17 @@ impl SelectTool {
         }
     }
 
+    /// Delete with only wire bonds selected removes them, in one commit (REQ_RUL_220).
+    fn delete_bonds(&self, snapshot: &Snapshot) -> ToolStep {
+        let sel = self.selection.lock().unwrap();
+        let bonds = &snapshot.board.wire_bonds;
+        if sel.items().is_empty() || !sel.items().iter().all(|u| bonds.by_uuid(u).is_some()) {
+            return ToolStep::cont();
+        }
+        let params = Params::new().text("target", &sel.items().join(" "));
+        ToolStep::emit(ToolCommand::new("object.remove", params))
+    }
+
     fn apply_click(&mut self, cand: Option<&Candidate>, modifiers: Modifiers) {
         self.pending_query = None;
         self.query_generation.fetch_add(1, Ordering::AcqRel);
@@ -484,6 +495,9 @@ impl Tool for SelectTool {
             Input::PointerMove { point, .. } => self.handle_pointer_move(*point, snapshot),
             Input::PointerUp { point, button: MouseButton::Left, modifiers } => {
                 self.handle_pointer_up(*point, *modifiers, snapshot)
+            }
+            Input::Key { key: Key::Delete, modifiers } if !modifiers.any() => {
+                self.delete_bonds(snapshot)
             }
             _ => ToolStep::cont(),
         }
