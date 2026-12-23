@@ -122,7 +122,7 @@ if [ -z "$BOARDS" ]; then
         [ -f "$BOARDS" ] || "$TICAD" bench refboard "$BOARDS"
         # The largest corpus board, when the corpus is present: real geometry for the latency probe.
         if [ -d corpus/boards ]; then
-            largest=$(find corpus/boards -name '*.kicad_pcb' -exec wc -c {} + | grep -v ' total$' | sort -rn | head -n 1 | sed 's/^ *[0-9]* //')
+            largest=$(find -H corpus/boards -name '*.kicad_pcb' -exec wc -c {} + | grep -v ' total$' | sort -rn | head -n 1 | sed 's/^ *[0-9]* //')
             [ -z "$largest" ] || BOARDS="$BOARDS$NL$largest"
         fi
     fi
