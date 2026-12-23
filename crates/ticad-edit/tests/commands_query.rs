@@ -786,6 +786,7 @@ fn commands_query_make_no_commit() {
         ("inspect.prev_unrouted", Params::new()),
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
+        ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
