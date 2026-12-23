@@ -190,6 +190,7 @@ const CASES: &[Case] = &[
     Case { id: "route.bus", setup: &[], line: "route.bus from=P303.10,P303.9 to=U301.1,U301.2", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
+    Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected {P0}", setup_may_refuse: false },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
     Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },

@@ -464,3 +464,4 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+route.selected

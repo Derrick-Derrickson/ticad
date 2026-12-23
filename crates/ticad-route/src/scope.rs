@@ -1,0 +1,315 @@
+//! Autorouting scopes for the finishing router (T3.018, REQ_RTE_027, REQ_RTE_153).
+
+use std::collections::HashSet;
+use ticad_conn::RatsnestEdge;
+use ticad_geom::ItemRef;
+use ticad_model::netclass::classes_of_net;
+use ticad_model::numeric::{parse_length, LengthUnit};
+use ticad_model::{Board, NetId, Point, Rect};
+
+/// A selected object for [`RouteScope::Selection`], in selection order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectedTarget {
+    /// A pad identified by its UUID.
+    PadUuid(String),
+    /// A pad identified by `"REF.NUMBER"`.
+    PadSpec(String),
+    /// A footprint identified by its UUID (matches connections with a pad on that footprint).
+    FootprintUuid(String),
+    /// A ratsnest line (connection) on `net` between `a` and `b`.
+    Ratsnest { net: NetId, a: Point, b: Point },
+}
+
+/// Which unrouted connections the finishing router attempts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum RouteScope {
+    /// Every unrouted connection on the board.
+    #[default]
+    All,
+    /// Unrouted connections of a single net (by net name).
+    Net(String),
+    /// Unrouted connections of nets belonging to a net class (by net class name).
+    NetClass(String),
+    /// A single connection between two endpoints (pad specs like `"U1.1"` or `"x,y"` mm).
+    Connection { from: String, to: String },
+    /// Unrouted connections with at least one endpoint on the named component (`reference`).
+    Component(String),
+    /// Unrouted connections whose endpoints both lie inside `Rect`.
+    Area(Rect),
+    /// Selected pads, footprints, or ratsnest lines, routed in selection order.
+    Selection(Vec<SelectedTarget>),
+}
+
+impl RouteScope {
+    /// Whether this scope is [`RouteScope::All`].
+    pub fn is_all(&self) -> bool {
+        matches!(self, Self::All)
+    }
+
+    /// Parse a scope specification string such as `"all"`, `"net:GND"`, `"netclass:Power"`,
+    /// `"connection:U1.1,R1.1"`, `"component:U1"`, `"area:10,10,50,50"`, or `"selection"`.
+    pub fn parse(board: &Board, spec: &str, selection: &[String]) -> Result<Self, String> {
+        let s = spec.trim();
+        if s.is_empty() || s.eq_ignore_ascii_case("all") {
+            return Ok(Self::All);
+        }
+        if s.eq_ignore_ascii_case("selection") || s.eq_ignore_ascii_case("selected") {
+            return Ok(Self::Selection(selection_targets(board, selection)?));
+        }
+        let (kind, val) = s
+            .split_once(':')
+            .or_else(|| s.split_once('='))
+            .ok_or_else(|| {
+                format!(
+                    "invalid scope '{s}' (expected all, net:<name>, netclass:<name>, connection:<from>,<to>, component:<ref>, area:<x0,y0,x1,y1>, or selection)"
+                )
+            })?;
+        let kind = kind.trim().to_ascii_lowercase();
+        let val = val.trim();
+        if val.is_empty() {
+            return Err(format!("scope '{kind}' requires a value"));
+        }
+        match kind.as_str() {
+            "net" => Ok(Self::Net(val.to_owned())),
+            "netclass" | "class" => Ok(Self::NetClass(val.to_owned())),
+            "component" | "comp" => Ok(Self::Component(val.to_owned())),
+            "connection" | "conn" => {
+                let (from, to) = val
+                    .split_once("->")
+                    .or_else(|| val.split_once(','))
+                    .ok_or_else(|| format!("connection scope '{val}' must be '<from>,<to>' or '<from>-><to>'"))?;
+                Ok(Self::Connection {
+                    from: from.trim().to_owned(),
+                    to: to.trim().to_owned(),
+                })
+            }
+            "area" => Ok(Self::Area(parse_area(val)?)),
+            _ => Err(format!("unknown scope '{kind}'")),
+        }
+    }
+}
+
+/// Convert raw selection strings (UUIDs, pad specs, or `"from->to"` ratsnest specs) into
+/// [`SelectedTarget`] values, preserving selection order.
+pub fn selection_targets(board: &Board, items: &[String]) -> Result<Vec<SelectedTarget>, String> {
+    if items.is_empty() {
+        return Err("nothing selected: select pads or ratsnest lines first".into());
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for raw in items {
+        let item = raw.trim();
+        if item.is_empty() {
+            continue;
+        }
+        if let Some((from, to)) = item.split_once("->") {
+            let (net, a, b) = resolve_ratsnest_pair(board, from.trim(), to.trim())?;
+            out.push(SelectedTarget::Ratsnest { net, a, b });
+            continue;
+        }
+        if board.footprints.iter().any(|f| f.pads.iter().any(|p| p.uuid == item)) {
+            out.push(SelectedTarget::PadUuid(item.to_owned()));
+            continue;
+        }
+        if board.footprints.iter().any(|f| f.uuid == item) {
+            out.push(SelectedTarget::FootprintUuid(item.to_owned()));
+            continue;
+        }
+        if board.find_pad(item).is_some() {
+            out.push(SelectedTarget::PadSpec(item.to_owned()));
+            continue;
+        }
+    }
+    if out.is_empty() {
+        return Err("selection contains no pads or ratsnest lines".into());
+    }
+    Ok(out)
+}
+
+fn resolve_ratsnest_pair(board: &Board, from: &str, to: &str) -> Result<(NetId, Point, Point), String> {
+    let (fi1, pi1) = board
+        .find_pad(from)
+        .ok_or_else(|| format!("no pad '{from}'"))?;
+    let (fi2, pi2) = board
+        .find_pad(to)
+        .ok_or_else(|| format!("no pad '{to}'"))?;
+    let p1 = &board.footprints[fi1].pads[pi1];
+    let p2 = &board.footprints[fi2].pads[pi2];
+    if p1.net != p2.net || p1.net.is_none() {
+        return Err(format!("pads '{from}' and '{to}' are not on the same named net"));
+    }
+    Ok((p1.net, p1.pos, p2.pos))
+}
+
+fn parse_area(val: &str) -> Result<Rect, String> {
+    let parts: Vec<&str> = val.split(',').map(str::trim).collect();
+    if parts.len() != 4 {
+        return Err(format!("area scope '{val}' must be 'x0,y0,x1,y1'"));
+    }
+    let mut coords = [0_i64; 4];
+    for (i, part) in parts.iter().enumerate() {
+        coords[i] = parse_length(part, LengthUnit::Mm)
+            .map_err(|e| format!("invalid area coordinate '{part}': {e}"))?;
+    }
+    Ok(Rect::from_points(
+        Point::new(coords[0], coords[1]),
+        Point::new(coords[2], coords[3]),
+    ))
+}
+
+/// Filter and order `edges` according to `scope`.
+///
+/// For [`RouteScope::Selection`], matching edges are returned in selection order (preserving the
+/// caller's sequence). For all other scopes, matching edges keep their incoming order.
+pub(crate) fn filter_edges(board: &Board, edges: Vec<RatsnestEdge>, scope: &RouteScope) -> Vec<RatsnestEdge> {
+    match scope {
+        RouteScope::All => edges,
+        RouteScope::Selection(targets) => {
+            let mut out = Vec::new();
+            let mut seen = HashSet::new();
+            for target in targets {
+                for edge in &edges {
+                    if target_matches(board, edge, target) {
+                        let k = (edge.net, edge.a, edge.b);
+                        if seen.insert(k) {
+                            out.push(edge.clone());
+                        }
+                    }
+                }
+            }
+            out
+        }
+        _ => edges
+            .into_iter()
+            .filter(|e| edge_in_scope(board, e, scope))
+            .collect(),
+    }
+}
+
+/// Nets whose copper may be ripped up when `rip_outside` is `false` (`None` means all nets).
+pub(crate) fn scope_nets(board: &Board, edges: &[RatsnestEdge], scope: &RouteScope) -> Option<HashSet<NetId>> {
+    match scope {
+        RouteScope::All => None,
+        RouteScope::Net(name) => Some(
+            board
+                .nets
+                .iter()
+                .enumerate()
+                .filter(|(_, n)| n.as_str() == name)
+                .map(|(i, _)| NetId(i as u32))
+                .collect(),
+        ),
+        RouteScope::NetClass(class_name) => Some(
+            (0..board.nets.len())
+                .map(|i| NetId(i as u32))
+                .filter(|&net| !net.is_none() && net_in_class(board, net, class_name))
+                .collect(),
+        ),
+        _ => Some(
+            edges
+                .iter()
+                .filter(|e| edge_in_scope(board, e, scope))
+                .map(|e| e.net)
+                .collect(),
+        ),
+    }
+}
+
+fn net_in_class(board: &Board, net: NetId, class_name: &str) -> bool {
+    let classes = classes_of_net(board, net);
+    if classes.is_empty() {
+        return class_name == "Default";
+    }
+    let table = board.rules.netclasses();
+    classes.into_iter().any(|i| table[i].name == class_name)
+}
+
+fn edge_in_scope(board: &Board, edge: &RatsnestEdge, scope: &RouteScope) -> bool {
+    match scope {
+        RouteScope::All => true,
+        RouteScope::Net(name) => board.net_name(edge.net) == name,
+        RouteScope::NetClass(class_name) => net_in_class(board, edge.net, class_name),
+        RouteScope::Component(reference) => {
+            item_on_component(board, edge.a_item, reference)
+                || item_on_component(board, edge.b_item, reference)
+        }
+        RouteScope::Area(rect) => rect.contains(edge.a) && rect.contains(edge.b),
+        RouteScope::Connection { from, to } => {
+            (endpoint_matches(board, edge.a_item, edge.a, from)
+                && endpoint_matches(board, edge.b_item, edge.b, to))
+                || (endpoint_matches(board, edge.a_item, edge.a, to)
+                    && endpoint_matches(board, edge.b_item, edge.b, from))
+        }
+        RouteScope::Selection(targets) => targets.iter().any(|t| target_matches(board, edge, t)),
+    }
+}
+
+fn item_on_component(board: &Board, item: ItemRef, reference: &str) -> bool {
+    match item {
+        ItemRef::Pad { fp, .. } => board
+            .footprints
+            .nth(fp as usize)
+            .is_some_and(|f| f.reference == reference),
+        _ => false,
+    }
+}
+
+fn endpoint_matches(board: &Board, item: ItemRef, pt: Point, spec: &str) -> bool {
+    if let Some((fi, pi)) = board.find_pad(spec) {
+        if item == (ItemRef::Pad { fp: fi as u32, pad: pi as u32 }) {
+            return true;
+        }
+        if let Some(p) = board.footprints.nth(fi).and_then(|f| f.pads.get(pi)) {
+            return pt == p.pos;
+        }
+    }
+    if let Some((x_s, y_s)) = spec.split_once(',')
+        && let (Ok(x), Ok(y)) = (
+            parse_length(x_s.trim(), LengthUnit::Mm),
+            parse_length(y_s.trim(), LengthUnit::Mm),
+        )
+    {
+        return pt == Point::new(x, y);
+    }
+    false
+}
+
+fn target_matches(board: &Board, edge: &RatsnestEdge, target: &SelectedTarget) -> bool {
+    match target {
+        SelectedTarget::PadUuid(uuid) => {
+            pad_uuid_of(board, edge.a_item) == Some(uuid.as_str())
+                || pad_uuid_of(board, edge.b_item) == Some(uuid.as_str())
+        }
+        SelectedTarget::PadSpec(spec) => {
+            endpoint_matches(board, edge.a_item, edge.a, spec)
+                || endpoint_matches(board, edge.b_item, edge.b, spec)
+        }
+        SelectedTarget::FootprintUuid(uuid) => {
+            footprint_uuid_of(board, edge.a_item) == Some(uuid.as_str())
+                || footprint_uuid_of(board, edge.b_item) == Some(uuid.as_str())
+        }
+        SelectedTarget::Ratsnest { net, a, b } => {
+            edge.net == *net && ((edge.a == *a && edge.b == *b) || (edge.a == *b && edge.b == *a))
+        }
+    }
+}
+
+fn pad_uuid_of(board: &Board, item: ItemRef) -> Option<&str> {
+    match item {
+        ItemRef::Pad { fp, pad } => board
+            .footprints
+            .nth(fp as usize)
+            .and_then(|f| f.pads.get(pad as usize))
+            .map(|p| p.uuid.as_str()),
+        _ => None,
+    }
+}
+
+fn footprint_uuid_of(board: &Board, item: ItemRef) -> Option<&str> {
+    match item {
+        ItemRef::Pad { fp, .. } => board
+            .footprints
+            .nth(fp as usize)
+            .map(|f| f.uuid.as_str()),
+        _ => None,
+    }
+}

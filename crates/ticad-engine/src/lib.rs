@@ -2603,6 +2603,102 @@ impl Engine {
         )
     }
 
+    /// `route.finish` as a command reply, optionally restricted to a [`RouteScope`].
+    pub fn finish_scoped_reply(
+        &mut self,
+        secs: f64,
+        rip: bool,
+        scope: Option<&str>,
+        rip_outside: bool,
+        selection: &[String],
+    ) -> Reply {
+        let scope = scope.map(str::trim).filter(|s| !s.is_empty());
+        if scope.is_none_or(|s| s.eq_ignore_ascii_case("all")) && !rip_outside {
+            return self.finish_reply(secs, rip);
+        }
+        if self.has_active_route() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        let parsed_scope = match ticad_route::scope::RouteScope::parse(
+            &board,
+            scope.unwrap_or("all"),
+            selection,
+        ) {
+            Ok(s) => s,
+            Err(msg) => return Reply::error(msg),
+        };
+        let mut o = finish_options(secs, rip, self.auto_layers.clone());
+        o.scope = parsed_scope;
+        o.rip_outside = rip_outside;
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                let t = std::time::Instant::now();
+                let f = route_job_uuids(caller, rev, || ticad_route::finish::finish(&board, &o));
+                (f, t.elapsed())
+            },
+            move |e, (f, took)| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.has_active_route() {
+                    return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
+                }
+                text_reply(e.finish_apply_scoped(f, took))
+            },
+        )
+    }
+
+    /// `route.selected` as a command reply: route the selected pads or ratsnest lines one after
+    /// another in selection order with rip-up off, as one undoable change.
+    pub fn route_selected_reply(
+        &mut self,
+        secs: f64,
+        items: Option<&str>,
+        selection: &[String],
+    ) -> Reply {
+        if self.has_active_route() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        let raw_items: Vec<String> = match items.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(s) => s
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            None => selection.to_vec(),
+        };
+        let targets = match ticad_route::scope::selection_targets(&board, &raw_items) {
+            Ok(t) => t,
+            Err(msg) => return Reply::error(msg),
+        };
+        let mut o = finish_options(secs, false, self.auto_layers.clone());
+        o.scope = ticad_route::scope::RouteScope::Selection(targets);
+        o.rip_outside = false;
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || {
+                let t = std::time::Instant::now();
+                let f = route_job_uuids(caller, rev, || ticad_route::finish::finish(&board, &o));
+                (f, t.elapsed())
+            },
+            move |e, (f, took)| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.has_active_route() {
+                    return Reply::error("the board changed while route.selected ran, so nothing was changed: run route.selected again");
+                }
+                text_reply(e.finish_apply_selected(f, took))
+            },
+        )
+    }
+
     /// `route.bundle_route` as a command reply: the members of the bundle are routed through its
     /// channel off the commit thread, and applied as one undoable change.
     pub fn route_bundle_reply(&mut self, name: &str) -> Reply {
@@ -2649,7 +2745,7 @@ impl Engine {
     }
 
     /// Apply the connections `finish` routed, as one undoable change, and report them.
-    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+    fn finish_apply_ops(&mut self, f: &ticad_route::finish::Finished) -> R<()> {
         let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
         ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
         ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
@@ -2658,6 +2754,11 @@ impl Engine {
         if !ops.is_empty() {
             self.apply(ops)?;
         }
+        Ok(())
+    }
+
+    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+        self.finish_apply_ops(&f)?;
         let mut o = format!(
             "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
             took,
@@ -2667,6 +2768,52 @@ impl Engine {
             f.routed_by_rip,
             f.removed_tracks.len(),
             f.removed_vias.len(),
+            f.added_tracks.len(),
+            f.added_vias.len()
+        );
+        for l in f.log.iter().take(40) {
+            let _ = writeln!(o, "  {l}");
+        }
+        if f.log.len() > 40 {
+            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
+        }
+        Ok(o)
+    }
+
+    fn finish_apply_scoped(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+        self.finish_apply_ops(&f)?;
+        let routed = f.routed + f.routed_by_rip;
+        let ripped = f.removed_tracks.len() + f.removed_vias.len();
+        let mut o = format!(
+            "FINISH in {:.1?}: {} routed, {} failed, {} ripped (unrouted {} -> {}; {} tracks and {} vias added; zones refilled).\n",
+            took,
+            routed,
+            f.failed,
+            ripped,
+            f.before,
+            f.after,
+            f.added_tracks.len(),
+            f.added_vias.len()
+        );
+        for l in f.log.iter().take(40) {
+            let _ = writeln!(o, "  {l}");
+        }
+        if f.log.len() > 40 {
+            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
+        }
+        Ok(o)
+    }
+
+    fn finish_apply_selected(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+        self.finish_apply_ops(&f)?;
+        let routed = f.routed + f.routed_by_rip;
+        let ripped = f.removed_tracks.len() + f.removed_vias.len();
+        let mut o = format!(
+            "SELECTED in {:.1?}: {} routed, {} failed, {} ripped ({} tracks and {} vias added).\n",
+            took,
+            routed,
+            f.failed,
+            ripped,
             f.added_tracks.len(),
             f.added_vias.len()
         );

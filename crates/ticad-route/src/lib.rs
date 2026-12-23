@@ -35,6 +35,7 @@ pub mod optimise;
 pub mod pad_entry;
 pub mod pair;
 pub mod posture;
+pub mod scope;
 pub mod session;
 pub mod session_state;
 pub mod settings;

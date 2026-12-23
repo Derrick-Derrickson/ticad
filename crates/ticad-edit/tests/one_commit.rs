@@ -824,6 +824,15 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup route.bundle_add: {}", r.text);
             Params::new().text("name", "bus")
         }
+        "route.selected" => {
+            let (p0, net) = {
+                let b = e.board().unwrap();
+                let p = b.footprints.iter().flat_map(|f| f.pads.iter().map(move |p| (format!("{}.{}", f.reference, p.number), p.net))).find(|(_, n)| !n.is_none()).expect("named pad");
+                (p.0, b.net_name(p.1).to_owned())
+            };
+            let _ = e.invoke("route.unroute", Params::new().text("scope", "net").text("target", &net));
+            Params::new().text("items", &p0)
+        }
         "route.fillet" => {
             let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
             let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
