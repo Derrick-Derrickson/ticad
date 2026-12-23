@@ -118,6 +118,8 @@ pub struct ShellState {
     pub(crate) pending_open_rule: Option<String>,
     pub(crate) pending_violations_filter: Option<ticad_edit::violation_view::SeverityFilter>,
     pub(crate) panel_context_menu_handled: bool,
+    /// A context menu is open, so the canvas draws no hover card over it.
+    pub(crate) context_menu_open: bool,
     last_units: ticad_model::numeric::LengthUnit,
     pub(crate) view_handle: Option<ViewHandle>,
     pub(crate) last_view_rev: u64,
@@ -436,6 +438,7 @@ impl ShellState {
             pending_open_rule: None,
             pending_violations_filter: None,
             panel_context_menu_handled: false,
+            context_menu_open: false,
             last_units,
             view_handle,
             last_view_rev: 0,
@@ -3736,6 +3739,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     self.frame_regions.canvas_rect = Some(rect);
                     *self.canvas_rect = Some(rect);
                 } else {
+                    self.state.context_menu_open = self.menus.is_context_menu_open();
                     let out = crate::canvas::canvas_ui(
                         ui,
                         self.state,

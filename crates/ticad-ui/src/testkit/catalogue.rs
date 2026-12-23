@@ -1286,7 +1286,9 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        color.r >= 200 && color.g < 100 && color.b < 100
+        // The canvas theme's error token, or a tool's own red.
+        *color == ticad_edit::tool::OverlayColor::CANVAS_ERROR
+            || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
 }
 
