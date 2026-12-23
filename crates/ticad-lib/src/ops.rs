@@ -158,19 +158,25 @@ pub fn create_library(path: &Path) -> Result<PathBuf, LibError> {
 }
 
 /// Copy the files of a directory tree. They are written anew, so that a copy of a read-only
-/// library is writable.
+/// library is writable, and reach the disk before the caller renames the tree into place. A link
+/// to a directory is refused: following it could copy anything at all, or never end.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let (source, dest) = (entry.path(), to.join(entry.file_name()));
-        if source.is_dir() {
-            copy_tree(&source, &dest)?;
+        if !source.is_dir() {
+            let mut file = std::fs::File::create_new(dest)?;
+            file.write_all(&std::fs::read(source)?)?;
+            ticad_platform::sync_file(&file)?;
+        } else if entry.file_type()?.is_symlink() {
+            let why = format!("{} is a link to a directory, which is not copied", source.display());
+            return Err(std::io::Error::new(ErrorKind::Unsupported, why));
         } else {
-            std::fs::write(dest, std::fs::read(source)?)?;
+            copy_tree(&source, &dest)?;
         }
     }
-    Ok(())
+    ticad_platform::sync_dir(to)
 }
 
 /// Whether `dest` is `dir` or lies inside it. `dest` need not exist.
@@ -304,40 +310,88 @@ pub fn create_footprint(lib: &PrettyLibrary, name: &str) -> Result<(), LibError>
     write_files(&[(file, ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal).into_bytes())])
 }
 
+/// Whether `new_name` only spells footprint `name` of the same directory in another case, so that
+/// a file system that ignores case finds one file under both. Not so where the directory holds a
+/// file of each spelling.
+fn is_respelling(from: &PrettyLibrary, name: &str, to: &PrettyLibrary, new_name: &str) -> Result<bool, LibError> {
+    if name == new_name || name.to_lowercase() != new_name.to_lowercase() || from.dir().canonicalize()? != to.dir().canonicalize()? {
+        return Ok(false);
+    }
+    let entries: BTreeSet<OsString> = std::fs::read_dir(from.dir())?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>()?;
+    Ok(![name, new_name].iter().all(|n| entries.contains(&OsString::from(format!("{n}.kicad_mod")))))
+}
+
+/// A checked copy or move of a footprint.
+struct Transfer {
+    source: PathBuf,
+    dest: PathBuf,
+    /// See [`is_respelling`].
+    respelling: bool,
+}
+
 /// Where footprint `name` of `from` goes as `new_name` of `to`, checked: the source exists, the
-/// destination library accepts it, and nothing is replaced unless `overwrite`.
-fn transfer(from: &PrettyLibrary, name: &str, to: &PrettyLibrary, new_name: &str, overwrite: bool) -> Result<(PathBuf, PathBuf), LibError> {
+/// destination library accepts it, and no other footprint is replaced unless `overwrite`.
+fn transfer(from: &PrettyLibrary, name: &str, to: &PrettyLibrary, new_name: &str, overwrite: bool) -> Result<Transfer, LibError> {
     let source = existing_item(from, name)?;
     check_name(new_name)?;
     check_editable(to)?;
     let dest = item_file(to, new_name)?;
     if name == new_name && from.dir().canonicalize()? == to.dir().canonicalize()? {
-        return Err(LibError::InvalidId(format!("{name}: the source and the destination are the same footprint")));
+        return Err(same_footprint(name));
     }
-    if dest.exists() && !overwrite {
+    let respelling = is_respelling(from, name, to, new_name)?;
+    if dest.exists() && !overwrite && !respelling {
         return Err(exists_error(&dest));
     }
-    Ok((source, dest))
+    Ok(Transfer { source, dest, respelling })
+}
+
+fn same_footprint(name: &str) -> LibError {
+    LibError::InvalidId(format!("{name}: the source and the destination are the same footprint"))
 }
 
 /// Save footprint `name` of `from` as `new_name` of `to`, which may be the same library or another:
 /// the copy and save-as of a footprint. The source may be read-only.
 pub fn save_footprint_as(from: &PrettyLibrary, name: &str, to: &PrettyLibrary, new_name: &str, overwrite: bool) -> Result<(), LibError> {
-    let (source, dest) = transfer(from, name, to, new_name, overwrite)?;
+    let Transfer { source, dest, respelling } = transfer(from, name, to, new_name, overwrite)?;
+    // Where case is ignored there is one file, and no copy of it to make.
+    if respelling && dest.exists() {
+        return Err(same_footprint(name));
+    }
     write_files(&[(dest, renamed(&source, new_name)?)])
+}
+
+/// Replace `source` by `dest`, a name that differs from it in case only, holding `bytes`. The old
+/// file is set aside, not written over, until the new one is in place, so this works whether or
+/// not the file system tells the two names apart.
+fn respell(source: &Path, dest: &Path, bytes: Vec<u8>) -> Result<(), LibError> {
+    let staged = temp_beside(dest);
+    write_files(&[(staged.clone(), bytes)])?;
+    let aside = temp_beside(source);
+    let swapped = std::fs::rename(source, &aside).and_then(|()| {
+        std::fs::rename(&staged, dest).inspect_err(|_| {
+            let _ = std::fs::rename(&aside, source);
+        })
+    });
+    if let Err(e) = swapped {
+        let _ = std::fs::remove_file(&staged);
+        return Err(e.into());
+    }
+    // The footprint is renamed by now; a leftover hidden file does not undo that.
+    let _ = std::fs::remove_file(&aside);
+    Ok(())
 }
 
 /// Move footprint `name` of `from` to `new_name` of `to`.
 pub fn move_footprint(from: &PrettyLibrary, name: &str, to: &PrettyLibrary, new_name: &str, overwrite: bool) -> Result<(), LibError> {
     check_editable(from)?;
-    let (source, dest) = transfer(from, name, to, new_name, overwrite)?;
-    let created = !dest.exists();
+    let Transfer { source, dest, respelling } = transfer(from, name, to, new_name, overwrite)?;
     let bytes = renamed(&source, new_name)?;
-    write_files(&[(dest.clone(), bytes.clone())])?;
-    // On a file system that ignores case, a name that differs only in case is the same file.
-    if from.dir() == to.dir() && name.to_lowercase() == new_name.to_lowercase() && std::fs::read(&source)? == bytes {
-        return Ok(());
+    if respelling {
+        return respell(&source, &dest, bytes);
     }
+    let created = !dest.exists();
+    write_files(&[(dest.clone(), bytes)])?;
     if let Err(e) = std::fs::remove_file(&source) {
         if created {
             let _ = std::fs::remove_file(&dest);

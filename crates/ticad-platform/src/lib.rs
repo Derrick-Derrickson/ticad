@@ -282,6 +282,21 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
     }
 }
 
+/// Makes `link` a symbolic link to the directory `target`, for tests of what follows links.
+/// Returns `Ok(false)` where that needs a privilege (Windows), so the caller can skip the check.
+pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        Ok(false)
+    }
+}
+
 /// Initializes `LC_TIME` from the process environment so [`format_local_timestamp`]
 /// formats dates and times in the user's locale.
 ///

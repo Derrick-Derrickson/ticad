@@ -153,6 +153,12 @@ fn req_lib_077_footprint_move_and_save_as() {
     assert_eq!(a.list().unwrap(), ["Blank", "R_0603"]);
     assert!(read(&a.dir().join("Blank.kicad_mod")).starts_with("(footprint \"Blank\""));
     assert!(ops::rename_footprint(&a, "Blank", "R_0603").is_err(), "rename never overwrites");
+    // a name that changes in case only, also where the file system ignores case
+    ops::rename_footprint(&a, "Blank", "BLANK").unwrap();
+    assert_eq!(files(a.dir()), ["BLANK.kicad_mod", "R_0603.kicad_mod"]);
+    assert!(read(&a.dir().join("BLANK.kicad_mod")).starts_with("(footprint \"BLANK\""));
+    ops::rename_footprint(&a, "BLANK", "Blank").unwrap();
+    assert_eq!(files(a.dir()), ["Blank.kicad_mod", "R_0603.kicad_mod"]);
 
     // save as: another name in another library, everything else kept (the 3D model included)
     ops::save_footprint_as(&a, "R_0603", &b, "R_copy", false).unwrap();
@@ -297,6 +303,20 @@ fn req_lib_077_read_only_library_refuses() {
     ops::create_footprint(&PrettyLibrary::open(copy), "New").expect("the copy is writable");
     assert_eq!(files(ro.dir()), ["R_0603.kicad_mod"]);
     assert_eq!(files(rw.dir()), ["Editable.kicad_mod", "R_0603.kicad_mod"]);
+}
+
+#[test]
+fn a_linked_directory_is_not_followed_by_a_copy() {
+    let tmp = tmp_dir("linked");
+    let root = &tmp.0;
+    let a = library_with_r(root, "a");
+    // a link back to the library itself would never end if followed
+    if !ticad_platform::symlink_dir(a.dir(), &a.dir().join("loop")).unwrap() {
+        return; // this platform needs a privilege for links
+    }
+    let err = ops::copy_library(a.dir(), &root.join("copy")).unwrap_err().to_string();
+    assert!(err.contains("loop"), "{err}");
+    assert_eq!(files(root), ["a.pretty"], "nothing half copied is left");
 }
 
 /// The child half of `deletes_go_to_the_desktop_trash`: run with its own data directory.
