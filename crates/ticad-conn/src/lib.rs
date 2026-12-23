@@ -300,8 +300,6 @@ struct NetFinal {
     ratsnest: Vec<RatsnestEdge>,
 }
 
-/// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
-/// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
 fn item_kind_rank(item: ItemRef) -> (u8, u32, u32) {
     match item {
         ItemRef::Pad { fp, pad } => (0, fp, pad),
@@ -331,6 +329,8 @@ fn canonicalize_clusters(owned: &mut Vec<Vec<(Point, ItemRef)>>) {
     owned.sort_by(|a, b| a.iter().map(canonical_anchor_key).cmp(b.iter().map(canonical_anchor_key)));
 }
 
+/// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
+/// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
 #[allow(clippy::too_many_arguments)] // private helper joining per-net cluster state
 fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize) -> NetFinal {
     // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
@@ -345,9 +345,10 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     let mut dangling = Vec::new();
     
     let mut owned: Vec<Vec<(Point, ItemRef)>> = if members.len() >= par_min {
-        // One task per member for its label and anchors; the clusters are then the anchors grouped
-        // by label in ascending label order, each in member order, which is what the map below
-        // gives (T1.153: this pass was serial for a ground net of tens of thousands of members).
+        // One task per member for its label and anchors; the map below groups anchors by label in
+        // ascending label order, each in member order (T1.153: this pass was serial for a ground
+        // net of tens of thousands of members), and `canonicalize_clusters` then normalizes both
+        // orders.
         type MemberRow = (u32, bool, Vec<(Point, ItemRef)>);
         let rows: Vec<MemberRow> = members
             .par_iter()

@@ -2675,12 +2675,13 @@ impl Engine {
                 .collect(),
             None => selection.to_vec(),
         };
-        let targets = match ticad_route::scope::selection_targets(&board, &raw_items) {
-            Ok(t) => t,
+        let resolved = match ticad_route::scope::resolve_selection_targets(&board, &raw_items) {
+            Ok(r) => r,
             Err(msg) => return Reply::error(msg),
         };
+        let ignored = resolved.ignored;
         let mut o = finish_options(secs, false, self.auto_layers.clone());
-        o.scope = ticad_route::scope::RouteScope::Selection(targets);
+        o.scope = ticad_route::scope::RouteScope::Selection(resolved.targets);
         o.rip_outside = false;
         let caller = ticad_core::uuid_sequence();
         self.run_or_defer(
@@ -2694,7 +2695,7 @@ impl Engine {
                 if !same_board || e.has_active_route() {
                     return Reply::error("the board changed while route.selected ran, so nothing was changed: run route.selected again");
                 }
-                text_reply(e.finish_apply_selected(f, took))
+                text_reply(e.finish_apply_selected(f, took, &ignored))
             },
         )
     }
@@ -2805,7 +2806,12 @@ impl Engine {
         Ok(o)
     }
 
-    fn finish_apply_selected(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+    fn finish_apply_selected(
+        &mut self,
+        f: ticad_route::finish::Finished,
+        took: std::time::Duration,
+        ignored: &[(String, &'static str)],
+    ) -> R<String> {
         self.finish_apply_ops(&f)?;
         let routed = f.routed + f.routed_by_rip;
         let ripped = f.removed_tracks.len() + f.removed_vias.len();
@@ -2818,6 +2824,10 @@ impl Engine {
             f.added_tracks.len(),
             f.added_vias.len()
         );
+        if !ignored.is_empty() {
+            let summary: Vec<String> = ignored.iter().map(|(id, kind)| format!("{kind} ({id})")).collect();
+            let _ = writeln!(o, "  ignored {} non-routable item(s): {}", ignored.len(), summary.join(", "));
+        }
         for l in f.log.iter().take(40) {
             let _ = writeln!(o, "  {l}");
         }

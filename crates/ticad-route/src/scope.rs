@@ -89,13 +89,24 @@ impl RouteScope {
     }
 }
 
-/// Convert raw selection strings (UUIDs, pad specs, or `"from->to"` ratsnest specs) into
-/// [`SelectedTarget`] values, preserving selection order.
-pub fn selection_targets(board: &Board, items: &[String]) -> Result<Vec<SelectedTarget>, String> {
+/// Result of resolving selection strings into routable targets, plus any known non-routable
+/// board items (tracks, vias, zones, graphics, etc.) that were skipped.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ResolvedSelection {
+    pub targets: Vec<SelectedTarget>,
+    pub ignored: Vec<(String, &'static str)>,
+}
+
+/// Resolve raw selection strings (UUIDs, pad specs, or `"from->to"` ratsnest specs) into
+/// [`SelectedTarget`] values, preserving selection order. Known non-routable board items
+/// (such as tracks, vias, zones, or graphics) are ignored and recorded in
+/// [`ResolvedSelection::ignored`]; unresolvable strings return an error.
+pub fn resolve_selection_targets(board: &Board, items: &[String]) -> Result<ResolvedSelection, String> {
     if items.is_empty() {
         return Err("nothing selected: select pads or ratsnest lines first".into());
     }
-    let mut out = Vec::with_capacity(items.len());
+    let mut targets = Vec::with_capacity(items.len());
+    let mut ignored = Vec::new();
     for raw in items {
         let item = raw.trim();
         if item.is_empty() {
@@ -103,29 +114,80 @@ pub fn selection_targets(board: &Board, items: &[String]) -> Result<Vec<Selected
         }
         if let Some((from, to)) = item.split_once("->") {
             let (net, a, b) = resolve_ratsnest_pair(board, from.trim(), to.trim())?;
-            out.push(SelectedTarget::Ratsnest { net, a, b });
+            targets.push(SelectedTarget::Ratsnest { net, a, b });
             continue;
         }
         if board.footprints.iter().any(|f| f.pads.iter().any(|p| p.uuid == item)) {
-            out.push(SelectedTarget::PadUuid(item.to_owned()));
+            targets.push(SelectedTarget::PadUuid(item.to_owned()));
             continue;
         }
         if board.footprints.iter().any(|f| f.uuid == item) {
-            out.push(SelectedTarget::FootprintUuid(item.to_owned()));
+            targets.push(SelectedTarget::FootprintUuid(item.to_owned()));
             continue;
         }
         if board.find_pad(item).is_some() {
-            out.push(SelectedTarget::PadSpec(item.to_owned()));
+            targets.push(SelectedTarget::PadSpec(item.to_owned()));
+            continue;
+        }
+        if let Some(kind) = non_routable_item_kind(board, item) {
+            ignored.push((item.to_owned(), kind));
             continue;
         }
         return Err(format!(
             "unknown selection item '{item}': expected a pad, footprint, or 'FROM->TO' ratsnest line"
         ));
     }
-    if out.is_empty() {
+    if targets.is_empty() {
+        if !ignored.is_empty() {
+            let kinds: Vec<&str> = ignored.iter().map(|(_, k)| *k).collect();
+            return Err(format!(
+                "selection contains no routable pads, footprints, or ratsnest lines (ignored: {})",
+                kinds.join(", ")
+            ));
+        }
         return Err("selection contains no pads or ratsnest lines".into());
     }
-    Ok(out)
+    Ok(ResolvedSelection { targets, ignored })
+}
+
+/// Convert raw selection strings (UUIDs, pad specs, or `"from->to"` ratsnest specs) into
+/// [`SelectedTarget`] values, preserving selection order.
+pub fn selection_targets(board: &Board, items: &[String]) -> Result<Vec<SelectedTarget>, String> {
+    resolve_selection_targets(board, items).map(|r| r.targets)
+}
+
+fn non_routable_item_kind(board: &Board, uuid: &str) -> Option<&'static str> {
+    if board.tracks.by_uuid(uuid).is_some() {
+        Some("track")
+    } else if board.vias.by_uuid(uuid).is_some() {
+        Some("via")
+    } else if board.zones.by_uuid(uuid).is_some() {
+        Some("zone")
+    } else if board.graphics.by_uuid(uuid).is_some() {
+        Some("graphic")
+    } else if board.texts.by_uuid(uuid).is_some() {
+        Some("text")
+    } else if board.dimensions.by_uuid(uuid).is_some() {
+        Some("dimension")
+    } else if board.leaders.by_uuid(uuid).is_some() {
+        Some("leader")
+    } else if board.tables.by_uuid(uuid).is_some() {
+        Some("table")
+    } else if board.barcodes.by_uuid(uuid).is_some() {
+        Some("barcode")
+    } else if board.areas.by_uuid(uuid).is_some() {
+        Some("area")
+    } else if board.regions.by_uuid(uuid).is_some() {
+        Some("region")
+    } else if board.wire_bonds.by_uuid(uuid).is_some() {
+        Some("wire_bond")
+    } else if board.groups.by_uuid(uuid).is_some() {
+        Some("group")
+    } else if board.fab_notes.by_uuid(uuid).is_some() {
+        Some("fab_note")
+    } else {
+        None
+    }
 }
 
 fn resolve_ratsnest_pair(board: &Board, from: &str, to: &str) -> Result<(NetId, Point, Point), String> {

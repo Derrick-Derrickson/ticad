@@ -4,7 +4,7 @@ use std::sync::Arc;
 use ticad_drc::{DrcMode, DrcOptions};
 use ticad_model::*;
 use ticad_route::finish::{finish, FinishOptions, Finished};
-use ticad_route::scope::{selection_targets, RouteScope, SelectedTarget};
+use ticad_route::scope::{resolve_selection_targets, selection_targets, RouteScope, SelectedTarget};
 
 const MM: Nm = 1_000_000;
 
@@ -477,7 +477,12 @@ fn selection_ratsnest_matches_partly_routed_net_and_rejects_unknown() {
     let err = selection_targets(&b, &["A.1".into(), "not_a_pad".into()]).unwrap_err();
     assert!(err.contains("not_a_pad"), "unknown selection item should be rejected, got: {err}");
 
-    let targets = selection_targets(&b, &["A.1->B.1".into()]).expect("valid ratsnest selection");
+    let resolved = resolve_selection_targets(&b, &["stub-1".into(), "A.1->B.1".into()])
+        .expect("mixed selection with known non-routable track should succeed");
+    assert_eq!(resolved.ignored, vec![("stub-1".to_owned(), "track")]);
+    assert_eq!(resolved.targets.len(), 1);
+
+    let targets = resolved.targets;
     let f = finish(
         &b,
         &FinishOptions {
