@@ -1,9 +1,15 @@
 //! The release list of the ticad repository and version comparison (REQ_UI_272, ARCH_UI_015).
-//! Nothing here contacts anything: the replies are fixtures in this file.
+//! Nothing here contacts anything: the replies are fixtures, one recorded and the others written
+//! for the cases the recorded one does not have.
 
 use ticad_project::update_feed::{MAX_RELEASE_LIST_BYTES, ReleaseList, ReleaseListError, Version, parse_tag};
 
-/// A reply in the shape of GitHub's "list releases" interface, with fields ticad does not read.
+/// The reply to `GET /repos/Derrick-Derrickson/ticad/releases`, recorded unchanged on 2026-12-23
+/// with one unauthenticated request. It holds v0.3.0, v0.2.0 and v0.1.0.
+const RECORDED: &[u8] = include_bytes!("fixtures/releases.json");
+
+/// A made-up reply in the same shape, with a draft, a pre-release and versions whose text order
+/// differs from their version order, which the recorded reply does not have.
 const REPLY: &str = r###"[
   {
     "url": "https://api.github.com/repos/Derrick-Derrickson/ticad/releases/5",
@@ -69,6 +75,15 @@ fn version(text: &str) -> Version {
 // req: REQ_UI_272
 #[test]
 fn req_ui_272_release_list_reports_newer_release() {
+    let list = ReleaseList::parse(RECORDED).unwrap();
+    let newer = list.newer_than(&version("0.1.0"));
+    assert_eq!(tags(&newer), ["v0.3.0", "v0.2.0"]);
+    assert_eq!(newer[0].version, Version::new(0, 3, 0));
+    assert_eq!(newer[0].page, "https://github.com/Derrick-Derrickson/ticad/releases/tag/v0.3.0");
+    assert_eq!(newer[0].published_at.as_deref(), Some("2026-12-10T18:30:08Z"));
+    assert!(list.newer_than(&version("0.3.0")).is_empty());
+    assert_eq!(list.newer_than(&version("0.0.0")).len(), 3);
+
     let list = ReleaseList::parse(REPLY.as_bytes()).unwrap();
     // Version order, not text or list order: 1.10.0 is above 1.2.0.
     let newer = list.newer_than(&version("1.0.0"));
