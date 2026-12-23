@@ -13,7 +13,14 @@ use crate::app::HeadlessShell;
 pub const MAX_P99_FRAME_MS: f64 = 33.3;
 
 /// Maximum time in milliseconds from a cache-crossing zoom to the sharp re-rendered image (T3.196, UIG-108).
-pub const MAX_RERENDER_MS: f64 = 250.0;
+///
+/// Set from the release `ticad bench fps` runs on the reference board (20,000 components,
+/// 200,000 tracks, 50 layers) on the RTX 4070 and both RTX 4070 Ti cards, GPUs idle, on
+/// 2026-12-23 (bench/t3196-fps-rerender-2026-12-23.txt): the worst of 130 cache-crossing zooms
+/// was 36.7 ms, with the CPU busy with other builds. 100 ms keeps about 3x headroom for machine
+/// noise, stays within the usual 100 ms limit for a response to feel immediate, and still fails
+/// a regression that makes the sharp image wait for a full scene rebuild.
+pub const MAX_RERENDER_MS: f64 = 100.0;
 
 /// Smallest board the REQ_UI_253 gate measures on: components, track segments, layers.
 pub const REFERENCE_MIN: (usize, usize, usize) = (20_000, 200_000, 50);
