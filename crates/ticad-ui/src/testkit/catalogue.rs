@@ -1271,7 +1271,7 @@ fn click(shell: &mut HeadlessShell, pos: egui::Pos2) {
 
 /// Whether the active tool's preview draws anything in its error red.
 fn preview_shows_error(shell: &HeadlessShell) -> bool {
-    use ticad_edit::tool::OverlayPrimitive as P;
+    use ticad_edit::tool::{OverlayColor, OverlayPrimitive as P};
     let Some(tool) = shell.shell.state.editor.active_tool() else {
         return false;
     };
@@ -1286,7 +1286,7 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        color.r >= 200 && color.g < 100 && color.b < 100
+        *color == OverlayColor::CANVAS_ERROR || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
 }
 
