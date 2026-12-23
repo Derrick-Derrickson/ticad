@@ -4,11 +4,10 @@
 //! IDF coordinates are relative to the auxiliary (drill and placement) origin, with Y up. The
 //! top side placement angle is the footprint angle.
 //!
-//! For the bottom side, the IDF library outline is mirrored about the Y axis. The mirrored
-//! outline is then rotated counter-clockwise, seen from the top.
-//!
-//! ticad and KiCad store a bottom footprint mirrored about the X axis. Therefore the IDF angle
-//! is the footprint angle plus 180 degrees.
+//! For the bottom side, the IDF library outline is rotated and then mirrored about the Y axis, so
+//! the angle is counter-clockwise seen from the bottom. ticad and KiCad store a bottom footprint
+//! mirrored about the X axis. Therefore the IDF angle is 180 degrees minus the footprint angle, as
+//! the IDF exporter of KiCad writes it.
 //!
 //! [`write`] and [`read`] convert between a board and file text. [`plan_placements`] and
 //! [`plan_outline`] return the changes of an import, which the engine applies as one commit.
@@ -709,7 +708,7 @@ pub fn from_board(board: &Board, name: &str, units: Units) -> Result<(IdfBoard, 
             refdes,
             pos: frame(f.pos),
             offset: 0,
-            angle: norm_deg(if side == Side::Bottom { f.angle + 180.0 } else { f.angle }),
+            angle: norm_deg(if side == Side::Bottom { 180.0 - f.angle } else { f.angle }),
             side,
             status: if is_locked(board, f) { "ECAD" } else { "PLACED" }.into(),
         });
@@ -1061,7 +1060,7 @@ pub fn plan_placements(board: &Board, idf: &IdfBoard) -> PlacementPlan {
         let f = found[0];
         let bottom = p.side == Side::Bottom;
         let pos = to_board(p.pos, origin);
-        let angle = norm_deg(if bottom { p.angle - 180.0 } else { p.angle });
+        let angle = norm_deg(if bottom { 180.0 - p.angle } else { p.angle });
         let flip = bottom != (f.layer == LayerId::B_CU);
         let turned = (angle - f.angle + 180.0).rem_euclid(360.0) - 180.0;
         let moved = pos.dist(f.pos) > SAME_EPS;

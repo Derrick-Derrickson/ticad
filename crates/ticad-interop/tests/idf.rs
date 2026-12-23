@@ -1,11 +1,12 @@
 //! IDF 3.0 export and import (T4.025).
 //!
-//! `kicad-cli` cannot export IDF. Therefore the corpus comparison reads each KiCad board file
-//! directly and applies the export rules of KiCad to the raw records.
+//! `kicad-cli` cannot export IDF. Therefore the export is compared with files that the exporter of
+//! the KiCad GUI wrote (`fixtures/idf`), and with the raw records of each KiCad board file.
 //!
 //! A round drill is a drilled hole at the pad position, and a slot is a cut-out. Every
 //! `Edge.Cuts` shape belongs to an outline loop. Y points up from the drill and placement origin.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use ticad_engine::Engine;
@@ -139,7 +140,7 @@ fn raw(path: &PathBuf) -> Raw {
                     .unwrap_or_default();
                 let bottom = e.child_str("layer") == Some("B.Cu");
                 let (x, y) = idf((fx, fy));
-                out.parts.push((reference.to_owned(), x, y, if bottom { fa + 180.0 } else { fa }, bottom));
+                out.parts.push((reference.to_owned(), x, y, if bottom { 180.0 - fa } else { fa }, bottom));
                 for c in e.args() {
                     match c.head() {
                         Some("zone") => area(c, &mut out),
@@ -220,6 +221,87 @@ fn assert_matches_kicad(name: &str, raw: &Raw, idf: &IdfBoard) {
     assert_eq!(count(&|k| matches!(k, KeepoutKind::Place { .. })), raw.place_areas, "{name}: place keep-outs");
     let routes = count(&|k| matches!(k, KeepoutKind::Route(_)));
     assert!(routes >= raw.track_areas && routes <= 2 * raw.track_areas, "{name}: {routes} route keep-outs for {} areas", raw.track_areas);
+}
+
+// ----- the KiCad exporter ---------------------------------------------------------------------
+
+const KICAD_MIN_DRILL: i64 = 300_000;
+
+/// This function compares `ours` with the file that the IDF exporter of KiCad 10.0.9 wrote for the
+/// same board (`fixtures/idf`, made by `scripts/kicad_idf_export.py`). Positions are equal within
+/// 1 micrometre.
+///
+/// That exporter writes no keep-outs, and it places only footprints with an IDF model. The script
+/// gives a model to every footprint with a unique reference. KiCad also writes a drill smaller than
+/// 0.3 mm as 0.3 mm. ticad writes the true diameter.
+fn assert_matches_kicad_export(stem: &str, ours: &IdfBoard) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/idf").join(format!("{stem}.emn"));
+    let kicad = idf::read(&std::fs::read_to_string(path).expect("fixture"), "").unwrap_or_else(|e| panic!("{stem}: {e}"));
+    assert!((ours.thickness - kicad.thickness).abs() <= 1_000, "{stem}: thickness {} and {}", ours.thickness, kicad.thickness);
+    assert!(kicad.keepouts.is_empty(), "{stem}: KiCad wrote keep-outs");
+
+    assert_eq!(ours.holes.len(), kicad.holes.len(), "{stem}: hole count");
+    let mut unused: Vec<&Hole> = ours.holes.iter().collect();
+    for k in &kicad.holes {
+        let i = unused
+            .iter()
+            .position(|h| {
+                (h.plated, &h.part, &h.kind) == (k.plated, &k.part, &k.kind) && near(mm(h.pos), mm(k.pos)) && (h.diameter.max(KICAD_MIN_DRILL) - k.diameter).abs() <= 1_000
+            })
+            .unwrap_or_else(|| panic!("{stem}: no hole like {k:?}"));
+        unused.swap_remove(i);
+    }
+
+    // A footprint of this board (J15) has a notch in `Edge.Cuts`. The exporter of KiCad leaves it
+    // out and writes two loops that do not follow the board edge. The raw records check it instead.
+    if stem != "tinytapeout-demo" {
+        assert_same_outline(stem, ours, &kicad);
+    }
+
+    let mut uses: HashMap<&str, usize> = HashMap::new();
+    for p in &ours.placements {
+        *uses.entry(p.refdes.as_str()).or_default() += 1;
+    }
+    let ours: Vec<_> = ours.placements.iter().filter(|p| uses[p.refdes.as_str()] == 1).collect();
+    assert_eq!(ours.len(), kicad.placements.len(), "{stem}: placement count");
+    for k in &kicad.placements {
+        let p = ours.iter().find(|p| p.refdes == k.refdes).unwrap_or_else(|| panic!("{stem}: {} is not placed", k.refdes));
+        assert!(
+            p.side == k.side && near(mm(p.pos), mm(k.pos)) && angle_eq(p.angle, k.angle),
+            "{stem}: {}: ticad {:?} r{} {:?}, KiCad {:?} r{} {:?}",
+            k.refdes, p.pos, p.angle, p.side, k.pos, k.angle, k.side
+        );
+    }
+}
+
+/// The loops of the two exporters can start at other points. This function compares the loop
+/// sizes, the points and the arcs.
+fn assert_same_outline(stem: &str, ours: &IdfBoard, kicad: &IdfBoard) {
+    let sizes = |b: &IdfBoard| {
+        let mut v: Vec<(usize, usize)> = b.outline.iter().map(|l| (l.len(), l.iter().filter(|v| v.angle != 0.0).count())).collect();
+        v.sort_unstable();
+        v
+    };
+    assert_eq!(sizes(ours), sizes(kicad), "{stem}: points and arcs of each outline loop");
+    // A circle is its centre and one point on it, and the two exporters choose different points.
+    let points = |b: &IdfBoard| {
+        let mut out: Vec<(f64, f64, f64)> = Vec::new();
+        for l in &b.outline {
+            if l.len() == 2 && l[1].angle.abs() == 360.0 {
+                let (x, y) = mm(l[0].pos);
+                out.push((x, y, l[0].pos.dist(l[1].pos) / 1e6));
+            } else {
+                out.extend(l.iter().map(|v| (mm(v.pos).0, mm(v.pos).1, 0.0)));
+            }
+        }
+        out
+    };
+    for (a, b, from) in [(ours, kicad, "ticad"), (kicad, ours, "KiCad")] {
+        let other = points(b);
+        for (x, y, r) in points(a) {
+            assert!(other.iter().any(|o| near((x, y), (o.0, o.1)) && (r - o.2).abs() < 0.001), "{stem}: outline point ({x}, {y}) r{r} is only in {from}");
+        }
+    }
 }
 
 // ----- a board with one of everything ---------------------------------------------------------
@@ -303,7 +385,7 @@ fn sample_board_values() {
     let kinds: Vec<&KeepoutKind> = got.keepouts.iter().map(|k| &k.kind).collect();
     assert_eq!(kinds, [&KeepoutKind::Route("TOP".into()), &KeepoutKind::Via, &KeepoutKind::Place { side: "TOP".into(), height: 0 }]);
     let r1 = got.placements.iter().find(|p| p.refdes == "R1").unwrap();
-    assert_eq!((r1.side, r1.angle, r1.pos), (Side::Bottom, 210.0, Point::new(25_000_000, 15_000_000)));
+    assert_eq!((r1.side, r1.angle, r1.pos), (Side::Bottom, 150.0, Point::new(25_000_000, 15_000_000)));
     let j1 = got.packages.iter().find(|p| p.name == "Conn").unwrap();
     assert_eq!((j1.part.as_str(), j1.height), ("CONN", 4_000_000));
     // The library outline of R1 is the un-mirrored stored outline, with x from -2 to 3.
@@ -328,6 +410,7 @@ fn req_lib_141_idf_export_has_outline_cutouts_holes_keepouts_placements_heights(
     assert!(emp.contains("\"Conn\" \"CONN\" MM 4.000000"), "{emp}");
     let sample = idf::read(&emn, &emp).unwrap();
     assert_matches_kicad("sample", &raw(&dir.0.join("sample.kicad_pcb")), &sample);
+    assert_matches_kicad_export("sample", &sample);
 
     for rel in CORPUS {
         let Some(path) = corpus(rel) else { continue };
@@ -335,6 +418,7 @@ fn req_lib_141_idf_export_has_outline_cutouts_holes_keepouts_placements_heights(
         let (emn, emp) = idf::write(&board).unwrap_or_else(|err| panic!("{rel}: {err}"));
         let got = idf::read(&emn, &emp).unwrap();
         assert_matches_kicad(rel, &raw(&path), &got);
+        assert_matches_kicad_export(path.file_stem().and_then(|s| s.to_str()).expect("file name"), &got);
         for p in &got.placements {
             assert!(got.packages.iter().any(|k| k.name == p.package && k.part == p.part), "{rel}: {} has no package", p.refdes);
         }
@@ -395,6 +479,16 @@ fn req_lib_142_idf_import_updates_outline_and_placements() {
     e.undo().unwrap();
     let back = e.board().unwrap();
     assert_eq!(idf::write(back).unwrap(), idf::write(&original).unwrap());
+
+    // A bottom part that is turned 10 degrees in the file turns by -10 degrees on the board.
+    let mut turned = idf::from_board(back, "out", Units::Mm).unwrap().0;
+    turned.placements.iter_mut().filter(|p| p.refdes == "R1").for_each(|p| p.angle += 10.0);
+    let bottom = dir.0.join("turned.emn");
+    std::fs::write(&bottom, idf::format(&turned).0).unwrap();
+    e.import_idf(&bottom).unwrap();
+    assert_eq!(e.board().unwrap().footprint("R1").unwrap().angle, 20.0);
+    e.undo().unwrap();
+    let back = e.board().unwrap();
 
     // A locked part stays where it is, and the reply says so.
     let mut locked = back.footprint("J1").unwrap().clone();
