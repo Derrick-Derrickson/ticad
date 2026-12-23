@@ -25,6 +25,7 @@ members = [
     "crates/ticad-engine",
     "crates/ticad-edit",
     "crates/ticad-fab",
+    "crates/ticad-plot",
     "crates/ticad-platform",
     "crates/ticad-script",
     "crates/ticad-testkit",

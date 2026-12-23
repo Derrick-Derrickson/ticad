@@ -3801,6 +3801,7 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
+ "ticad-plot",
  "ticad-project",
  "ticad-render",
  "ticad-route",
@@ -3831,6 +3832,7 @@ dependencies = [
  "ticad-lib",
  "ticad-model",
  "ticad-platform",
+ "ticad-plot",
  "ticad-project",
  "ticad-render",
  "ticad-route",
@@ -3960,6 +3962,21 @@ name = "ticad-platform"
 version = "0.3.0"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "ticad-plot"
+version = "0.3.0"
+dependencies = [
+ "rayon",
+ "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
+ "ticad-fab",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
+ "toml",
 ]
 
 [[package]]
