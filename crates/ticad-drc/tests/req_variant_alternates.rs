@@ -180,6 +180,7 @@ fn req_brd_200_alternates_are_excluded_from_every_pair_check() {
 (rule "c" (constraint creepage (min 3mm)) (condition "A.NetName == 'A' && B.NetName == 'B'"))
 (rule "p" (constraint physical_clearance (min 0.5mm)))
 (rule "s" (constraint same_net_spacing (min 0.5mm)))
+(rule "a" (constraint assembly_spacing (allowed *,*,any,any,0.5mm)))
 "#
         .into();
         b
@@ -195,6 +196,7 @@ fn req_brd_200_alternates_are_excluded_from_every_pair_check() {
         assert!(found.is_empty(), "offset {x}: {:?}", kinds(&found));
     }
     for kind in [
+        "assembly_spacing",
         "clearance",
         "creepage",
         "hole_to_hole",
