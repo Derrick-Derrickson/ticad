@@ -1674,7 +1674,7 @@ fn settle(shell: &mut HeadlessShell) {
     let mut quiet = 0;
     for _ in 0..400 {
         let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if drew || shell.is_canvas_rerender_pending() {
+        if drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending() {
             quiet = 0;
         } else {
             quiet += 1;
