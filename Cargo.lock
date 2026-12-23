@@ -3928,6 +3928,7 @@ name = "ticad-lib"
 version = "0.3.0"
 dependencies = [
  "rayon",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-model",

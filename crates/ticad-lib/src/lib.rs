@@ -5,6 +5,7 @@ pub mod index;
 pub mod library;
 pub mod managed;
 pub mod pretty;
+pub mod provider;
 pub mod search;
 pub mod table;
 
