@@ -1230,6 +1230,8 @@ tool-hint-w-mode = [Ŵ møđē ···]
 tool-hint-u-undo = [Ŭ ŭñđø ···]
 tool-hint-enter-finish = [Ēñŧēř fīñīşħ ······]
 tool-hint-esc-cancel = [Ēşč čåñčēŀ ·····]
+# Tool hint while moving: the components the moved one overlaps
+tool-hint-collides-with = [Čøŀŀīđēş ŵīŧħ { $refs } ·····]
 tool-hint-esc-exit = [Ēşč ēxīŧ ····]
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = [Čŀīčķ å påđ, vīå, ŧřåčķ ēñđ, øř řåŧşñēşŧ ŀīñē ŧø şŧåřŧ řøŭŧīñğ ································]
 tool-hint-drag-to-position = [Đřåğ ŧø pøşīŧīøñ ········]
