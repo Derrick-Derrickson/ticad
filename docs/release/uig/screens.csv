@@ -94,3 +94,6 @@ vertex.idle,Tool,crates/ticad-edit/src/tools/vertex.rs,T5.075
 vertex.rejected,Tool,crates/ticad-edit/src/tools/vertex.rs,T5.075
 violation_marker,MainWindow,crates/ticad-ui/src/overlays/markers.rs,T5.063
 violations,Panel,crates/ticad-ui/src/panels/violations.rs,T5.063
+wire_bond.busy,Tool,crates/ticad-edit/src/tools/wire_bond.rs,T5.075
+wire_bond.idle,Tool,crates/ticad-edit/src/tools/wire_bond.rs,T5.075
+wire_bond.rejected,Tool,crates/ticad-edit/src/tools/wire_bond.rs,T5.075

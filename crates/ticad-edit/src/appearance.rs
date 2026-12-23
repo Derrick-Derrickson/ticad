@@ -25,6 +25,7 @@ pub enum ObjectClass {
     Ratsnest,
     DrcMarker,
     Image,
+    WireBond,
 }
 
 impl ObjectClass {
@@ -45,6 +46,7 @@ impl ObjectClass {
         ObjectClass::Ratsnest,
         ObjectClass::DrcMarker,
         ObjectClass::Image,
+        ObjectClass::WireBond,
     ];
 }
 
@@ -739,6 +741,7 @@ fn to_render_class(cls: ObjectClass) -> ticad_render::ObjectClass {
         ObjectClass::Ratsnest => ticad_render::ObjectClass::Ratsnest,
         ObjectClass::DrcMarker => ticad_render::ObjectClass::DrcMarker,
         ObjectClass::Image => ticad_render::ObjectClass::Image,
+        ObjectClass::WireBond => ticad_render::ObjectClass::WireBond,
     }
 }
 
