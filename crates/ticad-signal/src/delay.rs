@@ -10,7 +10,9 @@
 //! of the barrel beyond those two layers (a stub) is not counted here.
 
 use ticad_model::stack::{LayerStack, StackKind, StackLayer};
-use ticad_model::{LayerId, Nm};
+use ticad_model::{LayerDef, LayerId, Nm};
+
+use crate::refplane::{reference_planes, ReferencePlane};
 
 /// Time in femtoseconds.
 pub type Fs = i64;
@@ -83,22 +85,41 @@ fn adjacent_dielectric(stack: &LayerStack, i: usize, step: isize) -> Option<&Sta
     None
 }
 
+/// Thickness-weighted permittivity of the dielectrics between the stack positions `a` and `b`.
+fn er_between(stack: &LayerStack, a: usize, b: usize) -> Option<f64> {
+    let (mut num, mut den) = (0.0, 0.0);
+    for l in stack.layers[a.min(b) + 1..a.max(b)].iter().filter(|l| l.kind == StackKind::Dielectric) {
+        let t = l.thickness().max(0) as f64;
+        num += t * dielectric_er(l);
+        den += t;
+    }
+    (den > 0.0).then(|| num / den)
+}
+
 /// Propagation velocity on a copper layer, from the layer stack.
 ///
-/// The effective dielectric constant of an inner layer is the mean of the dielectrics above and
-/// below it; of an outer layer, the mean of its one dielectric and air, `(er + 1) / 2`. A per-layer
-/// override in [`LayerStack::er_eff_override`] replaces the derived value. A layer the stack does
-/// not hold gets the default FR4 value.
-pub fn velocity(stack: &LayerStack, layer: LayerId) -> Velocity {
+/// On each side the dielectric constant is that of the height up to the reference plane
+/// ([`reference_planes`], which needs the layer types in `types`), or of the adjacent dielectric
+/// where that side has none. The effective value of an inner layer is the mean of the two sides;
+/// of an outer layer, the mean of its one side and air, `(er + 1) / 2`. A per-layer override in
+/// [`LayerStack::er_eff_override`] replaces the derived value. A layer the stack does not hold
+/// gets the default FR4 value.
+pub fn velocity(stack: &LayerStack, types: &[LayerDef], layer: LayerId) -> Velocity {
     let name = layer.name();
     if let Some(&e) = stack.er_eff_override.get(&name) {
         return Velocity::from_er_eff(e);
     }
-    let Some(i) = stack.layers.iter().position(|l| l.kind == StackKind::Copper && l.name == name) else {
+    let Some(i) = copper_index(stack, layer) else {
         return Velocity::from_er_eff(DEFAULT_ER);
     };
-    let above = adjacent_dielectric(stack, i, -1).map(dielectric_er);
-    let below = adjacent_dielectric(stack, i, 1).map(dielectric_er);
+    let planes = reference_planes(stack, types, layer);
+    let side = |plane: Option<ReferencePlane>, step: isize| {
+        plane
+            .and_then(|p| er_between(stack, i, copper_index(stack, p.layer)?))
+            .or_else(|| adjacent_dielectric(stack, i, step).map(dielectric_er))
+    };
+    let above = side(planes.above, -1);
+    let below = side(planes.below, 1);
     let er_eff = match (above, below) {
         (Some(a), Some(b)) => (a + b) / 2.0,
         (Some(e), None) | (None, Some(e)) => (e + 1.0) / 2.0,
@@ -134,13 +155,6 @@ pub fn barrel_delay_fs(stack: &LayerStack, a: LayerId, b: LayerId) -> Fs {
         return 0;
     }
     let (Some(ia), Some(ib)) = (copper_index(stack, a), copper_index(stack, b)) else { return 0 };
-    let (lo, hi) = (ia.min(ib), ia.max(ib));
-    let (mut num, mut den) = (0.0, 0.0);
-    for l in stack.layers[lo + 1..hi].iter().filter(|l| l.kind == StackKind::Dielectric) {
-        let t = l.thickness().max(0) as f64;
-        num += t * dielectric_er(l);
-        den += t;
-    }
-    let er = if den > 0.0 { num / den } else { DEFAULT_ER };
+    let er = er_between(stack, ia, ib).unwrap_or(DEFAULT_ER);
     Velocity::from_er_eff(er).delay_fs(len)
 }

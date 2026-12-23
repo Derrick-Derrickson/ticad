@@ -3831,6 +3831,7 @@ dependencies = [
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
  "ticad-testkit",
  "toml",
 ]
