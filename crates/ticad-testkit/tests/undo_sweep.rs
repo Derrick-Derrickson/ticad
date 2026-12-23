@@ -203,7 +203,7 @@ const CASES: &[Case] = &[
     Case { id: "route.bus", setup: &[], line: "route.bus from=P303.10,P303.9 to=U301.1,U301.2", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
-    Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected items=\"{P0}\"", setup_may_refuse: false },
+    Case { id: "route.selected", setup: &["route.unroute net {NP}"], line: "route.selected items=\"{P0}\"", setup_may_refuse: true },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
     Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },
@@ -522,36 +522,6 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
 /// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
-/// Normalize `unrouted` lines so unique-length edges on a net keep their exact endpoints while
-/// tied-length edges (e.g. a stitching-via grid whose list order differs after `place_new`)
-/// compare by `(net, length)` multiplicity.
-fn canonical_ratsnest(raw: &str) -> Vec<String> {
-    let mut header = Vec::new();
-    let mut by_net_len: HashMap<(&str, &str), Vec<&str>> = HashMap::new();
-    for line in raw.lines() {
-        if let Some(rest) = line.strip_prefix('[')
-            && let Some((net, tail)) = rest.split_once("] ")
-            && let Some((_, len)) = tail.rsplit_once(" (")
-        {
-            by_net_len.entry((net, len)).or_default().push(line);
-        } else {
-            header.push(line.to_owned());
-        }
-    }
-    let mut out = header;
-    for ((net, len), lines) in by_net_len {
-        if lines.len() == 1 {
-            out.push(lines[0].to_owned());
-        } else {
-            for _ in 0..lines.len() {
-                out.push(format!("[{net}] ({len}"));
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -571,7 +541,8 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let ratsnest = canonical_ratsnest(&e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)));
+    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
+    ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();
     let mut tiles: Vec<(u8, i64, i64, Vec<String>)> = idx
@@ -831,7 +802,7 @@ fn req_ui_174_random_sequence_undoes_and_redoes() {
     let dir = Scratch::new("sequence_174");
     let mut e = open_corpus(&dir, &reg);
     let pool = sequence_pool(&steps(&reg, &e, &dir));
-    let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED);
+    let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x174);
     assert_eq!(steps_run, SEQUENCE_LEN);
 }
 

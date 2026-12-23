@@ -70,9 +70,24 @@ impl RouteScope {
             return Err(format!("scope '{kind}' requires a value"));
         }
         match kind.as_str() {
-            "net" => Ok(Self::Net(val.to_owned())),
-            "netclass" | "class" => Ok(Self::NetClass(val.to_owned())),
-            "component" | "comp" => Ok(Self::Component(val.to_owned())),
+            "net" => {
+                if board.net(val).is_none() {
+                    return Err(format!("unknown net '{val}'"));
+                }
+                Ok(Self::Net(val.to_owned()))
+            }
+            "netclass" | "class" => {
+                if val != "Default" && !board.rules.netclasses().iter().any(|c| c.name == val) {
+                    return Err(format!("unknown net class '{val}'"));
+                }
+                Ok(Self::NetClass(val.to_owned()))
+            }
+            "component" | "comp" => {
+                if !board.footprints.iter().any(|f| f.reference == val) {
+                    return Err(format!("unknown component '{val}'"));
+                }
+                Ok(Self::Component(val.to_owned()))
+            }
             "connection" | "conn" => {
                 let (from, to) = val
                     .split_once("->")
@@ -430,5 +445,124 @@ fn footprint_uuid_of(board: &Board, item: ItemRef) -> Option<&str> {
             .nth(fp as usize)
             .map(|f| f.uuid.as_str()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use ticad_model::{Footprint, LayerId, LayerSet, Pad, PadKind, PadShape};
+
+    fn sample_board() -> Board {
+        let mut board = Board::new();
+        board.intern_net("GND");
+        board.intern_net("SIG");
+        let pad = Pad {
+            number: "1".into(),
+            kind: PadKind::Smd,
+            shape: PadShape::Rect,
+            pos: Point::mm(10.0, 10.0),
+            angle: 0.0,
+            size: (600_000, 600_000),
+            drill: None,
+            layers: LayerSet::single(LayerId::F_CU),
+            net: NetId(1),
+            clearance: None,
+            mask_margin: None,
+            mask_paste: Default::default(),
+            unused: Default::default(),
+            padstack: Default::default(),
+            zone_connect: None,
+            thermal_gap: None,
+            thermal_bridge_width: None,
+            thermal_bridge_angle: None,
+            pin_function: None,
+            pin_type: None,
+            pad_to_die: None,
+            pad_to_die_delay: None,
+            fab_property: Default::default(),
+            uuid: "pad-u1-1".into(),
+        };
+        let fp = Footprint {
+            lib_id: "Test:P".into(),
+            reference: "U1".into(),
+            value: "P".into(),
+            pos: Point::mm(10.0, 10.0),
+            angle: 0.0,
+            layer: LayerId::F_CU,
+            locked: false,
+            pads: vec![pad],
+            graphics: vec![],
+            barcodes: vec![],
+            mask_paste: Default::default(),
+            zones: vec![],
+            private_layers: vec![],
+            net_tie_groups: vec![],
+            jumper_groups: vec![],
+            attrs: Default::default(),
+            description: String::new(),
+            keywords: String::new(),
+            datasheet: String::new(),
+            fields: vec![],
+            component_class: vec![],
+            heights: Default::default(),
+            embed_orientation: None,
+            overrides: Default::default(),
+            sheet_path: String::new(),
+            symbol_path: String::new(),
+            uuid: "fp-u1".into(),
+        };
+        board.footprints.push(fp);
+        Arc::make_mut(&mut board.rules).netclasses_mut().push(ticad_model::NetClass {
+            name: "Power".into(),
+            clearance: None,
+            track_width: None,
+            via_diameter: None,
+            via_drill: None,
+            diff_pair_gap: None,
+            microvia_diameter: None,
+            microvia_drill: None,
+            diff_pair_width: None,
+            diff_pair_via_gap: None,
+            priority: None,
+            patterns: vec!["GND".into()],
+        });
+        board
+    }
+
+    #[test]
+    fn parse_valid_scopes() {
+        let b = sample_board();
+        assert_eq!(RouteScope::parse(&b, "", &[]).unwrap(), RouteScope::All);
+        assert_eq!(RouteScope::parse(&b, "all", &[]).unwrap(), RouteScope::All);
+        assert_eq!(RouteScope::parse(&b, "net:GND", &[]).unwrap(), RouteScope::Net("GND".into()));
+        assert_eq!(RouteScope::parse(&b, "net=SIG", &[]).unwrap(), RouteScope::Net("SIG".into()));
+        assert_eq!(RouteScope::parse(&b, "netclass:Power", &[]).unwrap(), RouteScope::NetClass("Power".into()));
+        assert_eq!(RouteScope::parse(&b, "class:Default", &[]).unwrap(), RouteScope::NetClass("Default".into()));
+        assert_eq!(RouteScope::parse(&b, "component:U1", &[]).unwrap(), RouteScope::Component("U1".into()));
+        assert_eq!(
+            RouteScope::parse(&b, "connection:U1.1->R1.1", &[]).unwrap(),
+            RouteScope::Connection { from: "U1.1".into(), to: "R1.1".into() }
+        );
+        assert_eq!(
+            RouteScope::parse(&b, "area:5,5,25,15", &[]).unwrap(),
+            RouteScope::Area(Rect::from_points(Point::mm(5.0, 5.0), Point::mm(25.0, 15.0)))
+        );
+        assert_eq!(
+            RouteScope::parse(&b, "selection", &["U1.1".into()]).unwrap(),
+            RouteScope::Selection(vec![SelectedTarget::PadSpec("U1.1".into())])
+        );
+    }
+
+    #[test]
+    fn parse_rejects_unknown_names_and_bad_syntax() {
+        let b = sample_board();
+        assert!(RouteScope::parse(&b, "net:NOPE", &[]).unwrap_err().contains("unknown net"));
+        assert!(RouteScope::parse(&b, "netclass:NOPE", &[]).unwrap_err().contains("unknown net class"));
+        assert!(RouteScope::parse(&b, "component:NOPE", &[]).unwrap_err().contains("unknown component"));
+        assert!(RouteScope::parse(&b, "net:", &[]).is_err());
+        assert!(RouteScope::parse(&b, "bogus", &[]).is_err());
+        assert!(RouteScope::parse(&b, "bogus:x", &[]).is_err());
     }
 }

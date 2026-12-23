@@ -823,3 +823,91 @@ fn req_rte_027_command_route_selected_uses_engine_selection_in_order() {
     assert!(n2_straight, "first-selected N2 should route straight along x=20mm");
     assert!(b2.tracks.iter().filter(|t| t.net == n1_id).count() > 1, "second-selected N1 should detour");
 }
+
+#[test]
+fn command_route_finish_scope_parses_scopes_and_rejects_unknown_names() {
+    let dir = std::env::temp_dir().join(format!("ticad_rte_153_cmd_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+
+    let src = r#"(kicad_pcb (version 20240108) (generator "ticad")
+  (general (thickness 1.6))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "N1")
+  (net 2 "N2")
+  (footprint "Test:P" (layer "F.Cu") (at 10 10) (uuid "fp-A1")
+    (property "Reference" "A1" (at 0 0 0) (layer "F.SilkS") (uuid "ref-A1"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "N1") (uuid "pad-a1"))
+  )
+  (footprint "Test:P" (layer "F.Cu") (at 18 10) (uuid "fp-A2")
+    (property "Reference" "A2" (at 0 0 0) (layer "F.SilkS") (uuid "ref-A2"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "N1") (uuid "pad-a2"))
+  )
+  (footprint "Test:P" (layer "F.Cu") (at 10 20) (uuid "fp-B1")
+    (property "Reference" "B1" (at 0 0 0) (layer "F.SilkS") (uuid "ref-B1"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 2 "N2") (uuid "pad-b1"))
+  )
+  (footprint "Test:P" (layer "F.Cu") (at 18 20) (uuid "fp-B2")
+    (property "Reference" "B2" (at 0 0 0) (layer "F.SilkS") (uuid "ref-B2"))
+    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 2 "N2") (uuid "pad-b2"))
+  )
+)
+"#;
+    let pcb_path = dir.join("scope.kicad_pcb");
+    std::fs::write(&pcb_path, src).unwrap();
+
+    let reg = Arc::new(commands::registry());
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::clone(&reg) as Arc<dyn ticad_engine::command::Dispatch>);
+    e.open(&pcb_path).unwrap();
+
+    // Unknown net, net class, or component must return an error rather than "0 routed, 0 failed".
+    for bad in ["net:NO_SUCH_NET", "netclass:NO_SUCH_CLASS", "component:NO_SUCH_COMP"] {
+        let err = e.invoke("route.finish", Params::new().text("scope", bad));
+        assert!(err.is_error, "expected error for scope={bad}, got: {}", err.text);
+    }
+
+    // Scope by net routes only N1 and leaves N2 unrouted.
+    let r_net = e.invoke("route.finish", Params::new().text("on", "F.Cu").text("scope", "net:N1"));
+    assert!(!r_net.is_error, "route.finish scope=net:N1 failed: {}", r_net.text);
+    assert!(r_net.text.contains("1 routed, 0 failed"), "unexpected reply: {}", r_net.text);
+    let b = e.board().unwrap();
+    let n1 = b.net("N1").unwrap();
+    let n2 = b.net("N2").unwrap();
+    assert!(!b.tracks.iter().all(|t| t.net != n1), "N1 should be routed");
+    assert!(b.tracks.iter().all(|t| t.net != n2), "N2 should remain unrouted");
+
+    // Undo and scope by component:B1 routes only N2.
+    assert_eq!(e.undo().unwrap(), "undone");
+    let r_comp = e.invoke("route.finish", Params::new().text("on", "F.Cu").text("scope", "component:B1"));
+    assert!(!r_comp.is_error, "route.finish scope=component:B1 failed: {}", r_comp.text);
+    assert!(r_comp.text.contains("1 routed, 0 failed"), "unexpected reply: {}", r_comp.text);
+    let b2 = e.board().unwrap();
+    assert!(b2.tracks.iter().all(|t| t.net != n1), "N1 should remain unrouted");
+    assert!(b2.tracks.iter().any(|t| t.net == n2), "N2 should be routed");
+
+    // Undo and scope by area covering only y=10mm routes only N1.
+    assert_eq!(e.undo().unwrap(), "undone");
+    let r_area = e.invoke("route.finish", Params::new().text("on", "F.Cu").text("scope", "area:5,5,25,15"));
+    assert!(!r_area.is_error, "route.finish scope=area:... failed: {}", r_area.text);
+    assert!(r_area.text.contains("1 routed, 0 failed"), "unexpected reply: {}", r_area.text);
+
+    // Undo and scope by selection using the engine selection.
+    assert_eq!(e.undo().unwrap(), "undone");
+    reg.selection().replace(["B1.1->B2.1".to_owned()]);
+    let r_sel = e.invoke("route.finish", Params::new().text("on", "F.Cu").text("scope", "selection"));
+    assert!(!r_sel.is_error, "route.finish scope=selection failed: {}", r_sel.text);
+    assert!(r_sel.text.contains("1 routed, 0 failed"), "unexpected reply: {}", r_sel.text);
+}
