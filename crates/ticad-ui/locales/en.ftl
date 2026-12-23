@@ -1228,6 +1228,8 @@ tool-hint-w-mode = W mode
 tool-hint-u-undo = U undo
 tool-hint-enter-finish = Enter finish
 tool-hint-esc-cancel = Esc cancel
+# Tool hint while moving: the components the moved one overlaps
+tool-hint-collides-with = Collides with { $refs }
 tool-hint-esc-exit = Esc exit
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-drag-to-position = Drag to position
