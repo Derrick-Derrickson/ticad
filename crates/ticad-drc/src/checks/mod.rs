@@ -10,6 +10,7 @@ pub mod dangling;
 pub mod disallow;
 pub mod drill;
 pub mod edge;
+pub mod fiducial;
 pub mod flex;
 pub mod footprint;
 pub mod holes;
@@ -48,6 +49,7 @@ pub fn register(reg: &mut Registry) {
     disallow::register(reg);
     drill::register(reg);
     edge::register(reg);
+    fiducial::register(reg);
     flex::register(reg);
     footprint::register(reg);
     holes::register(reg);
