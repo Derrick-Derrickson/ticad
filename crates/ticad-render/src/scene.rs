@@ -245,6 +245,14 @@ fn for_each_item(b: &Board, only: Option<&BTreeSet<SceneLayer>>, mut push: impl 
             }
         }
     }
+
+    if want(SceneLayer::WireBonds) {
+        for ((id, _), ends) in b.wire_bonds.iter_ids().zip(bond_ends(b)) {
+            if let Some(e) = ends {
+                push(SceneLayer::WireBonds, e.die, DrawItem::WireBond(id, e.die, e.finger));
+            }
+        }
+    }
 }
 
 /// The tessellation of one source object on one layer.
@@ -292,6 +300,7 @@ fn item_uuid(b: &Board, item: DrawItem) -> &str {
         DrawItem::Text(i) => &b.texts.get(i).expect("valid text index").uuid,
         DrawItem::Table(i) => &b.tables.get(i).expect("valid table index").uuid,
         DrawItem::ZoneFill(i, _) | DrawItem::ZoneOutline(i) => &b.zones.get(i).expect("valid zone index").uuid,
+        DrawItem::WireBond(i, ..) => &b.wire_bonds.get(i).expect("valid wire bond index").uuid,
     }
 }
 
@@ -309,14 +318,6 @@ pub fn build_layers(
         let (ty, tx) = tile_of(anchor);
         buckets.entry((l, ty, tx)).or_default().push(item);
     });
-
-    if want(SceneLayer::WireBonds) {
-        for ((id, _), ends) in b.wire_bonds.iter_ids().zip(bond_ends(b)) {
-            if let Some(e) = ends {
-                push(SceneLayer::WireBonds, e.die, DrawItem::WireBond(id, e.die, e.finger));
-            }
-        }
-    }
 
     let tasks: Vec<((SceneLayer, i64, i64), Vec<DrawItem>)> = buckets.into_iter().collect();
     let built = par_items(&tasks, &NoCtx, |_, (_, items), _| {
