@@ -7,8 +7,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use ticad_ui::i18n::set_locale;
 use ticad_ui::testkit::catalogue::{
-    capture, is_plugin_screen, missing_screens, registry_shell, screens, screens_csv, Screen,
-    ScreenKind, SCALES, THEMES,
+    capture, capture_paced, is_plugin_screen, missing_screens, registry_shell, screens,
+    screens_csv, Screen, ScreenKind, SCALES, THEMES,
 };
 use ticad_ui::testkit::Screenshot;
 use ticad_ui::tokens::ThemeMode;
@@ -216,6 +216,30 @@ fn screenshots_are_deterministic_on_lavapipe() {
         differing.is_empty(),
         "screenshots differ between two runs: {differing:?}"
     );
+}
+
+// Infrastructure test, no requirement (T5.018: a slow machine takes the same screenshot).
+#[test]
+fn slow_frames_do_not_change_a_screenshot() {
+    let _guard = lock();
+    let shell = registry_shell().expect("headless shell starts on lavapipe");
+    // The pointer rests on a pad here, so a hover card is due once its delay has passed.
+    let screen = screens(&shell)
+        .into_iter()
+        .find(|s| s.id == "route.rejected")
+        .expect("route.rejected screen");
+    let sample = Sample::new();
+    let quick = sample.capture(&screen, ThemeMode::Light, 100);
+    sample.restore_board();
+    let slow = capture_paced(
+        &screen,
+        Path::new("board.kicad_pcb"),
+        ThemeMode::Light,
+        100,
+        std::time::Duration::from_millis(600),
+    )
+    .expect("capture with slow frames");
+    assert!(quick == slow, "a slow frame changed the screenshot");
 }
 
 #[test]

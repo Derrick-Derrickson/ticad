@@ -1669,8 +1669,9 @@ fn open_pick_menu(shell: &mut HeadlessShell) {
 // ---------------------------------------------------------------------------
 
 /// Run idle frames until background work has finished, then draw the last frame at a fixed time
-/// so that animations and timers look the same in every run.
-fn settle(shell: &mut HeadlessShell) {
+/// so that animations and timers look the same in every run. `frame_pause` stalls each of those
+/// last frames, as a slow machine does.
+fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
     let mut quiet = 0;
     for _ in 0..400 {
         let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
@@ -1685,14 +1686,17 @@ fn settle(shell: &mut HeadlessShell) {
         std::thread::sleep(Duration::from_millis(5));
     }
     // The hover card appears once the pointer has rested for its delay of wall-clock time, so
-    // whether a slow run shows it is chance. Restart that wait: no screen shows the card.
+    // whether a slow run shows it is chance. No screen shows the card: date the last move ahead,
+    // so that the wait cannot run out however long the frames below take.
+    let never = std::time::Instant::now() + Duration::from_secs(3600);
     shell
         .shell
         .state
         .hover_tracker
-        .with_lock(|t| t.last_move_at = std::time::Instant::now());
+        .with_lock(|t| t.last_move_at = never);
     for time in [1_000_000, 1_001_000] {
         set_time(time);
+        std::thread::sleep(frame_pause);
         shell.render_frame(Duration::from_millis(time));
     }
     shell.wait_gpu();
@@ -1730,6 +1734,18 @@ pub fn capture(
     theme: ThemeMode,
     scale: u32,
 ) -> Result<Screenshot, Box<dyn std::error::Error>> {
+    capture_paced(screen, board, theme, scale, Duration::ZERO)
+}
+
+/// [`capture`] with a stall of `frame_pause` before each of the last frames, to check that a slow
+/// machine takes the same picture.
+pub fn capture_paced(
+    screen: &Screen,
+    board: &Path,
+    theme: ThemeMode,
+    scale: u32,
+    frame_pause: Duration,
+) -> Result<Screenshot, Box<dyn std::error::Error>> {
     set_time(100);
     let factor = scale as f32 / 100.0;
     let mut shell = HeadlessShell::new_with_adapter_and_jobs(
@@ -1762,7 +1778,7 @@ pub fn capture(
     shell.render_initial();
     (screen.activate)(&mut shell);
     frame(&mut shell);
-    settle(&mut shell);
+    settle(&mut shell, frame_pause);
 
     let shot = Screenshot::from_png(&shell.screenshot_png())?;
     let region = match screen.id.as_str() {
