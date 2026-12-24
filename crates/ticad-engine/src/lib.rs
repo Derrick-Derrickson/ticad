@@ -2205,7 +2205,7 @@ impl Engine {
         let shape = courtyard_shape(me, Trial::NONE);
         let mr = shape.rect;
         let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
-        let mine = b.footprints.iter().position(|f| f.uuid == me.uuid).unwrap_or(0);
+        let mine = b.footprints.iter().position(|f| f.uuid == me.uuid).expect("footprint is on the board");
         let overlaps: Vec<&str> = b
             .footprints
             .iter()

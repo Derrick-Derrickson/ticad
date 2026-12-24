@@ -14,6 +14,8 @@ use ticad_model::Board;
 /// configuration (the base board or any variant) fits both, and each is fitted in at least one.
 /// A part that is merely marked not fitted, and that no variant fits, is nobody's alternate and
 /// stays checked against its neighbours.
+///
+/// The fitted state follows `ticad_model::variant::resolve_footprint`; keep the two the same.
 pub fn alternates(b: &Board, a: usize, c: usize) -> bool {
     if a == c {
         return false;

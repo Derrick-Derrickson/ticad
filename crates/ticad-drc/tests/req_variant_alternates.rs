@@ -90,6 +90,30 @@ fn between(b: &Board, a: &str, c: &str) -> Vec<Violation> {
         .collect()
 }
 
+/// `footprint` with a rule area around the origin that forbids pads and footprints.
+fn with_keepout(footprint: &str) -> String {
+    let body = footprint.strip_suffix(')').unwrap();
+    format!(
+        r#"{body}
+    (zone (net 0) (net_name "") (layers "F.Cu") (uuid "00000000-0000-0000-0000-000000000098") (hatch edge 0.5)
+      (keepout (tracks allowed) (vias allowed) (pads not_allowed) (copperpour allowed) (footprints not_allowed))
+      (polygon (pts (xy -3 -3) (xy 3 -3) (xy 3 3) (xy -3 3)))))"#
+    )
+}
+
+/// What R1's rule area reports against R2. These violations name only R2, not the area's owner.
+fn in_keepout_of_r1(b: &Board) -> Vec<Violation> {
+    let f = b.footprint("R2").unwrap();
+    let mut ids: Vec<&String> = f.pads.iter().map(|p| &p.uuid).collect();
+    ids.push(&f.uuid);
+    let idx = CopperIndex::build(b);
+    ticad_drc::run(b, &idx, &DrcOptions::default())
+        .into_iter()
+        .filter(|v| matches!(v.kind, "items_not_allowed" | "component_in_keepout"))
+        .filter(|v| v.item_uuids.iter().any(|u| ids.contains(&u)))
+        .collect()
+}
+
 fn kinds(v: &[Violation]) -> Vec<&str> {
     let mut k: Vec<&str> = v.iter().map(|v| v.kind).collect();
     k.sort_unstable();
@@ -169,13 +193,16 @@ fn req_brd_200_short_between_alternates_is_reported() {
 // req: REQ_BRD_200
 #[test]
 fn req_brd_200_alternates_are_excluded_from_every_pair_check() {
-    // A silkscreen line across the pads, and rules that switch on the optional pair checks. The
-    // offsets bring out the checks that need overlapping pads or a gap between them.
+    // A silkscreen line across the pads, a keep-out inside R1, a minimum mask web, and rules that
+    // switch on the optional pair checks. The offsets bring out the checks that need overlapping
+    // pads or a gap between them.
     let at = |x: f64, attr: &str| {
         let mut b = board(
             &[footprint(1, "R1", 0.0, FITTED, (1, 2)), footprint(2, "R2", x, attr, (1, 2))]
-                .map(|f| f.replace("-1.2) (end 1.5 -1.2)", "0) (end 1.5 0)")),
+                .map(|f| f.replace("-1.2) (end 1.5 -1.2)", "0) (end 1.5 0)"))
+                .map(|f| if f.contains("\"R1\"") { with_keepout(&f) } else { f }),
         );
+        std::sync::Arc::make_mut(&mut b.rules).min_mask_web = 250_000;
         b.custom_rules = r#"(version 1)
 (rule "c" (constraint creepage (min 3mm)) (condition "A.NetName == 'A' && B.NetName == 'B'"))
 (rule "p" (constraint physical_clearance (min 0.5mm)))
@@ -187,20 +214,27 @@ fn req_brd_200_alternates_are_excluded_from_every_pair_check() {
     };
     let mut seen = Vec::new();
     for x in [0.0, 0.2, 0.9] {
-        seen.extend(between(&at(x, FITTED), "R1", "R2").iter().map(|v| v.kind));
+        let same = at(x, FITTED);
+        seen.extend(between(&same, "R1", "R2").iter().map(|v| v.kind));
+        seen.extend(in_keepout_of_r1(&same).iter().map(|v| v.kind));
         let mut b = at(x, DNP);
         variant(&mut b, "alt", &[("R1", false), ("R2", true)]);
         let mut found = between(&b, "R1", "R2");
         // Pads of one net that do not touch still have an airwire between them.
         found.retain(|v| v.kind != "unconnected_items");
         assert!(found.is_empty(), "offset {x}: {:?}", kinds(&found));
+        let kept_out = in_keepout_of_r1(&b);
+        assert!(kept_out.is_empty(), "offset {x}: {:?}", kinds(&kept_out));
     }
     for kind in [
         "assembly_spacing",
         "clearance",
+        "component_in_keepout",
         "creepage",
         "hole_to_hole",
         "holes_co_located",
+        "items_not_allowed",
+        "mask_web",
         "physical_clearance",
         "same_net_spacing",
         "silk_over_copper",
