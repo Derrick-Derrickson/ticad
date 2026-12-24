@@ -25,7 +25,7 @@ mod unused_layers;
 mod update;
 
 use gpu_stage::PairTable;
-use mst::{mst_edges, mst_edges_in};
+use mst::{line_order, mst_edges, mst_edges_in};
 
 pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
 pub use unused_layers::{any_unused_pad_removal, copper_on, UnusedLayerMode};
@@ -367,12 +367,12 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
         clusters.into_values().collect()
     };
     let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
-    let mut ratsnest = mst_edges(net, &cl);
-    // A stable sort by length within the net equals the (net, length) sort over all nets.
+    let mut ratsnest = mst_edges(b, net, &cl);
+    // Sorted by length (then position) within the net: the nets follow one another in net order.
     if ratsnest.len() >= PAR_NET_MIN {
-        ratsnest.par_sort_by(|a, b| a.length.total_cmp(&b.length));
+        ratsnest.par_sort_by(|x, y| line_order(b, x, y));
     } else {
-        ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
+        ratsnest.sort_by(|x, y| line_order(b, x, y));
     }
     NetFinal { labels, dangling, ratsnest }
 }
@@ -434,9 +434,9 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
         (labels, dangling, groups)
     })?;
     let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
-    let mut ratsnest = mst_edges_in(net, &cl, ctx)?;
+    let mut ratsnest = mst_edges_in(b, net, &cl, ctx)?;
     one_task(ctx, move || {
-        ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
+        ratsnest.sort_by(|x, y| line_order(b, x, y));
         NetFinal { labels, dangling, ratsnest }
     })
 }
@@ -957,11 +957,12 @@ mod mst_tests {
         for (n, seed, grid) in (1..=6u64).flat_map(|s| [(300usize, s, 1000i64), (500, s, 12), (800, s, 40), (400, s, 6), (260, s, 30)]) {
             let cl = clusters(n, seed, grid);
             let refs: Vec<&Vec<(Point, ItemRef)>> = cl.iter().collect();
-            let fast = mst_edges(NetId(1), &refs);
+            let b = Board::default();
+            let fast = mst_edges(&b, NetId(1), &refs);
             assert_eq!(fast.len(), n - 1);
-            let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap().install(|| mst_edges(NetId(1), &refs));
+            let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap().install(|| mst_edges(&b, NetId(1), &refs));
             assert_eq!(fast, four, "n {n} seed {seed} grid {grid}: one and four threads differ");
-            assert_eq!(fast, mst_naive(NetId(1), &refs), "n {n} seed {seed} grid {grid}");
+            assert_eq!(fast, mst_naive(&b, NetId(1), &refs), "n {n} seed {seed} grid {grid}");
         }
     }
 }

@@ -108,7 +108,10 @@ fn conn_parallel_net_steps_identical_to_serial() {
 }
 
 /// (board path under corpus/boards, digest of the clusters, digest of the ratsnest and dangling
-/// items), taken from the connectivity code before the per-net rebuild.
+/// items), taken from the connectivity code before the per-net rebuild. Some ratsnest digests were
+/// recorded again when ties came to be broken by position: clusters, dangling items and the net and
+/// length of every edge did not change, only which of the equally long edges are chosen and listed
+/// first.
 const RECORDED: &[(&str, u64, u64)] = &[
     ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna.kicad_pcb", 0xe9784c241d205b61, 0xc210e8160d4f329d),
     ("cm5_minima/CM5_MINIMA_3.kicad_pcb", 0xed8be19c5dca92, 0xc210e8160d4f329d),
@@ -119,14 +122,14 @@ const RECORDED: &[(&str, u64, u64)] = &[
     ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0x89928bf7f0fe9fd4, 0xc210e8160d4f329d),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb", 0xb887d7ecbda08bbd, 0xc210e8160d4f329d),
     ("microwave/microwave.kicad_pcb", 0x4c5d2da469086f59, 0xc210e8160d4f329d),
-    ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0xb2b9722f51339863, 0x570d9279a2c797e0),
+    ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0xb2b9722f51339863, 0x48e6d03fe3254dba),
     ("multichannel/multichannel_mixer.kicad_pcb", 0x50793a313e3616a6, 0xc210e8160d4f329d),
     ("openair-max/One-Air-Max.kicad_pcb", 0xed6d1279b8f74163, 0xc210e8160d4f329d),
     ("pic_programmer/pic_programmer.kicad_pcb", 0xe6eeb9e35a1a576e, 0xc210e8160d4f329d),
     ("royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb", 0xc46713c4b93a0930, 0xc210e8160d4f329d),
     ("sonde_xilinx/sonde xilinx.kicad_pcb", 0x9fa197f9b1500d1d, 0xc210e8160d4f329d),
     ("stickhub/StickHub.kicad_pcb", 0x5c3edce92da25b8e, 0xc210e8160d4f329d),
-    ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x1bd35544ce7e1289, 0x1bbbfac12173722f),
+    ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x1bd35544ce7e1289, 0x6bf6cbc1dd1cfad5),
     ("video/video.kicad_pcb", 0xbc81ab014965563b, 0xc210e8160d4f329d),
     // T2.487: vias that keep their inner-layer flashes (KiCad 10 hole-contact / strict-overlap rule) no longer
     // leave hole-only items, so the cluster numbering changes; the ratsnest and dangling items are unchanged.
@@ -138,22 +141,22 @@ const RECORDED: &[(&str, u64, u64)] = &[
 /// Recorded from the connectivity code before the per-net rebuild of the join.
 const RECORDED_STRIPPED: &[(&str, u64, u64)] = &[
     ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna.kicad_pcb", 0x13307617cdf7a4a7, 0x365c5d464fa5abd8),
-    ("cm5_minima/CM5_MINIMA_3.kicad_pcb", 0x4ed55038ea09a63a, 0x1d57dea7eb9ff7c2),
+    ("cm5_minima/CM5_MINIMA_3.kicad_pcb", 0x4ed55038ea09a63a, 0x2427b5696192460f),
     ("complex_hierarchy/complex_hierarchy.kicad_pcb", 0xb5aae7727619c7eb, 0x59767f71212abf1),
     ("ecc83/ecc83-pp.kicad_pcb", 0x2f800552c2ca804a, 0x65d12e9d19c982a0),
-    ("interf_u/interf_u.kicad_pcb", 0x3759359fc5e6862f, 0xf2b1ca3c33871631),
-    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0xa9183e62faa6edaa, 0x9bf11b84a95b5bb),
+    ("interf_u/interf_u.kicad_pcb", 0x3759359fc5e6862f, 0x658b5ce454d9257f),
+    ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0xa9183e62faa6edaa, 0x560bffcd9e29bc30),
     ("microwave/microwave.kicad_pcb", 0x4c5d2da469086f59, 0xc210e8160d4f329d),
-    ("multichannel/multichannel_mixer.kicad_pcb", 0xb468c2315fbe64d7, 0xfb34e9930e356798),
-    ("openair-max/One-Air-Max.kicad_pcb", 0xdf768f75b5ae8896, 0x122e03cdc8c1ca91),
-    ("pic_programmer/pic_programmer.kicad_pcb", 0x20d569e3ff02291, 0xbd0cce07a034c5b8),
-    ("royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb", 0x2da21009766b09f4, 0x51c81aacc14635ac),
-    ("sonde_xilinx/sonde xilinx.kicad_pcb", 0x3f590aa1210c51d6, 0x688b4e00a0f999d5),
-    ("stickhub/StickHub.kicad_pcb", 0x7d15ae7016bf1cde, 0x54494e9b394687fa),
-    ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x50f5990d9a7bba8a, 0x8737a2abee2d205c),
-    ("video/video.kicad_pcb", 0xd08dcef190fa180f, 0x2ec2662553a49183),
+    ("multichannel/multichannel_mixer.kicad_pcb", 0xb468c2315fbe64d7, 0xa5265d259596b12),
+    ("openair-max/One-Air-Max.kicad_pcb", 0xdf768f75b5ae8896, 0x229242df50f97d2a),
+    ("pic_programmer/pic_programmer.kicad_pcb", 0x20d569e3ff02291, 0xf1762a23615758b8),
+    ("royalblue54L_feather/RoyalBlue54L-Feather.kicad_pcb", 0x2da21009766b09f4, 0xed9d7dc0313df91a),
+    ("sonde_xilinx/sonde xilinx.kicad_pcb", 0x3f590aa1210c51d6, 0x331cba636f1179ad),
+    ("stickhub/StickHub.kicad_pcb", 0x7d15ae7016bf1cde, 0xd37cae5c1e4ea7d6),
+    ("tiny_tapeout/tinytapeout-demo.kicad_pcb", 0x50f5990d9a7bba8a, 0xbdd24de66eac7ee0),
+    ("video/video.kicad_pcb", 0xd08dcef190fa180f, 0x2b480af8cb4d764e),
     // T2.487: as above; the ratsnest is unchanged, only the dangling items' index ids shift.
-    ("vme-wren/vme-wren.kicad_pcb", 0xc70e65fbbfca0312, 0x7a4d20f0e2457d61),
+    ("vme-wren/vme-wren.kicad_pcb", 0xc70e65fbbfca0312, 0x6a63efe31295abb3),
 ];
 
 fn check_recorded(table: &[(&str, u64, u64)], stripped_boards: bool) {

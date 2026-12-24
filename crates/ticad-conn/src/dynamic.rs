@@ -25,6 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::anchors;
+use crate::mst::anchor_order;
 use crate::RatsnestEdge;
 use ticad_geom::index::FastHash;
 use ticad_geom::{CopperIndex, ItemRef};
@@ -45,9 +46,6 @@ const RINGS: i64 = DYNAMIC_REACH / CELL + 1;
 struct Anchor {
     at: Point,
     item: ItemRef,
-    /// Tie order: the item index in the copper index, then the anchor's position in
-    /// [`anchors`]. Equal distances go to the lower value, as in a full scan.
-    order: u64,
 }
 
 /// Cell-index bounds (inclusive) of the anchors of one net.
@@ -76,7 +74,7 @@ impl DynamicRatsnest {
         let mut cells: HashMap<(NetId, i64, i64), Vec<Anchor>, FastHash> = HashMap::default();
         let mut bounds: HashMap<NetId, Bounds, FastHash> = HashMap::default();
         let mut copper_pads = HashSet::new();
-        for (i, it) in idx.items.iter().enumerate() {
+        for it in &idx.items {
             if it.fill.is_some() || it.hole_only || it.layers.intersect(copper).0 == 0 {
                 continue;
             }
@@ -86,10 +84,9 @@ impl DynamicRatsnest {
             if it.net.is_none() {
                 continue;
             }
-            for (k, at) in anchors(b, it.item).into_iter().enumerate() {
-                let order = ((i as u64) << 1) | k as u64;
+            for at in anchors(b, it.item) {
                 let (x, y) = (at.x.div_euclid(CELL), at.y.div_euclid(CELL));
-                cells.entry((it.net, x, y)).or_default().push(Anchor { at, item: it.item, order });
+                cells.entry((it.net, x, y)).or_default().push(Anchor { at, item: it.item });
                 let e = bounds.entry(it.net).or_insert(Bounds { x0: x, y0: y, x1: x, y1: y });
                 e.x0 = e.x0.min(x);
                 e.y0 = e.y0.min(y);
@@ -113,7 +110,7 @@ impl DynamicRatsnest {
                     continue;
                 }
                 let q = Point::new(pad.pos.x + offset.x, pad.pos.y + offset.y);
-                if let Some((length, b_point, b_item)) = self.nearest(pad.net, q, &moved_set) {
+                if let Some((length, b_point, b_item)) = self.nearest(b, pad.net, q, &moved_set) {
                     out.push(RatsnestEdge { net: pad.net, a: q, b: b_point, a_item: ItemRef::Pad { fp, pad: pi as u32 }, b_item, length });
                 }
             }
@@ -124,13 +121,13 @@ impl DynamicRatsnest {
     /// The nearest anchor of net `net` to `q` among items that do not belong to a moved
     /// footprint, within [`DYNAMIC_REACH`]. Searches rings of cells around `q` outwards and
     /// stops once the best anchor lies inside the searched rings.
-    fn nearest(&self, net: NetId, q: Point, moved: &HashSet<u32>) -> Option<(f64, Point, ItemRef)> {
+    fn nearest(&self, b: &Board, net: NetId, q: Point, moved: &HashSet<u32>) -> Option<(f64, Point, ItemRef)> {
         let bd = self.bounds.get(&net)?;
         let (cx, cy) = (q.x.div_euclid(CELL), q.y.div_euclid(CELL));
         // No cell of the net lies beyond ring `far` from `q`, so the rings stop there.
         let far = (cx - bd.x0).abs().max((cx - bd.x1).abs()).max((cy - bd.y0).abs()).max((cy - bd.y1).abs());
         let reach = DYNAMIC_REACH as f64;
-        let mut best: Option<(f64, u64, Point, ItemRef)> = None;
+        let mut best: Option<(f64, Point, ItemRef)> = None;
         for r in 0..=RINGS.min(far) {
             visit_ring(cx, cy, r, |x, y| {
                 if x < bd.x0 || x > bd.x1 || y < bd.y0 || y > bd.y1 {
@@ -148,19 +145,19 @@ impl DynamicRatsnest {
                     }
                     let better = match best {
                         None => true,
-                        Some((bd, bo, _, _)) => d < bd || (d == bd && a.order < bo),
+                        Some((bd, at, item)) => d < bd || (d == bd && anchor_order(b, (a.at, a.item), (at, item)).is_lt()),
                     };
                     if better {
-                        best = Some((d, a.order, a.at, a.item));
+                        best = Some((d, a.at, a.item));
                     }
                 }
             });
             // Anchors in rings beyond `r` are at least `r * CELL` away from `q`.
-            if matches!(best, Some((d, _, _, _)) if d < (r * CELL) as f64) {
+            if matches!(best, Some((d, _, _)) if d < (r * CELL) as f64) {
                 break;
             }
         }
-        best.map(|(d, _, at, item)| (d, at, item))
+        best
     }
 }
 

@@ -525,9 +525,7 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// which an undo or a redo may order differently from a fresh read of the saved text, so the items
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
-/// The ratsnest is compared as the net and length of each line of `unrouted`, without the pads it
-/// joins: equal lengths (a grid of stitching vias) tie in the spanning tree, and the tie is broken
-/// by item order. Every minimum spanning tree over the same clusters has the same nets and lengths.
+/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -547,15 +545,7 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e
-        .unrouted(usize::MAX)
-        .unwrap_or_else(|err| panic!("unrouted: {}", err.0))
-        .lines()
-        .map(|line| match (line.split_once("] "), line.rsplit_once(" (")) {
-            (Some((net, _)), Some((_, length))) => format!("{net}] ({length}"),
-            _ => line.to_owned(),
-        })
-        .collect();
+    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
     ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();
@@ -830,4 +820,26 @@ fn req_ui_176_every_command_is_exactly_one_step() {
     let pool = sequence_pool(&steps(&reg, &e, &dir));
     let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x176);
     assert_eq!(steps_run, SEQUENCE_LEN);
+}
+
+/// Stitching vias sit on a grid, so many ratsnest edges are equally long. The live board holds the
+/// new vias in another order than the reopened one; both must still join the same anchors.
+// req: REQ_UI_174
+#[test]
+fn req_ui_174_stitched_ratsnest_matches_a_reopened_board() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = Arc::new(ticad_edit::commands::registry());
+    let dir = Scratch::new("stitched_ties");
+    let mut e = open_corpus(&dir, &reg);
+    for (id, line) in [("board.outline", "board.outline rect=0,0,60,45 radius=2"), ("via.stitch", "via.stitch board +3.3V 5.0mm")] {
+        let (is_error, text) = exec(&mut e, id, line);
+        assert!(!is_error, "{line}: {text}");
+    }
+    let lines = |e: &Engine| {
+        let text = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0));
+        let mut v: Vec<String> = text.lines().map(str::to_owned).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(lines(&e), lines(&fresh(&e, &dir)));
 }
