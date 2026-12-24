@@ -321,6 +321,11 @@ impl Job {
         check_name(name)?;
         let bad = |m: String| JobError::Format(name.to_owned(), m);
         let doc: DocumentMut = text.replace("\r\n", "\n").parse().map_err(|e: toml_edit::TomlError| bad(e.to_string()))?;
+        // A later format must not be read, and then rewritten, under the rules of this one.
+        if let Some(v) = doc.get("version").filter(|v| v.as_integer() != Some(1)) {
+            let v = v.clone().into_value().map(|v| v.decorated("", "").to_string()).unwrap_or_default();
+            return Err(bad(format!("unsupported job file version {v}")));
+        }
         match doc.get("step") {
             None => {}
             Some(Item::ArrayOfTables(a)) => a.iter().try_for_each(check_shape).map_err(bad)?,

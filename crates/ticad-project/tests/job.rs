@@ -261,7 +261,7 @@ fn bad_job_names_and_files_are_refused() {
     for name in ["", " ", "a/b", "a\\b", "..", ".hidden", "a:b", "x\n"] {
         assert!(matches!(Job::new(name), Err(JobError::BadName(_))), "{name:?}");
     }
-    for text in ["step = 3", "[[step]]\nsource = \"board\"", "[[step]]\ngenerator = \"plot\"\nsource = \"moon\"", "[[step]]\ngenerator = \"plot\"\nparams = 1", "[[step]]\ngenerator = \"plot\"\nvariant = 1", "not toml ="] {
+    for text in ["step = 3", "[[step]]\nsource = \"board\"", "[[step]]\ngenerator = \"plot\"\nsource = \"moon\"", "[[step]]\ngenerator = \"plot\"\nparams = 1", "[[step]]\ngenerator = \"plot\"\nvariant = 1", "not toml =", "version = 2", "version = \"1\""] {
         assert!(matches!(Job::parse("j", text), Err(JobError::Format(..))), "{text:?}");
     }
     let dir = TempDir::new("new");
