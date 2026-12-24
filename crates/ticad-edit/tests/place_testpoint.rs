@@ -1,9 +1,10 @@
-//! Command-level tests for `place.test_point` through registry, tl, and MCP (T3.031, REQ_BRD_217).
+//! Command-level tests for `place.test_point` and `edit.test_point` through registry, tl, and MCP
+//! (T3.031, REQ_BRD_217, REQ_BRD_218).
 
 use std::path::PathBuf;
 use ticad_dsl::generated::format_line;
 use ticad_edit::commands::registry;
-use ticad_engine::command::Params;
+use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
 use ticad_model::pad::FabProperty;
 use ticad_testkit::parity_run;
@@ -103,4 +104,43 @@ fn place_test_point_parity_across_registry_tl_and_mcp() {
             format_line(reg, "place.test_point", p).expect("format_line")
         });
     assert_eq!(outcome_via.steps, 1);
+}
+
+// req: REQ_BRD_218
+#[test]
+fn req_brd_218_flag_existing_pad_by_command() {
+    let (dir, path, _e) = new_board_with_net("flag", "SIG");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let footprint = "\t(footprint \"lib:R\" (layer \"F.Cu\") (uuid \"10000000-0000-0000-0000-000000000001\") (at 10 10)\n\t\t(property \"Reference\" \"R1\" (at 0 0) (layer \"F.SilkS\"))\n\t\t(pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\" \"F.Mask\") (net 1 \"SIG\") (uuid \"10000000-0000-0000-0000-000000000002\"))\n\t)\n)\n";
+    let with_part = dir.0.join("part.kicad_pcb");
+    std::fs::write(&with_part, format!("{}{footprint}", text.strip_suffix(")\n").unwrap())).unwrap();
+    let mut e = Engine::new();
+    e.open(&with_part).unwrap();
+    let reg = registry();
+    let property = |e: &Engine| e.board().unwrap().footprints[0].pads[0].fab_property;
+
+    let set = reg.invoke(&mut e, "edit.test_point", Params::new().text("target", "R1.1"));
+    assert!(!set.is_error, "flag failed: {}", set.text);
+    assert_eq!(property(&e), FabProperty::TestPoint);
+
+    let off = Params::new().text("target", "R1.1").with("on", Value::Bool(false));
+    let cleared = reg.invoke(&mut e, "edit.test_point", off);
+    assert!(!cleared.is_error, "unflag failed: {}", cleared.text);
+    assert_eq!(property(&e), FabProperty::None);
+
+    e.undo().unwrap();
+    assert_eq!(property(&e), FabProperty::TestPoint);
+
+    let unknown = reg.invoke(&mut e, "edit.test_point", Params::new().text("target", "R9.1"));
+    assert!(unknown.is_error, "an unknown pad must be refused: {}", unknown.text);
+
+    let outcome = parity_run(
+        &registry,
+        &with_part,
+        &[],
+        "edit.test_point",
+        Params::new().text("target", "R1.1"),
+        |reg, p| format_line(reg, "edit.test_point", p).expect("format_line"),
+    );
+    assert_eq!(outcome.steps, 1);
 }

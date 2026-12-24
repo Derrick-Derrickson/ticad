@@ -1,10 +1,13 @@
-//! Test point placement command: `place.test_point` (T3.031, REQ_BRD_217).
+//! Test point commands: `place.test_point` (REQ_BRD_217) and `edit.test_point` (REQ_BRD_218), T3.031.
 
 use super::array::parse_point_on_board;
 use super::reply;
+use super::wire_bond::resolve_pad_uuid;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::Value;
-use ticad_engine::mech::testpoint::{place_test_point, TestPointKindArg, TestPointOptions};
+use ticad_engine::mech::testpoint::{
+    place_test_point, testpoint_set, TestPointKindArg, TestPointOptions,
+};
 use ticad_engine::EngineError;
 use ticad_model::units::fmt_mm;
 use ticad_model::LayerId;
@@ -109,6 +112,48 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     fmt_mm(pos.y),
                     result.layer.name(),
                 ))
+            })();
+            reply(res)
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("edit.test_point", "Flag as Test Point");
+    s.description = "Flag or unflag an existing pad or via as a test point.".into();
+    s.keywords = vec![
+        "test".into(),
+        "point".into(),
+        "testpoint".into(),
+        "flag".into(),
+        "probe".into(),
+    ];
+    s.menu = Some("Edit/Test Point…".into());
+    s.mcp_name = Some("edit_test_point".into());
+    s.example = Some("edit.test_point U1.1 on=true".into());
+    s.params = vec![
+        ParamSpec::required("target", ParamType::Text).doc("Pad as REF.PAD, or a pad or via UUID."),
+        ParamSpec::optional("on", ParamType::Bool, Value::Bool(true))
+            .doc("Set the test-point flag (default), or clear it with 'false'."),
+    ];
+
+    r.register(
+        s,
+        Box::new(|e, p| {
+            let res = (|| {
+                let target = p.str("target").unwrap_or("").trim();
+                let on = p.bool("on").unwrap_or(true);
+                let snap = e.snapshot()?;
+                let uuid = if snap.board.vias.iter().any(|v| v.uuid == target) {
+                    target.to_owned()
+                } else {
+                    resolve_pad_uuid(&snap.board, target)?.0
+                };
+                let ops = testpoint_set(&snap, &uuid, on)?;
+                let state = if on { "a test point" } else { "not a test point" };
+                if ops.is_empty() {
+                    return Ok(format!("'{target}' is already {state}"));
+                }
+                e.apply(ops)?;
+                Ok(format!("'{target}' is now {state}"))
             })();
             reply(res)
         }),
