@@ -2,7 +2,8 @@
 //!
 //! The same panel always gives the same bytes. Source boards are named by path, relative to the
 //! panel file's directory, and read again on loading. An unknown node of the panel is kept and
-//! written back; an instance that holds anything this version would not write again is an error.
+//! written back; an instance that holds anything this version would not write again is an error. So
+//! the values of an instance must be in the form this version writes: `(rotation 90.0)` is refused.
 
 use crate::panel::{Instance, Panel, PanelError, Transform};
 use std::path::Path;
