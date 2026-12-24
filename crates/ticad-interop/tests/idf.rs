@@ -228,11 +228,10 @@ fn assert_matches_kicad(name: &str, raw: &Raw, idf: &IdfBoard) {
 const KICAD_MIN_DRILL: i64 = 300_000;
 
 /// This function compares `ours` with the file that the IDF exporter of KiCad 10.0.9 wrote for the
-/// same board (`fixtures/idf`, made by `scripts/kicad_idf_export.py`). Positions are equal within
-/// 1 micrometre.
+/// same board (`fixtures/idf`, see its `README.md`). Positions are equal within 1 micrometre.
 ///
-/// That exporter writes no keep-outs, and it places only footprints with an IDF model. The script
-/// gives a model to every footprint with a unique reference. KiCad also writes a drill smaller than
+/// That exporter writes no keep-outs, and it places only footprints with an IDF model. Each
+/// footprint with a unique reference got a model for the stored files. KiCad also writes a drill smaller than
 /// 0.3 mm as 0.3 mm. ticad writes the true diameter.
 fn assert_matches_kicad_export(stem: &str, ours: &IdfBoard) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/idf").join(format!("{stem}.emn"));
