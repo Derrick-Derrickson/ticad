@@ -143,9 +143,9 @@ fn write_new(target: &Path, bytes: &[u8]) -> Result<(), TemplateError> {
 }
 
 /// Create the board `dest` (a `.kicad_pcb` path that must not exist) from the template
-/// project directory `template`. Every file of the template is copied into the destination
-/// directory; the files named after the template's board take the new name, and the board
-/// gets fresh UUIDs. Every target is checked before anything is written, so a refusal (for
+/// project directory `template`. The files of the template are copied into the destination
+/// directory, except the catalogue's [`MANIFEST_FILE`] and [`PREVIEW_FILE`]; the files named
+/// after the template's board take the new name, and the board gets fresh UUIDs. Every target is checked before anything is written, so a refusal (for
 /// example a `.kicad_pro` already in the destination folder) leaves the folder untouched.
 pub fn new_from_template(template: &Path, dest: &Path) -> Result<(), TemplateError> {
     new_from_template_with(template, dest, &mut || uuid::Uuid::new_v4().to_string())

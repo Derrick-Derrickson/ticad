@@ -151,7 +151,11 @@ fn read_template(name: String, dir: PathBuf, source: TemplateSource) -> Template
     let description = match read_description(&dir.join(MANIFEST_FILE)) {
         Ok(d) => d,
         Err(e) => {
-            problem = Some(e.0);
+            // Keep a board problem found above: both are reported.
+            problem = Some(match problem {
+                Some(board) => format!("{board}; {}", e.0),
+                None => e.0,
+            });
             String::new()
         }
     };

@@ -94,6 +94,10 @@ fn req_ui_269_templates_listed_from_bundled_and_user_dirs() {
     assert_eq!(cat.find("four-layer").unwrap().source, TemplateSource::Bundled);
     // A bad template.toml is reported on its template, and the others are still listed.
     assert!(cat.find("broken").unwrap().problem.as_deref().unwrap().contains("template.toml"));
+    // A bad board and a bad template.toml are both reported.
+    std::fs::write(user.join("broken").join("broken.kicad_pcb"), "(").unwrap();
+    let problem = cat.find("broken").unwrap().problem.unwrap();
+    assert!(problem.contains("broken.kicad_pcb") && problem.contains("template.toml"), "{problem}");
     let err = cat.find("nope").unwrap_err().to_string();
     assert!(err.contains("nope") && err.contains("two-layer"), "{err}");
 
@@ -115,7 +119,8 @@ fn req_ui_269_new_project_from_each_bundled_template_opens_with_zero_drc_errors(
     let bundled = bundled_templates_dir().expect("bundled template directory");
     let before = snapshot(&bundled);
     let root = Scratch::new("new");
-    // SAFETY: the other test of this binary passes its directories in and reads no variable.
+    // SAFETY: the other test of this binary passes its directories in, and reads the environment
+    // only through `std` (`temp_dir`, the system data directories), which locks against `set_var`.
     unsafe { std::env::set_var("XDG_DATA_HOME", root.0.join("data")) };
     let reg = ticad_edit::commands::registry();
     let listed = invoke(&reg, &mut Engine::new(), "project.templates", Params::new());
