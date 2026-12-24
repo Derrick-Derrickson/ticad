@@ -26,11 +26,51 @@ pub struct AutoOptions {
     /// Search only the four orthogonal directions: 90-degree corners (REQ_RUL_143). A target
     /// off the grid is then reached by one final axis-aligned leg.
     pub orthogonal: bool,
+    /// Confine the search window, and every track and via, to this channel (REQ_RTE_055).
+    pub corridor: Option<Corridor>,
+}
+
+/// A channel a search is confined to: the area within half of `width` of the polyline `points`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Corridor {
+    pub points: Vec<Point>,
+    pub width: Nm,
+}
+
+/// The search keeps this far inside the channel's edge: at the inner side of a bend the straight
+/// line between two cells can pass slightly outside the cells themselves.
+const CORRIDOR_SLACK: Nm = 10_000;
+
+impl Corridor {
+    /// Distance from `p` to the centreline.
+    pub fn distance(&self, p: Point) -> f64 {
+        let p = P::from(p);
+        self.points
+            .windows(2)
+            .map(|w| {
+                let (a, b) = (P::from(w[0]), P::from(w[1]));
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let len2 = dx * dx + dy * dy;
+                let t = if len2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                (p.x - a.x - t * dx).hypot(p.y - a.y - t * dy)
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// True if copper of diameter `copper` centred on `p` lies inside the channel.
+    pub fn holds(&self, p: Point, copper: Nm) -> bool {
+        self.distance(p) <= (self.width - copper) as f64 / 2.0
+    }
+
+    /// The bounding box of the channel.
+    pub fn bbox(&self) -> Rect {
+        self.points.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::from_points(*p, *p))).inflate(self.width / 2)
+    }
 }
 
 impl Default for AutoOptions {
     fn default() -> Self {
-        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None, orthogonal: false }
+        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None, orthogonal: false, corridor: None }
     }
 }
 
@@ -314,7 +354,17 @@ pub fn plan_dispatch(b: &Board, idx: &CopperIndex, route: &Route, target: Point,
             }
         }
     }
-    let mut rect = Rect::from_points(start, target).inflate(o.margin);
+    let mut rect = match &o.corridor {
+        Some(c) => {
+            for (what, p) in [("start", start), ("target", target)] {
+                if !c.holds(p, route.width) {
+                    return Err(format!("{what} {p} is outside the corridor"));
+                }
+            }
+            c.bbox()
+        }
+        None => Rect::from_points(start, target).inflate(o.margin),
+    };
     let mut pitch = o.pitch;
     while ((rect.width() / pitch + 1) * (rect.height() / pitch + 1)) as usize > o.max_cells / 2 {
         pitch *= 2;
@@ -412,6 +462,19 @@ pub fn plan_dispatch(b: &Board, idx: &CopperIndex, route: &Route, target: Point,
             }
         }
     }
+    // The corridor is applied after the end areas are cleared, so they cannot leave it either.
+    let mut via_inside: Vec<bool> = Vec::new();
+    if let Some(c) = &o.corridor {
+        via_inside = (0..w * h).map(|k| c.holds(grid.pt(k % w, k / w), route.via_size)).collect();
+        for k in 0..w * h {
+            let ends = k == sy * w + sx || k == ty * w + tx;
+            if !ends && !c.holds(grid.pt(k % w, k / w), route.width + 2 * CORRIDOR_SLACK) {
+                for g in blocked.iter_mut() {
+                    g[k] = true;
+                }
+            }
+        }
+    }
     // A through-hole start pad is on every layer already: a via in it only hits its hole.
     let start_tht = route.start_pad.as_deref().and_then(|p| b.find_pad(p)).is_some_and(|(f, p)| b.footprints[f].pads[p].kind == PadKind::ThruHole);
     // A* over (cell, layer); the arrival direction is kept per state for bend costs.
@@ -485,7 +548,7 @@ pub fn plan_dispatch(b: &Board, idx: &CopperIndex, route: &Route, target: Point,
                 heap.push((Reverse((ng + heur(nx, ny) * WEIGHT) as u64), ni as u32));
             }
         }
-        if grid.via_ok[cell] || (x == sx && y == sy && !start_tht) {
+        if (grid.via_ok[cell] || (x == sx && y == sy && !start_tht)) && via_inside.get(cell).copied().unwrap_or(true) {
             for (nl2, blocked_nl2) in blocked.iter().enumerate().take(nl) {
                 if nl2 == l || !can_via[l][nl2] || blocked_nl2[cell] {
                     continue;

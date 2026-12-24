@@ -14,6 +14,7 @@ pub mod array_polar;
 pub mod annot;
 pub mod board;
 mod bulk_edit;
+pub mod calc;
 pub mod check;
 pub mod check_config;
 pub mod check_report;
@@ -39,6 +40,9 @@ pub mod group;
 pub mod import;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_ops;
+pub mod lib_recent;
+pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
 pub mod markers;
@@ -49,7 +53,10 @@ pub mod place_arrange;
 pub mod place_pick;
 pub mod place_reannotate;
 pub mod place_region;
+pub mod place_rooms;
+pub mod place_testpoint;
 pub mod plane;
+pub mod plot;
 pub mod history;
 pub mod netlist;
 pub mod object;
@@ -57,12 +64,16 @@ pub mod outline;
 pub mod room;
 pub mod rules;
 pub mod route;
+pub mod route_bundle;
+pub mod route_bus;
+pub mod route_pair;
 pub mod route_drag;
 pub mod route_fillet;
 pub mod route_layers;
 pub mod route_mode;
 pub mod route_optimise;
 pub mod route_sizes;
+pub mod route_teardrop;
 pub mod route_unroute;
 pub mod script;
 pub mod setup;
@@ -121,6 +132,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
         let _ = reg.query_store().attach_user_dir(dir);
     }
+    if let Some(file) = ticad_lib::UserLibraries::default_path() {
+        reg.user_libraries().attach(file);
+    }
     reg
 }
 
@@ -144,6 +158,9 @@ pub(crate) fn build_registry_with_macro(
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
+    lib_search::register(&mut reg).expect("library search command family");
+    lib_ops::register(&mut reg).expect("library editing command family");
+    lib_recent::register(&mut reg).expect("library favourites command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
@@ -172,6 +189,8 @@ pub(crate) fn build_registry_with_macro(
     place_arrange::register(&mut reg).expect("place_arrange command");
     place_reannotate::register(&mut reg).expect("place_reannotate command");
     place_region::register(&mut reg).expect("place_region command family");
+    place_rooms::register(&mut reg).expect("place_rooms command");
+    place_testpoint::register(&mut reg).expect("place_testpoint command");
     component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
@@ -198,9 +217,13 @@ pub(crate) fn build_registry_with_macro(
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");
+    route_bundle::register(&mut reg).expect("route bundle commands");
+    route_bus::register(&mut reg).expect("route bus command");
+    route_pair::register(&mut reg).expect("route pair command");
     route_drag::register(&mut reg).expect("route drag command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_fillet::register(&mut reg).expect("route fillet commands");
+    route_teardrop::register(&mut reg).expect("route teardrop commands");
     route_unroute::register(&mut reg).expect("route unroute command");
     route_sizes::register(&mut reg).expect("route sizes commands");
     route_layers::register(&mut reg).expect("route layers commands");
@@ -235,11 +258,13 @@ pub(crate) fn build_registry_with_macro(
     stack_thickness::register(&mut reg).expect("stack thickness command family");
     layers::register(&mut reg).expect("layer and origin command family");
     layer_content::register(&mut reg).expect("layer content command family");
+    calc::register(&mut reg).expect("calculator command family");
     crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
     setup_import::register(&mut reg).expect("setup import command");
     import::register(&mut reg).expect("import command family");
     export::register(&mut reg).expect("export command family");
+    plot::register(&mut reg).expect("plot command family");
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
@@ -254,6 +279,7 @@ pub(crate) fn build_registry_with_macro(
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");
     crate::prefs::register(&mut reg).expect("prefs command family");
+    let _ = reg.prefs().register_schema(crate::prefs_network::register);
     crate::prefs_profiles::register(&mut reg).expect("prefs profiles command family");
     crate::gesture::register(&mut reg).expect("gesture preferences");
     crate::touchpad::register(&mut reg).expect("touchpad command family");
