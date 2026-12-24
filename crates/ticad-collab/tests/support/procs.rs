@@ -4,7 +4,6 @@
 //! installation. Only the processes started here are stopped, each through its own [`Child`] handle.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -13,14 +12,18 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 const START: Duration = Duration::from_secs(60);
 const REPLY: Duration = Duration::from_secs(120);
 
 /// The `ticad` binary under test: `TICAD_BIN` when set, otherwise the one in this test's target
-/// directory, built first when it is missing or older than its sources. Cargo does not build
-/// another package's binary for a test.
+/// directory. Cargo does not build another package's binary for a test, so it must be built before
+/// the tests run; one left from older sources is used as it is.
+///
+/// # Panics
+///
+/// When `TICAD_BIN` is unset and the target directory has no `ticad` binary.
 pub fn ticad_bin() -> &'static Path {
     static BIN: OnceLock<PathBuf> = OnceLock::new();
     BIN.get_or_init(|| {
@@ -35,36 +38,9 @@ pub fn ticad_bin() -> &'static Path {
             .and_then(Path::parent)
             .expect("profile directory");
         let bin = dir.join(format!("ticad{}", std::env::consts::EXE_SUFFIX));
-        if out_of_date(&bin) {
-            let profile = match dir.file_name().and_then(OsStr::to_str) {
-                Some("debug") | None => "dev",
-                Some(name) => name,
-            };
-            let status = Command::new(env!("CARGO"))
-                .args(["build", "-p", "ticad", "--profile", profile, "--target-dir"])
-                .arg(dir.parent().expect("target directory"))
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .status()
-                .expect("run cargo build -p ticad");
-            assert!(status.success(), "cargo build -p ticad failed: {status}");
-        }
+        assert!(bin.is_file(), "ticad binary not found: run cargo build --release -p ticad first, or set TICAD_BIN");
         bin
     })
-}
-
-/// Whether `bin` is missing or older than a source file that Cargo's dep-info file beside it names.
-fn out_of_date(bin: &Path) -> bool {
-    let modified = |p: &Path| -> Option<SystemTime> { fs::metadata(p).and_then(|m| m.modified()).ok() };
-    let (Some(built), Ok(deps)) = (modified(bin), fs::read_to_string(bin.with_extension("d"))) else {
-        return true;
-    };
-    let Some((_, sources)) = deps.split_once(": ") else { return true };
-    // Space-separated, with spaces inside a path escaped by a backslash.
-    sources
-        .trim_end()
-        .replace("\\ ", "\0")
-        .split(' ')
-        .any(|s| modified(Path::new(&s.replace('\0', " "))).is_none_or(|t| t > built))
 }
 
 /// A temporary directory, removed on drop.
@@ -245,7 +221,7 @@ impl Harness {
             if start.elapsed() >= timeout {
                 return Err(format!("timed out after {timeout:?} waiting for {what}"));
             }
-            thread::sleep(Duration::from_millis(1));
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -266,11 +242,15 @@ impl Harness {
         sorted.get(rank.clamp(1, sorted.len().max(1)) - 1).copied()
     }
 
-    /// Kill every process this harness started and reap it.
+    /// Kill every process this harness started and reap it. All are tried; the first error is
+    /// returned.
     pub fn stop(&mut self) -> Result<(), String> {
+        let mut first = Ok(());
         for p in &mut self.procs {
-            p.stop().map_err(|e| format!("stop process {}: {e}", p.id()))?;
+            if let Err(e) = p.stop() {
+                first = first.and(Err(format!("stop process {}: {e}", p.id())));
+            }
         }
-        Ok(())
+        first
     }
 }

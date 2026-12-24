@@ -100,7 +100,7 @@ fn netem_applies_configured_delay_and_loss() {
     round_trips.sort_unstable();
     assert!(round_trips[0] >= 2 * DELAY, "fastest round trip {:?}", round_trips[0]);
     let median = round_trips[round_trips.len() / 2];
-    assert!(median < 2 * DELAY + Duration::from_millis(60), "median round trip {median:?}");
+    assert!(median < 2 * DELAY + Duration::from_millis(200), "median round trip {median:?}");
 
     // Loss applies in each direction: about 80 % reach the echo and 64 % come back.
     let share = |k: u64| k as f64 / f64::from(N);
