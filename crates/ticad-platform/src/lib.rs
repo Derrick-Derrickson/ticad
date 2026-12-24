@@ -97,6 +97,12 @@ pub fn kicad_footprint_dir() -> PathBuf {
     }
 }
 
+/// Where the system's OpenCASCADE headers are by default (not checked for existence). Only the
+/// Linux packages have a fixed place; other systems get the same path and set `OCCT_INCLUDE_DIR`.
+pub fn occt_include_dir() -> PathBuf {
+    "/usr/include/opencascade".into()
+}
+
 /// The manifest of the software Vulkan driver (lavapipe) where the system installs one.
 pub fn software_vulkan_icd() -> Option<&'static str> {
     let path = "/usr/share/vulkan/icd.d/lvp_icd.json";
