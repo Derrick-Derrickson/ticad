@@ -222,7 +222,7 @@ pub fn register(r: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Strin
         spec(
             "help.report_bug",
             "Report Bug",
-            "Open a new issue in the desktop browser, pre-filled with the version information. Without a window, give its address instead.",
+            "Open a new issue in the desktop browser, pre-filled with the version information, or give its address when there is no window.",
             &["help", "bug", "report", "issue", "problem"],
         ),
         Box::new(move |_: &mut Engine, _| {
