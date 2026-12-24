@@ -1,0 +1,78 @@
+//! The inter-process API: another process queries and modifies the board of a running ticad over
+//! a socket on the loopback interface, in plain JSON, from any language.
+//!
+//! `ticad serve PORT BOARD` listens on `127.0.0.1:PORT`. The one listener carries two encodings
+//! of the same registry commands, told apart by the first byte that is not white space:
+//!
+//! - `{`: the JSON encoding described here;
+//! - anything else: tl, one request per connection, as described in `ticad_dsl::serve`. It needs
+//!   no token.
+//!
+//! # JSON encoding
+//!
+//! UTF-8, one JSON object per line (`\n`), one reply line per request line, in request order. A
+//! connection stays open for any number of requests. Blank lines are ignored.
+//!
+//! ## Token and greeting
+//!
+//! The client speaks first, with the token of this session: the value of the environment variable
+//! `TICAD_API_TOKEN` if the server was started with one, otherwise the random token that
+//! `ticad serve` prints on standard error. (The server cannot greet first: a tl client on the same
+//! port would receive the greeting as part of its reply.)
+//!
+//! ```text
+//! -> {"token":"3f9c..."}
+//! <- {"id":null,"ok":true,"greeting":"ticad","api_version":"1.0.0","ticad_version":"0.3.0"}
+//! ```
+//!
+//! A first request without the token, or with a wrong one, gets an error reply and the connection
+//! is closed.
+//!
+//! ## Requests and replies
+//!
+//! ```text
+//! -> {"id":1,"command":"board.info"}
+//! <- {"id":1,"ok":true,"text":"board: ...\noutline: ..."}
+//! -> {"id":2,"command":"place.move","params":{"reference":"R1","x":12.5,"y":14}}
+//! <- {"id":2,"ok":true,"text":"..."}
+//! -> {"id":3,"command":"api.version"}
+//! <- {"id":3,"ok":true,"api_version":"1.0.0","ticad_version":"0.3.0"}
+//! -> {"id":4,"command":"no.such"}
+//! <- {"id":4,"ok":false,"error":"unknown command 'no.such'"}
+//! ```
+//!
+//! - `id`: any JSON value, repeated in the reply; `null` when absent or unreadable.
+//! - `command`: the ID or alias of a registry command (`docs/commands/released_ids.txt`), or
+//!   `api.version`. The commands are the board's queries and modifications; there is no other way
+//!   in.
+//! - `params`: an object of the command's parameters by name, optional. A number for a length is
+//!   millimetres, whatever the display unit; a string is parsed as in tl and may name a unit
+//!   (`"50mil"`). Numbers, booleans and strings are otherwise themselves; a list is an array
+//!   (points as `[[x,y],...]`); `null` leaves the parameter out.
+//! - A reply has `text` (the command's reply text) when `ok`, and `error` when not. It may have
+//!   `warning`, and `png` (a base64 image, from commands that render).
+//!
+//! A request that cannot be read (not UTF-8, not a JSON object, longer than
+//! [`MAX_REQUEST_BYTES`]) gets an error reply and the connection stays open.
+//!
+//! # Version
+//!
+//! [`API_VERSION`] is the semantic version of this encoding: the major number changes when a
+//! client could break, the minor number when something is added.
+//!
+//! # Threads
+//!
+//! Each connection has a service thread, which does all of its socket reads and writes. Every
+//! command, query or modification, is queued to the board's commit thread as from tl, and the
+//! service thread waits for the reply; the commit thread never waits for a socket.
+
+mod json;
+mod server;
+
+pub use server::{serve, session_token, MAX_REQUEST_BYTES};
+
+/// The semantic version of the API.
+pub const API_VERSION: &str = "1.0.0";
+
+/// The version of ticad that serves the API.
+pub const TICAD_VERSION: &str = env!("CARGO_PKG_VERSION");

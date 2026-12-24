@@ -2,6 +2,7 @@
 
 mod crash;
 mod drc_cmd;
+mod import_cmd;
 
 use std::path::PathBuf;
 use ticad_engine::command::Params;
@@ -14,6 +15,8 @@ USAGE:
   ticad mcp [BOARD] [--http ADDR]   serve MCP over stdio, or streamable HTTP at ADDR/mcp
   ticad info BOARD                  board summary
   ticad drc BOARD [OPTIONS]         run native DRC (--severity, --refill, --parity, --format, --output, --threads; exit 0=clean, 1=violations, 2=error)
+  ticad import FILE -o BOARD [--format F] [--map FILE|k=v,...] [--drop LAYER] [--report FILE]
+                                    translate another tool's board (ticad import --help)
   ticad view BOARD OUT.png [TOKENS] [X Y W H]
                                     render a view
   ticad exec BOARD SCRIPT [OUT]     run a ticad-language script (- = stdin), optionally save OUT;
@@ -49,7 +52,7 @@ USAGE:
                                     frame times in stage-1 format; --check fails if p99 > 33.3 ms
                                     (< 30 fps) or if any tour frame redraws geometry on the UI thread
   ticad exittest views|route [ARGS] live plan exit tests (Phase 2 vision, Phase 3 full re-route)
-  ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl over TCP)
+  ticad serve PORT BOARD            persistent engine on 127.0.0.1:PORT (tl and JSON API)
   ticad send PORT < script.tl       run tl on a serve'd engine; views saved as PNG files
   ticad gui [BOARD]                 GPU user interface (reloads BOARD when it changes on disk)
   ticad gui BOARD --serve PORT      GUI that is also the serve engine: watch `ticad send` edits live
@@ -172,6 +175,7 @@ fn main() {
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
+        Some("import") => std::process::exit(import_cmd::run(&args[1..])),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1], recover);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
@@ -657,7 +661,7 @@ fn bench_latency(args: &[String]) {
         let Some(combined) = combine_gui_latency_runs(&runs) else {
             std::process::exit(1)
         };
-        let text = combined.combined.to_text();
+        let text = combined.to_report_text();
         match flag(args, "--report") {
             Some(out) => {
                 if let Err(e) = std::fs::write(&out, &text) {
@@ -764,6 +768,7 @@ fn bench_fps(args: &[String]) {
         zoom_frames,
         prefer_adapter,
         capture_keyframes: false,
+        ..ticad_ui::fps::FpsConfig::default()
     };
     let (res, quiet_summary) = with_quiet_checked(&wait_args, || match ticad_ui::fps::run_tour(std::path::Path::new(board), &cfg) {
         Ok(r) => {
@@ -1073,6 +1078,7 @@ fn exittest(args: &[String]) {
 
 /// Persistent engine: each connection sends tl text (until EOF); lines run in order and stop at
 /// the first line needing attention, like the streaming harness. Views are written to PNG files.
+/// The same port takes the JSON encoding of the API (`ticad_api`), which needs the session token.
 fn serve(port: &str, board: &str) {
     // The board lives on its commit thread; each request is answered through the handle.
     let h = std::sync::Arc::new(ticad_engine::handle::EngineHandle::spawn(open(board, true)));
@@ -1089,10 +1095,20 @@ fn serve(port: &str, board: &str) {
         .unwrap_or_else(|_| port.to_owned());
     let st = std::sync::Arc::new(ticad_dsl::serve::ServeState::new(&actual_port));
     eprintln!("ticad serve: {board} on 127.0.0.1:{actual_port}  (watch it live: ticad gui --attach {actual_port})");
-    if let Err(err) = ticad_dsl::serve::listen_bound(listener, move |text| {
-        let mut target: &ticad_engine::handle::EngineHandle = &h;
-        ticad_dsl::serve::handle(&mut target, &st, &text)
-    }) {
+    let token = match std::env::var("TICAD_API_TOKEN").ok().filter(|t| !t.is_empty()) {
+        Some(t) => t,
+        None => match ticad_api::session_token() {
+            Ok(t) => {
+                eprintln!("ticad serve: API token {t}");
+                t
+            }
+            Err(err) => {
+                eprintln!("ticad serve: no API token: {err}");
+                std::process::exit(1);
+            }
+        },
+    };
+    if let Err(err) = ticad_api::serve(listener, h, st, token) {
         eprintln!("ticad serve: 127.0.0.1:{actual_port}: {err}");
         std::process::exit(1);
     }

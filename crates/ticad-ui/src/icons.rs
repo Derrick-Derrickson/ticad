@@ -101,6 +101,7 @@ const BUNDLED_SVGS: &[(&str, BundledIcon)] = bundled_icons![
     "via",
     "zone",
     "vertex",
+    "wire-bond",
     "rule-area",
     "length-tuning",
     "flip-board",
