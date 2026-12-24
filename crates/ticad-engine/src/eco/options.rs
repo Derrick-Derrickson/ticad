@@ -1,6 +1,7 @@
 //! Options controlling how `plan_update` compares a netlist against a board snapshot
 //! (REQ_LIB_155, REQ_BRD_201).
 
+use crate::place_auto::pack::ArrangeGroupBy;
 use std::path::PathBuf;
 
 /// How `plan_update` matches netlist components to footprints already on the board.
@@ -38,6 +39,9 @@ pub struct PlanOptions {
     pub transfer_groups: bool,
     /// Apply design block layout positions and orientations from the netlist.
     pub apply_design_blocks: bool,
+    /// How newly added components are kept together when they are spread beside the board
+    /// (REQ_BRD_123). `Auto` groups by room, else sheet, else value.
+    pub group_new_by: ArrangeGroupBy,
 }
 
 impl Default for PlanOptions {
@@ -54,6 +58,7 @@ impl Default for PlanOptions {
             remove_extra_fields: false,
             transfer_groups: false,
             apply_design_blocks: false,
+            group_new_by: ArrangeGroupBy::Auto,
         }
     }
 }

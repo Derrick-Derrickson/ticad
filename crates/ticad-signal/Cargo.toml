@@ -11,6 +11,7 @@ ticad-conn = { path = "../ticad-conn" }
 ticad-core = { path = "../ticad-core" }
 ticad-rules = { path = "../ticad-rules" }
 serde_json = "1"
+toml = "0.8"
 
 [dev-dependencies]
 ticad-sexpr = { path = "../ticad-sexpr" }

@@ -424,6 +424,13 @@ fn invoke_bound_command(state: &mut ShellState, bound_cmd: &str) {
     }
 }
 
+fn selection_is_wire_bonds(state: &ShellState) -> bool {
+    let items = state.editor.selection.items();
+    state.snapshot.as_ref().is_some_and(|snap| {
+        !items.is_empty() && items.iter().all(|u| snap.board.wire_bonds.by_uuid(u).is_some())
+    })
+}
+
 /// Route keyboard events through `Keymap::resolve` with the active focus context,
 /// update the status bar pending-sequence readout in the same frame, invoke resolved
 /// registry commands, and forward unresolved tool keys to the active canvas tool.
@@ -535,6 +542,18 @@ pub fn dispatch_key_events(
         {
             // While an interactive route is active on the canvas, let the route tool handle 'V'
             // (`route.via`) instead of `layer.toggle_pair` which only flips the view layer.
+            Action::ForwardToolKey
+        } else {
+            action
+        };
+        // A preset's Delete command acts at a point; selected wire bonds are deleted by the
+        // select tool instead.
+        let action = if let Action::Command(ref cmd) = action
+            && ctx_kind == Context::Canvas
+            && *key == egui::Key::Delete
+            && cmd == "edit.delete_at"
+            && selection_is_wire_bonds(state)
+        {
             Action::ForwardToolKey
         } else {
             action
