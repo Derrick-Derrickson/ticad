@@ -1,0 +1,18 @@
+//! Vector plots of board layers (ARCH_OUT_005).
+//!
+//! [`plot`] is the one traversal of the board: it drives any [`Plotter`], taking the layer set,
+//! colours and object visibility from the same appearance value as the screen renderer. A format
+//! is a [`PlotFormat`] added to [`Formats::builtin`]; the `plot` output generator and the
+//! `plot.layers` command then offer it.
+
+mod generator;
+pub mod options;
+pub mod plotter;
+pub mod record;
+pub mod traverse;
+
+pub use generator::{plot_files, register, FormatPlotter, Formats, PlotFormat, PlotGenerator};
+pub use options::{BoardAppearance, PlotAppearance, PlotFiles, PlotHook, PlotOptions};
+pub use plotter::{Element, Page, PlotLayer, Plotter, Primitive};
+pub use record::{Call, RecordingPlotter};
+pub use traverse::{plot, plot_layers};

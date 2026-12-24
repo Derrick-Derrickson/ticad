@@ -190,3 +190,4 @@ The work still to do is in [docs/plan](docs/plan), and each open task is a GitHu
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licensed GPL-3.0-or-later.
+Licence notices for libraries linked from outside Cargo are in [third_party/LICENSES.md](third_party/LICENSES.md).

@@ -1,12 +1,13 @@
 //! Wire bond board object (REQ_RUL_220, ARCH_MODEL_003): joins a die pad to a substrate
 //! bond-finger pad by pad UUID, carrying diameter, material, loop profile and net.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ticad_sexpr::Sexpr;
 
 use crate::board::{Board, NetId};
 use crate::ext::{self, ExtError, Value};
+use crate::layer::LayerId;
 use crate::numeric::{parse_length, LengthUnit};
 use crate::store::HasUuid;
 use crate::units::{fmt_mm, Nm, Point};
@@ -145,6 +146,47 @@ impl WireBond {
         let (fi_b, pi_b) = locate_pad(board, &self.finger_pad)?;
         Some((board.footprints[fi_a].pads[pi_a].pos, board.footprints[fi_b].pads[pi_b].pos))
     }
+}
+
+/// Where a wire bond runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BondEnds {
+    pub die: Point,
+    pub finger: Point,
+    /// The outer copper side of the die pad.
+    pub die_layer: LayerId,
+}
+
+/// The ends of every wire bond, in store order; `None` where a pad is missing. It reads the pads
+/// once, so it stays linear for a board with many bonds, and does nothing for a board with none.
+pub fn bond_ends(board: &Board) -> Vec<Option<BondEnds>> {
+    if board.wire_bonds.is_empty() {
+        return Vec::new();
+    }
+    let mut pads: HashMap<&str, Option<(Point, LayerId)>> = board
+        .wire_bonds
+        .iter()
+        .flat_map(|w| [(w.die_pad.as_str(), None), (w.finger_pad.as_str(), None)])
+        .collect();
+    for pad in board.footprints.iter().flat_map(|f| &f.pads) {
+        if let Some(slot) = pads.get_mut(pad.uuid.as_str()) {
+            let layer = if !pad.layers.contains(LayerId::F_CU) && pad.layers.contains(LayerId::B_CU) {
+                LayerId::B_CU
+            } else {
+                LayerId::F_CU
+            };
+            *slot = Some((pad.pos, layer));
+        }
+    }
+    board
+        .wire_bonds
+        .iter()
+        .map(|w| {
+            let (die, die_layer) = pads.get(w.die_pad.as_str()).copied().flatten()?;
+            let (finger, _) = pads.get(w.finger_pad.as_str()).copied().flatten()?;
+            Some(BondEnds { die, finger, die_layer })
+        })
+        .collect()
 }
 
 /// Locate a pad on `board` by its UUID, returning `(footprint_index, pad_index)`.

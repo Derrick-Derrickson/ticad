@@ -353,8 +353,11 @@ impl ViolationsPanel {
         self.last_selection_rev = sel_rev;
 
         let mut next_sel = HashSet::new();
+        // Hash the selection once: `Selection::contains` scans it per row (T3.195).
+        let selected: HashSet<&str> =
+            state.editor.selection.items().iter().map(String::as_str).collect();
         for (idx, row) in self.rows.iter().enumerate() {
-            if state.editor.selection.contains(&row.selection_id) {
+            if selected.contains(row.selection_id.as_str()) {
                 next_sel.insert(idx as RowId);
             }
         }
