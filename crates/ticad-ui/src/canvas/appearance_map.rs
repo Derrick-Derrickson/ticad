@@ -89,6 +89,7 @@ fn to_render_class(c: EditObjectClass) -> RenderObjectClass {
         EditObjectClass::Ratsnest => RenderObjectClass::Ratsnest,
         EditObjectClass::DrcMarker => RenderObjectClass::DrcMarker,
         EditObjectClass::Image => RenderObjectClass::Image,
+        EditObjectClass::WireBond => RenderObjectClass::WireBond,
     }
 }
 
@@ -272,8 +273,20 @@ pub fn map_composite_params(
         push_board_layer(&mut params, layer);
     }
 
-    // Active layer is always drawn last (on top of all other layers).
+    // Active layer is drawn last of the board layers (on top of all other layers).
     push_board_layer(&mut params, active);
+
+    // Wire bonds run above the board; the Wire Bonds object class hides them.
+    if !board.wire_bonds.is_empty() {
+        let order = params.len();
+        params.push(CompositeLayerParam {
+            layer: SceneLayer::WireBonds,
+            color: theme.system.wire_bonds.to_f32_rgba(),
+            opacity: 1.0,
+            visible: true,
+            order,
+        });
+    }
 
     CompositeParams {
         layers: params,
