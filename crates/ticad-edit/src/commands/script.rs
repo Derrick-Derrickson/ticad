@@ -272,6 +272,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     reload.read_only = true;
     let reload_state = state.clone();
     let macro_handle = r.macro_rec();
+    let help_handle = r.help();
     r.register(
         reload,
         Box::new(move |engine, _| {
@@ -280,6 +281,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
                 &reload_state,
                 project.as_deref(),
                 Some(macro_handle.clone()),
+                Some(help_handle.clone()),
             );
             let commands = reg.iter().filter(|s| s.id.starts_with("plugin.")).count();
             engine.set_dispatch(Arc::new(reg));

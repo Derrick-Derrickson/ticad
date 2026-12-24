@@ -69,23 +69,13 @@ fn decode(s: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
-fn git_commit() -> String {
-    let out = std::process::Command::new("git")
-        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "--short=12", "HEAD"])
-        .output();
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
-        _ => "unknown".into(),
-    }
-}
-
 // req: REQ_UI_276
 #[test]
 fn req_ui_276_report_bug_opens_form_prefilled_with_version_info() {
     let (mut e, reg, opened) = engine(commands::registry());
     reg.help().set_gpu("gpu: Test Adapter (Discrete) | driver: test 1.0 | api: Vulkan 1.4");
     reg.help().set_ui_scale(1.5);
-    reg.help().attach_clipboard();
+    reg.help().attach_window();
 
     let block = run(&mut e, "help.version_info").text;
     assert!(opened.lock().unwrap().is_empty(), "help.version_info opens nothing");
@@ -102,8 +92,8 @@ fn req_ui_276_report_bug_opens_form_prefilled_with_version_info() {
     assert!(body.contains(&block), "{body}");
     for want in [
         format!("ticad {}", env!("CARGO_PKG_VERSION")),
-        format!("commit: {}", git_commit()),
-        "built: 2".into(),
+        format!("commit: {}", option_env!("TICAD_BUILD_COMMIT").unwrap_or("unknown")),
+        format!("built: {}", option_env!("TICAD_BUILD_DATE").unwrap_or("unknown")),
         format!("os: {}", ticad_platform::os_info().name),
         "kernel: ".into(),
         "gpu: Test Adapter (Discrete) | driver: test 1.0 | api: Vulkan 1.4".into(),
@@ -119,13 +109,16 @@ fn req_ui_276_report_bug_opens_form_prefilled_with_version_info() {
 
 #[test]
 fn version_info_probes_the_adapter_when_no_front_end_reported_one() {
-    let (mut e, reg, _) = engine(commands::registry());
+    let (mut e, reg, opened) = engine(commands::registry());
     let block = run(&mut e, "help.version_info").text;
     let gpu = block.lines().find(|l| l.starts_with("gpu: ")).expect("a gpu line");
     assert!(gpu.contains("driver: ") || gpu == "gpu: unavailable", "{gpu}");
     assert!(block.contains("ui scale: not available (no window)"), "{block}");
-    // Without a clipboard the reply does not claim to have copied anything.
+    // Without a window (tl, MCP, agents) no browser starts: the reply carries the address and, as
+    // there is no clipboard, does not claim to have copied anything.
     let reply = run(&mut e, "help.report_bug").text;
+    assert!(opened.lock().unwrap().is_empty(), "no browser without a window");
+    assert!(reply.contains(&issue_url(&block)) && reply.contains(&block), "{reply}");
     assert!(!reply.contains("clipboard"), "{reply}");
     assert_eq!(reg.help().take_clipboard(), None);
 }
@@ -176,8 +169,22 @@ fn issue_url_is_encoded_and_bounded() {
 fn report_bug_gives_the_address_when_no_browser_can_be_started() {
     let (mut e, reg, _) = engine(commands::registry());
     reg.help().set_gpu("gpu: unavailable");
+    reg.help().attach_window();
     reg.help().set_opener(|_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
     let r = e.invoke("help.report_bug", Params::new());
     assert!(r.is_error);
     assert!(r.text.contains(ISSUE_URL), "{}", r.text);
+    assert!(r.text.contains("copied to the clipboard"), "{}", r.text);
+    assert!(reg.help().take_clipboard().is_some());
+}
+
+#[test]
+fn the_window_stays_attached_after_a_plugin_reload() {
+    let (mut e, reg, opened) = engine(commands::registry_with(PluginState::new(Vec::new())));
+    reg.help().set_gpu("gpu: unavailable");
+    reg.help().attach_window();
+    run(&mut e, "plugin.reload");
+    run(&mut e, "help.report_bug");
+    assert_eq!(opened.lock().unwrap().len(), 1);
+    assert!(reg.help().take_clipboard().is_some());
 }

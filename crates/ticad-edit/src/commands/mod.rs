@@ -129,7 +129,7 @@ pub fn registry_from_environment() -> Registry {
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
-    build_registry_with_macro(plugins, project, None)
+    build_registry_with_macro(plugins, project, None, None)
 }
 
 /// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] across
@@ -138,8 +138,12 @@ pub(crate) fn build_registry_with_macro(
     plugins: &Arc<script::PluginState>,
     project: Option<&Path>,
     macro_rec: Option<crate::macro_rec::MacroHandle>,
+    help: Option<crate::bug_report::HelpHandle>,
 ) -> Registry {
     let mut reg = Registry::new();
+    if let Some(handle) = help {
+        reg.set_help(handle);
+    }
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }

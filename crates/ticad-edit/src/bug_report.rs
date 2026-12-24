@@ -3,8 +3,12 @@
 //! clipboard. ticad sends nothing itself: the desktop browser does.
 //!
 //! The block holds no board content, path, host name or user name. A front end with a window
-//! reports its graphics adapter, UI scale and clipboard through [`HelpHandle`]; without one the
-//! adapter is probed on first use.
+//! reports its graphics adapter and UI scale through [`HelpHandle`]; without one the adapter is
+//! probed on first use, and `help.report_bug` returns the address and opens no browser, so that
+//! tl, MCP and agent callers cannot open one on the user's desktop.
+//!
+//! The commit and build date are those of `TICAD_BUILD_COMMIT` and `TICAD_BUILD_DATE` when the
+//! crate was compiled, and `unknown` without them.
 
 use crate::commands::script::PluginState;
 use crate::registry::{CommandSpec, Registry};
@@ -28,7 +32,7 @@ struct HelpState {
     opener: Option<Opener>,
     gpu: Option<String>,
     ui_scale: Option<f32>,
-    has_clipboard: bool,
+    has_window: bool,
     clipboard: Option<String>,
 }
 
@@ -58,9 +62,10 @@ impl HelpHandle {
         self.state().ui_scale = Some(scale);
     }
 
-    /// Declare that the front end drains [`Self::take_clipboard`] onto the system clipboard.
-    pub fn attach_clipboard(&self) {
-        self.state().has_clipboard = true;
+    /// Declare a window: its front end drains [`Self::take_clipboard`] onto the system clipboard,
+    /// and `help.report_bug` may open the desktop browser.
+    pub fn attach_window(&self) {
+        self.state().has_window = true;
     }
 
     /// Text a command asked to have copied.
@@ -72,7 +77,8 @@ impl HelpHandle {
         if let Some(line) = &self.state().gpu {
             return line.clone();
         }
-        // Probed without the lock held: it can take a while.
+        // Probed without the lock held: it can take a while. Without a window this creates a GPU
+        // device on the engine thread, so a long-running session blocks once, on the first call.
         let prefer = std::env::var("TICAD_GPU").ok();
         let line = ticad_render::Gpu::new(prefer.as_deref()).map_or_else(|_| "gpu: unavailable".into(), |g| g.startup_summary());
         self.set_gpu(&line);
@@ -135,6 +141,11 @@ fn plugin_lines(plugins: &PluginState, private: &[String]) -> String {
     out
 }
 
+/// A value the build was given, or `unknown`.
+fn built_with(value: Option<&'static str>) -> &'static str {
+    value.filter(|v| !v.is_empty()).unwrap_or("unknown")
+}
+
 fn version_block(help: &HelpHandle, plugins: &PluginState) -> String {
     let private = ticad_platform::private_names();
     let os = ticad_platform::os_info();
@@ -144,8 +155,8 @@ fn version_block(help: &HelpHandle, plugins: &PluginState) -> String {
     format!(
         "ticad {}\ncommit: {}\nbuilt: {}\nos: {} ({} {})\nkernel: {}\n{gpu}\ncpus: {cpus}\nui scale: {scale}\n{}",
         env!("CARGO_PKG_VERSION"),
-        env!("TICAD_COMMIT"),
-        env!("TICAD_BUILD_DATE"),
+        built_with(option_env!("TICAD_BUILD_COMMIT")),
+        built_with(option_env!("TICAD_BUILD_DATE")),
         os.name,
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -211,22 +222,28 @@ pub fn register(r: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Strin
         spec(
             "help.report_bug",
             "Report Bug",
-            "Open a new issue in the desktop browser, pre-filled with the version information.",
+            "Open a new issue in the desktop browser, pre-filled with the version information. Without a window, give its address instead.",
             &["help", "bug", "report", "issue", "problem"],
         ),
         Box::new(move |_: &mut Engine, _| {
             let block = version_block(&help, &plugins);
-            let copied = {
+            let url = issue_url(&block);
+            let has_window = {
                 let mut s = help.state();
-                if s.has_clipboard {
+                if s.has_window {
                     s.clipboard = Some(block.clone());
                 }
-                if s.has_clipboard { " and copied to the clipboard" } else { "" }
+                s.has_window
             };
-            let url = issue_url(&block);
+            if !has_window {
+                return Reply::text(format!("Open this address to report the issue:\n{url}\n\nIt is filled in with the text below.\n\n{block}"));
+            }
             match help.open(&url) {
-                Ok(()) => Reply::text(format!("Opening a new issue in the browser, filled in with the text below{copied}.\n\n{block}")),
-                Err(err) => Reply::error(format!("help.report_bug: cannot start a browser ({}). Open this address:\n{url}", err.kind())),
+                Ok(()) => Reply::text(format!("Opening a new issue in the browser, filled in with the text below and copied to the clipboard.\n\n{block}")),
+                Err(err) => Reply::error(format!(
+                    "help.report_bug: cannot start a browser ({}). The version information is copied to the clipboard. Open this address:\n{url}",
+                    err.kind()
+                )),
             }
         }),
     )

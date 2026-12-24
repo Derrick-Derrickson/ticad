@@ -307,6 +307,11 @@ impl Registry {
         self.help.clone()
     }
 
+    /// Keep the front end's `help.*` handle across a rebuilt registry. Call before registering.
+    pub(crate) fn set_help(&mut self, help: HelpHandle) {
+        self.help = help;
+    }
+
     /// The application theme preference; clone the handle into handlers that change the UI theme.
     pub fn theme(&self) -> ThemeHandle {
         self.theme.clone()
