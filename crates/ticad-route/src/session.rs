@@ -81,7 +81,7 @@ pub struct Route {
 
 static NEXT_ROUTE_REV: AtomicU64 = AtomicU64::new(1);
 
-fn next_route_rev() -> u64 {
+pub(crate) fn next_route_rev() -> u64 {
     NEXT_ROUTE_REV.fetch_add(1, Ordering::Relaxed)
 }
 
