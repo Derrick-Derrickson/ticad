@@ -350,6 +350,13 @@ impl ScreenCatalogue {
             activate: activate_measure_mid_op,
             deactivate: clear_tool_and_selection,
         });
+        entries.push(ScreenEntry {
+            id: "wire_bond",
+            kind: ScreenKind::Tool,
+            title: "Wire Bond",
+            activate: activate_wire_bond_mid_op,
+            deactivate: deactivate_wire_bond,
+        });
 
         // Message bars and canvas violation marker (T2.584)
         entries.push(ScreenEntry {
@@ -868,6 +875,40 @@ fn activate_measure_mid_op(shell: &mut HeadlessShell) {
     );
 }
 
+/// Choose a die pad, so the finger pads of its net are highlighted.
+fn activate_wire_bond_mid_op(shell: &mut HeadlessShell) {
+    activate_tool(shell, "wire_bond");
+    let die = pad_mm(shell, "U1", "1");
+    let die = board_to_egui_pos(shell, die.0, die.1);
+    click(shell, die);
+    let finger = pad_mm(shell, "U2", "1");
+    let finger = board_to_egui_pos(shell, finger.0, finger.1);
+    send_pointer_move(shell, finger);
+    let tool = shell.shell.state.editor.active_tool().expect("wire bond tool active");
+    assert!(
+        tool.operation_in_progress() && !preview_shows_error(shell),
+        "a die pad must be chosen"
+    );
+}
+
+/// Leave the tool with the pointer off the finger pad, so the next screen shows no hover
+/// readout for it.
+fn deactivate_wire_bond(shell: &mut HeadlessShell) {
+    clear_tool_and_selection(shell);
+    let empty = board_to_egui_pos(shell, 45.0, 35.0);
+    send_pointer_move(shell, empty);
+}
+
+/// Bond a die pad to a pad of another net.
+fn reject_wire_bond(shell: &mut HeadlessShell) {
+    activate_wire_bond_mid_op(shell);
+    let other = pad_mm(shell, "U2", "2");
+    let other = board_to_egui_pos(shell, other.0, other.1);
+    send_pointer_move(shell, other);
+    click(shell, other);
+    expect_error_preview(shell);
+}
+
 // ---------------------------------------------------------------------------
 // The full screen list
 // ---------------------------------------------------------------------------
@@ -968,6 +1009,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "draw" => tool!("draw.rs", "T5.075"),
         "vertex" => tool!("vertex.rs", "T5.075"),
         "measure" => tool!("measure.rs", "T5.075"),
+        "wire_bond" => tool!("wire_bond.rs", "T5.075"),
         _ if id.starts_with("preferences.") => ui!("dialogs/preferences.rs", "T5.068"),
         _ if id.starts_with("board_setup.") => ui!("dialogs/board_setup.rs", "T5.069"),
         "shortcuts.panel" | "shortcuts.text_field" => ui!("dialogs/shortcuts.rs", "T5.068"),
@@ -1269,7 +1311,7 @@ fn click(shell: &mut HeadlessShell, pos: egui::Pos2) {
     send_pointer_button(shell, pos, false);
 }
 
-/// Whether the active tool's preview draws anything in its error red.
+/// Whether the active tool's preview draws anything in its error red or the canvas error token.
 fn preview_shows_error(shell: &HeadlessShell) -> bool {
     use ticad_edit::tool::OverlayPrimitive as P;
     let Some(tool) = shell.shell.state.editor.active_tool() else {
@@ -1286,7 +1328,10 @@ fn preview_shows_error(shell: &HeadlessShell) -> bool {
             | P::Marker { color, .. }
             | P::Text { color, .. } => color,
         };
-        color.r >= 200 && color.g < 100 && color.b < 100
+        // The canvas error token, which the canvas draws in the theme's error colour, or a
+        // tool's own red.
+        *color == ticad_edit::tool::OverlayColor::CANVAS_ERROR
+            || (color.r >= 200 && color.g < 100 && color.b < 100)
     })
 }
 
@@ -1368,6 +1413,7 @@ fn rejected_state(tool: &str) -> Option<fn(&mut HeadlessShell)> {
         "draw" => reject_draw,
         "move" => reject_move,
         "vertex" => reject_vertex,
+        "wire_bond" => reject_wire_bond,
         _ => return None,
     })
 }
@@ -1638,6 +1684,13 @@ fn settle(shell: &mut HeadlessShell) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    // The hover card appears once the pointer has rested for its delay of wall-clock time, so
+    // whether a slow run shows it is chance. Restart that wait: no screen shows the card.
+    shell
+        .shell
+        .state
+        .hover_tracker
+        .with_lock(|t| t.last_move_at = std::time::Instant::now());
     for time in [1_000_000, 1_001_000] {
         set_time(time);
         shell.render_frame(Duration::from_millis(time));
