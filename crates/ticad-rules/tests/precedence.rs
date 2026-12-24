@@ -42,6 +42,7 @@ fn pad(net: NetId, clearance: Option<Nm>, mask_margin: Option<Nm>) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: "p-1".into(),
     }

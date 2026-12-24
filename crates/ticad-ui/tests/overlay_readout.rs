@@ -93,6 +93,7 @@ fn make_board_with_track_and_pad() -> Board {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: FabProperty::default(),
         uuid: "pad-1".to_owned(),
     };

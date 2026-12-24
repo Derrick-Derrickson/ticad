@@ -63,6 +63,7 @@ fn smd_pad(number: &str, pos: Point, net: NetId, uuid: &str) -> Pad {
         pin_function: None,
         pin_type: None,
         pad_to_die: None,
+        pad_to_die_delay: None,
         fab_property: Default::default(),
         uuid: uuid.into(),
     }

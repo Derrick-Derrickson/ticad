@@ -2,4 +2,5 @@
 
 pub mod cleanup;
 pub mod fillet;
+pub mod teardrop;
 pub mod unroute;

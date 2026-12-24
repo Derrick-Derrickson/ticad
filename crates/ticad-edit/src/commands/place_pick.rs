@@ -2,6 +2,7 @@
 //! `place.unplaced`, `place.pick`, `place.find`
 //! (T2.550, REQ_BRD_086, REQ_BRD_087).
 
+use super::lib_recent::noting_placed;
 use crate::tools::place::{
     is_unplaced_on_board, unplaced_components, PlaceAttachHandle, PlaceAttachRequest,
 };
@@ -117,10 +118,12 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 .iter()
                 .map(|entry| {
                     format!(
-                        "{}\t{}\t{}",
+                        "{}\t{}\t{}\t{}\t{}",
                         entry.reference,
-                        entry.lib_id,
-                        entry.kind.label()
+                        entry.value,
+                        entry.footprint,
+                        entry.sheet,
+                        entry.reason.label()
                     )
                 })
                 .collect();
@@ -132,6 +135,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let sel_pick = r.selection();
     let view_pick = r.view();
     let attach_pick = r.place_attach();
+    let user_pick = r.user_libraries();
+    let prefs_pick = r.prefs();
     let mut s = CommandSpec::new("place.pick", "Pick Unplaced Component");
     s.description =
         "Attach an unplaced component or pending netlist addition to the cursor in the move tool."
@@ -177,7 +182,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                         Err(err) => return fail_status(&view_pick, err.0),
                     }
                 };
-                let uuid = match e.apply_pending_footprint(reference, target) {
+                let placed = noting_placed(&user_pick, &prefs_pick, e, |e| e.apply_pending_footprint(reference, target));
+                let uuid = match placed {
                     Ok(u) => u,
                     Err(err) => return fail_status(&view_pick, err.0),
                 };

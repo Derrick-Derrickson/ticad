@@ -76,6 +76,13 @@ pub struct SystemColors {
     pub non_plated_holes: Color,
     #[serde(with = "hex_color")]
     pub origin: Color,
+    /// Wire bonds. A user theme saved before they existed takes the default.
+    #[serde(with = "hex_color", default = "default_wire_bonds_color")]
+    pub wire_bonds: Color,
+}
+
+fn default_wire_bonds_color() -> Color {
+    CanvasTheme::standard_dark().system.wire_bonds
 }
 
 /// Colours for canvas overlays (cursor, grid, selection, ratsnest, markers).
