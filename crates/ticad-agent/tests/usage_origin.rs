@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use ticad_agent::model::{Event, Model, Scripted, Usage};
 use ticad_agent::{Agent, AgentConfig};
-use ticad_edit::prefs::{PrefValue, SettingDef};
+use ticad_edit::prefs::PrefValue;
 use ticad_edit::{Registry, UsageHandle};
 use ticad_engine::handle::EngineHandle;
 use ticad_engine::Engine;
@@ -33,20 +33,6 @@ impl Model for ToolCall {
 /// An opted-in registry that keeps its records in memory, and an engine dispatching to it.
 fn opted_in() -> (Arc<Registry>, Engine) {
     let reg = ticad_edit::commands::registry();
-    reg.prefs()
-        .register_schema(|s| {
-            if s.get("usage.send").is_none() {
-                s.register(SettingDef::new(
-                    "usage.send",
-                    "Data Collection",
-                    "Send usage data",
-                    "Send anonymous usage data.",
-                    PrefValue::Bool(false),
-                ))
-                .unwrap();
-            }
-        })
-        .unwrap();
     reg.prefs().set("usage.send", PrefValue::Bool(true)).unwrap();
     let reg = Arc::new(reg);
     let mut e = Engine::new();

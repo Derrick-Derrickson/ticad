@@ -9,6 +9,7 @@
 //! the commit path does not wait for the disk.
 
 use crate::prefs::{PrefValue, PrefsHandle};
+use crate::prefs_network::PREF_USAGE_SEND;
 use crate::registry::{CommandSpec, Registry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -21,10 +22,6 @@ use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 use ticad_engine::invocation::Origin;
 use ticad_engine::Reply;
-
-/// The preference that opts in. It is off until the user turns it on, and a registry that does
-/// not know it counts as off.
-pub const PREF_USAGE_SEND: &str = "usage.send";
 
 /// Version of the record layout.
 pub const USAGE_SCHEMA_VERSION: u32 = 1;
@@ -301,7 +298,8 @@ impl UsageHandle {
     }
 }
 
-/// Whether the user has opted in.
+/// Whether the user has opted in. The preference is off until the user turns it on, and a
+/// registry that does not know it counts as off.
 pub(crate) fn opted_in(prefs: &PrefsHandle) -> bool {
     prefs.get(PREF_USAGE_SEND) == Some(PrefValue::Bool(true))
 }

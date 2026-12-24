@@ -3,7 +3,7 @@
 use serde_json::Value as Json;
 use std::path::{Path, PathBuf};
 use ticad_edit::commands::registry;
-use ticad_edit::prefs::{PrefValue, SettingDef};
+use ticad_edit::prefs::PrefValue;
 use ticad_edit::{CommandSpec, Registry, UsageRecord};
 use ticad_engine::command::Params;
 use ticad_engine::handle::EngineHandle;
@@ -29,23 +29,9 @@ impl Drop for TempDir {
     }
 }
 
-/// The standard registry, recording into `file`, with `usage.send` known and off.
+/// The standard registry, recording into `file`, with `usage.send` at its default, off.
 fn recording(file: &Path) -> Registry {
     let reg = registry();
-    reg.prefs()
-        .register_schema(|s| {
-            if s.get("usage.send").is_none() {
-                s.register(SettingDef::new(
-                    "usage.send",
-                    "Data Collection",
-                    "Send usage data",
-                    "Send anonymous usage data.",
-                    PrefValue::Bool(false),
-                ))
-                .unwrap();
-            }
-        })
-        .unwrap();
     reg.usage().attach(file.to_owned());
     reg
 }
@@ -90,9 +76,12 @@ fn req_ui_275_nothing_recorded_while_opted_out() {
     let mut engine = Engine::new();
 
     // A registry that does not know the preference counts as opted out.
-    let unknown = registry();
+    let mut unknown = Registry::new();
+    ticad_edit::usage::register(&mut unknown).unwrap();
+    unknown.register(CommandSpec::new("edit.undo", "Undo"), Box::new(|_, _| Reply::text("ok"))).unwrap();
+    assert!(unknown.prefs().get("usage.send").is_none());
     unknown.usage().attach(file.clone());
-    assert!(!run(&unknown, &mut engine, "macro.record", Params::new()).is_error);
+    assert!(!run(&unknown, &mut engine, "edit.undo", Params::new()).is_error);
     assert!(unknown.usage().records().is_empty());
 
     let reg = recording(&file);
