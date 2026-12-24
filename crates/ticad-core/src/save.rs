@@ -1859,6 +1859,7 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         a.padstack.extra != c.padstack.extra
             || a.padstack.protection != c.padstack.protection
             || a.padstack.test_point != c.padstack.test_point
+            || a.padstack.sizing != c.padstack.sizing
             || a.fab_property != c.fab_property
     }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);

@@ -285,7 +285,7 @@ enum Cover {
 /// Each field of a padstack, checked against the table of its owner `T` (a pad or a via). The
 /// padstack fields are shared by both, so each one has the same property name on either.
 fn check_padstack<T: Reflect>(ps: &Padstack) {
-    let Padstack { uuid: _, mode: _, layers: _, extra: _, back_drill: _, post_machining: _, protection: _, test_point: _ } = ps;
+    let Padstack { uuid: _, mode: _, layers: _, extra: _, back_drill: _, post_machining: _, protection: _, test_point: _, sizing: _ } = ps;
     let fields: &[(&str, Cover)] = &[
         ("mode", Cover::Prop("Padstack_Mode")),
         ("layers", Cover::Prop("Layer_Size")),
@@ -296,9 +296,10 @@ fn check_padstack<T: Reflect>(ps: &Padstack) {
         ("post_machining.bottom", Cover::Prop("Post_Machining_Bottom")),
         ("protection", Cover::Exempt("via protection is REQ_LIB_015, stage 4")),
         ("test_point", Cover::Prop("Test_Point")),
+        ("sizing", Cover::Exempt("set as an expression through the dimension's own property (REQ_LIB_035)")),
         ("uuid", Cover::Exempt("the padstack's identity belongs to its owner, not set by the user")),
     ];
-    assert_eq!(fields.len(), 10, "every Padstack field is listed");
+    assert_eq!(fields.len(), 11, "every Padstack field is listed");
     for (field, cover) in fields {
         match cover {
             Cover::Prop(p) => assert!(T::property(p).is_some(), "padstack field {field}: {} has no property {p}", std::any::type_name::<T>()),

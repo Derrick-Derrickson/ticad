@@ -1466,6 +1466,7 @@ pub fn flip_footprint_in_place(f: &mut Footprint, axis: FlipAxis, pairs: &LayerP
                 xf.shape(&mut s.shape);
             }
         }
+        p.padstack.map_sizing_layers(|d| d.on_layer(|l| xf.layer(l)));
         p.unused.zone_connections = xf.layers(p.unused.zone_connections);
     }
     for g in &mut f.graphics {

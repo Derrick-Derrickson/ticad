@@ -1244,6 +1244,7 @@ mod grow_tests {
             post_machining: vec![],
             protection: Default::default(),
             test_point: None,
+            sizing: Default::default(),
         };
         let front = grow_pad(&pad, copper_of(LayerId::F_MASK), 0);
         assert_eq!((front.shape.clone(), front.size), (PadShape::Circle, (2 * MM, 2 * MM)));
