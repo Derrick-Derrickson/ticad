@@ -43,7 +43,7 @@ Capacitance = "farads"
 | `version` | yes | The format version, `1`. |
 | `name` | yes | The library's name. |
 | `source.kind` | yes | The connector: `sqlite`. |
-| `source.path` | yes | The database file. A relative path starts at the configuration file's directory. |
+| `source.path` | yes | The database file. A relative path starts at the configuration file's directory. A `file:` URI is refused. |
 | `table` | yes | One `[[table]]` block for each kind of component. |
 
 A key ticad does not know is an error, so that a misspelled key is not silently ignored.

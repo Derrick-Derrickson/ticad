@@ -28,7 +28,8 @@ fn connect(path: &Path) -> Result<Connection, DatabaseError> {
         path: path.to_owned(),
         message: e.to_string(),
     };
-    // No SQLITE_OPEN_CREATE and no SQLITE_OPEN_URI: the path is only ever an existing file.
+    // No SQLITE_OPEN_CREATE: a missing file is an error. The bundled SQLite reads a name that
+    // starts with `file:` as a URI even without SQLITE_OPEN_URI, so `LibraryConfig` refuses one.
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let db = Connection::open_with_flags(path, flags).map_err(error)?;
     db.busy_timeout(BUSY_TIMEOUT).map_err(error)?;
@@ -156,6 +157,10 @@ impl SqlSource {
             sql.push_str(&conditions.join(" AND "));
         }
         sql.push_str(&format!(" ORDER BY {}", quote(&t.key)));
+        // Rows that share a key are ordered by the result columns, so the order never varies.
+        for n in 1..=columns.len() {
+            sql.push_str(&format!(", {n} COLLATE BINARY"));
+        }
         if let Some(limit) = limit {
             // SQLite integers are signed 64-bit.
             let limit = i64::try_from(limit).unwrap_or(i64::MAX);

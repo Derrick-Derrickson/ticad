@@ -135,7 +135,8 @@ pub struct RecordFilter {
 pub trait ComponentSource: Send + Sync {
     /// The table names, in configuration order.
     fn tables(&self) -> Result<Vec<String>, DatabaseError>;
-    /// The records of `table` that pass `filter`, ordered by key.
+    /// The records of `table` that pass `filter`, ordered by key. Rows that share a key have a
+    /// fixed order too.
     fn records(
         &self,
         table: &str,
@@ -205,6 +206,13 @@ impl LibraryConfig {
             return Err(format!(
                 "version {} is not supported (this ticad reads version {CONFIG_VERSION})",
                 self.version
+            ));
+        }
+        let SourceConfig::Sqlite { path } = &self.source;
+        if path.as_os_str().as_encoded_bytes().starts_with(b"file:") {
+            return Err(format!(
+                "`source.path` `{}` is a URI: give the path of the database file",
+                path.display()
             ));
         }
         let mut names = BTreeSet::new();

@@ -182,6 +182,24 @@ fn database_generated_columns_map_and_matches_are_exact() {
 }
 
 #[test]
+fn database_rows_that_share_a_key_have_a_fixed_order() {
+    let (dir, path) = fixture("order", CONFIG);
+    let db = Connection::open(dir.0.join("parts.sqlite")).unwrap();
+    db.execute_batch(
+        "INSERT INTO capacitor_rows VALUES ('C1', 'C-B', NULL, NULL, '2n');
+         INSERT INTO capacitor_rows VALUES ('C1', 'C-A', NULL, NULL, '2n');
+         INSERT INTO capacitor_rows VALUES ('C1', 'C-A', NULL, NULL, '1n');",
+    )
+    .unwrap();
+    db.close().unwrap();
+    let source = open(&path).unwrap();
+    let records = source.records("Capacitors", &RecordFilter::default()).unwrap();
+    let rows: Vec<_> =
+        records.iter().map(|r| (r.part_number.as_str(), r.parameters[0].1.as_str())).collect();
+    assert_eq!(rows, [("C-100N", "100n"), ("C-A", "1n"), ("C-A", "2n"), ("C-B", "2n")]);
+}
+
+#[test]
 fn database_library_config_maps_columns() {
     let (dir, path) = fixture("config", CONFIG);
     let config = LibraryConfig::load(&path).unwrap();
@@ -205,6 +223,7 @@ fn database_library_config_maps_columns() {
         (CONFIG.replace("name = \"Capacitors\"", "name = \"Resistors\""), "Resistors"),
         (CONFIG.replace("footprint_name = \"fp_name\"", ""), "footprint_name"),
         (CONFIG.replace("footprint = \"footprint\"", "footprint = \"footprint\"\nfootprint_name = \"mpn\""), "footprint"),
+        (CONFIG.replace("\"parts.sqlite\"", "\"file:parts.sqlite\""), "file:parts.sqlite"),
     ] {
         std::fs::write(&path, bad).unwrap();
         let message = LibraryConfig::load(&path).unwrap_err().to_string();
