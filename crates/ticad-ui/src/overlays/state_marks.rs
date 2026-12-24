@@ -34,10 +34,30 @@ const NOT_FITTED_CROSS_PATTERN: StrokePattern = StrokePattern::Dashed {
 const NOT_FITTED_BORDER_PATTERN: StrokePattern = StrokePattern::Dotted { step_px: 4.0 };
 const NOT_FITTED_DIM_FILL: [u8; 4] = [32, 34, 38, 128];
 
+#[derive(Clone, PartialEq)]
+struct StateMarksWorkerKey {
+    rev: u64,
+    board_ptr: usize,
+    max_marks: usize,
+    center_mm: (u64, u64),
+    size_mm: (u64, u64),
+    px: (u32, u32),
+    layers: Vec<SceneLayer>,
+}
+
 /// Overlay provider emitting lock marks and active-variant not-fitted component marks.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct StateMarksProvider {
     max_marks: usize,
+    worker: std::sync::Arc<crate::overlays::OverlayWorker<StateMarksWorkerKey>>,
+}
+
+impl std::fmt::Debug for StateMarksProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StateMarksProvider")
+            .field("max_marks", &self.max_marks)
+            .finish()
+    }
 }
 
 impl Default for StateMarksProvider {
@@ -51,6 +71,7 @@ impl StateMarksProvider {
     pub fn new() -> Self {
         Self {
             max_marks: DEFAULT_MAX_MARKS,
+            worker: std::sync::Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -62,6 +83,14 @@ impl StateMarksProvider {
 }
 
 impl OverlayProvider for StateMarksProvider {
+    fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.worker.set_wake(wake);
+    }
+
+    fn is_pending(&self) -> bool {
+        self.worker.is_pending()
+    }
+
     fn build(
         &self,
         snapshot: &Snapshot,
@@ -78,18 +107,71 @@ impl OverlayProvider for StateMarksProvider {
         }
 
         let board = &snapshot.board;
-        let active_variant = board.active_variant();
-        let copper = board.copper_stack();
-        let lock_color: OverlayColor = OverlayToken::Warning.into();
-        let nf_stroke: OverlayColor = OverlayToken::Error.into();
-        let nf_fill: OverlayColor = NOT_FITTED_DIM_FILL.into();
+        let total_items = board.footprints.len()
+            + board.tracks.len()
+            + board.vias.len()
+            + board.zones.len()
+            + board.graphics.len();
 
-        let mut marked = 0usize;
+        if total_items <= 1024 {
+            emit_state_marks_sync(board, view, bounds, mm_per_px, self.max_marks, out, true);
+            return;
+        }
 
-        for fp in board.footprints.iter() {
-            if marked >= self.max_marks {
-                return;
-            }
+        let key = StateMarksWorkerKey {
+            rev: snapshot.rev,
+            board_ptr: std::sync::Arc::as_ptr(board) as usize,
+            max_marks: self.max_marks,
+            center_mm: (view.center_mm.0.to_bits(), view.center_mm.1.to_bits()),
+            size_mm: (view.size_mm.0.to_bits(), view.size_mm.1.to_bits()),
+            px: view.px,
+            layers: view.layers.iter().map(|(l, _)| *l).collect(),
+        };
+        let board_arc = std::sync::Arc::clone(board);
+        let view_clone = view.clone();
+        let max_marks = self.max_marks;
+        if let Some(cached) = self.worker.get_or_request(key, move || {
+            let mut list = OverlayList::new();
+            emit_state_marks_sync(
+                &board_arc,
+                &view_clone,
+                bounds,
+                mm_per_px,
+                max_marks,
+                &mut list,
+                false,
+            );
+            list
+        }) {
+            out.primitives.extend(cached.primitives);
+        }
+    }
+}
+
+fn emit_state_marks_sync(
+    board: &ticad_model::Board,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    mm_per_px: f64,
+    max_marks: usize,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) {
+    let active_variant = board.active_variant();
+    let copper = board.copper_stack();
+    let lock_color: OverlayColor = OverlayToken::Warning.into();
+    let nf_stroke: OverlayColor = OverlayToken::Error.into();
+    let nf_fill: OverlayColor = NOT_FITTED_DIM_FILL.into();
+
+    let mut marked = 0usize;
+
+    for fp in board.footprints.iter() {
+        if marked >= max_marks {
+            return;
+        }
+        if record_ui_visits {
+            crate::latency::record_ui_item_visit(1);
+        }
             let fitted = active_variant
                 .and_then(|v| v.overlay.get(&fp.uuid))
                 .and_then(|o| o.fitted)
@@ -157,8 +239,11 @@ impl OverlayProvider for StateMarksProvider {
         }
 
         for trk in board.tracks.iter() {
-            if marked >= self.max_marks {
+            if marked >= max_marks {
                 return;
+            }
+            if record_ui_visits {
+                crate::latency::record_ui_item_visit(1);
             }
             if !(trk.locked || board.locks.contains(&trk.uuid)) || !layer_visible(view, trk.layer) {
                 continue;
@@ -205,8 +290,11 @@ impl OverlayProvider for StateMarksProvider {
         }
 
         for via in board.vias.iter() {
-            if marked >= self.max_marks {
+            if marked >= max_marks {
                 return;
+            }
+            if record_ui_visits {
+                crate::latency::record_ui_item_visit(1);
             }
             if !(via.locked || board.locks.contains(&via.uuid))
                 || !via_visible(view, &copper, via.layers)
@@ -239,8 +327,11 @@ impl OverlayProvider for StateMarksProvider {
         }
 
         for zone in board.zones.iter() {
-            if marked >= self.max_marks {
+            if marked >= max_marks {
                 return;
+            }
+            if record_ui_visits {
+                crate::latency::record_ui_item_visit(1);
             }
             let Some(outer) = zone.outline.first() else {
                 continue;
@@ -275,8 +366,11 @@ impl OverlayProvider for StateMarksProvider {
         }
 
         for g in board.graphics.iter() {
-            if marked >= self.max_marks {
+            if marked >= max_marks {
                 return;
+            }
+            if record_ui_visits {
+                crate::latency::record_ui_item_visit(1);
             }
             if !board.locks.contains(&g.uuid) || !layer_visible(view, g.layer) {
                 continue;
@@ -305,7 +399,7 @@ impl OverlayProvider for StateMarksProvider {
             marked += 1;
         }
     }
-}
+
 
 fn view_bounds_mm(view: &View) -> Option<(f64, f64, f64, f64)> {
     if !view.size_mm.0.is_finite()
