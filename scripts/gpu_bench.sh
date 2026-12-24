@@ -1,8 +1,9 @@
 #!/bin/sh
-# REQ_UI_253 large-board pan/zoom frame-rate check (T2.127): runs `ticad bench fps` on the
+# REQ_UI_253 large-board pan/zoom frame-rate check (T2.127, T3.196): runs `ticad bench fps` on the
 # default reference board (>= 20,000 components, >= 200,000 track segments, >= 50 layers) on
 # every hardware GPU (RTX 4070 Ti and RTX 4070 on the GPU machine) under the stage 1
-# quiet-machine wait (`--wait-quiet`, `--require-gpu`).
+# quiet-machine wait (`--wait-quiet`, `--require-gpu`), checking 30 fps, `geom 0`, and the
+# cache-crossing zoom re-render bound.
 # Usage: scripts/gpu_bench.sh [BOARD] [OUT_DIR]
 #   BOARD defaults to target/refboard.kicad_pcb (generated when missing; never committed).
 #   OUT_DIR receives per-GPU reports and quiet.json (default target/gpu-bench-report).
