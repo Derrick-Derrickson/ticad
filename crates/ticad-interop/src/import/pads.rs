@@ -6,19 +6,22 @@
 //! has Y up, the board model Y down. Part decals are read by [`crate::lib_pads`].
 //!
 //! Sections read: `*PCB*`, `*MISC*` (layers, net classes, rule sets), `*PARTDECAL*`,
-//! `*PARTTYPE*`, `*PARTS*`, `*VIA*`, `*LINES*`, `*TEXT*`, `*NET*` and `*ROUTE*` (`*SIGNAL*`
+//! `*PARTTYPE*`, `*PART*`, `*VIA*`, `*LINES*`, `*TEXT*`, `*NET*` and `*ROUTE*` (`*SIGNAL*`
 //! records) and `*POUR*`. Other sections, and records of these sections that are not understood,
-//! are listed in the [`ImportReport`] with their section and line. Of `*MISC*`, the blocks other
-//! than layers, net classes and rule sets (settings and dictionaries) are passed over.
+//! are listed in the [`ImportReport`] with their section and line. The part labels and the blocks
+//! of `*MISC*` other than layers, net classes and rule sets get one report entry each.
 //!
 //! Records as read, beyond the decals:
 //!
 //! * A part: `REF PARTTYPE[@DECAL] X Y ORI GLUE MIRROR [ALT ...]`. A mirrored part (`M`) is on
-//!   the bottom: it is mirrored left to right, then turned by `ORI`.
+//!   the bottom: it is mirrored left to right, then turned by `ORI` clockwise (`ORI` is as seen from
+//!   the bottom).
 //! * A route corner: `X Y LAYER WIDTH FLAGS [VIA] [CW|CCW]`. Layer and width are those of the
 //!   segment that starts at the corner; layer 65 is unrouted. A `CW` or `CCW` corner is the
 //!   centre of an arc from the corner before it to the corner after it.
-//! * A drawing item: `NAME TYPE X Y PIECES [TEXTS] [SIGNAL]`, its pieces relative to `X Y`. A
+//! * A pour piece has one line more for each arc, `X Y BEGIN SWEEP`, the centre of the arc.
+//! * A drawing item: `NAME TYPE X Y PIECES [TEXTS] [SIGNAL]`, its pieces relative to `X Y` and
+//!   followed by its texts. A
 //!   pour item: `NAME TYPE X Y PIECES FLAGS [OWNER SIGNAL [HATCHGRID HATCHRAD PRIORITY]]`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -81,6 +84,12 @@ const MAX_COPPER: i64 = 32;
 /// The deepest `{ }` nesting of `*MISC*` that is read.
 const MAX_DEPTH: usize = 64;
 
+/// The section names of a board file.
+const SECTIONS: [&str; 17] = [
+    "PCB", "REUSE", "TEXT", "LINES", "CLUSTER", "VIA", "PARTDECAL", "PARTTYPE", "PART", "CONN", "NET", "ROUTE",
+    "POUR", "JUMPER", "TESTPOINT", "MISC", "END",
+];
+
 type Line<'a> = (usize, &'a str);
 
 struct Section<'a> {
@@ -118,9 +127,10 @@ fn split_sections(src: &str) -> Vec<Section<'_>> {
         if line.is_empty() || line.starts_with("*REMARK*") {
             continue;
         }
+        // Only known names start a section: a board text such as `*NOTE*` does not.
         let header = line.strip_prefix('*').and_then(|l| l.split_once('*')).map(|(n, _)| n);
-        match header {
-            Some(name) if name != "SIGNAL" => {
+        match header.filter(|n| SECTIONS.contains(n)) {
+            Some(name) => {
                 out.push(Section { name: name.to_owned(), line: i + 1, lines: Vec::new() });
             }
             _ => {
@@ -236,7 +246,11 @@ impl Piece {
         v.get(i).copied().unwrap_or(0.0)
     }
     fn level(&self) -> i64 {
-        self.ints().last().map_or(0, |v| *v as i64)
+        let v = self.ints();
+        // The pieces of a dimension are WIDTH LEVEL FLAGS.
+        let dimension = matches!(self.kind.as_str(), "BASPNT" | "ARWLN1" | "ARWLN2" | "ARWHD1" | "ARWHD2" | "EXTLN1" | "EXTLN2");
+        let level = if dimension { v.get(1) } else { v.last() };
+        level.map_or(0, |v| *v as i64)
     }
     fn circle(&self) -> bool {
         self.kind.ends_with("CIR") || self.kind == "CIRCLE" || self.kind == "BRDCCO"
@@ -257,10 +271,11 @@ fn polar(c: (f64, f64), r: f64, deg: f64) -> (f64, f64) {
     (c.0 + r * a.cos(), c.1 + r * a.sin())
 }
 
-/// The segments of a piece placed at `at`, in file units with Y up.
-fn segments(piece: &Piece, at: (f64, f64)) -> Vec<Seg> {
+/// The segments of a piece placed at `at`, in file units with Y up. An arc that ends within
+/// `gap` of the next corner ends on it: the file rounds its centre.
+fn segments(piece: &Piece, at: (f64, f64), gap: f64) -> Vec<Seg> {
     let mv = |p: (f64, f64)| (p.0 + at.0, p.1 + at.1);
-    let near = |a: (f64, f64), b: (f64, f64), r: f64| (a.0 - b.0).hypot(a.1 - b.1) <= r.abs() * 1e-3;
+    let near = |a: (f64, f64), b: (f64, f64), r: f64| (a.0 - b.0).hypot(a.1 - b.1) <= (r.abs() * 1e-3).max(gap);
     let mut out = Vec::new();
     let mut last: Option<(f64, f64)> = None;
     for (i, c) in piece.corners.iter().enumerate() {
@@ -292,16 +307,33 @@ fn segments(piece: &Piece, at: (f64, f64)) -> Vec<Seg> {
     out
 }
 
-fn read_piece(cur: &mut Cursor<'_, '_>) -> Result<Piece, String> {
+/// A piece and its corners. A pour piece (`TYPE CORNERS ARCS WIDTH LEVEL`) has one more line for
+/// each arc, `X Y BEGIN SWEEP`: the centre of an arc from the corner before it, in tenths of a
+/// degree.
+fn read_piece(cur: &mut Cursor<'_, '_>, pour: bool) -> Result<Piece, String> {
     let (line, t, _) = cur.next().ok_or("a piece is cut off by the end of its section")?;
     let count = t.get(1).and_then(|c| c.parse::<usize>().ok()).ok_or_else(|| format!("line {line}: expected a piece (TYPE CORNERS ...)"))?;
-    let mut corners = Vec::new();
-    for _ in 0..count {
+    let arcs = if pour { t.get(2).and_then(|a| a.parse::<usize>().ok()).unwrap_or(0) } else { 0 };
+    let mut corners: Vec<Corner> = Vec::new();
+    for _ in 0..count.saturating_add(arcs) {
+        // A dimension's base point may come without its corner lines.
+        if t[0] == "BASPNT" && !cur.lines.get(cur.at).is_some_and(|(_, l)| l.split_whitespace().next().is_some_and(is_number)) {
+            break;
+        }
         let (ln, c, _) = cur.next().ok_or_else(|| format!("line {line}: the piece is cut off by the end of its section"))?;
         if c.len() < 2 {
             return Err(format!("line {ln}: a corner needs x and y"));
         }
         let p = (number(c[0], ln)?, number(c[1], ln)?);
+        if let Some(from) = corners.last().map(|l| l.p)
+            && pour
+            && c.len() == 4
+        {
+            let r = (from.0 - p.0).hypot(from.1 - p.1);
+            let arc = Some((number(c[2], ln)? / 10.0, number(c[3], ln)? / 10.0, p, r));
+            corners.push(Corner { p: from, arc });
+            continue;
+        }
         let arc = if c.len() >= 8 && c[2..8].iter().all(|s| is_number(s)) {
             let v = c[2..8].iter().map(|s| number(s, ln)).collect::<Result<Vec<_>, _>>()?;
             let centre = ((v[2] + v[4]) / 2.0, (v[3] + v[5]) / 2.0);
@@ -324,6 +356,8 @@ struct Ctx<'a> {
     uuid: u64,
     /// PADS copper layer number to board layer; `None` for a dropped layer.
     copper: BTreeMap<i64, Option<LayerId>>,
+    /// The board layer of a non-copper PADS level, from its `LAYER_TYPE` and name.
+    typed: BTreeMap<i64, LayerId>,
     /// Names of the non-copper PADS levels.
     names: BTreeMap<i64, String>,
     map: LayerMap,
@@ -360,6 +394,11 @@ impl Ctx<'_> {
         (v * self.scale).round() as Nm
     }
 
+    /// The rounding of an arc end that is closed, 20 um in file units.
+    fn gap(&self) -> f64 {
+        20_000.0 / self.scale
+    }
+
     fn pt(&self, p: (f64, f64)) -> Point {
         Point::new(self.len(p.0), -self.len(p.1))
     }
@@ -381,6 +420,9 @@ impl Ctx<'_> {
         }
         if let Some(m) = self.names.get(&n).and_then(|name| self.map.get(name)) {
             return m;
+        }
+        if let Some(l) = self.typed.get(&n) {
+            return Some(*l);
         }
         i32::try_from(n).ok().and_then(|n| kicad_layer("TEXT", n)).and_then(LayerId::from_name)
     }
@@ -407,7 +449,7 @@ impl Ctx<'_> {
                 curved = true;
             }
         } else {
-            for s in segments(piece, at) {
+            for s in segments(piece, at, self.gap()) {
                 match s {
                     Seg::Line(a, b) => pts.extend([a, b]),
                     Seg::Arc(a, m, b) => {
@@ -480,6 +522,28 @@ fn file_scale(header: &str, sections: &[Section<'_>]) -> Result<f64, String> {
     Err("line 1: the header names no units and *PCB* has no UNITS".into())
 }
 
+/// The `LAYER_NAME` of a block with all its words.
+fn full_name(block: &Node<'_>) -> String {
+    let words = block.leaves.iter().find(|(_, t)| t.first() == Some(&"LAYER_NAME"));
+    words.map_or_else(String::new, |(_, t)| t[1..].join(" "))
+}
+
+/// The board layer of a non-copper level by what it is for. PADS numbers these levels
+/// differently from board to board, so the number alone does not tell.
+fn level_of_type(kind: &str, name: &str) -> Option<LayerId> {
+    let bottom = name.to_ascii_lowercase().split_whitespace().any(|w| matches!(w, "bottom" | "bot"));
+    let side = |top: &'static str, bot: &'static str| Some(if bottom { bot } else { top });
+    match kind {
+        "SILK_SCREEN" => side("F.SilkS", "B.SilkS"),
+        "SOLDER_MASK" => side("F.Mask", "B.Mask"),
+        "PASTE_MASK" => side("F.Paste", "B.Paste"),
+        "ASSEMBLY" => side("F.Fab", "B.Fab"),
+        "DRILL" => Some("Dwgs.User"),
+        _ => None,
+    }
+    .and_then(LayerId::from_name)
+}
+
 /// Layers, the layer map and the stack, from the `LAYER n` blocks of `*MISC*`.
 fn layers(cx: &mut Ctx<'_>, misc: &Node<'_>, sections: &[Section<'_>], options: &ImportOptions) -> Result<(), String> {
     let mut nodes = Vec::new();
@@ -512,7 +576,7 @@ fn layers(cx: &mut Ctx<'_>, misc: &Node<'_>, sections: &[Section<'_>], options: 
     let mut foreign = Vec::new();
     let mut copper_names = BTreeMap::new();
     for n in 1..=count {
-        let name = blocks.get(&n).and_then(|b| b.value("LAYER_NAME")).map_or_else(|| format!("LAYER{n}"), |(_, v)| v.to_owned());
+        let name = blocks.get(&n).map(|b| full_name(b)).filter(|v| !v.is_empty()).unwrap_or_else(|| format!("LAYER{n}"));
         let func = if n == 1 {
             LayerFunction::TopCopper
         } else if n == count {
@@ -533,10 +597,12 @@ fn layers(cx: &mut Ctx<'_>, misc: &Node<'_>, sections: &[Section<'_>], options: 
         cx.copper.insert(*n, id);
     }
     for (n, b) in &blocks {
-        if !cx.copper.contains_key(n)
-            && let Some((_, name)) = b.value("LAYER_NAME")
-        {
-            cx.names.insert(*n, name.to_owned());
+        let name = full_name(b);
+        if !cx.copper.contains_key(n) && !name.is_empty() {
+            if let Some(l) = b.value("LAYER_TYPE").and_then(|(_, kind)| level_of_type(kind, &name)) {
+                cx.typed.insert(*n, l);
+            }
+            cx.names.insert(*n, name);
         }
     }
 
@@ -791,6 +857,17 @@ fn rules(cx: &mut Ctx<'_>, misc: &Node<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// One report entry for the blocks of `*MISC*` that are not read.
+fn other_blocks(cx: &mut Ctx<'_>, misc: &Node<'_>) {
+    let known = |n: &&Node<'_>| {
+        matches!(n.head.first(), Some(&("LAYER" | "NET_CLASS" | "RULE_SET" | "DIF_PAIR" | "DIFF_PAIR")))
+            || n.children.iter().any(|c| matches!(c.head.first(), Some(&("LAYER" | "NET_CLASS" | "RULE_SET"))))
+    };
+    if let Some(first) = misc.children.iter().find(|n| !known(n)) {
+        cx.approx_object("MISC", first.line, "settings and dictionaries other than layers, net classes and rule sets are not read");
+    }
+}
+
 fn via_defs(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
     let mut cur = Cursor { lines: &s.lines, at: 0 };
     while let Some((line, t, _)) = cur.next() {
@@ -820,6 +897,19 @@ fn via_defs(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// What makes two tracks the same copper, whichever way each is drawn.
+type TrackKey = (String, String, Nm, [(Nm, Nm); 3]);
+
+fn track_key(geom: &TrackGeom, width: Nm, layer: LayerId, net: &str) -> TrackKey {
+    let (a, mid, b) = match *geom {
+        TrackGeom::Segment { a, b } => (a, a, b),
+        TrackGeom::Arc { start, mid, end } => (start, mid, end),
+    };
+    let mid = if matches!(geom, TrackGeom::Segment { .. }) { (Nm::MIN, Nm::MIN) } else { (mid.x, mid.y) };
+    let (a, b) = ((a.x, a.y), (b.x, b.y));
+    (net.to_owned(), layer.name().to_string(), width, [a.min(b), a.max(b), mid])
+}
+
 /// Pin to net, tracks, arcs and vias of the `*SIGNAL*` records of `*NET*` and `*ROUTE*`.
 fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
     struct Corner<'a> {
@@ -831,7 +921,7 @@ fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
         /// `Some(true)` for the centre of a counter-clockwise arc.
         centre: Option<bool>,
     }
-    fn flush(cx: &mut Ctx<'_>, net: &str, run: &mut Vec<Corner<'_>>, seen: &mut BTreeSet<(Point, String)>) {
+    fn flush(cx: &mut Ctx<'_>, net: &str, run: &mut Vec<Corner<'_>>, seen: &mut BTreeSet<(Point, String)>, drawn: &mut BTreeSet<TrackKey>) {
         let corners = std::mem::take(run);
         for c in &corners {
             let Some(name) = c.via else { continue };
@@ -884,7 +974,12 @@ fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
             };
             i = end;
             let b = corners[end].p;
-            if a.layer == UNROUTED || cx.pt(a.p) == cx.pt(b) {
+            if a.layer == UNROUTED || a.layer == 0 {
+                continue;
+            }
+            // Corners less than 1 um apart are one point written twice with different rounding.
+            let (from, to) = (cx.pt(a.p), cx.pt(b));
+            if arc.is_none() && (from.x - to.x).abs() < 1_000 && (from.y - to.y).abs() < 1_000 {
                 continue;
             }
             let Some(layer) = cx.cu(a.layer) else {
@@ -905,6 +1000,10 @@ fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
                 }
             };
             let width = cx.len(a.width);
+            // Pin pairs of a net that share copper each list it: keep one track.
+            if !drawn.insert(track_key(&geom, width, layer, net)) {
+                continue;
+            }
             let id = cx.net(net);
             let uuid = cx.uuid();
             cx.board.tracks.push(Track { geom, width, layer, net: id, locked: false, uuid });
@@ -915,10 +1014,11 @@ fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
     let mut net = String::new();
     let mut run: Vec<Corner<'_>> = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut drawn = BTreeSet::new();
     let mut cur = Cursor { lines: &s.lines, at: 0 };
     while let Some((line, t, _)) = cur.next() {
         if t[0] == "*SIGNAL*" {
-            flush(cx, &net, &mut run, &mut seen);
+            flush(cx, &net, &mut run, &mut seen, &mut drawn);
             net = t.get(1).map_or_else(String::new, |n| (*n).to_owned());
         } else if t.len() >= 4 && t[..4].iter().all(|v| is_number(v)) {
             let flag = |w: &str| t.iter().skip(5).any(|v| *v == w);
@@ -935,7 +1035,7 @@ fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
                 centre: if flag("CCW") { Some(true) } else if flag("CW") { Some(false) } else { None },
             });
         } else if t.iter().take(2).any(|v| v.contains('.')) && !net.is_empty() {
-            flush(cx, &net, &mut run, &mut seen);
+            flush(cx, &net, &mut run, &mut seen, &mut drawn);
             for pin in &t {
                 if let Some((part, number)) = pin.rsplit_once('.')
                     && !part.is_empty()
@@ -948,7 +1048,7 @@ fn signals(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
             cx.drop_object(&s.name, line, "record is not understood");
         }
     }
-    flush(cx, &net, &mut run, &mut seen);
+    flush(cx, &net, &mut run, &mut seen, &mut drawn);
     Ok(())
 }
 
@@ -965,7 +1065,15 @@ fn decals(sections: &[Section<'_>], basic: bool, version: u32) -> Result<HashMap
             }
             src.push_str(text);
         }
-        for d in parse_decals(&src).map_err(|e| format!("*PARTDECAL*: {e}"))? {
+        for mut d in parse_decals(&src).map_err(|e| format!("*PARTDECAL*: {e}"))? {
+            // In the 250-layer mode the non-electrical layers are numbered from 101.
+            let levels = d.pieces.iter_mut().map(|p| &mut p.layer);
+            let places = d.texts.iter_mut().map(|t| &mut t.place).chain(d.labels.iter_mut().map(|l| &mut l.place));
+            for level in levels.chain(places.map(|p| &mut p.layer)) {
+                if *level > 100 && *level <= 200 {
+                    *level -= 100;
+                }
+            }
             out.insert(d.name.clone(), d);
         }
     }
@@ -983,7 +1091,9 @@ fn part_types<'a>(sections: &[Section<'a>], decals: &HashMap<String, PadsDecal>)
                 "}" => depth = depth.saturating_sub(1),
                 _ if depth == 0 => {
                     let t: Vec<&str> = text.split_whitespace().collect();
-                    if t.len() >= 4 && matches!(t[2], "I" | "M" | "D") {
+                    // `NAME DECALS [UNITS] TYPE GATES SIGPINS UNUSED FLAGS ECO`: the units
+                    // are absent from version 9.4.
+                    if t.len() >= 7 {
                         let list: Vec<&str> = t[1].split(':').collect();
                         if list.iter().any(|d| decals.contains_key(*d)) {
                             out.insert(t[0], list);
@@ -1010,14 +1120,17 @@ fn parts(cx: &mut Ctx<'_>, sections: &[Section<'_>], decals: &HashMap<String, Pa
     let types = part_types(sections, decals);
     let mut cache: HashMap<&str, Footprint> = HashMap::new();
     let pairs = cx.board.layer_pairs.clone();
-    for s in sections.iter().filter(|s| s.name == "PARTS") {
+    let mut labels = None;
+    for s in sections.iter().filter(|s| s.name == "PART") {
         for &(line, text) in &s.lines {
             let t: Vec<&str> = text.split_whitespace().collect();
             // Everything else in the section is a label or an attribute of the part before.
             if t.len() < 7 || !t[2..5].iter().all(|v| is_number(v)) || !matches!(t[5], "U" | "G") {
                 // A label line has a number where a part has its mirror flag.
                 if t.len() >= 7 && t[2..5].iter().all(|v| is_number(v)) && matches!(t[6], "N" | "M") {
-                    cx.drop_object("PARTS", line, format!("part {}: glue flag \"{}\" is not understood", t[0], t[5]));
+                    cx.drop_object("PART", line, format!("part {}: glue flag \"{}\" is not understood", t[0], t[5]));
+                } else {
+                    labels.get_or_insert(line);
                 }
                 continue;
             }
@@ -1028,7 +1141,7 @@ fn parts(cx: &mut Ctx<'_>, sections: &[Section<'_>], decals: &HashMap<String, Pa
                 .or_else(|| types.get(kind).and_then(|l| l.get(alternate).or_else(|| l.first())).copied())
                 .unwrap_or(kind);
             let Some((key, d)) = decals.get_key_value(decal) else {
-                cx.drop_object("PARTS", line, format!("part {reference}: decal \"{decal}\" is not in *PARTDECAL*"));
+                cx.drop_object("PART", line, format!("part {reference}: decal \"{decal}\" is not in *PARTDECAL*"));
                 continue;
             };
             if !cache.contains_key(key.as_str()) {
@@ -1073,7 +1186,9 @@ fn parts(cx: &mut Ctx<'_>, sections: &[Section<'_>], decals: &HashMap<String, Pa
                 flip_footprint_in_place(&mut f, FlipAxis::LeftRight, &pairs);
             }
             let pos = cx.pt((number(t[2], line)?, number(t[3], line)?));
-            let angle = f.angle + number(t[4], line)?;
+            // A part on the bottom turns the other way: its `ORI` is as seen from the bottom.
+            let turn = number(t[4], line)?;
+            let angle = f.angle + if t[6] == "M" { -turn } else { turn };
             place_footprint_in_place(&mut f, pos, angle);
             f.locked = t[5] == "G";
             f.uuid = cx.uuid();
@@ -1090,6 +1205,9 @@ fn parts(cx: &mut Ctx<'_>, sections: &[Section<'_>], decals: &HashMap<String, Pa
             cx.board.footprints.push(f);
             cx.report.imported_objects += 1;
         }
+    }
+    if let Some(line) = labels {
+        cx.approx_object("PART", line, "part labels and attributes are not read; the decal places the reference and value");
     }
     // Pins whose part or pad is not on the board.
     let placed: BTreeSet<(String, String)> = cx
@@ -1186,6 +1304,14 @@ fn zone(cx: &mut Ctx<'_>, net: NetId, layers: LayerSet, name: &str, outline: Vec
     }
 }
 
+/// Whether the next line is the place line of a text.
+fn text_follows(cur: &Cursor<'_, '_>) -> bool {
+    cur.lines.get(cur.at).is_some_and(|(_, l)| {
+        let t: Vec<&str> = l.split_whitespace().collect();
+        t.len() >= 9 && t[..6].iter().all(|v| is_number(v))
+    })
+}
+
 /// `*LINES*`: the board outline, 2D lines, copper shapes and keep-outs.
 fn drawings(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
     let mut cur = Cursor { lines: &s.lines, at: 0 };
@@ -1200,10 +1326,18 @@ fn drawings(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
         let kind = t[1];
         let at = (number(t[2], line)?, number(t[3], line)?);
         let count: usize = t[4].parse().map_err(|_| format!("line {line}: \"{}\" is not a piece count", t[4]))?;
-        let texts = t.get(5).and_then(|v| v.parse::<usize>().ok());
-        let signal = t.get(if texts.is_some() { 6 } else { 5 }).copied().unwrap_or("");
+        // `NAME TYPE X Y PIECES [TEXTS] [SIGNAL]`.
+        let counted = t.get(5).is_some_and(|v| v.parse::<usize>().is_ok());
+        let mut signal = t.get(if counted { 6 } else { 5 }).copied().unwrap_or("");
+        let mut pieces = Vec::new();
         for _ in 0..count {
-            let piece = read_piece(&mut cur)?;
+            pieces.push(read_piece(&mut cur, false)?);
+        }
+        // A copper item may have only a signal name that is a number, where the text count is.
+        if kind == "COPPER" && signal.is_empty() && counted && cx.board.nets.iter().any(|n| n == t[5]) && !text_follows(&cur) {
+            signal = t[5];
+        }
+        for piece in pieces {
             let level = piece.level();
             let width = cx.len(piece.width(false));
             match kind {
@@ -1258,8 +1392,11 @@ fn drawings(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
                 other => cx.drop_object("LINES", piece.line, format!("drawing item type {other} is not imported")),
             }
         }
-        for _ in 0..texts.unwrap_or(0) {
-            let (ln, t, _) = cur.next().ok_or_else(|| format!("line {line}: the item is cut off"))?;
+        // The texts that follow are the item's, whatever its count says: a dimension's text is
+        // not counted.
+        while text_follows(&cur)
+            && let Some((ln, t, _)) = cur.next()
+        {
             board_text(cx, &mut cur, ln, &t, at, "LINES")?;
         }
     }
@@ -1276,7 +1413,7 @@ fn outline(cx: &mut Ctx<'_>, piece: &Piece, at: (f64, f64), layer: LayerId, widt
         }
         return;
     }
-    for s in segments(piece, at) {
+    for s in segments(piece, at, cx.gap()) {
         let shape = match s {
             Seg::Line(a, b) => Shape::Segment { a: cx.pt(a), b: cx.pt(b) },
             Seg::Arc(a, m, b) => Shape::Arc { start: cx.pt(a), mid: cx.pt(m), end: cx.pt(b) },
@@ -1302,15 +1439,15 @@ fn pours(cx: &mut Ctx<'_>, s: &Section<'_>) -> Result<(), String> {
         let count: usize = t[4].parse().map_err(|_| format!("line {line}: \"{}\" is not a piece count", t[4]))?;
         let mut pieces = Vec::new();
         for _ in 0..count {
-            pieces.push(read_piece(&mut cur)?);
+            pieces.push(read_piece(&mut cur, true)?);
         }
         if t[1] != "POUROUT" {
             filled_at.get_or_insert(line);
             continue;
         }
         let Some(first) = pieces.first() else { continue };
-        let Some(layer) = cx.layer(first.level(), LayerId::F_CU) else {
-            cx.drop_object("POUR", line, format!("pour on layer {}, which has no board layer", first.level()));
+        let Some(layer) = cx.layer(first.level(), LayerId::F_CU).filter(|l| l.is_copper()) else {
+            cx.drop_object("POUR", line, format!("pour on layer {}, which is not copper", first.level()));
             continue;
         };
         let width = cx.len(first.width(true));
@@ -1358,15 +1495,17 @@ fn import_text(src: &str, file: &str, options: &ImportOptions) -> Result<(Board,
         board: Board::new(),
         report: ImportReport::new("pads").with_source(file),
         scale,
+        // Year-numbered versions (2005, 2007) are after 9 and have font lines too.
         fonts: version.is_none_or(|v| v >= 9),
         uuid: 0,
         copper: BTreeMap::new(),
+        typed: BTreeMap::new(),
         names: BTreeMap::new(),
         map: LayerMap::new(),
         vias: HashMap::new(),
         pins: HashMap::new(),
     };
-    if !version.is_some_and(|v| (3..=10).contains(&v)) {
+    if !version.is_some_and(|v| (3..=10).contains(&v) || v == 2005 || v == 2007) {
         cx.approx_object("HEADER", 1, format!("format version of \"{header}\" is not a known one; read as version 9"));
     }
     let misc_lines: Vec<Line<'_>> = sections.iter().filter(|s| s.name == "MISC").flat_map(|s| s.lines.clone()).collect();
@@ -1374,10 +1513,11 @@ fn import_text(src: &str, file: &str, options: &ImportOptions) -> Result<(Board,
     let in_section = |name: &str, e: String| format!("*{name}*: {e}");
     layers(&mut cx, &misc, &sections, options).map_err(|e| in_section("MISC", e))?;
     rules(&mut cx, &misc).map_err(|e| in_section("MISC", e))?;
+    other_blocks(&mut cx, &misc);
     for s in &sections {
         match s.name.as_str() {
             "VIA" => via_defs(&mut cx, s).map_err(|e| in_section("VIA", e))?,
-            "PCB" | "MISC" | "PARTDECAL" | "PARTTYPE" | "PARTS" | "NET" | "ROUTE" | "LINES" | "TEXT" | "POUR" | "END" => {}
+            "PCB" | "MISC" | "PARTDECAL" | "PARTTYPE" | "PART" | "NET" | "ROUTE" | "LINES" | "TEXT" | "POUR" | "END" => {}
             name => {
                 if !s.lines.is_empty() {
                     cx.drop_object(name, s.line, format!("section *{name}* is not imported"));
@@ -1391,7 +1531,7 @@ fn import_text(src: &str, file: &str, options: &ImportOptions) -> Result<(Board,
     }
     let basic = header.contains("BASIC");
     let decals = decals(&sections, basic, version.unwrap_or(9))?;
-    parts(&mut cx, &sections, &decals).map_err(|e| in_section("PARTS", e))?;
+    parts(&mut cx, &sections, &decals).map_err(|e| in_section("PART", e))?;
     for s in &sections {
         match s.name.as_str() {
             "LINES" => drawings(&mut cx, s),

@@ -1,5 +1,6 @@
-//! PADS ASCII board importer (T4.080). The sample boards in `fixtures/pads/boards` are written
-//! by hand for these tests; each has its reference counts beside it.
+//! PADS ASCII board importer (T4.080). `corpus/import/pads` holds real PADS exports with their
+//! reference counts (see its `PROVENANCE.md`); the small boards in `fixtures/pads/boards` are
+//! written by hand for the targeted assertions.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -48,32 +49,74 @@ fn pad(b: &Board, reference: &str, number: &str) -> (Point, String, PadKind) {
     (p.pos, b.net_name(p.net).to_owned(), p.kind)
 }
 
+/// Import a copy of a corpus board and compare its counts with the reference figures.
+fn corpus_board(dir: &str, file: &str) -> Board {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/import/pads").join(dir);
+    let temp = std::env::temp_dir().join(format!("ticad-pads-{dir}-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("temp directory");
+    std::fs::copy(source.join(file), temp.join(file)).expect("copy corpus board");
+    let out = import(&temp.join(file), &ImportOptions::default());
+    std::fs::remove_dir_all(&temp).expect("remove temp directory");
+    let (board, report) = out.unwrap_or_else(|e| panic!("{file}: {e}"));
+
+    let text = std::fs::read_to_string(source.join("reference.json")).expect("reference figures");
+    let expected: BTreeMap<String, usize> = serde_json::from_str(&text).expect("reference figures");
+    let pads = || board.footprints.iter().flat_map(|f| &f.pads);
+    let actual: BTreeMap<String, usize> = [
+        ("copper_layers", board.layers.iter().filter(|l| l.id.is_copper()).count()),
+        ("footprints", board.footprints.len()),
+        ("bottom_footprints", board.footprints.iter().filter(|f| f.layer == LayerId::B_CU).count()),
+        ("pads", pads().count()),
+        ("netted_pads", pads().filter(|p| !board.net_name(p.net).is_empty()).count()),
+        ("tracks", board.tracks.len()),
+        ("vias", board.vias.len()),
+        ("zones", board.zones.len()),
+        ("keepouts", board.zones.iter().filter(|z| z.keepout.is_some()).count()),
+        ("nets", board.nets.len() - 1),
+        ("outline_items", board.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).count()),
+        ("texts", board.texts.len()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    assert_eq!(actual, expected, "{file}\n{}", report.to_text());
+    assert_eq!(check_integrity(&board), Vec::new(), "{file}");
+    assert_eq!(report.format, "pads");
+    board
+}
+
 // req: REQ_LIB_169
 #[test]
 fn req_lib_169_pads_ascii_board_import() {
-    for name in ["two_layer_mils", "four_layer_metric"] {
-        let (board, report) = load(&format!("{name}.asc"));
-        let text = std::fs::read_to_string(sample(&format!("{name}.json"))).expect("reference figures");
-        let expected: BTreeMap<String, usize> = serde_json::from_str(&text).expect("reference figures");
-        let actual: BTreeMap<String, usize> = [
-            ("copper_layers", board.layers.iter().filter(|l| l.id.is_copper()).count()),
-            ("footprints", board.footprints.len()),
-            ("pads", board.footprints.iter().map(|f| f.pads.len()).sum()),
-            ("tracks", board.tracks.len()),
-            ("vias", board.vias.len()),
-            ("zones", board.zones.len()),
-            ("nets", board.nets.len() - 1),
-            ("outline_items", board.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).count()),
-            ("texts", board.texts.len()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v))
-        .collect();
-        assert_eq!(actual, expected, "{name}\n{}", report.to_text());
-        assert_eq!(check_integrity(&board), Vec::new(), "{name}");
-        assert_eq!(report.format, "pads");
-    }
+    corpus_board("claysight_mk1", "ClaySight_MK1.asc");
+    let lcore_2 = corpus_board("lcore_2", "LCORE_2.asc");
+    let lcore_4 = corpus_board("lcore_4", "LCORE_4.asc");
+    let mais = corpus_board("mais_fc", "MAIS_FC.asc");
+    let mc4 = corpus_board("mc4_plus_cshape", "MC4_PLUS_CSHAPE.asc");
 
+    // Parts on the bottom, at positions that agree with KiCad's import.
+    for (board, reference, number, x, y) in [
+        (&lcore_2, "R6", "1", -2_100_000, 9_150_000),
+        (&lcore_2, "R6", "2", -2_100_000, 10_050_000),
+        (&lcore_2, "U5", "2", -4_100_000, 11_250_000),
+        (&mais, "J7", "1", 7_750_000, -8_250_000),
+    ] {
+        let pos = pad(board, reference, number).0;
+        assert!(close(pos, Point::new(x, y)), "{reference}.{number} at {pos:?}");
+    }
+    // The `CCW` corner of a route is the centre of the arc.
+    let arc_end = Point::new(-3_821_137, 13_075_003);
+    assert!(lcore_4.tracks.iter().any(|t| matches!(t.geom,
+        TrackGeom::Arc { start, end, .. } if close(start, arc_end) || close(end, arc_end))));
+    // Layer names of several words stay apart, and a text takes the layer of its level.
+    for n in 1..=6 {
+        let text = format!("{n} STRATO INTERNO");
+        assert!(mc4.texts.iter().any(|t| t.text == text && t.layer == LayerId::inner(n)), "{text}");
+    }
+}
+
+#[test]
+fn pads_hand_written_boards_import_in_detail() {
     let (board, report) = load("two_layer_mils.asc");
     // Placement, the bottom side and the nets of the pads.
     for (reference, number, x, y, net) in [
@@ -221,4 +264,19 @@ fn pads_layer_map_overrides_apply() {
     assert!(board.tracks.iter().all(|t| t.layer == LayerId::F_CU));
     assert!(report.to_text().contains("not mapped to copper"));
     assert_eq!(check_integrity(&board), Vec::new());
+}
+
+#[test]
+fn pads_odd_records_are_kept_or_reported() {
+    let misc = "*MISC*\nLAYER 26\n{\nLAYER_NAME Silkscreen Top\nLAYER_TYPE SILK_SCREEN\n}\n";
+    let text = "*TEXT*\n0 0 0 26 50 5 N LEFT DOWN\nRegular <Romansim Stroke Font>\n*NOTE*\n";
+    let pour = "*POUR*\nP1 POUROUT 0 0 1 0 P1 GND\nPOLY 3 0 10 26\n0 0\n100 0\n100 100\n";
+    // A year-numbered version has font lines, as the versions from 9 have.
+    let src = format!("!PADS-POWERPCB-V2007.0-MILS!\n{text}{pour}{misc}*END*\n");
+    let (board, report) = import_str("odd", &src, &ImportOptions::default()).expect("import");
+    let texts: Vec<_> = board.texts.iter().map(|t| (t.text.as_str(), t.layer)).collect();
+    assert_eq!(texts, [("*NOTE*", LayerId::F_SILKS)]);
+    assert!(board.zones.is_empty());
+    assert!(report.to_text().contains("which is not copper"));
+    assert!(!report.to_text().contains("is not a known one"));
 }
