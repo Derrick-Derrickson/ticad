@@ -162,6 +162,14 @@ impl ComputeQueue {
         &self.device
     }
 
+    /// The shared handle of this queue, for code handed a `&ComputeQueue` (a stage's GPU path)
+    /// that has to keep it in a pass.
+    pub fn handle(&self) -> Arc<ComputeQueue> {
+        let reg = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+        let queue = reg.iter().find(|r| r.id == self.id).and_then(|r| r.queue.upgrade());
+        queue.expect("a live queue is registered")
+    }
+
     /// Queue `pass`; it runs on the poller and its result is ready at once. The receiver yields
     /// the result, or the panic as a [`PassError`].
     pub fn submit<T: Send + 'static>(&self, pass: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> T + Send + 'static) -> Receiver<PassResult<T>> {

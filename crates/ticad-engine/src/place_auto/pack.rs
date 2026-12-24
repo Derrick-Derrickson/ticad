@@ -37,6 +37,19 @@ pub enum ArrangeGroupBy {
     None,
 }
 
+impl ArrangeGroupBy {
+    /// The `group_by` string that [`parse_arrange_group_by`] reads back as this key.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Sheet => "sheet",
+            Self::Room => "room",
+            Self::Value => "value",
+            Self::None => "none",
+        }
+    }
+}
+
 /// Options for [`arrange_components`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArrangeOptions {
@@ -539,5 +552,9 @@ mod tests {
         assert_eq!(parse_arrange_group_by("value").unwrap(), ArrangeGroupBy::Value);
         assert_eq!(parse_arrange_group_by("none").unwrap(), ArrangeGroupBy::None);
         assert!(parse_arrange_group_by("invalid").is_err());
+        use ArrangeGroupBy::{Auto, None, Room, Sheet, Value};
+        for key in [Auto, Sheet, Room, Value, None] {
+            assert_eq!(parse_arrange_group_by(key.as_str()).unwrap(), key);
+        }
     }
 }

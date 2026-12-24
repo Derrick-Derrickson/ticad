@@ -554,6 +554,8 @@ pub struct Board {
     pub grids: crate::grid::GridList,
     /// Named guide lines and snap/reference points (REQ_UI_060, REQ_UI_061, REQ_BRD_231).
     pub guides: crate::guides::GuideSet,
+    /// Routing bundles (REQ_RTE_055): planned channels for groups of nets, never fabricated.
+    pub bundles: Vec<crate::bundle::Bundle>,
     /// Named reusable via structures (T2.543, groundwork for REQ_RTE_115).
     pub via_structures: crate::via_structure::ViaStructureSet,
     /// Drawing sheet size (KiCad `(paper ...)`).

@@ -206,4 +206,15 @@ fn req_lib_152_owned_objects_do_not_move_in_electrical_edits() {
     let ops = move_items(&s.snapshot(), &[H1.into()], by).unwrap();
     s.apply(ops).unwrap();
     assert_eq!(pos(&s, "H1"), h1 + Point::mm(5.0, 0.0));
+
+    // A review commit is not a way round the flag.
+    let ops = move_items(&s.snapshot(), &[J1.into()], by).unwrap();
+    let err = s.apply_review("Review", ops.clone()).unwrap_err().0;
+    assert!(err.contains("J1") && err.contains("mechanically owned"), "{err}");
+
+    // A read-only session refuses a mechanical exchange too.
+    s.set_read_only();
+    let err = s.apply_mechanical_exchange("Accept mechanical change", ops).unwrap_err().0;
+    assert!(err.contains("Board is open read-only"), "{err}");
+    assert_eq!(pos(&s, "J1"), j1);
 }

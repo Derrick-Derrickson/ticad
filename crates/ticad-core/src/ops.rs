@@ -118,6 +118,8 @@ pub enum BoardPart {
     NeverMoved(std::collections::BTreeSet<String>),
     /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`).
     MechanicalOwner(std::collections::BTreeSet<String>),
+    /// Routing bundles (REQ_RTE_055).
+    Bundles(Vec<ticad_model::bundle::Bundle>),
 }
 
 impl BoardPart {
@@ -145,6 +147,7 @@ impl BoardPart {
             BoardPart::ViaStructures(_) => "via_structures",
             BoardPart::NeverMoved(_) => "never_moved",
             BoardPart::MechanicalOwner(_) => "mechanical_owner",
+            BoardPart::Bundles(_) => "bundles",
         }
     }
 }
@@ -172,6 +175,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
         BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
         BoardPart::MechanicalOwner(m) => BoardPart::MechanicalOwner(std::mem::replace(&mut b.mechanical_owner, m)),
+        BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
     }
 }
 
