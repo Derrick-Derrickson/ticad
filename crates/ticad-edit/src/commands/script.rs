@@ -266,6 +266,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     reload.read_only = true;
     let reload_state = state.clone();
     let macro_handle = r.macro_rec();
+    let user_libraries = r.user_libraries();
     r.register(
         reload,
         Box::new(move |engine, _| {
@@ -275,6 +276,9 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
                 project.as_deref(),
                 Some(macro_handle.clone()),
             );
+            if let Some(file) = user_libraries.path() {
+                reg.user_libraries().attach(file);
+            }
             let commands = reg.iter().filter(|s| s.id.starts_with("plugin.")).count();
             engine.set_dispatch(Arc::new(reg));
             Reply::text(format!("plugins reloaded; {commands} plugin command(s) registered\n{}", list_text(&reload_state)))

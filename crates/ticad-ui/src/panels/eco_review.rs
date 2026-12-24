@@ -66,7 +66,9 @@ impl UiPlanOptions {
             .with("update_fields", Value::Bool(self.update_fields))
             .with("remove_extra_fields", Value::Bool(self.remove_extra_fields))
             .with("transfer_groups", Value::Bool(self.transfer_groups))
-            .with("apply_design_blocks", Value::Bool(self.apply_design_blocks));
+            .with("apply_design_blocks", Value::Bool(self.apply_design_blocks))
+            // No checkbox for this one: the re-plan keeps what the pending plan was made with.
+            .text("group_by", eco.options.group_new_by.as_str());
         if !libs.is_empty() {
             p = p.text("libs", &libs);
         }

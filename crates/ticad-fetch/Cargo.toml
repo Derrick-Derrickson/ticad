@@ -1,0 +1,18 @@
+[package]
+name = "ticad-fetch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Loopback server with canned replies, for tests only: enable it from dev-dependencies.
+testserver = []
+
+[dependencies]
+ticad-core = { path = "../ticad-core" }
+ticad-platform = { path = "../ticad-platform" }
+ureq = "3"
+
+[dev-dependencies]
+ticad-fetch = { path = ".", features = ["testserver"] }
