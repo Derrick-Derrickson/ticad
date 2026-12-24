@@ -53,6 +53,8 @@ pub mod place_arrange;
 pub mod place_pick;
 pub mod place_reannotate;
 pub mod place_region;
+pub mod place_rooms;
+pub mod place_testpoint;
 pub mod plane;
 pub mod plot;
 pub mod history;
@@ -187,6 +189,8 @@ pub(crate) fn build_registry_with_macro(
     place_arrange::register(&mut reg).expect("place_arrange command");
     place_reannotate::register(&mut reg).expect("place_reannotate command");
     place_region::register(&mut reg).expect("place_region command family");
+    place_rooms::register(&mut reg).expect("place_rooms command");
+    place_testpoint::register(&mut reg).expect("place_testpoint command");
     component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
