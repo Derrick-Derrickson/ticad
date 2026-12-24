@@ -25,14 +25,9 @@ pub struct DrcOptions {
 }
 
 /// Maps `f` over `items` as one task per item through `par_items` (results in item order). The
-/// fan-out of every kernel in this crate goes through these three helpers, never the pool.
+/// fan-out of every kernel in this crate goes through these helpers, never the pool.
 pub(crate) fn fan<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     par_items(items, &NoCtx, |_, t, _| f(t)).expect("no cancellation")
-}
-
-/// `fan` for tasks that yield at most one result each, flattened in item order.
-pub(crate) fn fan_some<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> Option<R> + Sync) -> Vec<R> {
-    fan(items, f).into_iter().flatten().collect()
 }
 
 /// `fan` for tasks that yield a list each, concatenated in item order.
@@ -83,6 +78,9 @@ pub struct Ctx<'a> {
     pub index: &'a CopperIndex,
     pub options: &'a DrcOptions,
     pub gpu: Option<&'a ticad_gpu::CapsuleBroadphase>,
+    /// Where the copper broad phase runs: with a dispatch table it goes through
+    /// [`CopperPairs`](crate::broadphase_stage::CopperPairs), whatever `gpu` says.
+    pub dispatch: Option<&'a ticad_gpu::Dispatch>,
     pub task: &'a dyn TaskCtx,
     pub library: Option<&'a LibraryComparison>,
     pub parity: Option<&'a NetlistParity>,
@@ -94,12 +92,18 @@ pub struct Ctx<'a> {
 impl<'a> Ctx<'a> {
     /// Builds a context with no GPU broad phase and [`NoCtx`] as the task context.
     pub fn new(board: &'a Board, index: &'a CopperIndex, options: &'a DrcOptions) -> Self {
-        Self { board, index, options, gpu: None, task: &NoCtx, library: None, parity: None, conn: None, nets: None }
+        Self { board, index, options, gpu: None, dispatch: None, task: &NoCtx, library: None, parity: None, conn: None, nets: None }
     }
 
     /// Attaches an optional GPU broad-phase accelerator.
     pub fn with_gpu(mut self, gpu: Option<&'a ticad_gpu::CapsuleBroadphase>) -> Self {
         self.gpu = gpu;
+        self
+    }
+
+    /// Attaches an optional stage dispatch table for the copper broad phase.
+    pub fn with_dispatch(mut self, dispatch: Option<&'a ticad_gpu::Dispatch>) -> Self {
+        self.dispatch = dispatch;
         self
     }
 
