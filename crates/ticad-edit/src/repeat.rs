@@ -55,12 +55,13 @@ impl RepeatState {
 
 /// Returns `true` if a command with canonical ID `id` should be remembered for `edit.repeat`.
 ///
-/// View, selection, history, board-open/new, and `edit.repeat` itself are excluded.
+/// View, selection, history, board-open/new, `samples.open`, and `edit.repeat` itself are excluded.
 pub fn is_repeatable(id: &str) -> bool {
     id != "edit.repeat"
         && id != "edit.undo"
         && id != "edit.redo"
         && id != "board.open"
+        && id != "samples.open"
         && id != "board.new"
         && id != "import.board"
         && !id.starts_with("checkpoint.")

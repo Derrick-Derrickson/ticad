@@ -174,14 +174,29 @@ fn req_ui_270_sample_opens_as_writable_copy() {
     assert_eq!(contents(&installed), before);
 
     // The command copies and opens.
-    let mut e = engine();
+    let registry = Arc::new(ticad_edit::commands::registry());
+    let mut e = Engine::new();
+    e.set_dispatch(registry.clone());
     let listed = e.invoke("samples.list", Params::new());
     for name in NAMES {
         assert!(listed.text.contains(name), "{}", listed.text);
     }
-    let cmd = e.invoke("samples.open", Params::new().text("name", "variants").text("dir", &user.display().to_string()));
-    assert!(!cmd.is_error, "{}", cmd.text);
+    let open = |e: &mut Engine, name: &str| {
+        let cmd = e.invoke("samples.open", Params::new().text("name", name).text("dir", &user.display().to_string()));
+        assert!(!cmd.is_error, "{}", cmd.text);
+    };
+    open(&mut e, "blinker");
+    let moved = e.invoke("place.move", Params::new().text("reference", "R1").text("x", "31").text("y", "9"));
+    assert!(!moved.is_error, "{}", moved.text);
+    assert!(registry.last_repeatable().is_some());
+    let footprint = e.board().unwrap().footprints.iter().next().expect("footprint").uuid.clone();
+    registry.selection().add(footprint);
+
+    // Opening another sample replaces the board: nothing of the previous one stays.
+    open(&mut e, "variants");
     assert_eq!(e.board_path().unwrap().canonicalize().unwrap(), user.join("variants/variants.kicad_pcb").canonicalize().unwrap());
+    assert!(registry.selection().is_empty(), "{:?}", registry.selection().items());
+    assert!(registry.last_repeatable().is_none(), "samples.open is not repeated, and clears repeat");
 }
 
 /// Runs every `build.tl` in an empty folder holding its inputs and compares what it writes with
