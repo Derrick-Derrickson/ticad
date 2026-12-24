@@ -484,3 +484,10 @@ calc.via
 lib.pin
 lib.unpin
 place.rooms_generate
+calc.delay_wavelength
+calc.attenuator
+calc.regulator
+calc.e_series
+calc.colour_code
+calc.cable_size
+calc.galvanic

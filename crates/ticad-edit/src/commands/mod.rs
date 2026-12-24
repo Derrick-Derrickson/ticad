@@ -15,6 +15,7 @@ pub mod annot;
 pub mod board;
 mod bulk_edit;
 pub mod calc;
+pub mod calc_aux;
 pub mod check;
 pub mod check_config;
 pub mod check_report;
@@ -257,6 +258,7 @@ pub(crate) fn build_registry_with_macro(
     layers::register(&mut reg).expect("layer and origin command family");
     layer_content::register(&mut reg).expect("layer content command family");
     calc::register(&mut reg).expect("calculator command family");
+    calc_aux::register(&mut reg).expect("auxiliary calculator command family");
     crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
     setup_import::register(&mut reg).expect("setup import command");

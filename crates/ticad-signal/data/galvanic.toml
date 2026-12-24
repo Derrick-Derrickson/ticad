@@ -1,0 +1,103 @@
+# Galvanic corrosion between two metals (REQ_RUL_217, ARCH_SIG_004).
+#
+# Anodic index in millivolts: the potential of each metal against gold in salt water. The metal with
+# the higher index of a pair is the anode and corrodes. The values are the table widely published
+# from military design guidance (MIL-STD-889 and its derivatives), taken from the engineering
+# literature and not from the text of a standard. Check them before signing off a design that
+# depends on them. The built-in copy is compiled into ticad.
+
+# The largest difference of anodic index that is acceptable in each environment:
+# harsh: outdoors, high humidity and salt; normal: indoors without control of temperature and
+# humidity; controlled: temperature and humidity controlled.
+[limits_mv]
+harsh = 150
+normal = 250
+controlled = 500
+
+[metals.gold]
+name = "gold, gold-platinum alloys, platinum"
+anodic_mv = 0
+
+[metals.rhodium]
+name = "rhodium plate on silver-plated copper"
+anodic_mv = 50
+
+[metals.silver]
+name = "silver, monel, high nickel-copper alloys"
+anodic_mv = 150
+
+[metals.nickel]
+name = "nickel, titanium and their alloys"
+anodic_mv = 300
+
+[metals.copper]
+name = "copper, low brasses and bronzes, silver solder"
+anodic_mv = 350
+
+[metals.brass]
+name = "brass and bronze"
+anodic_mv = 400
+
+[metals.high_brass]
+name = "high brasses and bronzes"
+anodic_mv = 450
+
+[metals.stainless_18cr]
+name = "stainless steel, 18 % chromium"
+anodic_mv = 500
+
+[metals.chromium]
+name = "chromium plate"
+anodic_mv = 600
+
+[metals.tin]
+name = "tin plate"
+anodic_mv = 600
+
+[metals.stainless_12cr]
+name = "stainless steel, 12 % chromium"
+anodic_mv = 600
+
+[metals.tin_lead_solder]
+name = "tin-lead solder, terneplate"
+anodic_mv = 650
+
+[metals.lead]
+name = "lead and high-lead alloys"
+anodic_mv = 700
+
+[metals.aluminium_2000]
+name = "aluminium, wrought 2000 series"
+anodic_mv = 750
+
+[metals.steel]
+name = "iron, plain carbon and low alloy steel"
+anodic_mv = 850
+
+[metals.aluminium]
+name = "aluminium, wrought other than 2000 series, cast silicon type"
+anodic_mv = 900
+
+[metals.aluminium_cast]
+name = "aluminium, cast other than silicon type"
+anodic_mv = 950
+
+[metals.cadmium]
+name = "cadmium plate"
+anodic_mv = 950
+
+[metals.galvanised_steel]
+name = "hot-dip galvanised steel"
+anodic_mv = 1200
+
+[metals.zinc]
+name = "zinc, zinc die castings, zinc plate"
+anodic_mv = 1250
+
+[metals.magnesium]
+name = "magnesium and its alloys"
+anodic_mv = 1750
+
+[metals.beryllium]
+name = "beryllium"
+anodic_mv = 1850
