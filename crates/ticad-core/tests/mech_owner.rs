@@ -123,6 +123,12 @@ fn req_lib_152_owned_objects_do_not_move_in_electrical_edits() {
     let pad = ItemRef::new(ItemKind::Pad, "00000000-0000-0000-0000-0000000000a4");
     assert!(s.apply(vec![Op::Remove(pad)]).is_err());
 
+    // Rotating a pad inside a replaced footprint is a move of that pad.
+    let mut turned = s.board.footprint("J1").unwrap().clone();
+    turned.pads[0].angle += 90.0;
+    let err = s.apply(vec![Op::Replace(Item::Footprint(turned))]).unwrap_err().0;
+    assert!(err.contains("J1") && err.contains("mechanically owned"), "{err}");
+
     // Changes that do not move the object stay allowed.
     let mut fp = s.board.footprint("J1").unwrap().clone();
     fp.value = "USB".into();

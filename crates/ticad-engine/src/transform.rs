@@ -614,6 +614,9 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
 
 /// Build operations for one commit to move `selection` (UUIDs) according to `target`,
 /// returning the operations and any items partly outside a moved room that stayed in place.
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`move_items_skipping_owned`] to get their names.
 pub fn move_items_with_report(
     snapshot: &Snapshot,
     selection: &[String],
@@ -730,6 +733,9 @@ pub fn move_items_skipping_owned(
 }
 
 /// Build operations for one commit to move `selection` (UUIDs) according to `target`.
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`move_items_skipping_owned`] to get their names.
 pub fn move_items(
     snapshot: &Snapshot,
     selection: &[String],
@@ -740,6 +746,9 @@ pub fn move_items(
 
 /// Build operations for one commit to rotate `selection` (UUIDs) by `angle_deg` degrees
 /// (positive = CCW, negative = CW) about `pivot`.
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`rotate_items_skipping_owned`] to get their names.
 pub fn rotate_items(
     snapshot: &Snapshot,
     selection: &[String],
@@ -801,6 +810,9 @@ fn is_placement_kind(kind: ItemKind) -> bool {
 /// Build operations for one commit to rotate `selection` (UUIDs) in `direction` by the configured
 /// `Udeg` increments (`placement_step_udeg` for footprints/copper, `graphics_step_udeg` for
 /// graphics/annotations).
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`rotate_by_increment_skipping_owned`] to get their names.
 pub fn rotate_by_increment(
     snapshot: &Snapshot,
     selection: &[String],

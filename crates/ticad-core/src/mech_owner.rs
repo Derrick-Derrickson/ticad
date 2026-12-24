@@ -100,7 +100,7 @@ fn footprint_moved(old: &Footprint, new: &Footprint) -> bool {
     old.pos != new.pos
         || old.angle != new.angle
         || old.layer != new.layer
-        || old.pads.iter().any(|p| !new.pads.iter().any(|q| q.number == p.number && q.pos == p.pos))
+        || old.pads.iter().any(|p| !new.pads.iter().any(|q| q.number == p.number && q.pos == p.pos && q.angle == p.angle))
 }
 
 fn graphic_moved(old: &Graphic, new: &Graphic) -> bool {
