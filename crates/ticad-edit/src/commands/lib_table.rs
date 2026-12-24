@@ -25,7 +25,7 @@ fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, exampl
     s
 }
 
-fn scope_param() -> ParamSpec {
+pub(super) fn scope_param() -> ParamSpec {
     ParamSpec::optional_keep("scope", ParamType::Text)
         .doc("The table: project (beside the open board; the default when a board is open) or global (the user's).")
         .choices(["project", "global"])
@@ -47,7 +47,7 @@ fn fail(e: impl std::fmt::Display) -> Reply {
 }
 
 /// The scope a call names, and its table file.
-fn target(e: &Engine, p: &Params) -> Result<(TableScope, PathBuf), String> {
+pub(super) fn target(e: &Engine, p: &Params) -> Result<(TableScope, PathBuf), String> {
     let board = e.board_path();
     let scope = match p.str("scope").map(str::trim).filter(|s| !s.is_empty()) {
         Some(s) => TableScope::parse(s).ok_or_else(|| format!("unknown scope `{s}`: use project or global"))?,

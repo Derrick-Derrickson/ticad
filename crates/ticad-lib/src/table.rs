@@ -350,6 +350,19 @@ impl LibTable {
         Ok(())
     }
 
+    /// Give a row another nickname, keeping its place and its other fields.
+    pub fn rename(&mut self, nickname: &str, new: &str) -> Result<(), TableError> {
+        if !valid_nickname(new) {
+            return Err(TableError::InvalidNickname(new.to_owned()));
+        }
+        if new != nickname && self.get(new).is_some() {
+            return Err(TableError::Duplicate(new.to_owned()));
+        }
+        let e = self.entries.iter_mut().find(|e| e.nickname == nickname).ok_or_else(|| TableError::NoEntry(nickname.to_owned()))?;
+        e.nickname = new.to_owned();
+        Ok(())
+    }
+
     /// Remove a row.
     pub fn remove(&mut self, nickname: &str) -> Result<TableEntry, TableError> {
         let i = self.entries.iter().position(|e| e.nickname == nickname).ok_or_else(|| TableError::NoEntry(nickname.to_owned()))?;
@@ -426,6 +439,11 @@ impl Resolver {
             TableScope::Project => &self.project,
             TableScope::Global => &self.global,
         }
+    }
+
+    /// Expand the `${VAR}` references of a path as for a table row.
+    pub fn expand(&self, path: &str) -> Result<PathBuf, PathVarError> {
+        self.vars.resolve_path_with_env(path, &*self.env)
     }
 
     fn locate(&self, e: &TableEntry) -> Result<PathBuf, TableError> {

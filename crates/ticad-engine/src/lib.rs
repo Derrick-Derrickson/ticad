@@ -86,6 +86,7 @@ pub mod handle;
 pub mod journal_writer;
 pub mod library_compare;
 pub mod markers;
+pub mod mech;
 pub mod outline;
 pub mod pipeline;
 pub mod place_modes;

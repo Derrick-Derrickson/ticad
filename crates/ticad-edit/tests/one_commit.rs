@@ -141,6 +141,39 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "lib.pin" => {
+            let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
+            assert!(!r.is_error, "setup lib.table_add: {}", r.text);
+            Params::new().text("library", "Mine")
+        }
+        "lib.unpin" => Params::new().text("library", "Mine"),
+        "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
+        id if id.starts_with("lib.") && id != "lib.search" => {
+            // A library with one footprint and a second, empty one; deletes are permanent so that
+            // nothing reaches the user's trash.
+            for (cmd, p) in [
+                ("lib.create", Params::new().text("path", "${KIPRJMOD}/Mine.pretty")),
+                ("lib.create", Params::new().text("path", "${KIPRJMOD}/Other.pretty")),
+                ("lib.footprint_create", Params::new().text("footprint", "Mine:NewPart")),
+            ] {
+                let r = e.invoke(cmd, p);
+                assert!(!r.is_error, "setup {cmd}: {}", r.text);
+            }
+            let lib = Params::new().text("library", "Mine");
+            let fp = Params::new().text("footprint", "Mine:NewPart");
+            let permanent = |p: Params| p.with("permanent", EValue::Bool(true));
+            match id {
+                "lib.rename" => lib.text("name", "Ours"),
+                "lib.copy" | "lib.move" | "lib.save_as" => lib.text("path", "${KIPRJMOD}/Moved.pretty"),
+                "lib.delete" => permanent(lib),
+                "lib.footprint_create" => Params::new().text("footprint", "Mine:Second"),
+                "lib.footprint_rename" => fp.text("name", "Renamed"),
+                "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
+                "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
+                "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                other => panic!("no arguments for {other}"),
+            }
+        }
         "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.pick" => {
             let r = e.invoke(
@@ -566,6 +599,9 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "component.swap" => Params::new().text("items", "U1 U3"),
         "place.arrange" => Params::new().text("target", "outside").text("items", "U1 U3"),
+        "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
+        "edit.test_point" => Params::new().text("target", "U3.1"),
+        "place.rooms_generate" => Params::new().text("by", "sheet"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -853,6 +889,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
             let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
             assert!(!r1.is_error, "setup track: {}", r1.text);
+            Params::new().text("scope", "board")
+        }
+        "route.teardrops_add" => Params::new().text("scope", "board"),
+        "route.teardrops_remove" => {
+            let r = e.invoke("route.teardrops_add", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.teardrops_add: {}", r.text);
             Params::new().text("scope", "board")
         }
         "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),

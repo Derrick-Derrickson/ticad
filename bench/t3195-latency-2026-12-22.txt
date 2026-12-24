@@ -1,0 +1,86 @@
+T3.195 input latency on the reference board: before and after (2026-12-22)
+
+Command (quiet limits off, as the stage 2 gate measured it; GPUs checked idle with nvidia-smi
+before each run):
+
+  ticad bench latency target/refboard.kicad_pcb --corpus corpus/boards --gui --gpu <card> \
+      --wait-quiet 60 --quiet-cpu 100 --quiet-gpu 101 --quiet-run-queue 1000 --settle 1 \
+      --quiet-attempts 1
+
+Reference board: 20,000 components, 200,000 tracks, 50 layers. Inputs: 1,774 over the reference
+board and the 16 corpus boards (96 on the reference board), idle and under full DRC + zone fill
+load. Bound: 5 ms input-to-present (REQ_UI_281, UIG-106); unchanged.
+
+Phases (max per phase over the reference board's inputs, ms): ev = event handling, snap = engine
+snapshot access, ovl = overlay build, scn = scene update and upload, egui = egui layout and
+painting of panels and widgets, pres = present wait.
+
+| run                                  | card        | idle max | loaded max | ev   | snap | ovl  | scn  | egui   | pres |
+|--------------------------------------|-------------|---------:|-----------:|-----:|-----:|-----:|-----:|-------:|-----:|
+| stage 2 gate (main 4a73c79e, before) | RTX 4070    |   160.13 |     858.62 |    - |    - |    - |    - |      - |    - |
+| T3.195 branch before Search fix      | RTX 4070    |   188.81 |     192.06 | 0.67 | 0.24 | 1.86 | 3.71 | 190.95 | 1.12 |
+| T3.195 branch before Search fix      | RTX 4070 Ti |   159.25 |     187.13 | 0.64 | 3.18 | 3.38 | 3.27 | 186.30 | 0.41 |
+| T3.195 + Search panel fix (this run) | RTX 4070    |    15.15 |       7.10 | 3.45 | 0.20 | 6.43 | 3.27 |  14.28 | 3.24 |
+| T3.195 + Search panel fix (this run) | RTX 4070 Ti |    13.25 |       9.46 | 0.77 | 0.22 | 8.02 | 4.64 |   9.50 | 1.63 |
+
+Over all 1,774 inputs (all boards, idle and loaded):
+
+| run                                  | card        | max ms | inputs per histogram bucket 21..28 (1-2, 2-4, 4-8, 8-17, 17-34, 34-67, 67-134, 134-268 ms; bucket 23 holds 5 ms) |
+|--------------------------------------|-------------|-------:|-----------------------------------------------|
+| stage 2 gate (before)                | RTX 4070    | 858.62 | 685 562 182 82 86 1 0 4 (+7 at 268-537, 37 at 537-1074) |
+| T3.195 branch before Search fix      | RTX 4070    | 192.06 | 579 1001 169 5 0 0 0 6                        |
+| T3.195 branch before Search fix      | RTX 4070 Ti | 187.13 | 822 689 69 0 1 0 0 6                          |
+| T3.195 + Search panel fix            | RTX 4070    |  16.55 | 198 1171 386 19 0 0 0 0                       |
+| T3.195 + Search panel fix            | RTX 4070 Ti |  13.25 | 288 1077 377 32 0 0 0 0                       |
+
+The loaded worst case fell from 858.62 ms to 7.10 ms (RTX 4070) and 9.46 ms (RTX 4070 Ti).
+The machine was not quiet during the final runs (load average 28-37 from other build and test
+jobs; the GPUs themselves were idle), so the small spikes include scheduler noise.
+
+What the egui phase was
+-----------------------
+Six inputs (one per round, idle and loaded) took ~190 ms, all in `egui`. Timing every section of
+the shell UI and every docked panel separately on the reference board (temporary instrumentation,
+not committed) put the whole of it in the Search panel, on the Escape that closes the overlap
+chooser after a canvas click:
+
+  Escape  total 204.42 ms  ui 203.06  search panel 200.30  menubar 1.76  (before the fix)
+  Escape  total   4.02 ms  ui   2.63  search panel <0.2    menubar 1.73  (after)
+
+The selection change made the Search panel re-sync its 20,000-row Footprints table with the
+shared selection (`TableSync::sync_from_editor`), and its `target_for_row` found each row's
+index with a linear `position()` scan of all rows, so one selection change cost 20,000 x 20,000 /
+2 row comparisons on the UI thread. Fix: the Search worker now builds a row-ID index and a
+UUID-to-rows index off the UI thread, and the panel maps the selection (or highlighted nets) to
+rows through them, so a selection change costs time in proportion to the selection, not the
+table. `TableSync` and the Violations panel also hash the selection once instead of calling the
+linear `Selection::contains` per row.
+
+What remains over 5 ms (follow-ups)
+-----------------------------------
+From the per-section profile of the reference board after the fix (RTX 4070, ms per input):
+
+- First palette open (Ctrl+Shift+P): ~12 ms once per session: palette match list build 4.7-5.6
+  and egui texture upload of new glyphs 4.5. Later opens take ~0.7. Over by up to ~7 ms.
+- Overlay build (`ovl`): spikes of 2.3-8.0 ms on pointer move, wheel and click (hover and label
+  overlays on the first frame of a new view before their worker result arrives). Over by up to
+  ~3 ms on its own.
+- Menubar on every selection change: 1.7-2.5 ms re-evaluating the enabled state and tooltip of
+  every registry command (`Menus::refresh`, registry-sized, not board-sized).
+- Search panel filter keystroke: 1.3-1.7 ms filtering the 20,000-row table on the UI thread
+  (`build_projection`), board-sized.
+- Baseline frame: 3-4 ms on every input on this board (egui layout ~2, egui tessellation and
+  upload ~1.1, overlays ~0.3-1), which leaves ~1-2 ms for any of the above.
+- Scene upload: after each scene the worker built, the UI thread uploaded the whole scene to the
+  GPU (`gpu.upload`, board-sized: every layer's capsule and triangle buffers). It was not counted
+  by the UI-thread visit counter and is not split out in the phases above (it falls in `scn`).
+  Review fix: the scene worker now builds and uploads on its own thread, and the UI thread only
+  swaps the uploaded scene in; only a document's very first frame still builds and uploads
+  synchronously (counted). The runs above predate this change.
+
+The bound is not met yet: `refboard_input_latency_within_bound` fails on a quiet hardware-GPU
+run (idle worst case 13-15 ms against 5 ms). The plan's follow-up tasks are T3.200 (first overlay
+frame, first palette open, menu refresh) and T3.201 (Search filter keystroke, baseline frame).
+
+The UI-thread visit counter (`no_board_sized_work_on_ui_thread`) counts only the call sites that
+record their visits; the hardware latency run is the end-to-end check for anything it misses.

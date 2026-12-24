@@ -967,3 +967,69 @@ fn canvas_shift_wheel_pan_records_single_history_entry() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Infrastructure test, no requirement (T3.195: edits after render_initial must appear on canvas after SceneWorker wake).
+#[test]
+fn edit_after_render_initial_updates_pixels_after_worker_wake() {
+    let dir = std::env::temp_dir().join(format!("ticad-ui-edit-wake-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pcb = dir.join("board.kicad_pcb");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    std::fs::copy(
+        root.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb"),
+        &pcb,
+    )
+    .expect("copy corpus board");
+
+    let mut shell = HeadlessShell::new(Some(pcb), [960, 640]).expect("headless shell starts");
+    shell.render_initial();
+    for i in 0..8 {
+        shell.step_idle(Duration::from_millis(100 + i * 16));
+    }
+
+    let before_rgba = shell.screenshot_rgba();
+
+    // Edit the board via DSL command (moves a component or replaces with a new empty board).
+    let empty_pcb = dir.join("empty.kicad_pcb");
+    let handle = shell.shell.state.handle.clone();
+    let r = ticad_dsl::exec_line(
+        &mut &handle,
+        &format!("board.new path=\"{}\"", empty_pcb.display()),
+    )
+    .expect("exec board.new");
+    assert!(!r.reply.is_error, "board.new failed: {}", r.reply.text);
+
+    // First frame after edit: SceneWorker starts in background while previous scene is shown.
+    let _ = shell.step_if_woken(Duration::from_millis(200));
+
+    // Wait for SceneWorker to finish and wake the UI loop.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut t = 220u64;
+    while std::time::Instant::now() < deadline {
+        if shell.is_woken() {
+            shell.step_if_woken(Duration::from_millis(t));
+            t += 16;
+        }
+        if !shell.is_canvas_rerender_pending() {
+            let after_rgba = shell.screenshot_rgba();
+            if after_rgba != before_rgba {
+                let _ = std::fs::remove_dir_all(&dir);
+                return;
+            }
+        }
+        shell.step_idle(Duration::from_millis(t));
+        t += 16;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let after_rgba = shell.screenshot_rgba();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_ne!(
+        after_rgba, before_rgba,
+        "canvas pixels must update after SceneWorker finishes and wakes UI"
+    );
+}
