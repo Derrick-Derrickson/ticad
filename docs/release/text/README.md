@@ -14,7 +14,7 @@ script and commits the CSV file for the reviewed area.
 |---|---|---|
 | `engine.csv` | T5.081 | Engine, DRC, rules, routing, zone, connectivity, model, geometry, signal, and GPU crates |
 | `files.csv` | T5.082 | Project, import, export, fabrication, library, and s-expression crates |
-| `api.csv` | T5.083 | tl, MCP, CLI, scripting, KiCad bridge, and agent crates, and the MCP instructions |
+| `api.csv` | T5.083 | tl, MCP, CLI, scripting, KiCad bridge, agent, co-editing, and outbound request crates, and the MCP instructions |
 | `ui.csv` | T5.084 | UI, editor, renderer, and platform crates, the catalogue, and command texts from every crate |
 
 The script skips `ticad-testkit` and `#[cfg(test)]` code. Add each new crate to

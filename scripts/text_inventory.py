@@ -22,7 +22,7 @@ COLUMNS = ("kind", "id", "file", "line", "text", "bypasses_tr", "review")
 AREA_CRATES = {
     "engine": "core drc rules route zone conn engine model geom signal gpu",
     "files": "project interop fab plot doc lib 3d sexpr",
-    "api": "dsl mcp api script agent bridge",
+    "api": "dsl mcp api script agent bridge collab fetch",
     "ui": "ui edit render platform",
 }
 CRATE_AREA = {f"ticad-{c}": area for area, names in AREA_CRATES.items() for c in names.split()}
