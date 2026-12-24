@@ -116,7 +116,8 @@ pub struct OutputSpec {
     #[serde(default)]
     pub group_by: Vec<String>,
     /// Footprint attributes that leave a part out (dnp, exclude_from_bom, exclude_from_pos_files,
-    /// smd, through_hole, board_only, fiducial, fiducial_global, fiducial_local).
+    /// smd, through_hole, board_only, fiducial, fiducial_global, fiducial_local, component
+    /// meaning every part that is not a fiducial).
     #[serde(default)]
     pub skip: Vec<String>,
     /// Footprint attributes or types that a part must match to be included (empty = all).

@@ -208,11 +208,12 @@ fn req_brd_215_fiducial_flagged_in_placement_file() {
     r1.attrs.mount = ticad_model::footprint::MountType::Smd;
     e.apply(vec![ticad_core::Op::Add(ticad_model::Item::Footprint(r1))]).unwrap();
 
-    // Stage 2 default placement file before adding fiducials.
+    // The stage 2 default placement file of a board without fiducials is unchanged, byte for byte.
     let pos_before = position_csv(&e.snapshot().unwrap().board);
     assert_eq!(
-        pos_before.lines().next().unwrap(),
-        "Ref,Val,Package,PosX,PosY,Rot,Side"
+        pos_before,
+        "Ref,Val,Package,PosX,PosY,Rot,Side\n\
+         \"R1\",\"10k\",\"R_0603\",20.000000,-20.000000,0.000000,top\n"
     );
 
     // Add one global fiducial and one local fiducial.

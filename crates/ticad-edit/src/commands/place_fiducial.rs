@@ -47,10 +47,13 @@ fn parse_pos(
             .map_err(EngineError)?;
         return Ok(Some(Point::new(mm_to_nm(ax), mm_to_nm(ay))));
     }
-    if x.is_some() || y.is_some() {
-        return Ok(Some(Point::new(x.unwrap_or(0), y.unwrap_or(0))));
+    match (x, y) {
+        (Some(x), Some(y)) => Ok(Some(Point::new(x, y))),
+        (None, None) => Ok(None),
+        _ => Err(EngineError(
+            "place.fiducial: pass both 'x' and 'y', or neither".into(),
+        )),
     }
-    Ok(None)
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
@@ -154,4 +157,21 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_pos_rejects_half_specified_position() {
+        let board = Board::default();
+        assert!(parse_pos(&board, "", Some(10), None).is_err());
+        assert!(parse_pos(&board, "", None, Some(10)).is_err());
+        assert_eq!(parse_pos(&board, "", None, None).unwrap(), None);
+        assert_eq!(
+            parse_pos(&board, "", Some(10), Some(20)).unwrap(),
+            Some(Point::new(10, 20))
+        );
+    }
 }
