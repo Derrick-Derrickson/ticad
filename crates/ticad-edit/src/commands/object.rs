@@ -25,12 +25,13 @@ use ticad_model::padstack::Padstack;
 use ticad_model::reflect::{Reflect, Unit, Value, ValueError, ValueType};
 use ticad_model::region::BoardRegion;
 use ticad_model::reflect::{back_drill_name, back_drill_resolve};
-use ticad_model::stack::{RoughnessModel, StackKind, StackLayer, Stackup};
+use ticad_model::stack::{LayerStack, RoughnessModel, StackKind, StackLayer, Stackup, NO_REFERENCE};
 use ticad_model::units::{Nm, Point};
 use ticad_model::variant::Variant;
 use ticad_rules::reflect::RuleReflect;
 use ticad_rules::sets::RuleSets;
 use ticad_rules::RuleSet;
+use ticad_signal::{reference_planes, ReferencePlane};
 
 fn done(r: Result<String, String>) -> Reply {
     match r {
@@ -184,6 +185,78 @@ fn layer_set(l: &mut StackLayer, name: &str, v: Value) -> Result<(), String> {
             l.cavity_height = c;
         }
         _ => return Err(bad("unknown property")),
+    }
+    Ok(())
+}
+
+/// The reference plane properties of a copper stack layer (REQ_RTE_171): the layers in use and
+/// the dielectric heights to them, which are derived and read-only, then the user's overrides.
+const REFERENCE_SETTINGS: [&str; 6] = [
+    "reference_above",
+    "reference_above_height",
+    "reference_below",
+    "reference_below_height",
+    "reference_above_override",
+    "reference_below_override",
+];
+
+/// The override value that leaves a side derived from the stack.
+const REFERENCE_AUTO: &str = "auto";
+
+/// The value of one reference plane property; none for another name or a layer that is not copper.
+fn reference_get(b: &Board, l: &StackLayer, name: &str) -> Option<Value> {
+    if l.kind != StackKind::Copper {
+        return None;
+    }
+    let planes = reference_planes(&b.stack, &b.layers, LayerId::from_name(&l.name)?);
+    let over = b.stack.reference_override.get(&l.name);
+    let layer = |p: Option<ReferencePlane>| Value::Str(p.map_or_else(|| NO_REFERENCE.to_owned(), |p| p.layer.name()));
+    let height = |p: Option<ReferencePlane>| Value::OptLength(p.map(|p| p.height));
+    let chosen = |s: Option<&String>| Value::Str(s.map_or(REFERENCE_AUTO, String::as_str).to_owned());
+    Some(match name {
+        "reference_above" => layer(planes.above),
+        "reference_above_height" => height(planes.above),
+        "reference_below" => layer(planes.below),
+        "reference_below_height" => height(planes.below),
+        "reference_above_override" => chosen(over.and_then(|o| o.above.as_ref())),
+        "reference_below_override" => chosen(over.and_then(|o| o.below.as_ref())),
+        _ => return None,
+    })
+}
+
+/// Set `reference_above_override` or `reference_below_override` of a copper layer to a copper
+/// layer on that side, `none` or `auto`. The derived reference properties are refused.
+fn reference_set(stack: &mut LayerStack, idx: usize, name: &str, text: &str) -> Result<(), String> {
+    let above = match name {
+        "reference_above_override" => true,
+        "reference_below_override" => false,
+        _ => return Err(format!("object.set: {name} is read-only; set reference_above_override or reference_below_override")),
+    };
+    let layer = &stack.layers[idx];
+    if layer.kind != StackKind::Copper {
+        return Err(format!("object.set: {name}: {} is not a copper layer", layer.name));
+    }
+    let chosen = match text {
+        REFERENCE_AUTO => None,
+        NO_REFERENCE => Some(text.to_owned()),
+        _ => {
+            let side = if above { &stack.layers[..idx] } else { &stack.layers[idx + 1..] };
+            if !side.iter().any(|l| l.kind == StackKind::Copper && l.name == text) {
+                let which = if above { "above" } else { "below" };
+                return Err(format!("object.set: {name}: '{text}' is not a copper layer {which} {}", layer.name));
+            }
+            Some(text.to_owned())
+        }
+    };
+    let key = layer.name.clone();
+    let mut over = stack.reference_override.remove(&key).unwrap_or_default();
+    if above {
+        over.above = chosen;
+    } else {
+        over.below = chosen;
+    }
+    if over.above.is_some() || over.below.is_some() {
+        stack.reference_override.insert(key, over);
     }
     Ok(())
 }
@@ -653,6 +726,10 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
                 .position(|l| l.name == name)
                 .ok_or_else(|| format!("no stack layer named {name}"))?;
             for (prop, text) in list {
+                if REFERENCE_SETTINGS.contains(prop) {
+                    reference_set(&mut stack, idx, prop, text)?;
+                    continue;
+                }
                 let ty = layer_setting_type(prop).ok_or_else(|| unknown_layer_setting(&name, prop))?;
                 let value = parse_value(e, ty, text).map_err(|m| format!("object.set: {prop}: {m}"))?;
                 ticad_engine::setup::symmetry::edit_layer_and_mirror(&mut stack, idx, |l| {
@@ -673,7 +750,8 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
 }
 
 fn unknown_layer_setting(layer: &str, name: &str) -> String {
-    let valid: Vec<String> = LAYER_SETTINGS.iter().map(|(p, ty)| format!("{p} [{}]", type_name(*ty))).collect();
+    let mut valid: Vec<String> = LAYER_SETTINGS.iter().map(|(p, ty)| format!("{p} [{}]", type_name(*ty))).collect();
+    valid.extend(REFERENCE_SETTINGS.iter().map(|p| (*p).to_owned()));
     format!("object.set: unknown property '{name}' for stack:{layer} (valid: {})", valid.join(", "))
 }
 
@@ -721,10 +799,14 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
             let l = b.stack.layer(&name).ok_or_else(|| format!("no stack layer named {name}"))?;
             match prop {
                 Some(p) => {
-                    let v = layer_get(l, p).ok_or_else(|| unknown_layer_setting(&name, p))?;
+                    let v = layer_get(l, p).or_else(|| reference_get(b, l, p)).ok_or_else(|| unknown_layer_setting(&name, p))?;
                     Ok(show(b, &v))
                 }
-                None => Ok(LAYER_SETTINGS.iter().filter_map(|(p, _)| layer_get(l, p).map(|v| format!("{p}={}", show(b, &v)))).collect::<Vec<_>>().join("\n")),
+                None => {
+                    let own = LAYER_SETTINGS.iter().filter_map(|(p, _)| layer_get(l, p).map(|v| (*p, v)));
+                    let planes = REFERENCE_SETTINGS.iter().filter_map(|p| reference_get(b, l, p).map(|v| (*p, v)));
+                    Ok(own.chain(planes).map(|(p, v)| format!("{p}={}", show(b, &v))).collect::<Vec<_>>().join("\n"))
+                }
             }
         }
         Target::Object(r) => {
@@ -743,7 +825,27 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// The items `target` names when it is several item UUIDs separated by spaces.
+fn several(b: &Board, target: &str) -> Option<Vec<ItemRef>> {
+    let words: Vec<&str> = target.split_whitespace().collect();
+    if words.len() < 2 {
+        return None;
+    }
+    words
+        .into_iter()
+        .map(|w| match resolve(b, w) {
+            Ok(Target::Object(r)) if r.uuid == w => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
 fn remove(e: &mut Engine, target: &str) -> Result<String, String> {
+    if let Some(items) = several(board(e)?, target) {
+        let count = items.len();
+        e.apply(items.into_iter().map(Op::Remove).collect()).map_err(|x| x.0)?;
+        return Ok(format!("removed {count} objects"));
+    }
     let r = match resolve(board(e)?, target)? {
         Target::Design => return Err("object.remove: the design settings cannot be removed".into()),
         Target::Rule(r) => return Err(format!("object.remove: {} {} is not removed by object.remove (use rule.remove for a rule)", r.kind, r.name)),
@@ -805,7 +907,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("object.remove", "Remove an Object");
-    s.description = "Remove one object by its UUID, reference, pad or name.".into();
+    s.description = "Remove one object by its UUID, reference, pad or name, or several by their UUIDs separated by spaces.".into();
     s.menu = Some("Edit/Objects/Remove".into());
     s.keywords = vec!["remove".into(), "delete".into(), "object".into()];
     s.example = Some("object.remove 3f1c2e0a-0b7e-4c1a-9d55-6e0a2a1b7c10".into());

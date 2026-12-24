@@ -1212,3 +1212,254 @@ fn route_tool_options_match_command_and_apply_input_value() {
     );
     assert!(!engine.route_settings.shove_vias);
 }
+
+/// Two 2-pin headers joined by the pair D_P / D_N, with the pair's dimensions on its net class.
+fn pair_board(reg: &Registry) -> Engine {
+    with_pair_class(reg, pair_builder().build())
+}
+
+/// [`pair_board`] with the net OTHER between two pins well clear of the pair.
+fn pair_board_with_third_net(reg: &Registry) -> Engine {
+    let builder = pair_builder()
+        .header("J3", 1, 26.0, 60.0)
+        .header("J4", 1, 42.0, 60.0)
+        .net("OTHER", &[("J3", "1"), ("J4", "1")]);
+    with_pair_class(reg, builder.build())
+}
+
+fn pair_builder() -> BoardBuilder {
+    BoardBuilder::new()
+        .header("J1", 2, 20.0, 40.0)
+        .header("J2", 2, 55.0, 40.0)
+        .net("D_P", &[("J1", "1"), ("J2", "1")])
+        .net("D_N", &[("J1", "2"), ("J2", "2")])
+}
+
+fn with_pair_class(reg: &Registry, mut engine: Engine) -> Engine {
+    let settings = "clearance=0.15 width=0.3 via=0.6/0.3 diffwidth=0.2 diffgap=0.25 viagap=0.3 nets=D_P,D_N";
+    let reply = reg.invoke(
+        &mut engine,
+        "netclass.set",
+        ticad_engine::command::Params::new()
+            .text("name", "DP")
+            .text("settings", settings),
+    );
+    assert!(!reply.is_error, "netclass.set: {}", reply.text);
+    engine
+}
+
+/// The end of a tool command in the app: the reply, then the engine's routes.
+fn run_and_sync(reg: &Registry, engine: &mut Engine, state: &mut EditorState, step: &ToolStep) {
+    run_commands(reg, engine, state, &step.commands);
+    sync_routes(engine, state);
+}
+
+fn sync_routes(engine: &mut Engine, state: &mut EditorState) {
+    let snap = engine.snapshot().ok();
+    state.sync_route(engine.route.as_ref(), snap.as_deref());
+    state.sync_pair_route(engine.pair_route.as_ref(), snap.as_deref());
+    wait_for_route_preview(state);
+}
+
+/// The tool draws the same pair session as the engine holds.
+fn assert_same_pair(engine: &Engine, state: &EditorState) {
+    let tool = active_route_tool(state).pair_route().expect("tool pair route");
+    let eng = engine.pair_route.as_ref().expect("engine pair route");
+    assert_eq!(tool.head(), eng.head());
+    assert_eq!(tool.layer(), eng.layer());
+    assert_eq!(tool.pending_len(), eng.pending_len());
+    for (t, e) in tool.routes().iter().zip(eng.routes()) {
+        let geom = |r: &ticad_route::Route| {
+            r.tracks
+                .iter()
+                .map(|t| (t.geom.clone(), t.width, t.layer, t.net))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(geom(t), geom(e));
+        let vias = |r: &ticad_route::Route| r.vias.iter().map(|v| (v.pos, v.size, v.net)).collect::<Vec<_>>();
+        assert_eq!(vias(t), vias(e));
+    }
+}
+
+fn nets_drawn(state: &EditorState, engine: &Engine, at: Point) -> usize {
+    // Preview lines of pair width ending right of `at`: one or more per leg, above and below it.
+    let width = engine.pair_route.as_ref().expect("pair").dims().width;
+    let mut sides = std::collections::BTreeSet::new();
+    for p in state.preview().primitives {
+        if let OverlayPrimitive::Line { a, b, width_nm, .. } = p
+            && width_nm == width
+        {
+            for q in [a, b] {
+                if q.x > at.x - 1_000_000 {
+                    sides.insert(q.y > at.y);
+                }
+            }
+        }
+    }
+    sides.len()
+}
+
+// req: REQ_RTE_047
+#[test]
+fn route_tool_pair_mode_draws_and_commits_both_legs_from_the_canvas() {
+    let reg = registry();
+    let mut engine = pair_board(&reg);
+    let (mut state, snap) = setup_editor(&engine);
+
+    let names = |state: &EditorState| {
+        let schema = state.active_tool().unwrap().options();
+        schema.options.iter().map(|s| s.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&state)[0], "pair", "a board with a pair offers pair mode");
+    let step = state.on_input(
+        &Input::Value {
+            name: "pair".into(),
+            value: ticad_engine::command::Value::Bool(true),
+        },
+        &snap,
+    );
+    assert!(step.commands.is_empty());
+    assert!(active_route_tool(&state).pair_mode());
+
+    // A click on a pad of the pair starts both nets.
+    let step = click(&mut state, pad_pos(&snap, "J1.2"), &snap);
+    assert_eq!(step.commands.len(), 1);
+    assert_eq!(step.commands[0].id, "route.pair");
+    assert_eq!(step.commands[0].params.str("from"), Some("J1.2"));
+    run_commands(&reg, &mut engine, &mut state, &step.commands);
+    assert_same_pair(&engine, &state);
+    assert!(active_route_tool(&state).route().is_none());
+    sync_routes(&mut engine, &mut state);
+    assert!(state.tools.operation_in_progress());
+
+    // The preview draws both legs.
+    let corner = Point::mm(30.0, 40.0);
+    move_to(&mut state, corner, &snap);
+    wait_for_route_preview(&mut state);
+    assert_eq!(nets_drawn(&state, &engine, corner), 2, "{:?}", state.preview().primitives);
+
+    let step = click(&mut state, corner, &snap);
+    assert_eq!(step.commands[0].id, "route.to");
+    run_commands(&reg, &mut engine, &mut state, &step.commands);
+    assert_eq!(engine.pair_route.as_ref().unwrap().head(), corner);
+    assert_same_pair(&engine, &state);
+    sync_routes(&mut engine, &mut state);
+
+    // The via key places a coupled via pair; undo takes it back.
+    let step = press_key(&mut state, Key::Char('v'), &snap);
+    assert_eq!(step.commands[0].id, "route.via");
+    run_commands(&reg, &mut engine, &mut state, &step.commands);
+    assert_same_pair(&engine, &state);
+    assert_eq!(active_route_tool(&state).pair_route().unwrap().layer(), ticad_model::LayerId::B_CU);
+    assert!(active_route_tool(&state).pair_route().unwrap().routes().iter().all(|r| r.vias.len() == 1));
+    let step = press_key(&mut state, Key::Char('u'), &snap);
+    run_and_sync(&reg, &mut engine, &mut state, &step);
+    assert_same_pair(&engine, &state);
+    assert!(active_route_tool(&state).pair_route().unwrap().routes().iter().all(|r| r.vias.is_empty()));
+
+    // A click on a pad of the pair runs it into that pad and its partner; Enter commits.
+    let target = pad_pos(&snap, "J2.1");
+    move_to(&mut state, target, &snap);
+    wait_for_route_preview(&mut state);
+    assert!(active_route_tool(&state).rejection().is_none(), "{:?}", active_route_tool(&state).rejection());
+    let step = click(&mut state, target, &snap);
+    assert_eq!(step.commands[0].params.str("pad"), Some("J2.1"));
+    run_and_sync(&reg, &mut engine, &mut state, &step);
+    assert!(engine.pair_route.as_ref().unwrap().is_finished());
+    assert_same_pair(&engine, &state);
+    let step = press_key(&mut state, Key::Enter, &snap);
+    assert_eq!(step.commands[0].id, "route.commit");
+    run_and_sync(&reg, &mut engine, &mut state, &step);
+    assert!(active_route_tool(&state).pair_route().is_none());
+    assert!(!state.tools.operation_in_progress());
+    let board = engine.board().unwrap();
+    assert_eq!(ticad_engine::unrouted_count(board), 0);
+    for name in ["D_P", "D_N"] {
+        let net = board.net(name).unwrap();
+        assert!(board.tracks.iter().any(|t| t.net == net), "{name} has tracks");
+    }
+}
+
+// req: REQ_RTE_047
+#[test]
+fn route_tool_pair_canvas_copy_steps_on_the_current_board() {
+    let reg = registry();
+    let corner = Point::mm(30.0, 40.0);
+    // A track of a third net across the pair's way, added after the pair started.
+    let add_crossing = |engine: &mut Engine, layer: ticad_model::LayerId, x: f64| {
+        let net = engine.board().unwrap().net("OTHER").expect("net OTHER");
+        let geom = ticad_model::TrackGeom::Segment { a: Point::mm(x, 37.0), b: Point::mm(x, 43.0) };
+        let track = ticad_model::Track { geom, width: 250_000, layer, net, locked: false, uuid: ticad_core::new_uuid() };
+        engine.apply(vec![ticad_core::Op::AddTrack(track)]).expect("add track");
+    };
+    for (verb, layer, x) in [("route.to", ticad_model::LayerId::F_CU, 35.0), ("route.via", ticad_model::LayerId::B_CU, 30.25)] {
+        let mut engine = pair_board_with_third_net(&reg);
+        let (mut state, snap) = setup_editor(&engine);
+        let reply = reg.invoke(&mut engine, "route.pair", ticad_engine::command::Params::new().text("from", "J1.1"));
+        assert!(!reply.is_error, "{}", reply.text);
+        state.on_command_result("route.pair", true, engine.snapshot().ok().as_deref());
+        sync_routes(&mut engine, &mut state);
+        let step = click(&mut state, corner, &snap);
+        run_and_sync(&reg, &mut engine, &mut state, &step);
+        assert_eq!(active_route_tool(&state).pair_route().unwrap().pending_len(), 1);
+
+        add_crossing(&mut engine, layer, x);
+        let step = if verb == "route.to" {
+            click(&mut state, Point::mm(45.0, 40.0), &snap)
+        } else {
+            press_key(&mut state, Key::Char('v'), &snap)
+        };
+        assert_eq!(step.commands[0].id, verb);
+        // Only the tool's copy takes the step: it has the new board from the command result.
+        state.on_command_result(verb, true, engine.snapshot().ok().as_deref());
+        wait_for_route_preview(&mut state);
+        let pair = active_route_tool(&state).pair_route().expect("tool pair route");
+        assert_eq!((pair.pending_len(), pair.head()), (1, corner), "{verb} must be refused");
+        assert_eq!(pair.layer(), ticad_model::LayerId::F_CU);
+    }
+}
+
+#[test]
+fn route_tool_adopts_a_pair_route_started_outside_the_canvas() {
+    let reg = registry();
+    let mut engine = pair_board(&reg);
+    let (mut state, snap) = setup_editor(&engine);
+
+    // `route.pair` from the menu, `tl` or MCP while the route tool is active.
+    let reply = reg.invoke(
+        &mut engine,
+        "route.pair",
+        ticad_engine::command::Params::new().text("from", "J1.1"),
+    );
+    assert!(!reply.is_error, "{}", reply.text);
+    state.on_command_result("route.pair", true, engine.snapshot().ok().as_deref());
+    sync_routes(&mut engine, &mut state);
+    assert_same_pair(&engine, &state);
+
+    // Canvas clicks and the Backspace command then act on the pair.
+    let step = click(&mut state, Point::mm(30.0, 40.0), &snap);
+    assert_eq!(step.commands[0].id, "route.to");
+    run_and_sync(&reg, &mut engine, &mut state, &step);
+    let step = click(&mut state, Point::mm(40.0, 40.0), &snap);
+    run_and_sync(&reg, &mut engine, &mut state, &step);
+    assert_same_pair(&engine, &state);
+    let back = reg.invoke(&mut engine, "tool.back", ticad_engine::command::Params::new());
+    assert!(!back.is_error, "{}", back.text);
+    state.on_command_result("tool.back", true, engine.snapshot().ok().as_deref());
+    sync_routes(&mut engine, &mut state);
+    assert_same_pair(&engine, &state);
+    assert_eq!(engine.pair_route.as_ref().unwrap().head(), Point::mm(30.0, 40.0));
+
+    // Esc aborts it.
+    let step = state.on_input(
+        &Input::Key {
+            key: Key::Escape,
+            modifiers: Modifiers::NONE,
+        },
+        &snap,
+    );
+    assert_eq!(step.commands[0].id, "route.abort");
+    run_and_sync(&reg, &mut engine, &mut state, &step);
+    assert!(engine.pair_route.is_none());
+    assert!(active_route_tool(&state).pair_route().is_none());
+}
