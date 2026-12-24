@@ -24,7 +24,7 @@ use super::report::ImportReport;
 use super::{ImportError, ImportOptions, Importer};
 use crate::lib_eagle::{
     arc_centre, decode_packages, decode_text, package_to_kicad_mod, parse_xml, rotate_about,
-    EagleItem, EaglePackage, EagleRot, LocatedItem, XmlNode,
+    EagleItem, EaglePackage, EagleRot, LocatedItem, XmlNode, SKIPPED_ELEMENTS,
 };
 use crate::loss::{LossKind, SourceLocation};
 
@@ -43,6 +43,11 @@ const LENGTHS: [&str; 13] =
 const ARC_SEGMENTS_PER_QUARTER: f64 = 18.0;
 
 const NO_THERMALS: &str = "setting for no thermal relief not translated: the zone's connection applies";
+
+/// Why a text with a font other than Eagle's vector font is changed, if it names one.
+fn font_loss(n: &XmlNode) -> Option<String> {
+    n.attr("font").filter(|f| *f != "vector").map(|f| format!("{f} font drawn in the stroke font"))
+}
 
 /// Importer for Eagle XML board files.
 pub struct EagleImporter;
@@ -564,15 +569,21 @@ impl Import<'_> {
             let width = value("width");
             let drill = value("drill");
             let mut clearances = BTreeSet::new();
+            let mut other_class = None;
             for k in c.children_named("clearance") {
                 if let Some(v) = k.attr("value").and_then(length).filter(|v| *v > 0) {
                     clearances.insert(v);
+                    other_class = other_class.or(k.attr("class").map(str::trim).filter(|n| *n != number));
                 }
             }
             let clearance = clearances.last().copied();
             if clearances.len() > 1 {
                 let loc = self.loc(c.line, &path);
                 self.report.approx_rule("class clearance", loc, "clearances between pairs of classes: the largest is used for the class");
+            } else if let Some(other) = other_class {
+                let loc = self.loc(c.line, &path);
+                let reason = format!("clearance to class {other} used for all of the class's nets");
+                self.report.approx_rule("class clearance", loc, reason);
             }
             let via = drill.map(|d| self.rules.via_size(d));
             if number == DEFAULT_CLASS {
@@ -639,7 +650,8 @@ impl Import<'_> {
             for lib in libs.children_named("library") {
                 let name = lib.attr("name").unwrap_or("");
                 let urn = lib.attr("urn").unwrap_or("");
-                self.package_thermals(lib);
+                self.package_losses(lib);
+                self.library_sections(lib);
                 for p in decode_packages(lib).map_err(|e| ImportError(e.to_string()))? {
                     packages.entry((name, urn, p.name.clone())).or_insert(p);
                 }
@@ -690,12 +702,17 @@ impl Import<'_> {
                     "NAME" | "VALUE" => {
                         if shown {
                             texts[usize::from(key == "VALUE")] = Some(PartText::read(a)?);
+                            if let Some(reason) = font_loss(a) {
+                                self.approximated(a, &path, reason);
+                            }
                         }
                     }
                     _ => {
-                        if let Some(v) = a.attr("value") {
-                            fields.push(Field::user(key, v));
-                        }
+                        let Some(v) = a.attr("value") else {
+                            self.dropped(a, &path, format!("attribute {key} has no value: no field is made"));
+                            continue;
+                        };
+                        fields.push(Field::user(key, v));
                         if shown {
                             self.approximated(a, &path, format!("attribute {key} is kept as a hidden field"));
                         }
@@ -719,13 +736,41 @@ impl Import<'_> {
         Ok(parts)
     }
 
-    /// Report the pads that ask for no thermal relief, which the package reader does not keep.
-    fn package_thermals(&mut self, lib: &XmlNode) {
+    /// Report what the package reader does not keep: a request for no thermal relief and the
+    /// font of a text.
+    fn package_losses(&mut self, lib: &XmlNode) {
         for p in lib.child("packages").into_iter().flat_map(|l| l.children_named("package")) {
-            for n in p.children.iter().filter(|n| n.attr("thermals") == Some("no")) {
+            for n in &p.children {
                 let path = format!("package/{}/{}", p.attr("name").unwrap_or(""), n.name);
-                self.approximated(n, &path, NO_THERMALS);
+                if n.attr("thermals") == Some("no") {
+                    self.approximated(n, &path, NO_THERMALS);
+                }
+                if n.name == "text"
+                    && let Some(reason) = font_loss(n)
+                {
+                    self.approximated(n, &path, reason);
+                }
             }
+        }
+    }
+
+    /// Report the sections of an embedded library other than its packages, once each.
+    fn library_sections(&mut self, lib: &XmlNode) {
+        let path = format!("library/{}", lib.attr("name").unwrap_or(""));
+        let mut seen = HashSet::new();
+        for n in &lib.children {
+            if matches!(n.name.as_str(), "packages" | "description")
+                // A skipped section is in the tree only if it has something in it.
+                || (!SKIPPED_ELEMENTS.contains(&n.name.as_str()) && n.children.is_empty() && n.text.trim().is_empty())
+                || !seen.insert(n.name.as_str())
+            {
+                continue;
+            }
+            let reason = match n.name.as_str() {
+                "packages3d" => "3D package models are not translated".to_owned(),
+                other => format!("<{other}> is not read"),
+            };
+            self.dropped(n, &path, reason);
         }
     }
 
@@ -925,6 +970,9 @@ impl Import<'_> {
 
     fn text(&mut self, n: &XmlNode, path: &str) -> Result<(), ImportError> {
         let Some(layer) = self.item_layer(n, path)? else { return Ok(()) };
+        if let Some(reason) = font_loss(n) {
+            self.approximated(n, path, reason);
+        }
         let rot = n.attr("rot").map(EagleRot::parse).unwrap_or_default();
         let size = nm(num(n, "size")?).max(10_000);
         let ratio = num_or(n, "ratio", 8.0)?.clamp(0.0, 100.0);

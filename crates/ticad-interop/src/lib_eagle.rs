@@ -23,8 +23,9 @@ use ticad_model::Footprint;
 use crate::loss::{LossLog, SourceLocation};
 
 /// Elements of an Eagle library the footprint reader never needs. Their subtrees are skipped while
-/// parsing so that a large library of symbols and device sets costs no memory.
-const SKIPPED_ELEMENTS: [&str; 4] = ["symbols", "devicesets", "packages3d", "compatibility"];
+/// parsing so that a large library of symbols and device sets costs no memory. One that has child
+/// elements stays in the tree, empty, so that a caller can tell that something was there.
+pub(crate) const SKIPPED_ELEMENTS: [&str; 4] = ["symbols", "devicesets", "packages3d", "compatibility"];
 
 /// Nesting limit of the XML reader; deeper input is an error, not a stack of unbounded size.
 const MAX_DEPTH: usize = 64;
@@ -112,13 +113,16 @@ fn start_node(e: &BytesStart<'_>, line: usize) -> Result<XmlNode, LibError> {
     Ok(XmlNode { name, attrs, line, ..XmlNode::default() })
 }
 
-/// Parse Eagle XML into a tree. Subtrees named in [`SKIPPED_ELEMENTS`] are left out. Malformed
+/// Parse Eagle XML into a tree. Subtrees named in [`SKIPPED_ELEMENTS`] are left out, apart from
+/// the element itself when it has child elements. Malformed
 /// input is an error and never a panic.
 pub fn parse_xml(src: &str) -> Result<XmlNode, LibError> {
     let mut reader = Reader::from_str(src);
     let mut stack: Vec<XmlNode> = Vec::new();
     let mut root: Option<XmlNode> = None;
     let mut skip_depth = 0usize;
+    // The skipped element being read, until a child element shows that it is not empty.
+    let mut skipped: Option<XmlNode> = None;
     loop {
         let offset = usize::try_from(reader.buffer_position()).unwrap_or(0);
         let event = reader.read_event().map_err(|e| parse_err(format!("line {}: {e}", line_at(src, offset))))?;
@@ -126,11 +130,13 @@ pub fn parse_xml(src: &str) -> Result<XmlNode, LibError> {
             Event::Start(e) => {
                 if skip_depth > 0 {
                     skip_depth += 1;
+                    keep_skipped(&mut skipped, &mut stack);
                     continue;
                 }
                 let node = start_node(&e, line_at(src, offset))?;
                 if SKIPPED_ELEMENTS.contains(&node.name.as_str()) {
                     skip_depth = 1;
+                    skipped = Some(node);
                     continue;
                 }
                 if stack.len() >= MAX_DEPTH {
@@ -140,6 +146,7 @@ pub fn parse_xml(src: &str) -> Result<XmlNode, LibError> {
             }
             Event::Empty(e) => {
                 if skip_depth > 0 {
+                    keep_skipped(&mut skipped, &mut stack);
                     continue;
                 }
                 let node = start_node(&e, line_at(src, offset))?;
@@ -192,6 +199,12 @@ pub fn parse_xml(src: &str) -> Result<XmlNode, LibError> {
         return Err(parse_err(format!("unexpected end of file inside <{}>", stack[stack.len() - 1].name)));
     }
     root.ok_or_else(|| parse_err("no XML root element"))
+}
+
+fn keep_skipped(skipped: &mut Option<XmlNode>, stack: &mut [XmlNode]) {
+    if let (Some(node), Some(parent)) = (skipped.take(), stack.last_mut()) {
+        parent.children.push(node);
+    }
 }
 
 /// File bytes as text: UTF-8, else Latin-1 (older Eagle files).
@@ -495,7 +508,7 @@ fn decode_html_entities(s: &str) -> String {
 
 /// The packages of a `<library>` element, of a `.lbr` file or embedded in a `.brd`. Of two
 /// packages with one name only the first is kept.
-pub fn decode_packages(lib: &XmlNode) -> Result<Vec<EaglePackage>, LibError> {
+pub(crate) fn decode_packages(lib: &XmlNode) -> Result<Vec<EaglePackage>, LibError> {
     let mut packages = Vec::new();
     let mut seen = HashSet::new();
     if let Some(pk) = lib.child("packages") {

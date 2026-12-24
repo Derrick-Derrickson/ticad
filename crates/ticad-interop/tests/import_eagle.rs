@@ -228,6 +228,9 @@ fn req_lib_172_eagle_rules_and_net_classes_translated() {
     assert_eq!(power.via_diameter, Some(906_400));
     assert_eq!(r.net_to_class().get("VCC"), Some(&vec![0]));
     assert_eq!(r.net_to_class().get("GND"), None);
+    // The one clearance of `power` is to the default class, and applies to all of its nets.
+    let why = "clearance to class 0 used for all of the class's nets";
+    assert!(report.entries().iter().any(|e| e.reason == why), "{}", report.to_text());
 
     // Pads without a diameter take the restring rule (10 mil on a 1.016 mm drill).
     let p = footprint(&board, "J1").pads.iter().find(|p| p.number == "2").expect("pad");
@@ -288,8 +291,9 @@ fn eagle_refuses_hostile_input_without_expanding_entities() {
         if let Some(cut) = sample.get(..end) {
             let tmp = temp_file("cut.brd");
             std::fs::write(&tmp, cut).expect("write");
-            assert!(import_path(&tmp, &ImportOptions::default()).is_err(), "cut at {end}");
+            let result = import_path(&tmp, &ImportOptions::default());
             let _ = std::fs::remove_file(&tmp);
+            assert!(result.is_err(), "cut at {end}");
         }
     }
     // Odd but legal values are reported, not fatal.
@@ -329,11 +333,16 @@ fn eagle_class_clearance_never_undercuts_the_design_rules() {
 #[test]
 fn eagle_reports_what_it_leaves_out() {
     let body = "<libraries><library name=\"l\"><packages><package name=\"P\">\
-                <pad name=\"1\" x=\"0\" y=\"0\" drill=\"1\" thermals=\"no\"/></package></packages></library></libraries>\
+                <pad name=\"1\" x=\"0\" y=\"0\" drill=\"1\" thermals=\"no\"/>\
+                <text x=\"0\" y=\"2\" size=\"1\" layer=\"21\" font=\"fixed\">in package</text></package></packages>\
+                <packages3d><package3d name=\"P\"/><package3d name=\"Q\"/></packages3d><symbols/></library></libraries>\
                 <elements><element name=\"X1\" library=\"l\" package=\"P\" value=\"\" x=\"0\" y=\"0\" smashed=\"yes\">\
-                <attribute name=\"NAME\" x=\"1\" y=\"1\" size=\"1\" layer=\"25\" align=\"top-right\"/></element>\
+                <attribute name=\"NAME\" x=\"1\" y=\"1\" size=\"1\" layer=\"25\" align=\"top-right\" font=\"proportional\"/>\
+                <attribute name=\"MPN\" x=\"1\" y=\"2\" size=\"1\" layer=\"27\"/></element>\
                 <element name=\"X2\" library=\"l\" package=\"MISSING\" value=\"\" x=\"5\" y=\"0\"/></elements>\
-                <plain><rectangle x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\" layer=\"41\"/></plain>";
+                <plain><rectangle x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\" layer=\"41\"/>\
+                <text x=\"0\" y=\"0\" size=\"1\" layer=\"1\" font=\"proportional\">a</text>\
+                <text x=\"0\" y=\"3\" size=\"1\" layer=\"1\" font=\"vector\">b</text></plain>";
     let text = board_text(body).replace("</layers>", "<layer number=\"41\" name=\"tRestrict\"/></layers>");
     let tmp = temp_file("left_out.brd");
     std::fs::write(&tmp, text).expect("write");
@@ -348,6 +357,16 @@ fn eagle_reports_what_it_leaves_out() {
         assert!(reported(&report, LossKind::DroppedObject, item), "{item}\n{}", report.to_text());
     }
     assert!(reported(&report, LossKind::ApproximatedObject, "pad"), "thermals\n{}", report.to_text());
+    let entries = |kind: LossKind, reason: &str| {
+        report.entries().iter().filter(|e| e.kind == kind && e.reason == reason).count()
+    };
+    assert_eq!(entries(LossKind::DroppedObject, "3D package models are not translated"), 1);
+    assert_eq!(entries(LossKind::DroppedObject, "<symbols> is not read"), 0, "an empty section");
+    assert_eq!(entries(LossKind::DroppedObject, "attribute MPN has no value: no field is made"), 1);
+    // The board text and the smashed name; the text in the package.
+    assert_eq!(entries(LossKind::ApproximatedObject, "proportional font drawn in the stroke font"), 2);
+    assert_eq!(entries(LossKind::ApproximatedObject, "fixed font drawn in the stroke font"), 1);
+    assert!(footprint(&board, "X1").fields.iter().all(|f| f.name != "MPN"));
     let name = footprint(&board, "X1").fields.iter().find(|f| f.name == "Reference").expect("reference");
     assert_eq!(name.style.justify, "right top");
 }
