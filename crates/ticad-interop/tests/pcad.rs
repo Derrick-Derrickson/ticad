@@ -165,6 +165,8 @@ fn placed_pads(root: &Node) -> BTreeMap<String, Vec<(Nm, Nm)>> {
             let (x, y) = pt(c);
             let angle: f64 = c.all("rotation").next().map_or(0.0, |r| r.arg(0).parse().expect("angle"));
             let flipped = c.all("isFlipped").next().is_some_and(|f| f.arg(0) == "True");
+            // P-CAD rotates, then mirrors: the same as mirroring, then rotating the other way.
+            let angle = if flipped { -angle } else { angle };
             let (s, co) = angle.to_radians().sin_cos();
             let pads = patterns[c.one("patternRef").arg(0)]
                 .iter()
@@ -399,6 +401,128 @@ fn pcad_export_numbers_layers_and_reports_what_it_cannot_write() {
     let text = report.to_text();
     for what in ["dimension:d1", "zone:z1", "component:R1_2", "component fields (", "do-not-populate components (1)"] {
         assert!(text.contains(what), "{what} not reported:\n{text}");
+    }
+}
+
+#[test]
+fn pcad_export_writes_back_side_rotation_for_rotate_then_mirror() {
+    let board = back_side_board();
+    let (bytes, _) = write_pcad_ascii(&board, &ExportOptions::default()).expect("export");
+    let root = read(&bytes);
+    let placed: Vec<&Node> = root.one("pcbDesign").one("multiLayer").all("pattern").collect();
+    let pads = placed_pads(&root);
+    for fp in board.footprints.iter() {
+        let c = placed
+            .iter()
+            .find(|c| c.one("refDesRef").arg(0) == fp.reference)
+            .expect("placement");
+        assert_eq!(c.one("isFlipped").arg(0), "True");
+        // KiCad 90 is P-CAD 180 - 90, and KiCad 30 is 180 - 30.
+        let rotation = if fp.reference == "R1" { "90.0000" } else { "150.0000" };
+        assert_eq!(c.one("rotation").arg(0), rotation, "{}", fp.reference);
+        let at = pt(c);
+        for (pad, there) in fp.pads.iter().zip(&pads[&fp.reference]) {
+            let (dx, dy) = (there.0 - at.0, there.1 - at.1);
+            let (ex, ey) = (pad.pos.x - fp.pos.x, fp.pos.y - pad.pos.y);
+            assert!(
+                (dx - ex).abs() <= 200 && (dy - ey).abs() <= 200,
+                "{}: pad at ({dx}, {dy}), board has ({ex}, {ey})",
+                fp.reference
+            );
+        }
+        assert_eq!(pads[&fp.reference].len(), fp.pads.len());
+    }
+}
+
+/// Two back-side parts, at 90 and 30 degrees, with pads that no half turn maps onto themselves.
+fn back_side_board() -> Board {
+    let mut b = Board::default();
+    for id in [LayerId::F_CU, LayerId::B_CU] {
+        b.layers.push(LayerDef { id, kind: "signal".into(), user_name: None, function: None });
+    }
+    let corpus_board = load(BOARDS[0]);
+    let mut fp = corpus_board
+        .footprints
+        .iter()
+        .find(|f| f.pads.len() >= 2 && f.pads.iter().all(|p| p.kind != PadKind::Aperture))
+        .expect("footprint with pads")
+        .clone();
+    fp.lib_id = "Lib:Part".into();
+    fp.layer = LayerId::B_CU;
+    fp.pos = Point::new(20_000_000, 30_000_000);
+    fp.graphics.clear();
+    fp.zones.clear();
+    fp.pads.truncate(2);
+    for (reference, angle, offsets) in [
+        ("R1", 90.0, [(1_000_000, 0), (0, 2_000_000)]),
+        ("R2", 30.0, [(3_000_000, 500_000), (-1_000_000, -2_000_000)]),
+    ] {
+        fp.reference = reference.into();
+        fp.angle = angle;
+        for (pad, (x, y)) in fp.pads.iter_mut().zip(offsets) {
+            pad.pos = Point::new(fp.pos.x + x, fp.pos.y + y);
+        }
+        b.footprints.push(fp.clone());
+    }
+    b
+}
+
+/// Prints `PAD <reference> <x> <y>`, relative to the footprint, for a P-CAD file that KiCad's
+/// importer reads. Exit status 3 means pcbnew is not importable.
+const KICAD_PADS: &str = r#"
+import sys
+try:
+    import pcbnew
+except ImportError:
+    sys.exit(3)
+b = pcbnew.PCB_IO_MGR.Load(pcbnew.PCB_IO_MGR.PCAD, sys.argv[1])
+for f in b.GetFootprints():
+    o = f.GetPosition()
+    for p in f.Pads():
+        q = p.GetPosition()
+        print("PAD", f.GetReference(), q.x - o.x, q.y - o.y)
+"#;
+
+#[test]
+fn pcad_export_back_side_pads_match_kicad_importer() {
+    let board = back_side_board();
+    let path = std::env::temp_dir().join(format!("ticad-pcad-{}.pcb", std::process::id()));
+    PcadExporter.export(&board, &path, &ExportOptions::default()).expect("export");
+    let out = std::process::Command::new("python3")
+        .args(["-I", "-c", KICAD_PADS])
+        .arg(&path)
+        .output();
+    let _ = std::fs::remove_file(&path);
+    let Some(out) = out.ok().filter(|o| o.status.code() != Some(3)) else {
+        assert!(
+            std::env::var_os("TICAD_NO_CORPUS").is_some(),
+            "pcbnew not importable; install KiCad or set TICAD_NO_CORPUS=1 to skip"
+        );
+        eprintln!("pcbnew not importable; skipped because TICAD_NO_CORPUS is set");
+        return;
+    };
+    assert!(out.status.success(), "pcbnew failed: {}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    for fp in board.footprints.iter() {
+        let theirs: Vec<(Nm, Nm)> = stdout
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                (w.next() == Some("PAD") && w.next() == Some(fp.reference.as_str())).then(|| {
+                    let mut n = || w.next().expect("number").parse::<Nm>().expect("number");
+                    (n(), n())
+                })
+            })
+            .collect();
+        assert_eq!(theirs.len(), fp.pads.len(), "{}: {stdout}", fp.reference);
+        for pad in &fp.pads {
+            let (x, y) = (pad.pos.x - fp.pos.x, pad.pos.y - fp.pos.y);
+            assert!(
+                theirs.iter().any(|t| (t.0 - x).abs() <= 1_000 && (t.1 - y).abs() <= 1_000),
+                "{}: no KiCad pad at ({x}, {y}): {theirs:?}",
+                fp.reference
+            );
+        }
     }
 }
 

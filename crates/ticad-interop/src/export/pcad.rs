@@ -10,7 +10,8 @@
 //! layer as a non-signal layer.
 //!
 //! A pattern holds a footprint as seen from the component side. A back-side component is that
-//! pattern mirrored in its y axis (`isFlipped`), then rotated, then moved.
+//! pattern rotated, then mirrored about the vertical axis (`isFlipped`), then moved. The rotation
+//! written is therefore the one from before the mirroring.
 
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use crate::loss::{LossEntry, LossKind, SourceLocation};
@@ -257,7 +258,7 @@ fn closed_lines(pts: &[Point], tail: &str, out: &mut Vec<String>) {
 /// How a footprint's board coordinates map into its pattern.
 struct Frame {
     origin: Point,
-    /// The placement rotation written for the component.
+    /// The turn from the pattern (mirrored first on the back side) to the board.
     rotation: f64,
     flipped: bool,
 }
@@ -265,10 +266,20 @@ struct Frame {
 impl Frame {
     fn new(fp: &Footprint) -> Self {
         let flipped = fp.layer == LayerId::B_CU;
-        // KiCad's back side is the library part mirrored top to bottom; P-CAD mirrors left to
-        // right, which differs by half a turn.
+        // KiCad's back side is the library part mirrored top to bottom, which is a left to right
+        // mirror and half a turn.
         let rotation = if flipped { fp.angle + 180.0 } else { fp.angle };
         Frame { origin: fp.pos, rotation, flipped }
+    }
+
+    /// The rotation of the placement record. P-CAD rotates a pattern and then mirrors it, so a
+    /// mirrored part has the opposite of the turn that follows the mirroring.
+    fn placement_rotation(&self) -> f64 {
+        if self.flipped {
+            -self.rotation
+        } else {
+            self.rotation
+        }
     }
 
     /// A board point in pattern coordinates (y-up).
@@ -825,7 +836,7 @@ pub fn write_pcad_ascii(
         placements.push_str(&format!(
             "    (pattern (patternRef \"{pattern}\") (refDesRef \"{reference}\") {} (rotation {}){flipped})\n",
             pt(w.at(fp.pos)),
-            degrees(frame.rotation)
+            degrees(frame.placement_rotation())
         ));
         w.report.exported_objects += 1;
         for (_, g) in fp.board_graphics() {
