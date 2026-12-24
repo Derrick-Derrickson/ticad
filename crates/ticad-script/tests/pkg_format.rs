@@ -100,6 +100,10 @@ fn req_ui_233_manifest_and_index_parse_and_validate() {
     assert!(Index::parse(&text.replace("archives/1.0.0.zip", "https://packages.example.org/a.zip?v=1")).is_ok());
     assert!(Index::parse(&index(&[])).unwrap().packages.is_empty());
 
+    let described = |d: &str| text.replace("\"name\":", &format!("\"description\":\"{d}\",\"name\":"));
+    assert_eq!(Index::parse(&described(r"one\ntwo")).unwrap().packages[0].description, "one\ntwo");
+    assert!(Index::parse(&described(r"\u001b[2J")).is_err());
+
     let one = release("1.0.0", "*");
     for bad in [
         "[]".to_owned(),

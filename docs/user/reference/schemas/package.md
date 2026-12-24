@@ -66,7 +66,8 @@ treated as `0.4.0`.
 ## The repository index
 
 A repository is any address that serves an index: a web server or a local directory. The index
-is the file `index.json` at that address.
+is the file `index.json` at that address. Use `https` for a web repository: the digests do not protect an index fetched
+over plain `http`.
 
 ```json
 {
@@ -95,15 +96,17 @@ is the file `index.json` at that address.
 | `format` | The format of the index: `1`. |
 | `packages` | The packages, each identifier once. |
 | `id`, `name`, `kind` | As in `package.toml`. |
-| `description` | Optional. |
+| `description` | Optional. No control characters other than line breaks. |
 | `versions` | At least one. Two versions may not differ only in `+build`. |
 | `version`, `ticad` | As in `package.toml`. |
-| `url` | The address of the archive: an absolute `http://` or `https://` address, or a path relative to the repository that follows the rules for file paths above. |
+| `url` | The address of the archive: an absolute `http://` or `https://` address, or a path relative to the repository that follows the rules for file paths above. It names a file, so ticad percent-encodes it when it resolves it against a web address. |
 | `sha256` | The SHA-256 digest of the archive, 64 hexadecimal digits. |
 
-Other keys are ignored. An index with an invalid entry is refused as a whole. The newest version
-of a package for a given ticad is the highest one whose range includes that ticad; pre-release
-package versions are not counted.
+Other keys are ignored. An index with an invalid entry is refused as a whole. That includes an
+unknown `kind`, so a new kind of package needs format 2.
+
+The newest version of a package for a given ticad is the highest one whose range includes that
+ticad; pre-release package versions are not counted.
 
 A local repository is a folder such as this, and needs no server:
 

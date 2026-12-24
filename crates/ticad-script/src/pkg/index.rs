@@ -18,7 +18,7 @@ pub struct Package {
     pub id: PackageId,
     pub name: String,
     pub kind: Kind,
-    /// Empty when the index gives none.
+    /// Empty when the index gives none. It may hold line breaks and no other control character.
     pub description: String,
     pub versions: Vec<Release>,
 }
@@ -97,6 +97,10 @@ impl Package {
 
 fn package(id: PackageId, raw: RawPackage) -> Result<Package, PackageError> {
     check_text("name", &raw.name)?;
+    // The description reaches terminals and the UI, so only line breaks of the control characters.
+    if raw.description.chars().any(|c| c.is_control() && c != '\n') {
+        return Err(PackageError::new("description: no control characters other than line breaks"));
+    }
     if raw.versions.is_empty() {
         return Err(PackageError::new("no version"));
     }
