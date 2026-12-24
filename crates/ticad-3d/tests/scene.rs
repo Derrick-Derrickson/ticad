@@ -305,7 +305,7 @@ fn scene_update_keeps_the_meshes_it_need_not_rebuild() {
     track.width = 400_000;
     session.apply(vec![Op::Replace(Item::Track(track))]).unwrap();
     let scene_of = scene.spawn_update(session.snapshot(), rx.recv().unwrap());
-    scene = scene_of.wait();
+    scene = scene_of.wait().unwrap();
 
     // The same allocation means the part was not extruded again.
     assert!(Arc::ptr_eq(&pad, &mesh(&scene, front, "pad-1")));
@@ -322,5 +322,5 @@ fn scene_build_is_deterministic() {
     };
     let one = on(1);
     assert!(one == on(8));
-    assert!(one == Scene3d::spawn_build(snapshot.clone()).wait());
+    assert!(one == Scene3d::spawn_build(snapshot.clone()).wait().unwrap());
 }

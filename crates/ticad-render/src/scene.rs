@@ -620,10 +620,9 @@ pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, class
 }
 
 fn tessellate_rings(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, tri_class: u32) {
-    for p in triangulate(rings) {
-        g.tris.push(p);
-    }
-    let n = g.tris.len() - g.tri_nets.len();
+    let tris = triangulate(rings);
+    let n = tris.len();
+    g.tris.extend(tris);
     g.tri_nets.extend(std::iter::repeat_n(net.0, n));
     g.tri_classes.extend(std::iter::repeat_n(tri_class, n));
 }

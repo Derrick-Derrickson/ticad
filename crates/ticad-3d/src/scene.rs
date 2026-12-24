@@ -5,8 +5,18 @@
 //! renderer would, and extrudes again only the parts whose shape, height or drill holes changed.
 //! [`Scene3d::build`] is the same pass over an empty scene. All of it runs on the worker pool;
 //! a UI uses [`Scene3d::spawn_build`] and [`Scene3d::spawn_update`] so that it never waits.
+//!
+//! Known limits:
+//! - mask margins are not applied: a mask opens where the mask layer is drawn, as in the 2D view;
+//! - every drill hole cuts the mask, so vias are never shown tented;
+//! - silkscreen is not clipped by the mask openings;
+//! - every body uses the board's main stack, not the stacks of board regions;
+//! - large boards give many triangles, mostly from round ends.
 
+use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{mpsc, Arc};
 
 use rayon::prelude::*;
@@ -83,24 +93,54 @@ pub struct Scene3d {
 
 /// A scene being built on the worker pool.
 pub struct PendingScene3d {
-    rx: mpsc::Receiver<Scene3d>,
+    rx: mpsc::Receiver<Result<Scene3d, Failed>>,
+}
+
+/// Why a scene did not come back from the worker pool. A scene given to [`Scene3d::spawn_update`]
+/// is lost with it: build a new one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed(String);
+
+impl fmt::Display for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the 3D scene was not built: {}", self.0)
+    }
+}
+
+impl std::error::Error for Failed {}
+
+impl Failed {
+    fn panicked(payload: Box<dyn Any + Send>) -> Failed {
+        let text = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+        Failed(text.unwrap_or("the worker panicked").to_owned())
+    }
+
+    fn disconnected() -> Failed {
+        Failed("the worker has no result to give".to_owned())
+    }
 }
 
 impl PendingScene3d {
-    /// The scene once it is ready; never blocks.
-    pub fn try_recv(&self) -> Option<Scene3d> {
-        self.rx.try_recv().ok()
+    /// The scene once it is ready, `Ok(None)` until then; never blocks. The scene or the failure
+    /// is given once: asking again is an error.
+    pub fn try_recv(&self) -> Result<Option<Scene3d>, Failed> {
+        match self.rx.try_recv() {
+            Ok(result) => result.map(Some),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(Failed::disconnected()),
+        }
     }
 
     /// Waits for the scene. Not for the UI thread.
-    pub fn wait(self) -> Scene3d {
-        self.rx.recv().expect("the scene worker panicked")
+    pub fn wait(self) -> Result<Scene3d, Failed> {
+        self.rx.recv().map_err(|_| Failed::disconnected())?
     }
 
     fn spawn(f: impl FnOnce() -> Scene3d + Send + 'static) -> PendingScene3d {
         let (tx, rx) = mpsc::channel();
         rayon::spawn(move || {
-            let _ = tx.send(f());
+            // A panic that left a job of the global pool would abort the program.
+            let _ = tx.send(catch_unwind(AssertUnwindSafe(f)).map_err(Failed::panicked));
         });
         PendingScene3d { rx }
     }
@@ -469,5 +509,27 @@ impl<'a> Heights<'a> {
                 .and_then(|i| self.slabs.get(&i).copied())
                 .unwrap_or((0, self.total)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_worker_panic_is_reported() {
+        let failed = PendingScene3d::spawn(|| panic!("bad outline")).wait().unwrap_err();
+        assert_eq!(failed.to_string(), "the 3D scene was not built: bad outline");
+
+        // A polling caller sees the failure too, not a build that never ends.
+        let pending = PendingScene3d::spawn(|| panic!("{} outline", "bad"));
+        let polled = loop {
+            match pending.try_recv() {
+                Ok(None) => std::thread::yield_now(),
+                other => break other,
+            }
+        };
+        assert_eq!(polled, Err(failed));
+        assert!(pending.try_recv().is_err());
     }
 }

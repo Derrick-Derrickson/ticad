@@ -15,4 +15,4 @@ pub mod scene;
 pub mod solid;
 
 pub use extrude::Mesh;
-pub use scene::{Node, NodeKey, PendingScene3d, Scene3d};
+pub use scene::{Failed, Node, NodeKey, PendingScene3d, Scene3d};
