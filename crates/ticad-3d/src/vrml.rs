@@ -585,11 +585,18 @@ impl Builder<'_> {
                 Err(error(line, format!("index {v} is outside the {count} points")))
             }
         };
+        // How many more triangles the mesh may take. Checked before each list grows.
+        let room = MAX_OUTPUT.saturating_sub(self.mesh.triangles.len());
+        let full = || error(line, "model has too many triangles");
         let mut triangles: Vec<[usize; 3]> = Vec::new();
         match node.kind {
             Kind::IndexedFaceSet => {
                 let convex = scene.flag(geometry, "convex")?;
                 for face in indices.split(|&v| v == -1.0) {
+                    // A face of n vertices gives at most n - 2 triangles.
+                    if face.len().saturating_sub(2) > room - triangles.len() {
+                        return Err(full());
+                    }
                     let face = face.iter().map(|&v| checked(v)).collect::<Result<Vec<_>, _>>()?;
                     if face.len() < 3 {
                         continue;
@@ -602,11 +609,19 @@ impl Builder<'_> {
                 }
             }
             Kind::IndexedTriangleSet => {
+                if indices.len() / 3 > room {
+                    return Err(full());
+                }
                 for t in indices.as_chunks::<3>().0 {
                     triangles.push([checked(t[0])?, checked(t[1])?, checked(t[2])?]);
                 }
             }
-            _ => triangles.extend((0..count / 3).map(|i| [3 * i, 3 * i + 1, 3 * i + 2])),
+            _ => {
+                if count / 3 > room {
+                    return Err(full());
+                }
+                triangles.extend((0..count / 3).map(|i| [3 * i, 3 * i + 1, 3 * i + 2]));
+            }
         }
         if triangles.is_empty() {
             return Ok(());
@@ -618,8 +633,8 @@ impl Builder<'_> {
             remap[i] = 0;
         }
         let used = remap.iter().filter(|&&r| r == 0).count();
-        if self.mesh.positions.len() + used > MAX_OUTPUT || self.mesh.triangles.len() + triangles.len() > MAX_OUTPUT {
-            return Err(error(line, "model has too many triangles"));
+        if self.mesh.positions.len() + used > MAX_OUTPUT {
+            return Err(full());
         }
         for (i, slot) in remap.iter_mut().enumerate() {
             if *slot == 0 {

@@ -133,6 +133,11 @@ fn hostile_models_are_rejected_without_unbounded_work() {
     );
     assert!(wrl(&wide).unwrap_err().message.contains("too complex"));
 
+    // One face that fans into more triangles than a mesh may hold.
+    let face = "0 ".repeat((4 << 20) + 3);
+    let fan = format!("Shape {{ geometry IndexedFaceSet {{ coord Coordinate {{ point [0 0 0] }} coordIndex [{face}] }} }}");
+    assert!(wrl(&fan).unwrap_err().message.contains("too many triangles"));
+
     // A node cannot use itself.
     assert!(wrl("DEF A Group { children USE A }").is_err());
     assert!(vrml::load(WRL.as_bytes(), &LoadOptions { scale: f64::NAN }).is_err());
