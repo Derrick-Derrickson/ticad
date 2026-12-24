@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use git2::{ErrorCode, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions};
+use git2::{ErrorCode, Index, IndexEntry, IndexTime, ObjectType, Repository, RepositoryState, Sort, Status, StatusOptions};
 
 use crate::vcs::{Change, CommitInfo, Committed, FileStatus, Monitor, Vcs, VcsError, VcsResult};
 
@@ -62,6 +62,17 @@ fn unstaged_change(s: Status) -> Option<Change> {
     } else {
         None
     }
+}
+
+/// Changes `index` in memory and writes it. After a failure the index is read again from disk:
+/// the repository shares it, so a later call would otherwise see the half-made changes.
+fn update_index<T>(index: &mut Index, change: impl FnOnce(&mut Index) -> VcsResult<T>) -> VcsResult<T> {
+    let out = change(index).and_then(|done| index.write().map(|()| done).map_err(git));
+    if out.is_err() {
+        // The first error is the one to report.
+        let _ = index.read(true);
+    }
+    out
 }
 
 fn check(monitor: &dyn Monitor) -> VcsResult<()> {
@@ -267,40 +278,37 @@ impl Vcs for VcsRepo {
         let files = self.selected(paths, |f| f.unstaged, monitor)?;
         let mut index = self.repo.index().map_err(git)?;
         index.read(false).map_err(git)?;
-        let mut staged = 0;
-        for (done, file) in files.iter().enumerate() {
-            if monitor.cancelled() {
-                // Drop the entries changed in memory; nothing has been written.
-                index.read(true).map_err(git)?;
-                return Err(VcsError::Cancelled);
-            }
-            monitor.progress(done, files.len());
-            let path = Path::new(file);
-            // A repository inside this one that is not a submodule is left out.
-            if file.ends_with('/') {
-                continue;
-            }
-            match self.root.join(path).symlink_metadata() {
-                Ok(m) if m.is_dir() => match self.repo.find_submodule(file) {
-                    // The submodule shares `index`, which is written once below.
-                    Ok(mut sub) => sub.add_to_index(false).map_err(git)?,
-                    // A tracked file that has become a directory.
-                    Err(_) => index.remove_path(path).map_err(git)?,
-                },
-                Ok(_) => index.add_path(path).map_err(git)?,
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-                    // A name that is not UTF-8 was altered by `status`, and is not really absent.
-                    if file.contains(char::REPLACEMENT_CHARACTER) {
-                        return Err(VcsError::Git(format!("cannot stage {file}: its name is not UTF-8")));
-                    }
-                    index.remove_path(path).map_err(git)?;
+        update_index(&mut index, |index| {
+            let mut staged = 0;
+            for (done, file) in files.iter().enumerate() {
+                check(monitor)?;
+                monitor.progress(done, files.len());
+                let path = Path::new(file);
+                // A repository inside this one that is not a submodule is left out.
+                if file.ends_with('/') {
+                    continue;
                 }
-                Err(e) => return Err(VcsError::Git(format!("{file}: {e}"))),
+                match self.root.join(path).symlink_metadata() {
+                    Ok(m) if m.is_dir() => match self.repo.find_submodule(file) {
+                        // The submodule shares `index`, which is written once below.
+                        Ok(mut sub) => sub.add_to_index(false).map_err(git)?,
+                        // A tracked file that has become a directory.
+                        Err(_) => index.remove_path(path).map_err(git)?,
+                    },
+                    Ok(_) => index.add_path(path).map_err(git)?,
+                    Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                        // A name that is not UTF-8 was altered by `status`, and is not really absent.
+                        if file.contains(char::REPLACEMENT_CHARACTER) {
+                            return Err(VcsError::Git(format!("cannot stage {file}: its name is not UTF-8")));
+                        }
+                        index.remove_path(path).map_err(git)?;
+                    }
+                    Err(e) => return Err(VcsError::Git(format!("{file}: {e}"))),
+                }
+                staged += 1;
             }
-            staged += 1;
-        }
-        index.write().map_err(git)?;
-        Ok(staged)
+            Ok(staged)
+        })
     }
 
     fn unstage_with(&mut self, paths: &[&Path], monitor: &dyn Monitor) -> VcsResult<usize> {
@@ -308,37 +316,35 @@ impl Vcs for VcsRepo {
         let tree = self.head_commit()?.map(|c| c.tree()).transpose().map_err(git)?;
         let mut index = self.repo.index().map_err(git)?;
         index.read(false).map_err(git)?;
-        for (done, file) in files.iter().enumerate() {
-            if monitor.cancelled() {
-                index.read(true).map_err(git)?;
-                return Err(VcsError::Cancelled);
+        update_index(&mut index, |index| {
+            for (done, file) in files.iter().enumerate() {
+                check(monitor)?;
+                monitor.progress(done, files.len());
+                let path = Path::new(file);
+                index.remove_path(path).map_err(git)?;
+                // HEAD may have a directory where the index has a file; its files are listed apart.
+                let entry = tree.as_ref().and_then(|t| t.get_path(path).ok()).filter(|e| e.kind() != Some(ObjectType::Tree));
+                let Some(entry) = entry else { continue };
+                let zero = IndexTime::new(0, 0);
+                index
+                    .add(&IndexEntry {
+                        ctime: zero,
+                        mtime: zero,
+                        dev: 0,
+                        ino: 0,
+                        mode: entry.filemode() as u32,
+                        uid: 0,
+                        gid: 0,
+                        file_size: 0,
+                        id: entry.id(),
+                        flags: 0,
+                        flags_extended: 0,
+                        path: file.clone().into_bytes(),
+                    })
+                    .map_err(git)?;
             }
-            monitor.progress(done, files.len());
-            let path = Path::new(file);
-            index.remove_path(path).map_err(git)?;
-            // HEAD may have a directory where the index has a file; its files are listed apart.
-            let entry = tree.as_ref().and_then(|t| t.get_path(path).ok()).filter(|e| e.kind() != Some(ObjectType::Tree));
-            let Some(entry) = entry else { continue };
-            let zero = IndexTime::new(0, 0);
-            index
-                .add(&IndexEntry {
-                    ctime: zero,
-                    mtime: zero,
-                    dev: 0,
-                    ino: 0,
-                    mode: entry.filemode() as u32,
-                    uid: 0,
-                    gid: 0,
-                    file_size: 0,
-                    id: entry.id(),
-                    flags: 0,
-                    flags_extended: 0,
-                    path: file.clone().into_bytes(),
-                })
-                .map_err(git)?;
-        }
-        index.write().map_err(git)?;
-        Ok(files.len())
+            Ok(files.len())
+        })
     }
 
     fn commit(&mut self, message: &str) -> VcsResult<Committed> {

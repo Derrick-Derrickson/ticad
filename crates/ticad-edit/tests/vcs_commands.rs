@@ -96,6 +96,13 @@ fn git_commands_warn_about_unsaved_edits_and_leave_the_history_alone() {
     tl(&mut e, "place.move U3 x=140 y=60");
     let r = ticad_dsl::exec_line(&mut e, "git.status").unwrap().reply;
     assert!(r.warning.is_some_and(|w| w.contains("unsaved")));
+
+    let handle = ticad_mcp::spawn_engine(e);
+    let server = TicadServer::shared(handle.clone());
+    let result = server.call_generated("git_status", serde_json::json!({}).as_object()).expect("git_status");
+    let v = serde_json::to_value(&result).unwrap();
+    assert!(v["content"][1]["text"].as_str().is_some_and(|w| w.contains("unsaved changes")), "{v}");
+    let _ = handle.close_clean();
 }
 
 // req: REQ_UI_240

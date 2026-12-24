@@ -182,6 +182,53 @@ fn staged_names(dir: &Path) -> String {
     git(dir, &["diff", "--cached", "--no-renames", "--name-status"])
 }
 
+/// The names of the files `status` shows as staged.
+fn staged_by_status(repo: &VcsRepo) -> Vec<String> {
+    repo.status().unwrap().into_iter().filter(|f| f.staged.is_some()).map(|f| f.path).collect()
+}
+
+#[test]
+fn vcs_a_failed_stage_leaves_nothing_behind() {
+    let (dir, mut repo) = committed("failed", &[("a", "1"), ("b", "1")]);
+    let objects = dir.0.join(".git/objects");
+    // New content for `b` whose object cannot be written: a file is where its directory goes.
+    let blocked = (0..)
+        .find_map(|i| {
+            std::fs::write(dir.0.join("b"), format!("blocked {i}")).unwrap();
+            let id = git(&dir.0, &["hash-object", "b"]);
+            let fan = objects.join(&id[..2]);
+            (!fan.exists()).then_some(fan)
+        })
+        .unwrap();
+    std::fs::write(dir.0.join("a"), "22").unwrap();
+    std::fs::write(&blocked, "").unwrap();
+
+    // `a` is added before `b` fails.
+    assert!(matches!(repo.stage(&[Path::new(".")]), Err(VcsError::Git(_))));
+    assert_eq!(staged_by_status(&repo), Vec::<String>::new());
+    assert!(matches!(repo.commit("half"), Err(VcsError::NothingStaged)));
+    assert_eq!(staged_names(&dir.0), "");
+}
+
+#[test]
+fn vcs_an_index_that_cannot_be_written_is_read_again() {
+    let (dir, mut repo) = committed("locked", &[("a", "1"), ("b", "1")]);
+    std::fs::write(dir.0.join("a"), "22").unwrap();
+    repo.stage(&[Path::new("a")]).unwrap();
+    std::fs::write(dir.0.join("b"), "22").unwrap();
+    let lock = dir.0.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+
+    assert!(repo.stage(&[Path::new("b")]).is_err());
+    assert_eq!(staged_by_status(&repo), ["a"]);
+    assert!(repo.unstage(&[Path::new("a")]).is_err());
+    assert_eq!(staged_by_status(&repo), ["a"]);
+
+    std::fs::remove_file(&lock).unwrap();
+    repo.commit("Only a").unwrap();
+    assert_eq!(git(&dir.0, &["show", "--format=", "--name-only", "HEAD"]), "a\n");
+}
+
 #[test]
 fn vcs_a_file_and_a_directory_can_change_places() {
     let (dir, mut repo) = committed("swap", &[("a", "file"), ("d/x", "in dir")]);
