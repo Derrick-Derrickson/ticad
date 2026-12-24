@@ -815,7 +815,7 @@ fn req_ui_174_random_sequence_undoes_and_redoes() {
     let dir = Scratch::new("sequence_174");
     let mut e = open_corpus(&dir, &reg);
     let pool = sequence_pool(&steps(&reg, &e, &dir));
-    let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x174);
+    let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED);
     assert_eq!(steps_run, SEQUENCE_LEN);
 }
 

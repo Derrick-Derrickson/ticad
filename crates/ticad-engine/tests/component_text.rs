@@ -543,6 +543,32 @@ fn hide_and_show_preserves_field_font_face() {
 }
 
 #[test]
+fn shown_field_text_is_drawn_as_a_reload_draws_it() {
+    let (_dir, path, mut e) = new_engine("show_reload");
+    add_footprint(&mut e, "R5", "1k", Point::mm(10.0, 10.0));
+    let one = TextFieldTarget::One(TextFieldKind::Reference);
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R5", one, false).unwrap();
+    e.apply(ops).unwrap();
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R5", one, true).unwrap();
+    e.apply(ops).unwrap();
+    // An angle at which keep-upright turns the text.
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = rotate_component_text(&snap, "R5", TextFieldKind::Reference, 270.0).unwrap();
+    e.apply(ops).unwrap();
+
+    let drawn = |e: &Engine| {
+        let g = fp(e, "R5").graphics.iter().find(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == "R5")).unwrap();
+        let GraphicGeom::Text { item, .. } = &g.geom else { panic!("expected text") };
+        (g.width, item.style, item.layout(Point::ZERO, 0.0))
+    };
+    let live = drawn(&e);
+    e.save(None).unwrap();
+    assert_eq!(live, drawn(&open_engine(&path)));
+}
+
+#[test]
 fn reset_without_lib_texts_record_reports_not_recorded() {
     let dir = TmpDir::new("reset_no_record");
     let path = dir.0.join("no_record.kicad_pcb");
