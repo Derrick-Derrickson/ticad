@@ -768,6 +768,7 @@ fn active_unit(state: &ShellState) -> LengthUnit {
 fn option_title(name: &str) -> String {
     match name {
         "mode" => tr!("route-settings-opt-mode", context: "Routing setting: Router mode"),
+        "pair" => tr!("route-settings-opt-pair", context: "Routing setting: Differential pair"),
         "shove_vias" => tr!(
             "route-settings-opt-shove-vias",
             context: "Routing setting: Via shoving"

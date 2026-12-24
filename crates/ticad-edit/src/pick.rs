@@ -10,6 +10,7 @@ use ticad_geom::prim::{gap, pt_in_poly, Prim, P};
 use ticad_geom::{ItemIndex, ItemKind as ExtraKind, ItemRef};
 use ticad_model::geom::{graphic_bbox, pad_bbox};
 use ticad_model::item::{ItemId, ItemKind};
+use ticad_model::wire_bond::bond_ends;
 use ticad_model::{Board, Footprint, LayerId, LayerSet, Nm, PadKind, Point, Rect};
 
 /// Board-side restriction for selection filtering (REQ_BRD_119).
@@ -293,6 +294,34 @@ pub fn pick(
                     dim.layer,
                     dim.layer == active_layer,
                     rect_area_nm2(&bb),
+                    filter,
+                    appearance,
+                    &mut map,
+                );
+            }
+        }
+    }
+
+    // Wire bonds run above the layers and are picked like tracks.
+    if filter.tracks && appearance.is_class_visible(ObjectClass::WireBond) {
+        for (i, (bond, ends)) in board.wire_bonds.iter().zip(bond_ends(board)).enumerate() {
+            let Some(e) = ends else { continue };
+            if !filter.matches_layer(e.die_layer) {
+                continue;
+            }
+            let seg = Prim::Cap {
+                a: P::from(e.die),
+                b: P::from(e.finger),
+                r: bond.diameter as f64 / 2.0,
+            };
+            if gap(&probe, &seg) <= 0.0 {
+                insert_candidate(
+                    board,
+                    ItemId::new(ItemKind::WireBond, i as u32),
+                    bond.uuid.clone(),
+                    e.die_layer,
+                    e.die_layer == active_layer,
+                    rect_area_nm2(&Rect::from_points(e.die, e.finger)),
                     filter,
                     appearance,
                     &mut map,
@@ -642,7 +671,7 @@ fn kind_rank(kind: ItemKind) -> u8 {
     match kind {
         ItemKind::Pad => 0,
         ItemKind::Via => 1,
-        ItemKind::Track => 2,
+        ItemKind::Track | ItemKind::WireBond => 2,
         ItemKind::Text => 3,
         ItemKind::Dimension => 4,
         ItemKind::Barcode => 5,
