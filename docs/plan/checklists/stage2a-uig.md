@@ -50,6 +50,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `drag` | Tool | Drag | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `vertex` | Tool | Vertex Editor | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `measure` | Tool | Measure | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `wire_bond` | Tool | Wire Bond | [ ] | [ ] | [ ] | [ ] | |
 | `recovery_bar` | MainWindow | Recovery Bar | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `file_change_bar` | MainWindow | File Change Bar | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `violation_marker` | MainWindow | Violation Marker | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

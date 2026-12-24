@@ -1117,7 +1117,19 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     }
     patch_zone_fill(&mut n, z, o, b.zone_fill_styles.get(&z.uuid));
     if ch(&|o| o.teardrop != z.teardrop) {
-        let v = if z.teardrop { vec![l(vec![a("attr"), l(vec![a("teardrop"), l(vec![a("type"), a("padvia")])])])] } else { vec![] };
+        let v = if z.teardrop {
+            let td_type = b
+                .generated
+                .iter()
+                .find(|g| g.kind == "teardrop" && g.members.iter().any(|m| m == &z.uuid))
+                .and_then(|g| g.params.iter().find(|p| p.is("type")))
+                .and_then(|p| p.arg(0))
+                .and_then(Sexpr::as_str)
+                .unwrap_or("padvia");
+            vec![l(vec![a("attr"), l(vec![a("teardrop"), l(vec![a("type"), a(td_type)])])])]
+        } else {
+            vec![]
+        };
         put(&mut n, &["attr"], v, &ZONE_TAIL);
     }
     if ch(&|o| o.outline != z.outline) {

@@ -166,6 +166,7 @@ tool-drag = Drag
 tool-vertex = Vertex Editor
 tool-lasso = Lasso Select
 tool-measure = Measure
+tool-wire-bond = Wire Bond
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -418,6 +419,7 @@ layers-class-footprint-back = Footprints (Back)
 layers-class-ratsnest = Ratsnest
 layers-class-drc-marker = DRC Markers
 layers-class-image = Images
+layers-class-wire-bond = Wire Bonds
 readout-pos = X: { $x }  Y: { $y }
 readout-delta = ΔX: { $dx }  ΔY: { $dy }  D: { $dist }
 readout-layer-grid = Layer: { $layer }  Grid: { $grid }
@@ -534,6 +536,7 @@ hover-kind-graphic = Graphic
 hover-kind-dimension = Dimension
 hover-kind-barcode = Barcode
 hover-kind-object = Object
+hover-kind-wire-bond = Wire bond
 
 
 ## Properties panel (T2.111)
@@ -879,6 +882,7 @@ prefs-colours-item-ratsnest = Ratsnest
 prefs-colours-item-origin = Origin
 prefs-colours-item-plated-holes = Plated Holes
 prefs-colours-item-non-plated-holes = Non-Plated Holes
+prefs-colours-item-wire-bonds = Wire Bonds
 drc-prefill-title = Run DRC
 drc-prefill-body = { $count ->
     [one] 1 copper zone has an out-of-date fill. Refill it before running DRC?
@@ -1233,6 +1237,19 @@ tool-hint-esc-cancel = Esc cancel
 # Tool hint while moving: the components the moved one overlaps
 tool-hint-collides-with = Collides with { $refs }
 tool-hint-esc-exit = Esc exit
+tool-hint-click-a-die-pad = Click a die pad
+tool-hint-click-a-bond-finger-pad = Click a bond-finger pad
+tool-hint-die-pad-has-no-net = Die pad has no net
+tool-hint-pick-a-bond-finger-pad = Pick a bond-finger pad
+tool-hint-pick-a-pad-other-than-the-die-pad = Pick a pad other than the die pad
+tool-hint-these-pads-are-already-bonded = These pads are already bonded
+tool-hint-wire-diameter-must-be-positive = Wire diameter must be positive
+tool-hint-invalid-loop-profile = Invalid loop profile
+tool-hint-bond-pad-no-net = Wire bond needs net { $need }, pad has no net
+tool-hint-bond-wrong-net = Wire bond needs net { $need }, pad is on { $found }
+tool-opt-bond-diameter = Diameter
+tool-opt-bond-material = Material
+tool-opt-bond-loop = Loop profile
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-drag-to-position = Drag to position
 tool-hint-ctrl-free-angle = ctrl free-angle
@@ -1287,6 +1304,7 @@ prefs-page-data-collection = Data Collection
 prefs-page-packages = Packages
 prefs-page-part-providers = Part Providers
 prefs-page-help = Help
+prefs-page-libraries = Libraries
 pref-display-canvas-scale-title = Canvas scale:
 pref-display-icon-scale-title = Icon scale:
 pref-display-font-scale-title = Font scale:
@@ -1435,6 +1453,7 @@ pref-usage-endpoint-title = Usage data address:
 pref-packages-repositories-title = Package repositories:
 pref-parts-providers-title = Part providers:
 pref-help-docs-root-title = Documentation folder:
+pref-library-recent-footprints-title = Recently used footprints:
 
 # Object list fallback item label (T2.603)
 object-list-item-label = { $kind } { $id }
@@ -1495,3 +1514,40 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+# Clean Up Tracks and Vias dialog (T3.015)
+dialog-cleanup-title = Clean Up Routing
+dialog-cleanup-scope-label = Scope:
+dialog-cleanup-scope-board = Entire Board
+dialog-cleanup-scope-net = Net
+dialog-cleanup-scope-net-class = Net Class
+dialog-cleanup-scope-layer = Layer
+dialog-cleanup-scope-selection = Selection
+dialog-cleanup-target-label = Target:
+dialog-cleanup-opt-single-layer-vias = Single-layer vias
+dialog-cleanup-opt-dangling-tracks = Dangling tracks
+dialog-cleanup-opt-tracks-inside-pads = Tracks inside pads
+dialog-cleanup-opt-duplicates = Duplicate and zero-length segments
+dialog-cleanup-opt-collinear = Merge collinear segments
+dialog-cleanup-opt-shorts = Shorting tracks
+dialog-cleanup-col-item = Item
+dialog-cleanup-col-reason = Reason
+dialog-cleanup-col-net = Net
+dialog-cleanup-col-layer = Layer
+dialog-cleanup-empty = No redundant tracks or vias found.
+dialog-cleanup-action = Clean Up
+dialog-cleanup-close = Close
+dialog-cleanup-count = { $count ->
+    [one] 1 item to clean up
+   *[other] { $count } items to clean up
+}
+dialog-cleanup-computing = Computing preview…
+dialog-cleanup-reason-single-layer-via = Single-layer via
+dialog-cleanup-reason-dangling-track = Dangling track
+dialog-cleanup-reason-track-inside-pad = Track inside pad
+dialog-cleanup-reason-duplicate-segment = Duplicate segment
+dialog-cleanup-reason-zero-length-segment = Zero-length segment
+dialog-cleanup-reason-collinear-merge = Collinear merge
+dialog-cleanup-reason-shorting-nets = Shorting nets
+dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 })
+dialog-cleanup-item-via = Via at ({ $x }, { $y })

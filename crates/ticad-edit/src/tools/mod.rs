@@ -15,6 +15,7 @@ pub mod select_shapes;
 pub mod steps;
 pub mod target;
 pub mod vertex;
+pub mod wire_bond;
 
 pub use drag::{DragTool, FreeAngleModifier, DRAG_TOOL_ID};
 pub use draw::{DrawShape, DrawTarget, DrawTool, DRAW_TOOL_ID};
@@ -38,6 +39,7 @@ pub use select_rect::{
 pub use steps::{Segment, StepList, ToolBackHandle};
 pub use target::{TargetEvent, TargetPhase, TargetPickTool, Targets};
 pub use vertex::{VertexTool, VERTEX_TOOL_ID};
+pub use wire_bond::{WireBondTool, WIRE_BOND_TOOL_ID};
 
 /// All interactive tool titles returned by [`crate::tool::Tool::title`].
 pub const ALL_TOOL_TITLES: &[&str] = &[
@@ -47,6 +49,7 @@ pub const ALL_TOOL_TITLES: &[&str] = &[
     "Draw",
     "Drag",
     "Vertex Editor",
+    "Wire Bond",
     "Measure",
     "Lasso Select",
     "Select by Line",
