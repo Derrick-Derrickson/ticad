@@ -117,6 +117,28 @@ fn req_lib_169_pads_ascii_board_import() {
 
 #[test]
 fn pads_hand_written_boards_import_in_detail() {
+    for name in ["two_layer_mils", "four_layer_metric"] {
+        let (board, report) = load(&format!("{name}.asc"));
+        let text = std::fs::read_to_string(sample(&format!("{name}.json"))).expect("reference figures");
+        let expected: BTreeMap<String, usize> = serde_json::from_str(&text).expect("reference figures");
+        let actual: BTreeMap<String, usize> = [
+            ("copper_layers", board.layers.iter().filter(|l| l.id.is_copper()).count()),
+            ("footprints", board.footprints.len()),
+            ("pads", board.footprints.iter().map(|f| f.pads.len()).sum()),
+            ("tracks", board.tracks.len()),
+            ("vias", board.vias.len()),
+            ("zones", board.zones.len()),
+            ("nets", board.nets.len() - 1),
+            ("outline_items", board.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).count()),
+            ("texts", board.texts.len()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        assert_eq!(actual, expected, "{name}\n{}", report.to_text());
+        assert_eq!(check_integrity(&board), Vec::new(), "{name}");
+    }
+
     let (board, report) = load("two_layer_mils.asc");
     // Placement, the bottom side and the nets of the pads.
     for (reference, number, x, y, net) in [
