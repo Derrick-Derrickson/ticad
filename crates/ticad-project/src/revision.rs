@@ -32,10 +32,14 @@ impl RevisionInfo {
         self.revision.is_empty() && self.history.is_empty()
     }
 
-    /// The history entry of the current revision (the latest added, if it has several). With no
-    /// current revision set, the latest entry.
+    /// The history entry of the current revision (the latest added, if it has several). None with
+    /// no current revision set, so that no revision variable describes a revision `${REVISION}`
+    /// does not show.
     pub fn current_entry(&self) -> Option<&RevisionEntry> {
-        self.history.iter().rev().find(|e| self.revision.is_empty() || e.revision == self.revision)
+        if self.revision.is_empty() {
+            return None;
+        }
+        self.history.iter().rev().find(|e| e.revision == self.revision)
     }
 
     /// The value of a revision variable (name without `${}`, any case), or None if this
@@ -146,7 +150,9 @@ mod tests {
     fn variables_follow_the_current_revision() {
         let mut info = RevisionInfo { revision: String::new(), history: vec![entry("A", "d1"), entry("B", "d2")] };
         assert_eq!(info.variable("REVISION"), None);
-        assert_eq!(info.variable("REVISION_DATE"), Some("d2"));
+        assert_eq!(info.variable("REVISION_DATE"), None);
+        assert_eq!(info.variable("REVISION_AUTHOR"), None);
+        assert_eq!(info.variable("REVISION_DESCRIPTION"), None);
         info.revision = "A".into();
         assert_eq!(info.variable("revision"), Some("A"));
         assert_eq!(info.variable("REVISION_DATE"), Some("d1"));

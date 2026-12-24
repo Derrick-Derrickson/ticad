@@ -120,6 +120,11 @@ fn revision_variable_resolves_in_text() {
     // Without a project revision the title block's value is shown, as before.
     assert_eq!(resolve(&e, "Rev ${REVISION}"), "Rev A1");
 
+    // History entries but no current revision: only the title block speaks.
+    run(&reg, &mut e, "project.add_revision_entry B2 2026-03-09 designer Moved the connector");
+    assert_eq!(resolve(&e, "${REVISION}, ${REVISION_DATE}"), "A1, ${REVISION_DATE}");
+    e.undo().expect("undo");
+
     record(&reg, &mut e);
     let text = "${REVISION} ${revision_date} ${REVISION_AUTHOR}: ${REVISION_DESCRIPTION}";
     assert_eq!(resolve(&e, text), "B2 2026-03-09 C. Other: Moved the connector");
