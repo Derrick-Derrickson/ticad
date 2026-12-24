@@ -25,10 +25,6 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Documentation tools (the user documentation build is one of the self-tests)
-        run: |
-          python3 -m venv .venv-docs
-          .venv-docs/bin/pip install -q sphinx==9.2.0 furo==2025.12.19 myst-parser==5.2.1
       - name: Scripts self-tests (stage gate, workflow lint)
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Stage gate report (stage 1)

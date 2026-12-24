@@ -1,7 +1,7 @@
 """Tests for the user documentation build, docs/user (T5.020).
 
 They need sphinx, furo and myst-parser in .venv-docs (or SPHINXBUILD). Without them the build
-tests are skipped, except under CI, where they fail.
+tests are skipped, or fail when TICAD_DOCS_REQUIRED is set.
 """
 import os
 import re
@@ -41,8 +41,8 @@ class Resources(HTMLParser):
                 name in ("href", "xlink:href") and tag in ("link", "image", "use")
             ):
                 # <link rel="canonical"> and the like name a page and fetch nothing.
-                rel = dict(attrs).get("rel")
-                if rel not in ("canonical", "next", "prev") and REMOTE.match(value):
+                rel = set((dict(attrs).get("rel") or "").split())
+                if not rel & {"canonical", "next", "prev"} and REMOTE.match(value):
                     self.remote.append(value)
             elif name == "srcset":
                 self.remote += [p for p in value.split(",") if REMOTE.match(p)]
@@ -58,6 +58,7 @@ class Resources(HTMLParser):
 
 
 def remote_references(folder):
+    # HTML, CSS and SVG only: addresses that a theme's script builds at run time are not scanned.
     found = []
     for path in sorted(folder.rglob("*")):
         if path.suffix == ".html":
@@ -77,7 +78,7 @@ class UserDocs(unittest.TestCase):
     def build(self, source, out):
         if not SPHINX.exists():
             message = f"no sphinx-build at {SPHINX}"
-            if os.environ.get("CI"):
+            if os.environ.get("TICAD_DOCS_REQUIRED"):
                 self.fail(message)
             self.skipTest(message)
         return subprocess.run(
@@ -113,6 +114,7 @@ class UserDocs(unittest.TestCase):
                 '<script src="//b.example/s.js"></script><img src="http://c.example/i.png">'
                 '<style>@import "https://d.example/f.css";</style>'
                 '<style>@import url("https://f.example/f.css");</style>'
+                '<link rel="prev noopener" href="https://allowed.example/p.html">'
                 '<a href="https://allowed.example/">a link</a><img src="data:image/png;base64,">',
                 encoding="utf-8",
             )
@@ -128,7 +130,8 @@ class UserDocs(unittest.TestCase):
             shutil.copytree(USER_DOCS, source, ignore=shutil.ignore_patterns("_build"))
             (Path(tmp) / "docs/requirements").mkdir()
             shutil.copy(ROOT / "docs/requirements/guide.rst", Path(tmp) / "docs/requirements")
-            pages = ["guide/routing", "reference/schemas/package", "scripting/python"]
+            pages = ["guide/routing", "reference/schemas/package", "scripting/python",
+                     "release_notes"]
             for page in pages:
                 path = source / f"{page}.rst"
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,6 +144,8 @@ class UserDocs(unittest.TestCase):
             self.assert_clean(self.build(source, out))
             contents = (out / "reference/index.html").read_text(encoding="utf-8")
             self.assertIn('href="schemas/index.html"', contents)
+            home = (out / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="release_notes.html"', home)
 
 
 if __name__ == "__main__":

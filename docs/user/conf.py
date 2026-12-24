@@ -1,5 +1,6 @@
 # ticad user documentation (Sphinx), a sibling of docs/requirements and docs/architecture.
-# Needs .venv-docs with sphinx, furo and myst-parser. Build with ./build.sh.
+# Needs .venv-docs with sphinx, furo and myst-parser. Build with ./build.sh. Tested with Sphinx 9.1.0
+# and 9.2.0 (9.2.0 needs Python 3.13), furo 2025.12.19 and myst-parser 5.2.1.
 #
 # The HTML is installed with ticad and opened offline by help.open, so it loads nothing from the
 # network: no web fonts, remote scripts or remote images (scripts/test_docs_user.py).
