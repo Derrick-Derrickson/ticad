@@ -7,8 +7,10 @@ pub mod managed;
 pub mod ops;
 pub mod pretty;
 pub mod provider;
+pub mod recent;
 pub mod search;
 pub mod table;
+pub mod watch;
 
 pub use identity::{identity_of, load_stamped, stamp_identity, RevisionSource};
 pub use index::{FootprintMeta, LibraryIndex, RefreshStats};
@@ -18,5 +20,10 @@ pub use managed::{
     Permission, Principal, Usage, MANAGED_FORMAT,
 };
 pub use pretty::PrettyLibrary;
+pub use recent::{UserLibraries, DEFAULT_RECENT_LIMIT};
 pub use search::{Pattern, SearchFilters, SearchHit, search};
 pub use table::{EntryEdit, LibTable, ResolvedEntry, Resolver, TableEntry, TableError, TableScope};
+pub use watch::{
+    Followed, LibraryChange, LibraryFile, LibrarySource, LibrarySources, LibraryTiming, LibraryWatcher, OpenFootprint,
+    ReloadFailure, ReloadOffer,
+};

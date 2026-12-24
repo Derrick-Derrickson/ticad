@@ -1,6 +1,7 @@
 //! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, `netlist.rule_diff`,
 //! `netlist.back_annotate`, and `netlist.export`.
 
+use super::lib_recent::noting_placed;
 use super::reply;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
@@ -109,9 +110,11 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     ];
     s.mcp_name = Some("netlist_apply".into());
     s.example = Some("netlist.apply".into());
+    let user = reg.user_libraries();
+    let prefs = reg.prefs();
     reg.register(
         s,
-        Box::new(|e: &mut Engine, p| {
+        Box::new(move |e: &mut Engine, p| {
             let exclude_owned: Vec<String> = p
                 .str("exclude")
                 .unwrap_or_default()
@@ -121,7 +124,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 .map(str::to_owned)
                 .collect();
             let exclude: Vec<&str> = exclude_owned.iter().map(String::as_str).collect();
-            reply(e.apply_netlist(&exclude))
+            reply(noting_placed(&user, &prefs, e, |e| e.apply_netlist(&exclude)))
         }),
     )?;
 

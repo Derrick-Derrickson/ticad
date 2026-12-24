@@ -1304,6 +1304,7 @@ prefs-page-data-collection = Data Collection
 prefs-page-packages = Packages
 prefs-page-part-providers = Part Providers
 prefs-page-help = Help
+prefs-page-libraries = Libraries
 pref-display-canvas-scale-title = Canvas scale:
 pref-display-icon-scale-title = Icon scale:
 pref-display-font-scale-title = Font scale:
@@ -1452,6 +1453,7 @@ pref-usage-endpoint-title = Usage data address:
 pref-packages-repositories-title = Package repositories:
 pref-parts-providers-title = Part providers:
 pref-help-docs-root-title = Documentation folder:
+pref-library-recent-footprints-title = Recently used footprints:
 
 # Object list fallback item label (T2.603)
 object-list-item-label = { $kind } { $id }
