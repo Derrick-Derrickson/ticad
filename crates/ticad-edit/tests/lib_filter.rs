@@ -54,6 +54,9 @@ fn lib_filter_command_lists_matching_parts() {
     let (ok, text) = run(&mut e, only().text("filter", "capacitance >= 1 nF").with("limit", Value::Int(-1)));
     assert!(!ok && text.contains("negative"), "{text}");
 
+    let (ok, text) = run(&mut e, Params::new().text("filter", "name ~ C").text("library", "NoSuch"));
+    assert!(!ok && text.starts_with("no readable library `NoSuch` in the library tables: "), "{text}");
+
     // A command line: the filter's own `=` is not taken for a named parameter.
     let line = "lib.filter capacitance>=100nF && name=C2 library=T4033Caps";
     let (id, params) = ticad_edit::tl::parse_line(&registry(), line).unwrap().unwrap();

@@ -226,6 +226,8 @@ pub struct LibraryFilterPanel {
     listing: Option<Listing>,
     table_state: ItemTableState,
     selection: HashSet<RowId>,
+    /// The generation of the query whose rows `selection` numbers.
+    selection_generation: u64,
     worker: Worker,
 }
 
@@ -246,6 +248,7 @@ impl LibraryFilterPanel {
             listing: None,
             table_state: ItemTableState::new(egui::Id::unique("library_browser_table")),
             selection: HashSet::new(),
+            selection_generation: 0,
             worker: Worker::new(),
         }
     }
@@ -392,7 +395,11 @@ impl Panel for LibraryFilterPanel {
         }
         while let Ok((generation, listing)) = self.worker.rx.try_recv() {
             if generation == self.generation {
-                self.selection.clear();
+                // Later listings of one query only append rows, so the selection stays valid.
+                if self.selection_generation != generation {
+                    self.selection.clear();
+                    self.selection_generation = generation;
+                }
                 self.listing = Some(listing);
             }
         }

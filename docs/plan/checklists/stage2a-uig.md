@@ -54,6 +54,8 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `file_change_bar` | MainWindow | File Change Bar | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `violation_marker` | MainWindow | Violation Marker | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 
+`library_browser` (UIG-098): filter values take SI prefixes and units but are not evaluated as expressions (`2*50n`); check this before signing off the row.
+
 ---
 
 ## 2. Rules Checklist (`UIG-007` to `UIG-134`)

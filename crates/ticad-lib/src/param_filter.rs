@@ -282,7 +282,8 @@ fn unquote(s: &str) -> &str {
         .unwrap_or(s)
 }
 
-/// Split at `;`, `&&` and the word `and`, outside double quotes.
+/// Split at `;`, `&&` and the word `and`, outside double quotes. Single quotes do not protect a
+/// separator: an apostrophe in a value would otherwise open a quotation.
 fn clauses(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut skip_to, mut quoted) = (0, 0, false);

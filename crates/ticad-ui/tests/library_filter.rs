@@ -72,6 +72,17 @@ fn caps(names: &[&str]) -> Vec<String> {
 #[test]
 fn req_lib_102_library_filter_row_filters_as_the_user_types() {
     let project = Project::new();
+    // The panel reads the global library table too: keep this machine's libraries out, so that
+    // loading does not depend on what is installed.
+    let config = project.0.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    // SAFETY: this binary has one test and the shell has not started, so no other thread reads
+    // the environment.
+    unsafe {
+        for name in ["XDG_CONFIG_HOME", "HOME", "APPDATA"] {
+            std::env::set_var(name, &config);
+        }
+    }
     let mut kit = UiTestKit::new(Some(&project.0.join("board.kicad_pcb")), [1280, 800]).expect("headless kit");
     assert!(kit.shell_mut().workspace.show_panel(PANEL_ID), "the library browser is registered");
     assert!(kit.shell_mut().workspace.dock_panel(PANEL_ID, DockEdge::Center));

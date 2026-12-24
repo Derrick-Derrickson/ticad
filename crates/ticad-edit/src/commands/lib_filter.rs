@@ -25,7 +25,11 @@ fn filter(e: &Engine, p: &Params) -> Reply {
     if let Some(nick) = p.str("library").map(str::trim).filter(|s| !s.is_empty()) {
         libs.retain(|l| l.nickname == nick);
         if libs.is_empty() {
-            return Reply::error(format!("no readable library `{nick}` in the library tables"));
+            let why = match resolver.library_dir(nick) {
+                Err(e) => e.to_string(),
+                Ok(_) => "the library is hidden".to_owned(),
+            };
+            return Reply::error(format!("no readable library `{nick}` in the library tables: {why}"));
         }
     }
     let mut lines = Vec::new();
@@ -67,7 +71,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.keywords = ["lib", "library", "filter", "parameter", "parametric", "search", "part", "footprint"].map(str::to_owned).to_vec();
     s.params = vec![
         ParamSpec::required("filter", ParamType::Text)
-            .doc("Filters `parameter op value`, combined with `;`, `&&` or `and`; op is =, !=, <, <=, >, >= or ~ (contains). A value may carry an SI prefix and unit: `capacitance >= 100 nF and package = 0603`. `name` and `library` are the part's own.")
+            .doc("Filters `parameter op value`, combined with `;`, `&&` or `and`; op is =, !=, <, <=, >, >= or ~ (contains). A value may carry an SI prefix and unit: `capacitance >= 100 nF and package = 0603`. `name` and `library` are the part's own. Only double quotes protect a separator inside a value.")
             .rest(),
         ParamSpec::optional_keep("library", ParamType::Text).doc("Only the library with this nickname."),
         ParamSpec::optional("limit", ParamType::Int, Value::Int(DEFAULT_LIMIT)).doc("The most parts to list."),
