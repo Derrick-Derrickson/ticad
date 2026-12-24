@@ -166,6 +166,7 @@ tool-drag = Drag
 tool-vertex = Vertex Editor
 tool-lasso = Lasso Select
 tool-measure = Measure
+tool-wire-bond = Wire Bond
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -418,6 +419,7 @@ layers-class-footprint-back = Footprints (Back)
 layers-class-ratsnest = Ratsnest
 layers-class-drc-marker = DRC Markers
 layers-class-image = Images
+layers-class-wire-bond = Wire Bonds
 readout-pos = X: { $x }  Y: { $y }
 readout-delta = ΔX: { $dx }  ΔY: { $dy }  D: { $dist }
 readout-layer-grid = Layer: { $layer }  Grid: { $grid }
@@ -534,6 +536,7 @@ hover-kind-graphic = Graphic
 hover-kind-dimension = Dimension
 hover-kind-barcode = Barcode
 hover-kind-object = Object
+hover-kind-wire-bond = Wire bond
 
 
 ## Properties panel (T2.111)
@@ -879,6 +882,7 @@ prefs-colours-item-ratsnest = Ratsnest
 prefs-colours-item-origin = Origin
 prefs-colours-item-plated-holes = Plated Holes
 prefs-colours-item-non-plated-holes = Non-Plated Holes
+prefs-colours-item-wire-bonds = Wire Bonds
 drc-prefill-title = Run DRC
 drc-prefill-body = { $count ->
     [one] 1 copper zone has an out-of-date fill. Refill it before running DRC?
@@ -1233,6 +1237,19 @@ tool-hint-esc-cancel = Esc cancel
 # Tool hint while moving: the components the moved one overlaps
 tool-hint-collides-with = Collides with { $refs }
 tool-hint-esc-exit = Esc exit
+tool-hint-click-a-die-pad = Click a die pad
+tool-hint-click-a-bond-finger-pad = Click a bond-finger pad
+tool-hint-die-pad-has-no-net = Die pad has no net
+tool-hint-pick-a-bond-finger-pad = Pick a bond-finger pad
+tool-hint-pick-a-pad-other-than-the-die-pad = Pick a pad other than the die pad
+tool-hint-these-pads-are-already-bonded = These pads are already bonded
+tool-hint-wire-diameter-must-be-positive = Wire diameter must be positive
+tool-hint-invalid-loop-profile = Invalid loop profile
+tool-hint-bond-pad-no-net = Wire bond needs net { $need }, pad has no net
+tool-hint-bond-wrong-net = Wire bond needs net { $need }, pad is on { $found }
+tool-opt-bond-diameter = Diameter
+tool-opt-bond-material = Material
+tool-opt-bond-loop = Loop profile
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-drag-to-position = Drag to position
 tool-hint-ctrl-free-angle = ctrl free-angle
@@ -1287,6 +1304,7 @@ prefs-page-data-collection = Data Collection
 prefs-page-packages = Packages
 prefs-page-part-providers = Part Providers
 prefs-page-help = Help
+prefs-page-libraries = Libraries
 pref-display-canvas-scale-title = Canvas scale:
 pref-display-icon-scale-title = Icon scale:
 pref-display-font-scale-title = Font scale:
@@ -1435,6 +1453,7 @@ pref-usage-endpoint-title = Usage data address:
 pref-packages-repositories-title = Package repositories:
 pref-parts-providers-title = Part providers:
 pref-help-docs-root-title = Documentation folder:
+pref-library-recent-footprints-title = Recently used footprints:
 
 # Object list fallback item label (T2.603)
 object-list-item-label = { $kind } { $id }

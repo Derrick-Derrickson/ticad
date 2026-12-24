@@ -8,7 +8,7 @@ use crate::registry::{CommandSpec, Registry};
 use ticad_engine::{Engine, Reply};
 
 const CLASS_NAMES_DOC: &str = "Object class: track, via, pad_front, pad_back, pad_thru, zone, \
-    graphic, text, reference, value, footprint_front, footprint_back, ratsnest, drc_marker, or image.";
+    graphic, text, reference, value, footprint_front, footprint_back, ratsnest, drc_marker, image, or wire_bond.";
 
 pub(crate) fn parse_object_class(s: &str) -> Result<ObjectClass, String> {
     let norm = s.trim().to_ascii_lowercase().replace('-', "_");
@@ -28,6 +28,7 @@ pub(crate) fn parse_object_class(s: &str) -> Result<ObjectClass, String> {
         "ratsnest" => Ok(ObjectClass::Ratsnest),
         "drc_marker" => Ok(ObjectClass::DrcMarker),
         "image" => Ok(ObjectClass::Image),
+        "wire_bond" => Ok(ObjectClass::WireBond),
         _ => Err(format!("unknown object class '{s}'")),
     }
 }
@@ -49,6 +50,7 @@ pub(crate) fn class_name(c: ObjectClass) -> &'static str {
         ObjectClass::Ratsnest => "ratsnest",
         ObjectClass::DrcMarker => "drc_marker",
         ObjectClass::Image => "image",
+        ObjectClass::WireBond => "wire_bond",
     }
 }
 
@@ -69,6 +71,7 @@ pub(crate) fn class_title(c: ObjectClass) -> &'static str {
         ObjectClass::Ratsnest => "Ratsnest",
         ObjectClass::DrcMarker => "DRC Markers",
         ObjectClass::Image => "Images",
+        ObjectClass::WireBond => "Wire Bonds",
     }
 }
 
