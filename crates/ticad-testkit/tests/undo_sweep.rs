@@ -47,6 +47,21 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.table_add", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_edit", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_remove", "edits a library table file beside the board: the table is not part of the board or its history"),
+    ("lib.pin", "edits the user's favourite libraries: they are not part of the board or its history"),
+    ("lib.unpin", "edits the user's favourite libraries: they are not part of the board or its history"),
+    ("lib.create", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.rename", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.copy", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.move", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.save_as", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.delete", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_create", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_rename", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_save_as", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_move", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_delete", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("git.", "acts on the Git repository of the project, not on the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
@@ -131,6 +146,7 @@ const CASES: &[Case] = &[
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
     Case { id: "place.reannotate", setup: &["object.add footprint Reference=PR_2", "object.add footprint Reference=PR_1", "edit.move 10,10 items=PR_2", "edit.move 20,10 items=PR_1"], line: "place.reannotate direction=ltr-ttb side=both start=1 scope=all", setup_may_refuse: false },
+    Case { id: "place.rooms_generate", setup: &[], line: "place.rooms_generate by=sheet margin=2mm", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "distribute.vertical", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 12,18 items=AL_B", "edit.move 14,40 items=AL_C"], line: "distribute.vertical mode=gaps items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
@@ -147,6 +163,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.move_each", setup: &["object.add footprint Reference=ME_B"], line: "edit.move_each \"+5,+0 +0,+5\" relative=true items=\"{R0} ME_B\"", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
+    Case { id: "edit.test_point", setup: &[], line: "edit.test_point {P0}", setup_may_refuse: false },
     Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}", setup_may_refuse: false },
     Case { id: "file.history_restore", setup: &["board.save", "place.move {R0} x=12.5 y=30 rotation=90"], line: "file.history_restore id=latest", setup_may_refuse: false },
@@ -191,6 +208,8 @@ const CASES: &[Case] = &[
     Case { id: "route.bus", setup: &[], line: "route.bus from=P303.10,P303.9 to=U301.1,U301.2", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
+    Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
+    Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },
     Case { id: "route.unroute", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\""], line: "route.unroute board", setup_may_refuse: false },
     Case { id: "route.use_pair", setup: &["route.layer_pair sig F.Cu B.Cu"], line: "route.use_pair sig", setup_may_refuse: false },
@@ -506,7 +525,9 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// which an undo or a redo may order differently from a fresh read of the saved text, so the items
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
-/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
+/// The ratsnest is compared as the net and length of each line of `unrouted`, without the pads it
+/// joins: equal lengths (a grid of stitching vias) tie in the spanning tree, and the tie is broken
+/// by item order. Every minimum spanning tree over the same clusters has the same nets and lengths.
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -526,7 +547,15 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
+    let mut ratsnest: Vec<String> = e
+        .unrouted(usize::MAX)
+        .unwrap_or_else(|err| panic!("unrouted: {}", err.0))
+        .lines()
+        .map(|line| match (line.split_once("] "), line.rsplit_once(" (")) {
+            (Some((net, _)), Some((_, length))) => format!("{net}] ({length}"),
+            _ => line.to_owned(),
+        })
+        .collect();
     ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();

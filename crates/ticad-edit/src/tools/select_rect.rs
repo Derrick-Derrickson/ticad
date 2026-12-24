@@ -17,6 +17,7 @@ use ticad_core::Snapshot;
 use ticad_engine::pipeline::index::KEY as INDEX_STAGE_KEY;
 use ticad_geom::{ItemIndex, ItemKind as ExtraKind, ItemRef};
 use ticad_model::{LayerId, PadKind, Point, Rect};
+use ticad_model::wire_bond::bond_ends;
 
 /// Preference path for the modifier combination that adds to the selection (default `Shift`).
 pub const PREF_MOD_ADD: &str = "select.modifier_add";
@@ -440,6 +441,21 @@ pub fn rect_select_uuids(
             }
             if !bb.is_empty() && rect_matches(rect, &bb, mode) {
                 out.insert(dim.uuid.clone());
+            }
+        }
+    }
+
+    if filter.tracks && appearance.is_class_visible(ObjectClass::WireBond) {
+        for (bond, ends) in board.wire_bonds.iter().zip(bond_ends(board)) {
+            let Some(e) = ends else { continue };
+            if !filter.matches_layer(e.die_layer)
+                || !filter.matches_locked(is_locked(board, &bond.uuid))
+            {
+                continue;
+            }
+            let bb = Rect::from_points(e.die, e.finger).inflate(bond.diameter / 2);
+            if rect_matches(rect, &bb, mode) {
+                out.insert(bond.uuid.clone());
             }
         }
     }
