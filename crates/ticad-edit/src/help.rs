@@ -14,7 +14,7 @@ use crate::params::{ParamSpec, ParamType};
 use crate::prefs::{PrefValue, PrefsHandle, Schema, SettingDef};
 use crate::registry::{CommandCatalogHandle, CommandSpec, Registry};
 use crate::workspace::WorkspaceHandle;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::{Arc, Mutex};
 use ticad_engine::command::Params;
 use ticad_engine::Reply;
@@ -158,14 +158,24 @@ fn installed_root(exe_dir: Option<&Path>, data_dirs: &[PathBuf]) -> Option<PathB
         .find(|dir| dir.is_dir())
 }
 
+/// Whether a path with this Windows prefix is on a local drive. A share, a device and every
+/// other form can reach the network.
+fn local_prefix(prefix: Prefix<'_>) -> bool {
+    matches!(prefix, Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+}
+
 fn docs_root(prefs: &PrefsHandle) -> Result<PathBuf, String> {
     let set = prefs.get(PREF_DOCS_ROOT).and_then(|v| v.as_str().map(|s| s.trim().to_string())).unwrap_or_default();
     if !set.is_empty() {
         let root = PathBuf::from(&set);
-        return if root.is_absolute() {
+        let local = match root.components().next() {
+            Some(Component::Prefix(p)) => local_prefix(p.kind()),
+            _ => true,
+        };
+        return if root.is_absolute() && local {
             Ok(root)
         } else {
-            Err(format!("{PREF_DOCS_ROOT} must be the absolute path of a folder, not `{set}`"))
+            Err(format!("{PREF_DOCS_ROOT} must be the absolute path of a folder on a local drive, not `{set}`"))
         };
     }
     let exe = std::env::current_exe().ok();
@@ -249,6 +259,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsStr;
 
     #[test]
     fn installed_root_prefers_the_tree_beside_the_binary() {
@@ -263,5 +274,32 @@ mod tests {
         assert_eq!(installed_root(Some(&exe_dir), &data), Some(beside));
         assert_eq!(installed_root(None, &[]), None);
         std::fs::remove_dir_all(&top).expect("remove the temporary tree");
+    }
+
+    #[test]
+    fn only_drive_prefixes_are_local() {
+        let (server, share) = (OsStr::new("attacker"), OsStr::new("share"));
+        for remote in [
+            Prefix::UNC(server, share),
+            Prefix::VerbatimUNC(server, share),
+            Prefix::DeviceNS(OsStr::new("UNC")),
+            Prefix::Verbatim(OsStr::new("GLOBALROOT")),
+        ] {
+            assert!(!local_prefix(remote), "{remote:?}");
+        }
+        for local in [Prefix::Disk(b'C'), Prefix::VerbatimDisk(b'C')] {
+            assert!(local_prefix(local), "{local:?}");
+        }
+    }
+
+    #[test]
+    fn docs_root_refuses_a_network_share() {
+        let reg = crate::commands::registry();
+        let prefs = reg.prefs();
+        for root in [r"\\attacker\share", r"\\?\UNC\attacker\share", r"\\.\UNC\attacker\share"] {
+            prefs.set(PREF_DOCS_ROOT, PrefValue::String(root.into())).expect("set help.docs_root");
+            let refused = docs_root(&prefs).expect_err(root);
+            assert!(refused.contains(PREF_DOCS_ROOT), "{refused}");
+        }
     }
 }
