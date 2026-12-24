@@ -31,7 +31,7 @@ The origin is `tl` for tl lines (scripts, the command line, the live socket), `m
 
 ## Keeping and deleting
 
-Unsent records are kept in `usage.json` in the `ticad` folder of your data directory, for at most the last 30 days that have counts. `usage.reset_id` deletes the records and the installation ID; the next count makes a new ID. Turning `usage.send` off with a command deletes the unsent records.
+Unsent records are kept in `usage.json` in the `ticad` folder of your data directory, for at most the last 30 days that have counts. `usage.reset_id` deletes the records and the installation ID; the next count makes a new ID. Turning `usage.send` off deletes the unsent records.
 
 ## JSON Schema
 

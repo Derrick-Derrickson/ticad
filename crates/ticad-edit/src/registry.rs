@@ -611,9 +611,8 @@ impl Registry {
                 return Reply::error(msg);
             };
             // The repeat is an invocation of its own, besides that of the command it runs.
-            if opted_in(&self.prefs) {
-                self.usage.count(&e.spec.id, ticad_engine::invocation::current().unwrap_or_default());
-            }
+            let origin = ticad_engine::invocation::current().unwrap_or_default();
+            self.usage.count(&e.spec.id, origin, &self.prefs);
             return self.invoke(engine, &last.id, last.params);
         }
         let _invoke_guard = self.macro_rec.enter_invoke();
@@ -657,13 +656,8 @@ impl Registry {
         // Counted only when opted in both before and after, so neither the command that turns
         // the preference on nor the one that turns it off is counted.
         if counting {
-            if opted_in(&self.prefs) {
-                let origin = ticad_engine::invocation::current().unwrap_or_default();
-                self.usage.count(&e.spec.id, origin);
-            } else {
-                // This command opted out: what has not been sent is deleted.
-                let _ = self.usage.clear();
-            }
+            let origin = ticad_engine::invocation::current().unwrap_or_default();
+            self.usage.count(&e.spec.id, origin, &self.prefs);
         }
         if !reply.is_error {
             if !e.spec.id.starts_with("macro.") {

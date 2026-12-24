@@ -266,13 +266,17 @@ impl UsageHandle {
         inner.path = Some(path);
     }
 
-    /// Count one invocation. The caller checks the preference.
-    pub(crate) fn count(&self, command: &str, origin: Origin) {
+    /// Count one invocation if the user has opted in.
+    pub(crate) fn count(&self, command: &str, origin: Origin, prefs: &PrefsHandle) {
         // Looking at or resetting the usage data does not change it.
         if command.starts_with("usage.") || !BUILT_IN.contains(command) {
             return;
         }
-        self.0.lock().unwrap().send(Msg::Count(command.to_owned(), origin));
+        let mut inner = self.0.lock().unwrap();
+        // Asked under the lock: an opt-out on another thread then clears after this count.
+        if opted_in(prefs) {
+            inner.send(Msg::Count(command.to_owned(), origin));
+        }
     }
 
     fn ask<T>(&self, msg: impl FnOnce(Sender<T>) -> Msg) -> Option<T> {
@@ -304,6 +308,16 @@ pub(crate) fn opted_in(prefs: &PrefsHandle) -> bool {
 
 /// Register `usage.show` and `usage.reset_id`.
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    // Every change of the preference passes here, by command or not: the Preferences dialog, a
+    // page reset, a profile or an import. Opting out deletes what has not been sent.
+    let usage = r.usage();
+    r.prefs().subscribe(Arc::new(move |change| {
+        if change.path == PREF_USAGE_SEND && change.new != PrefValue::Bool(true) {
+            // A file that cannot be written has nowhere to report it from here.
+            let _ = usage.clear();
+        }
+    }));
+
     let mut show = CommandSpec::new("usage.show", "Show Usage Data");
     show.description = "Show exactly the anonymous usage data that would be sent.".into();
     show.keywords = vec!["usage".into(), "data".into(), "privacy".into(), "telemetry".into()];

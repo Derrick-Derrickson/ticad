@@ -113,6 +113,25 @@ fn req_ui_275_nothing_recorded_while_opted_out() {
     assert!(reg.usage().records().is_empty());
     get_pref(&reg, &mut engine);
     assert!(reg.usage().records().is_empty());
+
+    // Turning it off without a command, as the Preferences dialog does, deletes them too.
+    let dialog: [(&str, fn(&Registry)); 2] = [
+        ("set", |reg| opt_in(reg, false)),
+        ("reset_page", |reg| {
+            reg.prefs().reset_page("Data Collection").unwrap();
+        }),
+    ];
+    for (how, turn_off) in dialog {
+        opt_in(&reg, true);
+        get_pref(&reg, &mut engine);
+        assert_eq!(counts(&show(&reg, &mut engine)), [one("prefs.get", "gui", 1)], "{how}");
+        turn_off(&reg);
+        let stored: Json = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(stored["records"], Json::Array(Vec::new()), "{how}");
+        opt_in(&reg, true);
+        assert!(show(&reg, &mut engine).is_empty(), "{how}");
+        opt_in(&reg, false);
+    }
 }
 
 // req: REQ_UI_275
