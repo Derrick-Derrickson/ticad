@@ -311,9 +311,19 @@ impl OverviewPanel {
         let (img_tx, img_rx) = mpsc::channel();
         let wakeup_ctx = ctx.clone();
 
+        let mut render_rev = rev;
         if let Some(gpu) = state.gpu.clone()
-            && let Some(scene) = state.scene_for_draw(&gpu)
+            && let Some((scene, scene_rev)) = state.scene_for_draw_with_rev(&gpu)
         {
+            if scene_rev != rev {
+                // SceneWorker is still building `rev`; wait for wake() instead of marking `rev`
+                // as rendered with the stale scene.
+                ctx.request_repaint_after(Duration::from_millis(16));
+                if self.rendered_rev == Some(scene_rev) {
+                    return;
+                }
+                render_rev = scene_rev;
+            }
             let ov_render = ov.clone();
             std::thread::Builder::new()
                 .name("ticad-overview-render".into())
@@ -349,7 +359,7 @@ impl OverviewPanel {
         }
 
         self.pending_render = Some(PendingRender {
-            rev,
+            rev: render_rev,
             view: ov,
             rx: img_rx,
         });

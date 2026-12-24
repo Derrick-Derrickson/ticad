@@ -307,7 +307,7 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
             total_length += len;
             let vel = velocities
                 .entry(t.layer)
-                .or_insert_with(|| delay::velocity(&board.stack, t.layer));
+                .or_insert_with(|| delay::velocity(&board.stack, &board.layers, t.layer));
             routed_delay_fs += vel.delay_fs(len);
             net_tracks.push(t);
         }

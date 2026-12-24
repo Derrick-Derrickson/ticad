@@ -5,7 +5,12 @@
 //! (`JobClass::Interactive`, UIG-107); and translates tool actions into `route.*` registry commands
 //! so canvas routing matches `tl` and MCP without mutating tool state before command results are
 //! known.
+//!
+//! In pair mode (the `pair` tool option) a click on a pad of a differential pair starts a
+//! [`PairRoute`] with `route.pair`; the session then drives both legs with the same click, via,
+//! undo and commit flow. A pair route started elsewhere (menu, `tl`, MCP) is adopted the same way.
 
+use super::route_live::{Live, Target};
 use crate::appearance::AppearanceHandle;
 use crate::overlays::route::{build_route_tool_overlay, RouteOverlayState};
 use crate::pick::{pick, Filter};
@@ -22,11 +27,11 @@ use ticad_engine::command::{Params, Value};
 use ticad_model::grid::GridObjectType;
 use ticad_model::item::ItemKind;
 use ticad_model::numeric::{parse_length, LengthUnit};
-use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track, TrackGeom};
+use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track};
 use ticad_route::endpoints::HeadRatsnest;
 use ticad_route::{
-    Blocker, ConflictMode, CornerStyle, Outcome, Posture, Route, RouteSettings, Start, ViaChoice,
-    WidthChoice,
+    Blocker, ConflictMode, CornerStyle, Outcome, PairRoute, Posture, Route, RouteSettings, Start,
+    ViaChoice, WidthChoice,
 };
 
 /// Stable tool identifier for interactive single-track routing.
@@ -41,14 +46,14 @@ enum JobResult {
     },
     Step {
         seq: u64,
-        route: Box<Route>,
+        live: Live,
         outcome: Outcome,
-        head_ratsnest: Option<HeadRatsnest>,
+        head_ratsnests: Vec<Option<HeadRatsnest>>,
     },
 }
 
 enum PendingOp {
-    Step(Point),
+    Step(Target),
     Via(LayerId),
     Undo,
     Commit,
@@ -57,7 +62,7 @@ enum PendingOp {
 
 enum ConfirmedOp {
     Step {
-        point: Point,
+        target: Target,
         snapshot: Option<Arc<Snapshot>>,
     },
     Via {
@@ -70,18 +75,32 @@ enum ConfirmedOp {
 }
 
 struct PendingBegin {
-    route: Route,
+    live: Live,
     snapshot: Arc<Snapshot>,
-    head_ratsnest: Option<HeadRatsnest>,
 }
 
 struct RouteSession {
-    route: Route,
+    live: Live,
     snapshot: Arc<Snapshot>,
     preview_tracks: Vec<Track>,
     rejection: Option<(Blocker, Point)>,
-    head_ratsnest: Option<HeadRatsnest>,
-    last_cursor: Option<Point>,
+    /// One per leg of the live route.
+    head_ratsnests: Vec<Option<HeadRatsnest>>,
+    last_cursor: Option<Target>,
+}
+
+impl RouteSession {
+    fn new(live: Live, snapshot: Arc<Snapshot>, last_cursor: Option<Target>) -> Self {
+        let head_ratsnests = live.head_ratsnests();
+        Self {
+            live,
+            snapshot,
+            preview_tracks: Vec::new(),
+            rejection: None,
+            head_ratsnests,
+            last_cursor,
+        }
+    }
 }
 
 /// Interactive canvas routing tool (`"route"`).
@@ -108,6 +127,11 @@ pub struct RouteTool {
     pending_step: Mutex<Option<JobHandle<()>>>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
     synced_route_rev: Option<u64>,
+    synced_pair_rev: Option<u64>,
+    /// The next route starts both nets of a differential pair.
+    pair_mode: bool,
+    /// The board has differential pairs, so the `pair` option is offered.
+    board_has_pairs: bool,
 }
 
 impl Default for RouteTool {
@@ -148,6 +172,9 @@ impl RouteTool {
             pending_step: Mutex::new(None),
             wake: None,
             synced_route_rev: None,
+            synced_pair_rev: None,
+            pair_mode: false,
+            board_has_pairs: false,
         }
     }
 
@@ -179,9 +206,19 @@ impl RouteTool {
         self.settings.posture
     }
 
-    /// Active preview route session, if routing is in progress.
+    /// Active preview route session, if a single track is being routed.
     pub fn route(&self) -> Option<&Route> {
-        self.session.as_ref().map(|s| &s.route)
+        self.session.as_ref().and_then(|s| s.live.single())
+    }
+
+    /// Active preview pair session, if a differential pair is being routed.
+    pub fn pair_route(&self) -> Option<&PairRoute> {
+        self.session.as_ref().and_then(|s| s.live.pair())
+    }
+
+    /// Whether the next route starts both nets of a differential pair.
+    pub fn pair_mode(&self) -> bool {
+        self.pair_mode
     }
 
     /// Latest live preview tracks returned by the background preview job.
@@ -197,21 +234,21 @@ impl RouteTool {
         self.session.as_ref().and_then(|s| s.rejection.as_ref())
     }
 
-    /// Build a [`RouteOverlayState`] snapshot for [`crate::overlays::route::build_route_overlay`].
+    /// Build a [`RouteOverlayState`] snapshot for [`crate::overlays::route::build_route_overlay`]:
+    /// the track being routed, or the positive leg of a pair.
     pub fn overlay_state(&self) -> Option<RouteOverlayState> {
-        let s = self.session.as_ref()?;
-        Some(RouteOverlayState {
-            head: s.route.head,
-            layer: s.route.layer,
-            width_nm: s.route.width,
-            clearance_nm: s.route.clearance,
-            pending_tracks: s.route.tracks.clone(),
-            pending_vias: s.route.vias.clone(),
-            preview_tracks: s.preview_tracks.clone(),
-            rejection: s.rejection.clone(),
-            violations: s.route.violations(),
-            head_ratsnest: s.head_ratsnest.clone(),
-        })
+        self.overlay_states().into_iter().next()
+    }
+
+    /// The overlay state of every leg being routed: one for a track, two for a pair.
+    pub fn overlay_states(&self) -> Vec<RouteOverlayState> {
+        self.session
+            .as_ref()
+            .map(|s| {
+                s.live
+                    .overlay_states(&s.preview_tracks, s.rejection.as_ref(), &s.head_ratsnests)
+            })
+            .unwrap_or_default()
     }
 
     /// Wait for any in-flight background preview or step job to complete and apply its result.
@@ -246,17 +283,17 @@ impl RouteTool {
         }
     }
 
-    fn dispatch_preview(&mut self, target: Point) {
+    fn dispatch_preview(&mut self, target: Target) {
         let Some(session) = self.session.as_mut() else {
             return;
         };
-        session.route.record_cursor(target);
-        session.last_cursor = Some(target);
+        session.live.record_cursor(&target);
+        session.last_cursor = Some(target.clone());
         self.next_seq = self.next_seq.saturating_add(1);
         let seq = self.next_seq;
         self.latest_dispatched = seq;
 
-        let route_copy = session.route.clone();
+        let live_copy = session.live.clone();
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let jobs = self.ensure_jobs();
@@ -264,7 +301,7 @@ impl RouteTool {
             if ctx.cancelled() {
                 return;
             }
-            let result = route_copy.preview(target);
+            let result = live_copy.preview(&target);
             if ctx.cancelled() {
                 return;
             }
@@ -276,7 +313,11 @@ impl RouteTool {
         *self.pending_preview.lock().unwrap() = Some(handle);
     }
 
-    fn dispatch_step(&mut self, point: Point) {
+    /// Run `step` on a copy of the live route in the background.
+    fn dispatch_change(
+        &mut self,
+        step: impl FnOnce(&mut Live, &Snapshot) -> Outcome + Send + 'static,
+    ) {
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -284,7 +325,7 @@ impl RouteTool {
         let seq = self.next_step_seq;
         self.latest_step_dispatched = seq;
 
-        let mut route_copy = session.route.clone();
+        let mut live = session.live.clone();
         let snap = Arc::clone(&session.snapshot);
         let tx = self.tx.clone();
         let wake = self.wake.clone();
@@ -294,65 +335,16 @@ impl RouteTool {
             if ctx.cancelled() {
                 return;
             }
-            let outcome = if let Some(idx) = snap.index() {
-                route_copy.to(&snap.board, idx, point)
-            } else if let Some(route_snap) = route_copy.snapshot().cloned() {
-                let idx = route_snap
-                    .index()
-                    .expect("Route::begin_on attaches copper index");
-                route_copy.to(&snap.board, idx, point)
-            } else {
-                route_copy.step(point)
-            };
-            let head_ratsnest = route_copy.head_ratsnest();
+            let outcome = step(&mut live, &snap);
+            let head_ratsnests = live.head_ratsnests();
             if ctx.cancelled() {
                 return;
             }
             let _ = tx.send(JobResult::Step {
                 seq,
-                route: Box::new(route_copy),
+                live,
                 outcome,
-                head_ratsnest,
-            });
-            if let Some(w) = wake {
-                w();
-            }
-        });
-        *self.pending_step.lock().unwrap() = Some(handle);
-    }
-
-    fn dispatch_via(&mut self, target_layer: LayerId) {
-        let Some(session) = self.session.as_ref() else {
-            return;
-        };
-        self.next_step_seq = self.next_step_seq.saturating_add(1);
-        let seq = self.next_step_seq;
-        self.latest_step_dispatched = seq;
-
-        let mut route_copy = session.route.clone();
-        let snap = Arc::clone(&session.snapshot);
-        let tx = self.tx.clone();
-        let wake = self.wake.clone();
-        let jobs = self.ensure_jobs();
-        let key = format!("route.step.{seq}");
-        let handle = jobs.spawn(JobClass::Interactive, &key, move |ctx| {
-            if ctx.cancelled() {
-                return;
-            }
-            let outcome = if let Some(idx) = snap.index() {
-                route_copy.via(&snap.board, idx, target_layer)
-            } else {
-                route_copy.via_on_snapshot(target_layer)
-            };
-            let head_ratsnest = route_copy.head_ratsnest();
-            if ctx.cancelled() {
-                return;
-            }
-            let _ = tx.send(JobResult::Step {
-                seq,
-                route: Box::new(route_copy),
-                outcome,
-                head_ratsnest,
+                head_ratsnests,
             });
             if let Some(w) = wake {
                 w();
@@ -365,6 +357,7 @@ impl RouteTool {
         self.session = None;
         self.pending_begin = None;
         self.synced_route_rev = None;
+        self.synced_pair_rev = None;
         self.pending_ops.clear();
         self.confirmed_ops.clear();
         // Advance applied watermarks so any in-flight job for the aborted/committed route is ignored.
@@ -372,6 +365,25 @@ impl RouteTool {
         self.last_step_applied = self.latest_step_dispatched;
         *self.pending_preview.lock().unwrap() = None;
         *self.pending_step.lock().unwrap() = None;
+    }
+
+    /// Replace the session with the engine's authoritative route.
+    fn adopt(&mut self, live: Live, snapshot: Option<Arc<Snapshot>>) {
+        self.pending_begin = None;
+        self.pending_ops.clear();
+        self.confirmed_ops.clear();
+        // Ignore any in-flight local step job so it cannot overwrite the engine's route.
+        self.last_step_applied = self.latest_step_dispatched;
+        *self.pending_step.lock().unwrap() = None;
+
+        let snapshot = snapshot
+            .or_else(|| self.session.as_ref().map(|s| Arc::clone(&s.snapshot)))
+            .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(Board::new()))));
+        let last_cursor = self.session.as_ref().and_then(|s| s.last_cursor.clone());
+        self.session = Some(RouteSession::new(live, snapshot, last_cursor.clone()));
+        if let Some(target) = last_cursor {
+            self.dispatch_preview(target);
+        }
     }
 
     fn step_in_flight(&self) -> bool {
@@ -383,13 +395,13 @@ impl RouteTool {
         let (_, re_preview) = self.pump_confirmed_ops();
         if !self.step_in_flight()
             && self.confirmed_ops.is_empty()
-            && let Some(pt) = re_preview
+            && let Some(target) = re_preview
         {
-            self.dispatch_preview(pt);
+            self.dispatch_preview(target);
         }
     }
 
-    fn pump_confirmed_ops(&mut self) -> (bool, Option<Point>) {
+    fn pump_confirmed_ops(&mut self) -> (bool, Option<Target>) {
         let mut applied = false;
         let mut re_preview = None;
         while !self.step_in_flight() {
@@ -401,13 +413,13 @@ impl RouteTool {
                 break;
             }
             match op {
-                ConfirmedOp::Step { point, snapshot } => {
+                ConfirmedOp::Step { target, snapshot } => {
                     if let Some(snap) = snapshot
                         && let Some(session) = self.session.as_mut()
                     {
                         session.snapshot = snap;
                     }
-                    self.dispatch_step(point);
+                    self.dispatch_change(move |live, snap| live.step(snap, &target));
                     break;
                 }
                 ConfirmedOp::Via { layer, snapshot } => {
@@ -416,7 +428,7 @@ impl RouteTool {
                     {
                         session.snapshot = snap;
                     }
-                    self.dispatch_via(layer);
+                    self.dispatch_change(move |live, snap| live.via(snap, layer));
                     break;
                 }
                 ConfirmedOp::Undo { snapshot } => {
@@ -424,13 +436,11 @@ impl RouteTool {
                         if let Some(snap) = snapshot {
                             session.snapshot = snap;
                         }
-                        if session.route.pending_len() > 0 {
-                            session.route.undo(1);
-                        }
+                        session.live.undo_step();
                         session.preview_tracks.clear();
                         session.rejection = None;
-                        session.head_ratsnest = session.route.head_ratsnest();
-                        re_preview = session.last_cursor;
+                        session.head_ratsnests = session.live.head_ratsnests();
+                        re_preview = session.last_cursor.clone();
                         applied = true;
                     }
                 }
@@ -439,7 +449,68 @@ impl RouteTool {
         (applied, re_preview)
     }
 
+    /// The `REF.NUMBER` name and net of the pad at `point`, if there is one.
+    fn pad_at(&self, point: Point, snapshot: &Snapshot) -> Option<(usize, usize)> {
+        let filter = kind_filter(true, false, false);
+        let hit = pick(point, self.pick_radius, &filter, &self.appearance.get(), snapshot)
+            .into_iter()
+            .next()?;
+        let (fi, pi) = (hit.id.index as usize, hit.id.sub as usize);
+        let found = hit.kind == ItemKind::Pad
+            && fi < snapshot.board.footprints.len()
+            && pi < snapshot.board.footprints[fi].pads.len();
+        found.then_some((fi, pi))
+    }
+
+    /// Start a pair route on the pad at `point` (pair mode).
+    fn begin_pair_at(&mut self, point: Point, snapshot: &Snapshot) -> ToolStep {
+        let Some(at) = self.pad_at(point, snapshot) else {
+            return ToolStep::cont();
+        };
+        let spec = ticad_route::pad_spec(&snapshot.board, at);
+        let snap_arc = Arc::new(snapshot.clone());
+        let mut layer = self.preferred_layer;
+        let mut begun = PairRoute::begin(&snap_arc, &spec, layer, self.settings.clone());
+        if begun.is_err() && layer.is_some() {
+            layer = None;
+            begun = PairRoute::begin(&snap_arc, &spec, layer, self.settings.clone());
+        }
+        let pair = match begun {
+            Ok(pair) => pair,
+            Err(why) => return ToolStep::cont().with_hint(why),
+        };
+        let mut params = Params::new().text("from", &spec);
+        if let Some(l) = layer {
+            params = params.text("layer", &l.name());
+        }
+        self.pending_begin = Some(PendingBegin {
+            live: Live::Pair(Box::new(pair)),
+            snapshot: snap_arc,
+        });
+        let mut step = ToolStep::emit(ToolCommand::new("route.pair", params));
+        if let Some(hint) = self.status_hint() {
+            step = step.with_hint(hint);
+        }
+        step
+    }
+
+    /// Where a step at `raw` (snapped to `snapped`) goes: while routing a pair, a pad of either
+    /// net other than the start pads finishes the pair on it and its partner.
+    fn target_at(&self, raw: Point, snapped: Point, snapshot: &Snapshot) -> Target {
+        if let Some(pair) = self.pair_route()
+            && let Some((fi, pi)) = self.pad_at(raw, snapshot)
+            && pair.nets().contains(&snapshot.board.footprints[fi].pads[pi].net)
+            && !pair.pads().iter().any(|p| snapshot.board.find_pad(p) == Some((fi, pi)))
+        {
+            return Target::Pad(ticad_route::pad_spec(&snapshot.board, (fi, pi)));
+        }
+        Target::Point(snapped)
+    }
+
     fn begin_at(&mut self, point: Point, snapshot: &Snapshot) -> ToolStep {
+        if self.pair_mode {
+            return self.begin_pair_at(point, snapshot);
+        }
         let snap_arc = Arc::new(snapshot.clone());
         let app = self.appearance.get();
 
@@ -575,11 +646,9 @@ impl RouteTool {
             params = params.text("layer", &layer_name);
         }
 
-        let head_ratsnest = route.head_ratsnest();
         self.pending_begin = Some(PendingBegin {
-            route,
+            live: Live::Single(Box::new(route)),
             snapshot: snap_arc,
-            head_ratsnest,
         });
 
         let mut step = ToolStep::emit(ToolCommand::new("route.begin", params));
@@ -596,8 +665,8 @@ impl RouteTool {
         let mut ctx = SnapContext::cursor(modifiers).with_object_type(GridObjectType::Routing);
         if let Some(session) = &self.session {
             ctx = ctx
-                .with_active_layer(session.route.layer)
-                .with_reference_point(session.route.head);
+                .with_active_layer(session.live.layer())
+                .with_reference_point(session.live.head());
         } else if let Some(layer) = self.preferred_layer {
             ctx = ctx.with_active_layer(layer);
         }
@@ -614,13 +683,15 @@ impl RouteTool {
             return ToolStep::cont();
         }
         let point = self.snap_route_point(raw_point, modifiers, snapshot);
-        self.pending_ops.push_back(PendingOp::Step(point));
-        let mut step = ToolStep::emit(ToolCommand::new(
-            "route.to",
-            Params::new()
-                .with("x", Value::Length(point.x))
-                .with("y", Value::Length(point.y)),
-        ));
+        let target = self.target_at(raw_point, point, snapshot);
+        let params = match &target {
+            Target::Point(p) => Params::new()
+                .with("x", Value::Length(p.x))
+                .with("y", Value::Length(p.y)),
+            Target::Pad(pad) => Params::new().text("pad", pad),
+        };
+        self.pending_ops.push_back(PendingOp::Step(target));
+        let mut step = ToolStep::emit(ToolCommand::new("route.to", params));
         if let Some(hint) = self.status_hint() {
             step = step.with_hint(hint);
         }
@@ -628,6 +699,14 @@ impl RouteTool {
     }
 
     fn handle_value(&mut self, name: &str, value: &Value) -> ToolStep {
+        if let ("pair", Value::Bool(on)) = (name, value) {
+            self.pair_mode = *on;
+            let mut step = ToolStep::cont();
+            if let Some(hint) = self.status_hint() {
+                step = step.with_hint(hint);
+            }
+            return step;
+        }
         let mut next = self.settings.clone();
         let (cmd_id, params) = match (name, value) {
             ("width", Value::Text(raw)) => {
@@ -724,11 +803,11 @@ impl RouteTool {
                     if let Some(pair_target) = snapshot
                         .board
                         .route_layer_pairs
-                        .toggle_target(session.route.layer)
+                        .toggle_target(session.live.layer())
                     {
                         (pair_target, false)
                     } else {
-                        (next_via_layer(&snapshot.board, session.route.layer), true)
+                        (next_via_layer(&snapshot.board, session.live.layer()), true)
                     }
                 };
                 self.insert_via(target_layer, explicit_layer)
@@ -783,7 +862,8 @@ impl Tool for RouteTool {
         "Route"
     }
 
-    fn activate(&mut self, _snapshot: &Snapshot) -> ToolStep {
+    fn activate(&mut self, snapshot: &Snapshot) -> ToolStep {
+        self.board_has_pairs = has_pairs(&snapshot.board);
         let mut step = ToolStep::cont();
         if let Some(hint) = self.status_hint() {
             step = step.with_hint(hint);
@@ -796,7 +876,8 @@ impl Tool for RouteTool {
             Input::PointerMove { point, modifiers } => {
                 if self.session.is_some() {
                     let snapped = self.snap_route_point(*point, *modifiers, snapshot);
-                    self.dispatch_preview(snapped);
+                    let target = self.target_at(*point, snapped, snapshot);
+                    self.dispatch_preview(target);
                 }
                 ToolStep::cont()
             }
@@ -821,7 +902,7 @@ impl Tool for RouteTool {
             Input::Key { key, modifiers } => self.handle_key(*key, *modifiers, snapshot),
             Input::Layer(layer) => {
                 self.preferred_layer = Some(*layer);
-                if self.session.as_ref().is_some_and(|s| s.route.layer != *layer) {
+                if self.session.as_ref().is_some_and(|s| s.live.layer() != *layer) {
                     self.insert_via(*layer, true)
                 } else {
                     ToolStep::cont()
@@ -836,10 +917,12 @@ impl Tool for RouteTool {
         let Some(session) = self.session.as_ref() else {
             return Overlay::new();
         };
-        let Some(state) = self.overlay_state() else {
-            return Overlay::new();
-        };
-        build_route_tool_overlay(&session.snapshot.board, &state)
+        let mut out = Overlay::new();
+        for state in self.overlay_states() {
+            let leg = build_route_tool_overlay(&session.snapshot.board, &state);
+            out.primitives.extend(leg.primitives);
+        }
+        out
     }
 
     fn step_back(&mut self) -> bool {
@@ -851,15 +934,17 @@ impl Tool for RouteTool {
     }
 
     fn last_point(&self) -> Option<Point> {
-        self.session.as_ref().map(|s| s.route.head)
+        self.session.as_ref().map(|s| s.live.head())
     }
 
     fn status_hint(&self) -> Option<String> {
-        if self.session.is_some() {
-            Some("Click to add a corner · V via · / posture · W mode · U undo · Enter finish · Esc cancel".to_string())
-        } else {
-            Some("Click a pad, via, track end, or ratsnest line to start routing · Esc cancel".to_string())
-        }
+        let hint = match &self.session {
+            Some(s) if s.live.pair().is_some() => "Click to add a corner or finish on a pad of the pair · V via pair · / posture · W mode · U undo · Enter finish · Esc cancel",
+            Some(_) => "Click to add a corner · V via · / posture · W mode · U undo · Enter finish · Esc cancel",
+            None if self.pair_mode => "Click a pad of a differential pair to route both nets · Esc cancel",
+            None => "Click a pad, via, track end, or ratsnest line to start routing · Esc cancel",
+        };
+        Some(hint.to_string())
     }
 
     fn cancel(&mut self) -> ToolStep {
@@ -889,7 +974,14 @@ impl Tool for RouteTool {
     }
 
     fn options(&self) -> Schema {
-        Schema::new()
+        let mut schema = Schema::new();
+        if self.board_has_pairs || self.pair_mode {
+            schema = schema.with(
+                ParamSpec::optional("pair", ParamType::Bool, Value::Bool(self.pair_mode))
+                    .doc("Route both nets of a differential pair from a pad of either net."),
+            );
+        }
+        schema
             .with(
                 ParamSpec::optional(
                     "width",
@@ -969,21 +1061,8 @@ impl Tool for RouteTool {
                                     }
                                     Err((blocker, furthest)) => {
                                         session.rejection = Some((blocker, furthest));
-                                        session.preview_tracks = if furthest != session.route.head {
-                                            vec![Track {
-                                                geom: TrackGeom::Segment {
-                                                    a: session.route.head,
-                                                    b: furthest,
-                                                },
-                                                width: session.route.width,
-                                                layer: session.route.layer,
-                                                net: session.route.net,
-                                                locked: false,
-                                                uuid: String::new(),
-                                            }]
-                                        } else {
-                                            Vec::new()
-                                        };
+                                        session.preview_tracks =
+                                            session.live.rejected_stub(furthest);
                                     }
                                 }
                                 applied = true;
@@ -992,40 +1071,26 @@ impl Tool for RouteTool {
                     }
                     JobResult::Step {
                         seq,
-                        route,
+                        live,
                         outcome,
-                        head_ratsnest,
+                        head_ratsnests,
                     } => {
                         if seq > self.last_step_applied {
                             self.last_step_applied = seq;
                             if let Some(session) = self.session.as_mut() {
                                 match outcome {
                                     Outcome::Accepted { .. } => {
-                                        session.route = *route;
-                                        session.route.set_conflict_mode(self.settings.conflict_mode);
-                                        session.route.settings = self.settings.clone();
+                                        session.live = live;
+                                        session.live.apply_settings(&self.settings);
                                         session.preview_tracks.clear();
                                         session.rejection = None;
-                                        session.head_ratsnest = head_ratsnest;
-                                        re_preview = session.last_cursor;
+                                        session.head_ratsnests = head_ratsnests;
+                                        re_preview = session.last_cursor.clone();
                                     }
                                     Outcome::Rejected { blocker, furthest } => {
                                         session.rejection = Some((blocker, furthest));
-                                        session.preview_tracks = if furthest != session.route.head {
-                                            vec![Track {
-                                                geom: TrackGeom::Segment {
-                                                    a: session.route.head,
-                                                    b: furthest,
-                                                },
-                                                width: session.route.width,
-                                                layer: session.route.layer,
-                                                net: session.route.net,
-                                                locked: false,
-                                                uuid: String::new(),
-                                            }]
-                                        } else {
-                                            Vec::new()
-                                        };
+                                        session.preview_tracks =
+                                            session.live.rejected_stub(furthest);
                                     }
                                 }
                                 applied = true;
@@ -1048,9 +1113,9 @@ impl Tool for RouteTool {
         }
         if !self.step_in_flight()
             && self.confirmed_ops.is_empty()
-            && let Some(pt) = re_preview
+            && let Some(target) = re_preview
         {
-            self.dispatch_preview(pt);
+            self.dispatch_preview(target);
         }
         applied
     }
@@ -1073,27 +1138,25 @@ impl Tool for RouteTool {
         let changed = self.settings != *settings;
         self.settings = settings.clone();
         if let Some(pending) = self.pending_begin.as_mut() {
-            pending.route.set_conflict_mode(settings.conflict_mode);
-            pending.route.settings = settings.clone();
+            pending.live.apply_settings(settings);
         }
         let mut re_preview = None;
         if let Some(session) = self.session.as_mut() {
-            session.route.set_conflict_mode(settings.conflict_mode);
-            session.route.settings = settings.clone();
+            session.live.apply_settings(settings);
             if changed {
                 session.rejection = None;
-                re_preview = session.last_cursor;
+                re_preview = session.last_cursor.clone();
             }
         }
-        if let Some(pt) = re_preview {
-            self.dispatch_preview(pt);
+        if let Some(target) = re_preview {
+            self.dispatch_preview(target);
         }
     }
 
     fn sync_route(&mut self, route: Option<&Route>, snapshot: Option<&Snapshot>) {
         let Some(eng_route) = route else {
             self.synced_route_rev = None;
-            if self.session.is_some() {
+            if self.route().is_some() {
                 self.clear_session();
             }
             return;
@@ -1102,58 +1165,48 @@ impl Tool for RouteTool {
             return;
         }
         self.synced_route_rev = Some(eng_route.rev());
-        self.pending_begin = None;
-        self.pending_ops.clear();
-        self.confirmed_ops.clear();
-        // Ignore any in-flight local step job so it cannot overwrite the authoritative engine route.
-        self.last_step_applied = self.latest_step_dispatched;
-        *self.pending_step.lock().unwrap() = None;
-
-        let snap_arc = snapshot
+        self.synced_pair_rev = None;
+        let snapshot = snapshot
             .map(|s| Arc::new(s.clone()))
-            .or_else(|| eng_route.snapshot().cloned())
-            .or_else(|| self.session.as_ref().map(|s| Arc::clone(&s.snapshot)))
-            .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(Board::new()))));
-        let last_cursor = self.session.as_ref().and_then(|s| s.last_cursor);
-        let synced = eng_route.clone();
-        let head_ratsnest = synced.head_ratsnest();
-        self.session = Some(RouteSession {
-            route: synced,
-            snapshot: snap_arc,
-            preview_tracks: Vec::new(),
-            rejection: None,
-            head_ratsnest,
-            last_cursor,
-        });
-        if let Some(pt) = last_cursor {
-            self.dispatch_preview(pt);
+            .or_else(|| eng_route.snapshot().cloned());
+        self.adopt(Live::Single(Box::new(eng_route.clone())), snapshot);
+    }
+
+    fn sync_pair_route(&mut self, pair: Option<&PairRoute>, snapshot: Option<&Snapshot>) {
+        let Some(eng_pair) = pair else {
+            self.synced_pair_rev = None;
+            if self.pair_route().is_some() {
+                self.clear_session();
+            }
+            return;
+        };
+        if self.synced_pair_rev == Some(eng_pair.rev()) {
+            return;
         }
+        self.synced_pair_rev = Some(eng_pair.rev());
+        self.synced_route_rev = None;
+        let mut live = Live::Pair(Box::new(eng_pair.clone()));
+        live.apply_settings(&self.settings);
+        self.adopt(live, snapshot.map(|s| Arc::new(s.clone())));
     }
 
     fn on_command_result(&mut self, cmd_id: &str, ok: bool, snapshot: Option<&Snapshot>) {
         match cmd_id {
-            "route.begin" => {
+            "route.begin" | "route.pair" => {
                 let pending = self.pending_begin.take();
                 if ok && let Some(mut b) = pending {
-                    b.route.set_conflict_mode(self.settings.conflict_mode);
-                    b.route.settings = self.settings.clone();
-                    self.session = Some(RouteSession {
-                        route: b.route,
-                        snapshot: snapshot
-                            .map(|s| Arc::new(s.clone()))
-                            .unwrap_or(b.snapshot),
-                        preview_tracks: Vec::new(),
-                        rejection: None,
-                        head_ratsnest: b.head_ratsnest,
-                        last_cursor: None,
-                    });
+                    b.live.apply_settings(&self.settings);
+                    let snapshot = snapshot
+                        .map(|s| Arc::new(s.clone()))
+                        .unwrap_or(b.snapshot);
+                    self.session = Some(RouteSession::new(b.live, snapshot, None));
                 }
             }
             "route.to" => {
                 let op = pop_matching(&mut self.pending_ops, |o| matches!(o, PendingOp::Step(_)));
-                if ok && let Some(PendingOp::Step(pt)) = op {
+                if ok && let Some(PendingOp::Step(target)) = op {
                     self.enqueue_confirmed_op(ConfirmedOp::Step {
-                        point: pt,
+                        target,
                         snapshot: snapshot.map(|s| Arc::new(s.clone())),
                     });
                 }
@@ -1189,6 +1242,11 @@ impl Tool for RouteTool {
             }
             _ => {}
         }
+        if let Some(snapshot) = snapshot
+            && self.session.is_none()
+        {
+            self.board_has_pairs = has_pairs(&snapshot.board);
+        }
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -1198,6 +1256,10 @@ impl Tool for RouteTool {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
+}
+
+fn has_pairs(board: &Board) -> bool {
+    !ticad_rules::diffpair::all_pairs(board).is_empty()
 }
 
 fn pop_matching<T>(queue: &mut VecDeque<T>, pred: impl Fn(&T) -> bool) -> Option<T> {

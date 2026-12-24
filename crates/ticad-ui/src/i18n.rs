@@ -224,6 +224,30 @@ pub fn tool_hint(hint: &str) -> String {
 }
 
 fn tool_hint_part(part: &str) -> String {
+    if let Some(refs) = part.strip_prefix("Collides with ") {
+        return crate::tr!(
+            "tool-hint-collides-with",
+            context: "Tool hint while moving: the components the moved one overlaps",
+            refs = refs
+        );
+    }
+    if let Some(rest) = part.strip_prefix("Wire bond needs net ") {
+        if let Some(need) = rest.strip_suffix(", pad has no net") {
+            return crate::tr!(
+                "tool-hint-bond-pad-no-net",
+                context: "Bonding tool refusal: the finger pad has no net",
+                need = need
+            );
+        }
+        if let Some((need, found)) = rest.split_once(", pad is on ") {
+            return crate::tr!(
+                "tool-hint-bond-wrong-net",
+                context: "Bonding tool refusal: the finger pad is on another net",
+                need = need,
+                found = found
+            );
+        }
+    }
     let key = format!("tool-hint-{}", clean_slug(part));
     command_lookup(&key, part)
 }
