@@ -107,12 +107,22 @@ fn click_node(kit: &mut ticad_ui::testkit::UiTestKit, node: &AccessibleNode) {
 fn width_col_index(kit: &ticad_ui::testkit::UiTestKit) -> usize {
     let hdr = find_header(kit, "Width (mm)");
     let hdr_b = hdr.bounds.expect("Width header bounds");
+    // Only the table's own header cells count: a toolbox button left of the table can share the
+    // header's screen row.
+    let table_left = row_nodes(kit)
+        .first()
+        .and_then(|row| row.bounds)
+        .expect("a table row")
+        .min
+        .x;
     kit.widget_tree()
         .into_iter()
         .filter(|n| {
             n.role == egui::accesskit::Role::Button
                 && n.bounds.is_some_and(|b| {
-                    (b.min.y - hdr_b.min.y).abs() < 2.0 && b.min.x < hdr_b.min.x
+                    (b.min.y - hdr_b.min.y).abs() < 2.0
+                        && b.min.x >= table_left - 2.0
+                        && b.min.x < hdr_b.min.x
                 })
         })
         .count()

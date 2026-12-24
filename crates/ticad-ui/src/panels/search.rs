@@ -90,6 +90,33 @@ struct ComputedSearch {
     tab: SearchTab,
     model: TableModel,
     row_uuids: Vec<Option<String>>,
+    /// Row ID to row index, built off the UI thread (T3.195).
+    row_index: HashMap<RowId, usize>,
+    /// Object UUID to row IDs, built off the UI thread so syncing the shared selection costs
+    /// time in proportion to the selection, not to the table (T3.195).
+    uuid_rows: HashMap<String, Vec<RowId>>,
+}
+
+impl ComputedSearch {
+    /// Rows matching the editor's selection (object tabs) or highlighted nets (Nets tab).
+    fn rows_for_editor(&self, editor: &ticad_edit::state::EditorState) -> HashSet<RowId> {
+        let mut out = HashSet::new();
+        if self.tab == SearchTab::Nets {
+            for net in editor.highlighted_nets().iter().filter(|n| !n.is_none()) {
+                let row_id = RowId::from(net.0);
+                if self.row_index.contains_key(&row_id) {
+                    out.insert(row_id);
+                }
+            }
+        } else {
+            for item in editor.selection.items() {
+                if let Some(rows) = self.uuid_rows.get(item) {
+                    out.extend(rows.iter().copied());
+                }
+            }
+        }
+        out
+    }
 }
 
 struct ComputeRequest {
@@ -294,7 +321,7 @@ fn build_search_table(
     unit: LengthUnit,
     version: u64,
 ) -> ComputedSearch {
-    match tab {
+    let mut computed = match tab {
         SearchTab::Footprints => build_footprints(snapshot, unit, version),
         SearchTab::Nets => build_nets(snapshot, version),
         SearchTab::Text => build_text(snapshot, unit, version),
@@ -302,7 +329,15 @@ fn build_search_table(
         SearchTab::Groups => build_groups(snapshot, version),
         SearchTab::Drills => build_drills(snapshot, unit, version),
         SearchTab::Ratsnest => build_ratsnest(snapshot, unit, version),
+    };
+    computed.row_index =
+        computed.model.rows.iter().enumerate().map(|(idx, r)| (r.id, idx)).collect();
+    for (row, uuid) in computed.model.rows.iter().zip(&computed.row_uuids) {
+        if let Some(uuid) = uuid {
+            computed.uuid_rows.entry(uuid.clone()).or_default().push(row.id);
+        }
     }
+    computed
 }
 
 fn build_footprints(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> ComputedSearch {
@@ -348,6 +383,8 @@ fn build_footprints(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> Comp
             empty_message: tr!("search-empty-footprints", context: "Placeholder when no footprints exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -423,6 +460,8 @@ fn build_nets(snapshot: &Snapshot, version: u64) -> ComputedSearch {
             empty_message: tr!("search-empty-nets", context: "Placeholder when no nets exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -495,6 +534,8 @@ fn build_text(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> ComputedSe
             empty_message: tr!("search-empty-text", context: "Placeholder when no text items exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -542,6 +583,8 @@ fn build_zones(snapshot: &Snapshot, version: u64) -> ComputedSearch {
             empty_message: tr!("search-empty-zones", context: "Placeholder when no zones exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -577,6 +620,8 @@ fn build_groups(snapshot: &Snapshot, version: u64) -> ComputedSearch {
             empty_message: tr!("search-empty-groups", context: "Placeholder when no groups exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -655,6 +700,8 @@ fn build_drills(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> Computed
             empty_message: tr!("search-empty-drills", context: "Placeholder when no drills exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -702,6 +749,8 @@ fn build_ratsnest(snapshot: &Snapshot, unit: LengthUnit, version: u64) -> Comput
             empty_message: tr!("search-empty-ratsnest", context: "Placeholder when no unrouted connections exist"),
         },
         row_uuids,
+        row_index: HashMap::new(),
+        uuid_rows: HashMap::new(),
     }
 }
 
@@ -793,11 +842,9 @@ impl SearchPanel {
                 .map(|id| TableRowTarget::Net(NetId(id)));
         }
         computed
-            .model
-            .rows
-            .iter()
-            .position(|r| r.id == row_id)
-            .and_then(|idx| computed.row_uuids.get(idx))
+            .row_index
+            .get(&row_id)
+            .and_then(|&idx| computed.row_uuids.get(idx))
             .and_then(|uuid| uuid.as_ref())
             .map(|uuid| TableRowTarget::Object(uuid.clone()))
     }
@@ -889,12 +936,12 @@ impl Panel for SearchPanel {
         };
 
         let table_state = &mut self.table_states[self.active_tab as usize];
-        self.table_sync.sync_from_editor(
+        self.table_sync.sync_from_editor_rows(
             &state.editor,
             &computed.model,
             table_state,
             &mut self.table_selection,
-            |row_id| Self::target_for_row(computed, row_id),
+            |editor| computed.rows_for_editor(editor),
         );
 
         let out = ItemTable::show(
@@ -1112,5 +1159,36 @@ mod tests {
         let ratsnest = build_search_table(&snap, SearchTab::Ratsnest, LengthUnit::Mm, 1);
         assert_eq!(ratsnest.model.rows.len(), 0);
         assert!(!ratsnest.model.empty_message.is_empty());
+    }
+
+    /// T3.195: the indexed selection lookup gives the same rows as scanning every row with
+    /// `target_for_row`, on every tab, so the O(selection) path changes no behaviour.
+    #[test]
+    fn rows_for_editor_matches_full_row_scan() {
+        let snap = sample_snapshot();
+        let mut editor = ticad_edit::state::EditorState::new();
+        let uuids = ["fp-u1", "via-1", "zone-1", "grp-1", "missing"];
+        editor.selection.replace(uuids.iter().map(|u| (*u).to_owned()));
+        let nets: Vec<NetId> = (0..snap.board.nets.len() as u32).map(NetId).collect();
+        editor.set_highlighted_nets(nets.iter().copied());
+        let mut nonempty = 0;
+        for tab in SearchTab::ALL {
+            let computed = build_search_table(&snap, tab, LengthUnit::Mm, 1);
+            let scanned: HashSet<RowId> = computed
+                .model
+                .rows
+                .iter()
+                .filter(|r| match SearchPanel::target_for_row(&computed, r.id) {
+                    Some(TableRowTarget::Object(id)) => editor.selection.contains(&id),
+                    Some(TableRowTarget::Net(net)) => editor.is_net_highlighted(net),
+                    None => false,
+                })
+                .map(|r| r.id)
+                .collect();
+            let indexed = computed.rows_for_editor(&editor);
+            assert_eq!(indexed, scanned, "tab {tab:?}");
+            nonempty += usize::from(!indexed.is_empty());
+        }
+        assert!(nonempty >= 3, "the sample selects rows on several tabs");
     }
 }

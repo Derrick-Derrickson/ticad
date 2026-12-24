@@ -2181,6 +2181,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         }
         // Fixture netclass name in Constraints panel.
         "constraints" => t == "Default",
+        // The bonding tool's default material name and loop profile, stored in the board as typed.
+        "wire_bond" => matches!(t, "gold" | "standard:0.15mm"),
         _ => false,
     }
 }
