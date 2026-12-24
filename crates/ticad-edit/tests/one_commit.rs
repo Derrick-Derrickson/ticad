@@ -606,6 +606,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "component.swap" => Params::new().text("items", "U1 U3"),
         "place.arrange" => Params::new().text("target", "outside").text("items", "U1 U3"),
+        "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
+        "edit.test_point" => Params::new().text("target", "U3.1"),
         "place.rooms_generate" => Params::new().text("by", "sheet"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {

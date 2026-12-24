@@ -166,6 +166,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.move_each", setup: &["object.add footprint Reference=ME_B"], line: "edit.move_each \"+5,+0 +0,+5\" relative=true items=\"{R0} ME_B\"", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
+    Case { id: "edit.test_point", setup: &[], line: "edit.test_point {P0}", setup_may_refuse: false },
     Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}", setup_may_refuse: false },
     Case { id: "file.history_restore", setup: &["board.save", "place.move {R0} x=12.5 y=30 rotation=90"], line: "file.history_restore id=latest", setup_may_refuse: false },
