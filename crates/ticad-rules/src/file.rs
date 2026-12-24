@@ -152,6 +152,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                         RuleKind::Other(k) if matches!(k.as_str(), "track_angle" | "smd_entry_angle" | "bend_track_angle") => {
                             parse_angle(t)
                         }
+                        _ if crate::si_limits::unit(&kind).is_some() => crate::si_limits::parse_value(&kind, t),
                         _ => parse_len(t),
                     };
                     let val = text.and_then(parse_val);
@@ -201,7 +202,7 @@ pub(crate) fn parse_file(src: &str) -> (Vec<Rule>, Layout, Vec<String>) {
                     }
                 }
                 // A word the constraint cannot use drops only this constraint, and says why.
-                if let Some(bad) = bad_choice(&kind, &choices) {
+                if let Some(bad) = bad_choice(&kind, &choices).or_else(|| crate::si_limits::bad_value(&kind, c)) {
                     errors.push(format!("rule \"{name}\" constraint dropped: {bad}"));
                     continue;
                 }
@@ -550,9 +551,12 @@ fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// A constraint value as `.kicad_dru` writes it: a delay in picoseconds, a length in millimetres
-/// (exact to the nanometre).
+/// A constraint value as `.kicad_dru` writes it: a delay in picoseconds, a signal integrity
+/// limit in its own unit, a length in millimetres (exact to the nanometre).
 fn value_text(kind: &RuleKind, n: Nm) -> String {
+    if let Some(s) = crate::si_limits::format_value(kind, n) {
+        return s;
+    }
     if *kind == RuleKind::Delay {
         return format!("{n}ps");
     }

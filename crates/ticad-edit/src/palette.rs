@@ -255,7 +255,7 @@ pub fn search(registry: &Registry, text: &str, engine: &Engine) -> Vec<Match> {
     let mut out: Vec<Match> = search_entries(registry, text)
         .into_iter()
         .map(|(spec, enabled_fn, score)| {
-            let state = enabled_fn.map_or(Ok(()), |f| f(engine));
+            let state = crate::registry::read_only_block(spec, engine).and_then(|()| enabled_fn.map_or(Ok(()), |f| f(engine)));
             Match {
                 id: spec.id.clone(),
                 title: spec.title.clone(),

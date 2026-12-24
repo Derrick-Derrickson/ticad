@@ -1,6 +1,6 @@
 //! Background file-watching service thread emitting [`FileChanged`] events (ARCH_IO_006, REQ_UI_213).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -44,6 +44,18 @@ impl WatchTarget {
     }
 }
 
+/// A directory, or a single file, whose member files are watched with [`FileWatcher::set_dirs`].
+///
+/// Unlike a [`WatchTarget`], files that appear and disappear are reported: a [`FileChanged`] for
+/// a removed file has no hash. A path that does not exist has no files until it is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirTarget {
+    pub path: PathBuf,
+    /// Only files of a directory with this extension are watched; all but hidden files if `None`.
+    pub extension: Option<String>,
+    pub kind: WatchedKind,
+}
+
 /// Build the standard watch targets for an open board file (the board plus `.kicad_pro` and `.kicad_dru`).
 pub fn board_watch_targets(board_path: Option<&Path>) -> Vec<WatchTarget> {
     let Some(path) = board_path else {
@@ -57,8 +69,9 @@ pub fn board_watch_targets(board_path: Option<&Path>) -> Vec<WatchTarget> {
 }
 
 enum WatchCmd {
-    /// The new targets, and a sender to answer once their stamps are taken.
-    SetTargets(Vec<WatchTarget>, Option<Sender<()>>),
+    SetTargets(Vec<WatchTarget>),
+    SetDirs(Vec<DirTarget>),
+    Sync(Sender<()>),
     Stop,
 }
 
@@ -109,16 +122,30 @@ impl FileWatcher {
 
     /// Replace the set of watched files on the service thread.
     pub fn set_targets(&self, targets: Vec<WatchTarget>) {
-        let _ = self.cmd_tx.send(WatchCmd::SetTargets(targets, None));
+        let _ = self.cmd_tx.send(WatchCmd::SetTargets(targets));
     }
 
     /// [`FileWatcher::set_targets`], returning once the new files are stamped, so that every
     /// later change to them is reported.
     pub(crate) fn set_targets_and_wait(&self, targets: Vec<WatchTarget>) {
+        self.set_targets(targets);
         let (tx, rx) = mpsc::channel();
-        if self.cmd_tx.send(WatchCmd::SetTargets(targets, Some(tx))).is_ok() {
+        if self.cmd_tx.send(WatchCmd::Sync(tx)).is_ok() {
             let _ = rx.recv();
         }
+    }
+
+    /// Replace the set of watched directories. The files a new directory already holds are its
+    /// baseline and are not reported.
+    pub fn set_dirs(&self, dirs: Vec<DirTarget>) {
+        let _ = self.cmd_tx.send(WatchCmd::SetDirs(dirs));
+    }
+
+    /// Wait until the service thread has taken the baseline of everything set before this call.
+    /// Returns false if it has not within `timeout`. Not for the UI thread.
+    pub fn sync(&self, timeout: Duration) -> bool {
+        let (tx, rx) = mpsc::channel();
+        self.cmd_tx.send(WatchCmd::Sync(tx)).is_ok() && rx.recv_timeout(timeout).is_ok()
     }
 
     /// Update watched targets for an open board path (and its adjacent rules files).
@@ -167,6 +194,66 @@ fn init_stamps(targets: &[WatchTarget]) -> HashMap<PathBuf, Option<FileStamp>> {
         .collect()
 }
 
+/// The stamps of the files of a watched directory, in path order.
+type DirStamps = BTreeMap<PathBuf, FileStamp>;
+
+/// The files of `target` now. A file unchanged in time and size since `prev` is not read; one that
+/// cannot be read keeps its previous stamp. `None` when the directory cannot be listed, which says
+/// nothing about its files.
+fn scan_dir(target: &DirTarget, prev: &DirStamps) -> Option<DirStamps> {
+    let mut paths = Vec::new();
+    if target.path.is_file() {
+        paths.push(target.path.clone());
+    } else {
+        match std::fs::read_dir(&target.path) {
+            Ok(entries) => {
+                for entry in entries {
+                    let path = entry.ok()?.path();
+                    let wanted = match &target.extension {
+                        Some(x) => path.extension().is_some_and(|e| e == x.as_str()),
+                        None => !path.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')),
+                    };
+                    if wanted {
+                        paths.push(path);
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    let mut out = DirStamps::new();
+    for path in paths {
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let old = prev.get(&path).copied();
+        let unchanged = old.is_some_and(|p| meta.modified().is_ok_and(|m| m == p.modified) && meta.len() == p.len);
+        let stamp = if unchanged { old } else { read_stamp(&path).or(old) };
+        if let Some(stamp) = stamp {
+            out.insert(path, stamp);
+        }
+    }
+    Some(out)
+}
+
+/// What differs between two scans of a directory: added and changed files with their hash,
+/// removed files without one.
+fn dir_events(kind: WatchedKind, old: &DirStamps, new: &DirStamps) -> Vec<FileChanged> {
+    let changed = new
+        .iter()
+        .filter(|(path, s)| old.get(*path).is_none_or(|p| p.hash != s.hash || p.modified != s.modified))
+        .map(|(path, s)| FileChanged { path: path.clone(), kind, hash: Some(s.hash) });
+    let removed = old
+        .keys()
+        .filter(|path| !new.contains_key(*path))
+        .map(|path| FileChanged { path: path.clone(), kind, hash: None });
+    changed.chain(removed).collect()
+}
+
 fn watch_loop(
     mut targets: Vec<WatchTarget>,
     interval: Duration,
@@ -175,9 +262,10 @@ fn watch_loop(
     wake: Arc<dyn Fn() + Send + Sync>,
 ) {
     let mut stamps = init_stamps(&targets);
+    let mut dirs: Vec<(DirTarget, DirStamps)> = Vec::new();
     loop {
         match cmd_rx.recv_timeout(interval) {
-            Ok(WatchCmd::SetTargets(next, done)) => {
+            Ok(WatchCmd::SetTargets(next)) => {
                 let mut next_stamps = HashMap::with_capacity(next.len());
                 for t in &next {
                     if let Some(existing) = stamps.remove(&t.path) {
@@ -188,9 +276,24 @@ fn watch_loop(
                 }
                 targets = next;
                 stamps = next_stamps;
-                if let Some(done) = done {
-                    let _ = done.send(());
-                }
+                continue;
+            }
+            Ok(WatchCmd::SetDirs(next)) => {
+                dirs = next
+                    .into_iter()
+                    .map(|t| {
+                        let known = dirs.iter().position(|(d, _)| *d == t);
+                        let stamps = match known {
+                            Some(i) => dirs.swap_remove(i).1,
+                            None => scan_dir(&t, &DirStamps::new()).unwrap_or_default(),
+                        };
+                        (t, stamps)
+                    })
+                    .collect();
+                continue;
+            }
+            Ok(WatchCmd::Sync(reply)) => {
+                let _ = reply.send(());
                 continue;
             }
             Ok(WatchCmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
@@ -235,6 +338,18 @@ fn watch_loop(
                 }
                 emitted = true;
             }
+        }
+        for (target, stamps) in &mut dirs {
+            let Some(next) = scan_dir(target, stamps) else {
+                continue;
+            };
+            for event in dir_events(target.kind, stamps, &next) {
+                if evt_tx.send(event).is_err() {
+                    return;
+                }
+                emitted = true;
+            }
+            *stamps = next;
         }
         if emitted {
             wake();
@@ -302,6 +417,11 @@ mod tests {
             got.iter().any(|e| e.kind == WatchedKind::Library && e.path == lib),
             "expected Library FileChanged event, got {got:?}"
         );
+        // The service thread wakes after sending (so the woken reader finds the events), so the
+        // last event can arrive here before the callback has run.
+        while wakes.load(Ordering::Relaxed) == 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(wakes.load(Ordering::Relaxed) >= 1, "wake callback should fire");
 
         let _ = std::fs::remove_dir_all(&dir);

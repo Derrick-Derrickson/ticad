@@ -1,0 +1,18 @@
+[package]
+name = "ticad-3d"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Solid models through OpenCASCADE, linked from the system. Off by default: a default build
+# compiles and links no C++.
+occt = ["dep:cc"]
+
+[dependencies]
+ticad-core = { path = "../ticad-core" }
+flate2 = "1"
+sha2 = "0.11"
+
+[build-dependencies]
+cc = { version = "1", optional = true }

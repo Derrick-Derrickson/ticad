@@ -8,6 +8,7 @@ use crate::prefs::{PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
 use std::path::{Path, PathBuf};
 use ticad_engine::command::Value;
+use super::lib_recent::noting_placed;
 use super::reply;
 use ticad_engine::{Engine, Outline, Reply};
 
@@ -271,10 +272,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     s.mcp_name = Some("netlist_import".into());
     s.tl_short = Some("netlist".into());
     s.example = Some("netlist.import path=board.net libs=lib1,lib2".into());
+    let user = reg.user_libraries();
+    let prefs = reg.prefs();
     reg.register(s,
-        Box::new(|e: &mut Engine, p| {
+        Box::new(move |e: &mut Engine, p| {
             let libs: Vec<PathBuf> = p.str("libs").unwrap_or_default().split(',').map(str::trim).filter(|x| !x.is_empty()).map(PathBuf::from).collect();
-            reply(e.import_netlist_with(Path::new(p.str("path").unwrap_or_default()), &libs))
+            let path = Path::new(p.str("path").unwrap_or_default());
+            reply(noting_placed(&user, &prefs, e, |e| e.import_netlist_with(path, &libs)))
         }),
     )?;
 
