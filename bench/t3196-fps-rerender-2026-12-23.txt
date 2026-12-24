@@ -1,0 +1,63 @@
+T3.196 frame rate and re-render time after cache-crossing zooms, reference board (2026-12-23)
+
+The guarded scripts/gpu_bench.sh runs of this branch on 2026-12-22 were void (rc 77: the machine
+was busy with parallel builds and never went quiet). These are the release fps check run directly
+on each RTX card with the quiet limits relaxed, checking with nvidia-smi before each run that all
+three GPUs were idle (0 % utilisation; the only resident process was a 402 MiB idle python
+process on the first RTX 4070 Ti).
+
+Command (branch plan/T3.196, release build):
+
+  ticad bench fps target/refboard.kicad_pcb --gpu pci:<bus> --check \
+      --wait-quiet 60 --quiet-cpu 100 --quiet-gpu 101 --quiet-run-queue 1000 --settle 1 \
+      --quiet-attempts 1 --report <file>
+
+Reference board: 20,000 components, 200,000 tracks, 50 layers, 1280x720. Each run is the
+60-frame pan and zoom tour (30 fps bound, `geom 0`) followed by 10 wheel zooms that each cross a
+layer cache level; for each zoom the frame time of the zoom frame itself and the time from the
+zoom to the sharp re-rendered image are recorded. CPU: the machine was busy (load average 24 to
+38, 86 to 93 per cent foreign CPU busy in the quiet samples), so these are not idle-CPU numbers;
+the GPUs were idle (0 per cent foreign GPU in every sample).
+
+Columns: tour p99 = 99th-percentile tour frame (ms), geom = geometry passes on the UI thread over
+the tour and the zoom frames, zoom p99 = 99th-percentile frame time of the cache-crossing zoom
+frames (ms), rerender max = longest zoom-to-sharp-image time (ms), rerender geom = layer
+re-renders over the 10 zooms (7 cached layers re-rendered per zoom). With 10 samples the p95 and
+p99 are the maximum, so only the maximum is listed.
+
+| card        | bus          | run | tour p99 | fps    | geom | zoom p99 | rerender max | rerender geom |
+|-------------|--------------|-----|---------:|-------:|-----:|---------:|-------------:|--------------:|
+| RTX 4070 Ti | 0000:01:00.0 |  1  |    6.745 | 148.26 |    0 |    3.393 |       24.679 |            70 |
+| RTX 4070 Ti | 0000:01:00.0 |  2  |    8.993 | 111.20 |    0 |    4.770 |       24.853 |            70 |
+| RTX 4070 Ti | 0000:01:00.0 |  3  |   10.020 |  99.80 |    0 |    7.554 |       27.277 |            70 |
+| RTX 4070 Ti | 0000:01:00.0 |  4  |    9.716 | 102.92 |    0 |    6.620 |       31.216 |            70 |
+| RTX 4070    | 0000:02:00.0 |  0  |    7.046 | 141.92 |    0 |    8.751 |       28.366 |            70 |
+| RTX 4070    | 0000:02:00.0 |  1  |    9.005 | 111.05 |    0 |    5.937 |       34.320 |            70 |
+| RTX 4070    | 0000:02:00.0 |  2  |    7.646 | 130.79 |    0 |    6.186 |       29.232 |            70 |
+| RTX 4070    | 0000:02:00.0 |  3  |    6.434 | 155.42 |    0 |    6.822 |       28.341 |            70 |
+| RTX 4070    | 0000:02:00.0 |  4  |    7.489 | 133.53 |    0 |   13.554 |       36.667 |            70 |
+| RTX 4070 Ti | 0000:03:00.0 |  1  |    8.383 | 119.29 |    0 |    9.044 |       30.879 |            70 |
+| RTX 4070 Ti | 0000:03:00.0 |  2  |    7.357 | 135.92 |    0 |    6.425 |       27.388 |            70 |
+| RTX 4070 Ti | 0000:03:00.0 |  3  |   10.989 |  91.00 |    0 |    6.892 |       32.536 |            70 |
+| RTX 4070 Ti | 0000:03:00.0 |  4  |   10.881 |  91.90 |    0 |   10.948 |       32.475 |            70 |
+
+Runs 0 to 3 used the earlier 250 ms bound; run 4 used the 100 ms bound below. Every run passed
+`--check` (rc 0).
+
+Results:
+- The tour stays well inside 30 fps on every card (worst tour p99 10.99 ms, 91 fps) with
+  `geom 0`.
+- The cache-crossing zoom frames also stay inside 30 fps (worst zoom-frame p99 13.55 ms, against
+  the 33.3 ms bound), and none redraws geometry on the UI thread: the scaled previous image is
+  shown and the layers are re-rendered on the following idle frames (UIG-108).
+- Zoom to sharp image: worst 36.7 ms over 130 zooms, typically 25 to 33 ms.
+
+Bound: MAX_RERENDER_MS = 100 ms (was a placeholder 250 ms). About 3x the worst measured time with
+the CPU busy, within the usual 100 ms limit for a response to feel immediate, and low enough to
+fail a regression that makes the sharp image wait for a full scene rebuild.
+
+Release test with the GPUs required (same day, GPUs idle):
+
+  TICAD_REQUIRE_GPU=1 cargo test --release -p ticad-ui --test fps
+  -> 5 passed (req_ui_253_pan_zoom_30_fps_on_large_board runs FpsReport::check, including the
+     zoom-frame 30 fps check and the 100 ms re-render bound, on all three discrete cards)

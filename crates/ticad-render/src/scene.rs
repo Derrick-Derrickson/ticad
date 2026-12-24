@@ -15,6 +15,7 @@ use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::geom::{arc_points, pad_polygon};
 use ticad_model::par::{par_items, NoCtx};
 use ticad_model::store::ItemId;
+use ticad_model::wire_bond::bond_ends;
 use ticad_model::{Board, Graphic, GraphicGeom, LayerId, NetId, PadKind, PadShape, Point, Shape, TrackGeom};
 
 pub const OUTLINE_ONLY_FLAG: u32 = 0x100;
@@ -38,8 +39,10 @@ pub enum SceneLayer {
     Board(LayerId),
     /// Zone fills drawn under the copper of the same layer.
     ZoneFill(LayerId),
-    /// Plated + non-plated holes, drawn last.
+    /// Plated + non-plated holes.
     Holes,
+    /// Wire bonds, which run above the board from die pad to bond finger.
+    WireBonds,
 }
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -112,6 +115,8 @@ enum DrawItem {
     Table(ItemId),
     ZoneFill(ItemId, usize),
     ZoneOutline(ItemId),
+    /// A wire bond with its die and finger ends.
+    WireBond(ItemId, Point, Point),
 }
 
 fn tile_of(p: Point) -> (i64, i64) {
@@ -305,6 +310,14 @@ pub fn build_layers(
         buckets.entry((l, ty, tx)).or_default().push(item);
     });
 
+    if want(SceneLayer::WireBonds) {
+        for ((id, _), ends) in b.wire_bonds.iter_ids().zip(bond_ends(b)) {
+            if let Some(e) = ends {
+                push(SceneLayer::WireBonds, e.die, DrawItem::WireBond(id, e.die, e.finger));
+            }
+        }
+    }
+
     let tasks: Vec<((SceneLayer, i64, i64), Vec<DrawItem>)> = buckets.into_iter().collect();
     let built = par_items(&tasks, &NoCtx, |_, (_, items), _| {
         let mut g = LayerGeom::default();
@@ -360,6 +373,10 @@ fn tessellate_item(b: &Board, fonts: &ticad_model::font::FontDb, item: DrawItem,
                     }
                 }
             }
+        }
+        DrawItem::WireBond(idx, die, finger) => {
+            let w = b.wire_bonds.get(idx).expect("valid wire bond index");
+            add_wire_bond_to(g, die, finger, w.diameter, w.net);
         }
         DrawItem::ViaLayer(idx, l) => {
             let v = b.vias.get(idx).expect("valid via index");
@@ -492,6 +509,36 @@ impl Scene {
             .filter(|(_, g)| !g.caps.is_empty() || !g.tris.is_empty() || !g.outline_caps.is_empty())
             .collect();
         Scene { layers, bbox_mm: board_bbox_mm(b), last_rev: None }
+    }
+}
+
+/// Most dashes one wire bond is drawn with; longer bonds get longer dashes.
+const BOND_MAX_DASHES: f64 = 64.0;
+
+/// A wire bond: a dashed line of the wire's diameter with a round ball on the die pad and a
+/// smaller stitch on the bond finger, so it differs from a track by pattern as well as colour
+/// (UIG-045).
+fn add_wire_bond_to(g: &mut LayerGeom, die: Point, finger: Point, diameter: i64, net: NetId) {
+    let d = diameter.max(1) as f64;
+    let (dx, dy) = ((finger.x - die.x) as f64, (finger.y - die.y) as f64);
+    let len = dx.hypot(dy);
+    let class = ObjectClass::WireBond;
+    g.push_cap(die, die, (d * 1.5 / 1e6) as f32, net, class);
+    g.push_cap(finger, finger, (d / 1e6) as f32, net, class);
+    if len <= 0.0 {
+        return;
+    }
+    let at = |s: f64| {
+        let t = s / len;
+        Point::new(die.x + (dx * t).round() as i64, die.y + (dy * t).round() as i64)
+    };
+    // The round caps add a diameter to each dash, so the visible gap is two diameters.
+    let period = (9.0 * d).max(len / BOND_MAX_DASHES);
+    let dash = period * 2.0 / 3.0;
+    let mut s = 0.0;
+    while s < len {
+        g.push_cap(at(s), at((s + dash).min(len)), (d / 2e6) as f32, net, class);
+        s += period;
     }
 }
 
