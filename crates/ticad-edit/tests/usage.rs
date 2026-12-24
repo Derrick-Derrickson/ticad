@@ -104,7 +104,8 @@ fn req_ui_275_nothing_recorded_while_opted_out() {
     assert!(reg.usage().records().is_empty());
 
     // Turning it off without a command, as the Preferences dialog does, deletes them too.
-    let dialog: [(&str, fn(&Registry)); 2] = [
+    type TurnOff = fn(&Registry);
+    let dialog: [(&str, TurnOff); 2] = [
         ("set", |reg| opt_in(reg, false)),
         ("reset_page", |reg| {
             reg.prefs().reset_page("Data Collection").unwrap();
