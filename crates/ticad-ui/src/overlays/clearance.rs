@@ -306,7 +306,7 @@ fn is_editing(editor: &EditorState, routing: bool) -> bool {
         || editor.tools.depth() > 1
         || editor
             .active_tool_id()
-            .is_some_and(|id| !matches!(id, "select" | "target" | "view.fit" | "measure"))
+            .is_some_and(|id| !matches!(id, "select" | "target" | "view.fit" | "measure" | "wire_bond"))
 }
 
 #[allow(clippy::too_many_arguments)]

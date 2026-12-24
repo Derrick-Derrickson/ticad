@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use ticad_engine::command::{Params, Value};
+use ticad_engine::place_auto::pack::ArrangeGroupBy;
 use ticad_ui::panels::eco_review::{
     build_eco_table_model, EcoReviewPanel, ECO_REVIEW_PANEL_ID,
 };
@@ -511,4 +512,39 @@ fn panel_auto_shows_when_plan_becomes_pending() {
         "Netlist Changes panel must auto-show when pending_eco becomes Some"
     );
     assert!(kit.find_by_name("Apply Changes").is_some());
+}
+
+#[test]
+fn toggling_an_option_keeps_the_plan_group_by() {
+    let d = Scratch::new("group_by");
+    let fx = write_fixtures(&d.0);
+    let mut kit = new_kit_with_panel(&fx.board);
+
+    let params = Params::new()
+        .text("path", fx.net_two.to_str().unwrap())
+        .text("libs", fx.libs.to_str().unwrap())
+        .text("group_by", "value");
+    let reply = kit.shell().state.handle.invoke_wait("netlist.plan", params);
+    assert!(!reply.is_error, "netlist.plan failed: {}", reply.text);
+    wait_for_pending_eco(&mut kit, true);
+    let gen_before = kit.shell().state.handle.pending_eco_gen();
+
+    let option = kit
+        .find_by_name("Apply design block layouts")
+        .and_then(|n| n.bounds)
+        .expect("option checkbox bounds");
+    kit.click_pos(option.center());
+    for _ in 0..200 {
+        kit.step_frame();
+        if kit.shell().state.handle.pending_eco_gen() != gen_before {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    kit.settle();
+
+    assert_ne!(kit.shell().state.handle.pending_eco_gen(), gen_before, "panel must re-plan");
+    let eco = kit.shell().state.handle.pending_eco().expect("re-planned eco");
+    assert!(eco.options.apply_design_blocks);
+    assert_eq!(eco.options.group_new_by, ArrangeGroupBy::Value);
 }

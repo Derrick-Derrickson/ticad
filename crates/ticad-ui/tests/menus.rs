@@ -4,6 +4,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::time::Duration;
 use ticad_edit::context::SelectionState;
 use ticad_edit::tool::{Input, Overlay, Tool, ToolStep};
 use ticad_edit::{CommandSpec, ContextSpec, MenuModel, Node, Registry};
@@ -13,6 +14,7 @@ use ticad_model::units::Point;
 use ticad_ui::menus::{
     GUIDE_MENUS, ToolEntry, ToolStage, command_tooltip, format_tooltip_text, normalize_guide_menus,
 };
+use ticad_ui::app::HeadlessShell;
 use ticad_ui::testkit::UiTestKit;
 
 fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
@@ -165,8 +167,10 @@ fn menubar_has_guide_menus_in_order() {
 
     let mut prev_x = -1.0f32;
     for title in GUIDE_MENUS {
+        // The Route menu's name differs from the toolbox's Route tool (UIG-131).
+        let published = if title == "Route" { "Route menu" } else { title };
         let node = kit
-            .find_by_name(title)
+            .find_by_name(published)
             .unwrap_or_else(|| panic!("top-level menu {title:?} missing from menubar"));
         let bounds = node.bounds.expect("menu button has bounds");
         assert!(
@@ -800,4 +804,70 @@ fn panel_and_text_field_menu_key_handling() {
         !kit.shell().menus.is_context_menu_open(),
         "Shift+F10 in text input must not open context menu"
     );
+}
+
+// UIG-053: a still pointer raises the hover card, but not while a context menu is open.
+#[test]
+fn hover_card_stays_hidden_while_a_context_menu_is_open() {
+    let engine = ticad_testkit::boards::BoardBuilder::new()
+        .layers(2)
+        .outline(0.0, 0.0, 50.0, 40.0)
+        .net("SIG_A", &[])
+        .via("SIG_A", 22.0, 20.0, 0.6, 0.3)
+        .build();
+    let mut shell = HeadlessShell::new_with_engine(engine, UiTestKit::DEFAULT_SIZE)
+        .expect("headless shell starts");
+    shell.render_initial();
+    assert!(shell.shell.state.activate_interactive_tool("select"));
+    let mut time_ms = 0;
+    let mut send = |shell: &mut HeadlessShell, event: egui::Event| {
+        time_ms += 16;
+        shell.step_input(event, Duration::from_millis(time_ms));
+    };
+
+    let canvas = shell.regions().canvas.expect("canvas region");
+    let viewport =
+        ticad_edit::view::ViewportSize::new(canvas.width() as f64, canvas.height() as f64);
+    let view = shell.shell.state.editor.view.clone();
+    let screen = |x_mm, y_mm| {
+        let point = view.board_to_screen(Point::mm(x_mm, y_mm), viewport);
+        canvas.min + egui::vec2(point.x as f32, point.y as f32)
+    };
+    // Rest the pointer on the via, let the card delay pass and look for the card's title.
+    let card_on_via = |shell: &mut HeadlessShell,
+                           send: &mut dyn FnMut(&mut HeadlessShell, egui::Event)| {
+        send(shell, egui::Event::PointerMoved(screen(22.0, 20.0)));
+        assert!(shell.shell.state.editor.cursor().is_some(), "pointer is on the canvas");
+        std::thread::sleep(ticad_ui::overlays::hover::HOVER_CARD_DELAY * 2);
+        // Input at the same position draws a frame and leaves the pointer still.
+        for _ in 0..3 {
+            send(shell, egui::Event::PointerMoved(screen(22.0, 20.0)));
+        }
+        shell
+            .last_frame_rendered_texts()
+            .iter()
+            .any(|(text, ..)| text.contains("Via — SIG_A"))
+    };
+
+    // Opened to the right of the via, so the menu leaves the via uncovered.
+    let at = screen(40.0, 5.0);
+    send(&mut shell, egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        send(
+            &mut shell,
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        );
+    }
+    assert!(!card_on_via(&mut shell, &mut send), "a hover card shows beside the context menu");
+    assert!(shell.shell.menus.is_context_menu_open());
+
+    send(&mut shell, key_event(egui::Key::Escape, egui::Modifiers::NONE));
+    send(&mut shell, egui::Event::PointerMoved(screen(30.0, 30.0)));
+    assert!(!shell.shell.menus.is_context_menu_open());
+    assert!(card_on_via(&mut shell, &mut send), "hover card returns once the menu closes");
 }
