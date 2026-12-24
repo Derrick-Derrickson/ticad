@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use crate::annot::{Anchor, TextItem};
+use crate::bundle::Bundle;
 use crate::board::{Board, Footprint, Graphic, GraphicGeom, NetClass, NetId, Pad, PadShape, Shape, Track, TrackGeom, Via, Zone};
 use crate::geom::{graphic_bbox, pad_bbox, track_bbox};
 use crate::reflect::{Reflect, Value};
@@ -99,6 +100,7 @@ pub fn compare(a: &Board, b: &Board) -> BoardDiff {
     cx.graphics();
     cx.zones();
     cx.other_objects();
+    cx.bundles();
     cx.board_data();
     cx.nets();
     cx.components();
@@ -1081,6 +1083,38 @@ impl<'a> Cx<'a> {
             },
             |x| (format!("{} - {}", x.die_pad, x.finger_pad), c)
         );
+    }
+
+    /// Routing bundles have no UUID, so they match by name, then by order.
+    fn bundles(&mut self) {
+        let by_name = |board: &'a Board| {
+            let mut map: BTreeMap<&str, Vec<&Bundle>> = BTreeMap::new();
+            for x in &board.bundles {
+                map.entry(&x.name).or_default().push(x);
+            }
+            map
+        };
+        let (a, b) = (by_name(self.a), by_name(self.b));
+        let at = |x: &Bundle| centre_of(ring_bbox(x.points.iter()));
+        for name in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
+            let (m, n) = (a.get(name).map_or(&[][..], Vec::as_slice), b.get(name).map_or(&[][..], Vec::as_slice));
+            for i in 0..m.len().max(n.len()) {
+                let (change, location, props) = match (m.get(i), n.get(i)) {
+                    (Some(x), None) => (Change::Removed, at(x), Vec::new()),
+                    (None, Some(y)) => (Change::Added, at(y), Vec::new()),
+                    (Some(x), Some(y)) if x != y => {
+                        let mut p = Vec::new();
+                        field(&mut p, "Points", &x.points, &y.points, |v| v.iter().map(|q| point_text(*q)).collect::<Vec<_>>().join(" "));
+                        field(&mut p, "Width", &x.width, &y.width, |v| fmt_mm(*v));
+                        field(&mut p, "Layers", &x.layers, &y.layers, |v| v.iter().map(|l| l.name()).collect::<Vec<_>>().join(","));
+                        field(&mut p, "Nets", &x.nets, &y.nets, |v| v.join(","));
+                        (Change::Changed, at(y), p)
+                    }
+                    _ => continue,
+                };
+                self.push((Section::Object, change, "bundle"), (*name).to_owned(), location, (None, None), props);
+            }
+        }
     }
 
     /// This method compares the board-wide design data that is not stored as items.

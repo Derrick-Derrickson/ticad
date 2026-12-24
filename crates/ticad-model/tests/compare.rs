@@ -387,3 +387,24 @@ fn compare_needs_no_refill_after_a_value_or_lock_change() {
     translate(footprint(&mut b, "R2"), Point::new(1_000_000, 0));
     assert!(compare(&a, &b).refill_needed);
 }
+
+#[test]
+fn compare_reports_routing_bundle_changes() {
+    let a = pic();
+    let mut b = a.clone();
+    b.bundles.push(ticad_model::bundle::Bundle {
+        name: "DATA".to_owned(),
+        points: vec![Point::new(10_000_000, 10_000_000), Point::new(20_000_000, 10_000_000)],
+        width: 1_000_000,
+        layers: Vec::new(),
+        nets: vec![b.nets[1].clone()],
+    });
+    let d = compare(&a, &b);
+    assert_eq!(rows(&d), vec![row(Section::Object, Change::Added, "bundle", "DATA", &[])]);
+    assert!(!d.refill_needed);
+
+    let mut c = b.clone();
+    c.bundles[0].width = 2_000_000;
+    assert_eq!(rows(&compare(&b, &c)), vec![row(Section::Object, Change::Changed, "bundle", "DATA", &["Width"])]);
+    assert_eq!(rows(&compare(&b, &a)), vec![row(Section::Object, Change::Removed, "bundle", "DATA", &[])]);
+}
