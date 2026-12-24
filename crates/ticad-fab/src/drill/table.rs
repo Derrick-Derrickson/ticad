@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::framework::Snapshot;
 use ticad_model::board::{Board, DrillInfo};
 use ticad_model::layer::LayerId;
-use ticad_model::padstack::{barrel_length, BackDrillCut, BackDrillStop, Face, Padstack};
+use ticad_model::padstack::{barrel_length, BackDrillCut, BackDrillStop, Face, Padstack, SlotShape};
 use ticad_model::units::{Nm, Point};
 
 /// Default drill-chart symbols assigned deterministically when a hole has no explicit symbol.
@@ -23,6 +23,8 @@ const DEFAULT_SYMBOLS: &[&str] = &[
 pub enum HoleShape {
     Round,
     Slot,
+    /// A slot with square corners (REQ_LIB_038). Its drill path is that of a slot.
+    RectSlot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -279,19 +281,31 @@ impl DrillTable {
             let span = DrillSpan::normalized(&copper, v.layers.0, v.layers.1);
             let order = next_order;
             next_order += 1;
+            // A slotted hole (REQ_LIB_038) is cut by a tool of its width along its length.
+            let (finished_size, shape, slot) = match v.padstack.slot {
+                Some(s) if s.length > s.width && s.width > 0 => {
+                    let half = Point::new((s.length - s.width) / 2, 0).rotated(s.rotation);
+                    let shape = match s.shape {
+                        SlotShape::Oval => HoleShape::Slot,
+                        SlotShape::Rect => HoleShape::RectSlot,
+                    };
+                    (s.width, shape, Some((v.pos - half, v.pos + half)))
+                }
+                _ => (v.drill, HoleShape::Round, None),
+            };
             push_hole(
                 &mut groups,
                 allowance,
                 HoleSpec {
-                    finished_size: v.drill,
+                    finished_size,
                     info: &v.drill_info,
                     plated: true,
                     span,
-                    shape: HoleShape::Round,
+                    shape,
                     back_drill: None,
                     hit: DrillHit {
                         pos: v.pos,
-                        slot: None,
+                        slot,
                         origin: HoleOrigin::Via,
                         order,
                     },

@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -62,6 +62,9 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_delete", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
+    ("padstack.new", "edits padstack library files: they are not part of the board or its history"),
+    ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
+    ("padstack.delete", "edits padstack library files: they are not part of the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
     ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),
@@ -143,6 +146,7 @@ const CASES: &[Case] = &[
     Case { id: "check.unwaive", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={N1}\"", "check.waive 0 accepted"], line: "check.unwaive 0", setup_may_refuse: false },
     Case { id: "array.polar", setup: &["object.add footprint Reference=PARR_TEST1"], line: "array.polar 0,0 90 4 items=PARR_TEST1", setup_may_refuse: false },
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
+    Case { id: "padstack.apply", setup: &["padstack.save SWEEP kind=pad size=1.3 height=0.7 mask_margin=0.05"], line: "padstack.apply SWEEP items={R0}", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
     Case { id: "place.reannotate", setup: &["object.add footprint Reference=PR_2", "object.add footprint Reference=PR_1", "edit.move 10,10 items=PR_2", "edit.move 20,10 items=PR_1"], line: "place.reannotate direction=ltr-ttb side=both start=1 scope=all", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
@@ -659,13 +663,18 @@ fn sweep(e: &mut Engine, dir: &Scratch, label: &str, steps: &[Step]) -> Vec<(Str
     outcomes
 }
 
+/// Swept commands the random sequence cannot run: their step needs a file that only their case's
+/// setup writes, and the sequence runs no setups. Every draw of one would be refused.
+const NOT_IN_SEQUENCE: &[&str] = &["padstack.apply"];
+
 /// The commands the random sequence draws from: the steps' lines, without the ones the sweep
-/// cannot run. A draw that is refused or changes nothing is skipped, so a command whose
+/// cannot run (see also `NOT_IN_SEQUENCE`). A draw that is refused or changes nothing is skipped, so a command whose
 /// precondition the sequence has not made yet is drawn again later.
 fn sequence_pool(steps: &[Step]) -> Vec<(String, String)> {
     steps
         .iter()
         .filter(|s| !NOT_EXERCISED.iter().any(|(x, _)| *x == s.id))
+        .filter(|s| !NOT_IN_SEQUENCE.contains(&s.id.as_str()))
         .map(|s| (s.id.clone(), s.line.clone()))
         .collect()
 }

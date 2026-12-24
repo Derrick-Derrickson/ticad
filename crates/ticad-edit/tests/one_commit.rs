@@ -134,6 +134,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "padstack.new" | "padstack.save" => Params::new().text("name", "V04").with("size", EValue::Length(450_000)).with("drill", EValue::Length(200_000)).text("kind", "via"),
+        // Deleted for good, so that nothing reaches the user's trash.
+        "padstack.delete" | "padstack.apply" => {
+            let r = e.invoke("padstack.new", Params::new().text("name", "P1").with("size", EValue::Length(1_300_000)));
+            assert!(!r.is_error, "setup padstack.new: {}", r.text);
+            let p = Params::new().text("name", "P1");
+            if id == "padstack.delete" { p.with("permanent", EValue::Bool(true)) } else { p.text("items", "U3.1") }
+        }
         "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
         "lib.table_edit" | "lib.table_remove" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));

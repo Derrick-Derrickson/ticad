@@ -483,3 +483,8 @@ calc.fusing_current
 calc.via
 lib.pin
 lib.unpin
+padstack.new
+padstack.save
+padstack.delete
+padstack.list
+padstack.apply

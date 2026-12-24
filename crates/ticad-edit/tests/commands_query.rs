@@ -749,6 +749,7 @@ fn commands_query_make_no_commit() {
         ("fab.preset_list", Params::new()),
         ("plot.layers", Params::new()),
         ("lib.table_list", Params::new()),
+        ("padstack.list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
