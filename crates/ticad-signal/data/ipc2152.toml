@@ -1,0 +1,35 @@
+# Track current-capacity constants (REQ_RUL_209, ARCH_SIG_004).
+#
+# These are published curve fits of the standards' charts, taken from the engineering literature
+# and not from the text of the standards. Check them against the standard before signing off a
+# design that depends on them. The built-in copy is compiled into ticad.
+
+# IPC-2221 (and IPC-D-275) conductor sizing chart:
+#   current [A] = k * rise [degC] ^ temp_exponent * area [mil^2] ^ area_exponent
+[ipc2221]
+k_external = 0.048
+k_internal = 0.024
+temp_exponent = 0.44
+area_exponent = 0.725
+# Extent of the chart; a result outside it is reported with a note.
+rise_min = 10.0
+rise_max = 100.0
+width_max_mil = 400.0
+current_max_external = 35.0
+current_max_internal = 17.5
+
+# IPC-2152 conservative (universal) chart, the fit used by the smps.us IPC-2152 calculator:
+#   area [mil^2] = (area_coefficient * rise ^ area_rise_exponent + area_offset)
+#       * current [A] ^ (current_coefficient * rise ^ current_rise_exponent + current_offset)
+# It serves inner and outer layers alike. The standard's modifiers for copper weight, board
+# thickness, board material and nearby planes are not applied, which errs on the side of a wider
+# track.
+[ipc2152]
+area_coefficient = 117.555
+area_rise_exponent = -0.913
+area_offset = 1.15
+current_coefficient = 0.84
+current_rise_exponent = -0.108
+current_offset = 1.159
+rise_min = 1.0
+rise_max = 100.0

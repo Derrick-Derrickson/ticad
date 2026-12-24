@@ -183,3 +183,22 @@ fn netlist_back_annotate_parity_across_frontends() {
     assert!(!ba_reply.is_error, "{}", ba_reply.text);
     assert!(ba_reply.text.contains("/1001") && ba_reply.text.contains("R10"), "{}", ba_reply.text);
 }
+
+#[test]
+fn netlist_plan_group_by_option() {
+    let (_d, board, net, lib_root) = setup_fixture("group_by");
+    let reg = registry();
+    let mut e = Engine::new();
+    e.open(&board).unwrap();
+    let plan = |e: &mut Engine, group_by: &str| {
+        let params = Params::new()
+            .text("path", net.to_str().unwrap())
+            .text("libs", lib_root.to_str().unwrap())
+            .text("group_by", group_by);
+        reg.invoke(e, "netlist.plan", params)
+    };
+    let bad = plan(&mut e, "colour");
+    assert!(bad.is_error && bad.text.contains("group_by must be"), "{}", bad.text);
+    let good = plan(&mut e, "value");
+    assert!(!good.is_error, "{}", good.text);
+}

@@ -138,6 +138,10 @@ struct Published {
     active_route: ArcSwapOption<ticad_route::Route>,
     /// Revision of the published `active_route` (`0` when `None`).
     active_route_rev: AtomicU64,
+    /// Active differential pair route (`Engine.pair_route`), lock-free.
+    active_pair_route: ArcSwapOption<ticad_route::PairRoute>,
+    /// Revision of the published `active_pair_route` (`0` when `None`).
+    active_pair_route_rev: AtomicU64,
 }
 
 impl EngineHandle {
@@ -157,6 +161,8 @@ impl EngineHandle {
             active_route_segments: ArcSwap::from(Arc::new(engine.active_route_segments())),
             active_route: ArcSwapOption::new(engine.route.clone().map(Arc::new)),
             active_route_rev: AtomicU64::new(engine.route.as_ref().map_or(0, |r| r.rev())),
+            active_pair_route: ArcSwapOption::new(engine.pair_route.clone().map(Arc::new)),
+            active_pair_route_rev: AtomicU64::new(engine.pair_route.as_ref().map_or(0, |r| r.rev())),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -192,6 +198,11 @@ impl EngineHandle {
     /// Active route session (`Engine.route`), lock-free.
     pub fn active_route(&self) -> Option<Arc<ticad_route::Route>> {
         self.published.active_route.load_full()
+    }
+
+    /// Active differential pair route (`Engine.pair_route`), lock-free.
+    pub fn active_pair_route(&self) -> Option<Arc<ticad_route::PairRoute>> {
+        self.published.active_pair_route.load_full()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
@@ -510,6 +521,21 @@ fn pump(engine: &mut Engine, published: &Published, subs: &mut Vec<Sub>) {
             if published.active_route_rev.load(Ordering::Relaxed) != rev {
                 published.active_route.store(Some(Arc::new(r.clone())));
                 published.active_route_rev.store(rev, Ordering::Release);
+            }
+        }
+    }
+    match &engine.pair_route {
+        None => {
+            if published.active_pair_route_rev.load(Ordering::Relaxed) != 0 {
+                published.active_pair_route.store(None);
+                published.active_pair_route_rev.store(0, Ordering::Release);
+            }
+        }
+        Some(p) => {
+            let rev = p.rev();
+            if published.active_pair_route_rev.load(Ordering::Relaxed) != rev {
+                published.active_pair_route.store(Some(Arc::new(p.clone())));
+                published.active_pair_route_rev.store(rev, Ordering::Release);
             }
         }
     }
