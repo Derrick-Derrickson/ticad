@@ -3,7 +3,7 @@
 //!
 //! The layout follows the files KiCad writes. Lengths are micrometres with the y axis up, in
 //! the board's absolute coordinates, and are written as exact decimals of the nanometre values.
-//! The file states `(resolution um 10)` and `(unit um)` once each. A DSN string has no escape
+//! The file states `(resolution um 1000)`, a grid of one nanometre, and `(unit um)` once each. A DSN string has no escape
 //! sequences, so a `"` or `\` in a name is replaced and reported.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,8 +20,10 @@ use super::{ExportError, ExportOptions, ExportReport, Exporter};
 
 /// Chord error used where an arc becomes line segments, in nanometres.
 const ARC_ERR: f64 = 5_000.0;
-/// Coordinate grid of the stated resolution (0.1 um), in nanometres.
+/// The 0.1 um grid that most board coordinates lie on, in nanometres.
 const GRID: f64 = 100.0;
+/// Steps of the declared resolution in one micrometre: lengths are written to the nanometre.
+const PER_UM: &str = "1000";
 /// The line that declares the quote character. It holds a lone quote, so it is written as text
 /// rather than through the s-expression writer.
 const STRING_QUOTE: &str = "(string_quote \")";
@@ -763,7 +765,7 @@ pub fn write_dsn(board: &Board, design: &str) -> Result<(String, ExportReport), 
                     list("host_version", [atom(env!("CARGO_PKG_VERSION"))]),
                 ],
             ),
-            list("resolution", [atom("um"), atom("10")]),
+            list("resolution", [atom("um"), atom(PER_UM)]),
             list("unit", [atom("um")]),
             list("structure", structure),
             list("placement", placement),

@@ -182,6 +182,41 @@ fn summary(pcb: &Node) -> Summary {
     s
 }
 
+/// Every length and coordinate under `structure`, `library`, `placement`, `network` and `wiring`
+/// lies on the grid that `(resolution um N)` declares. Angles and part values are not lengths.
+fn assert_on_declared_grid(pcb: &Node, context: &str) {
+    let resolution = pcb.child("resolution");
+    assert_eq!(resolution.arg(1), "um", "{context}");
+    let per_um: i128 = resolution.arg(2).parse().expect("resolution");
+    let mut stack: Vec<&Node> = ["structure", "library", "placement", "network", "wiring"]
+        .iter()
+        .map(|head| pcb.child(head))
+        .collect();
+    let mut checked = 0;
+    while let Some(node) = stack.pop() {
+        match node {
+            Node::Atom(a) => {
+                let digits = a.strip_prefix('-').unwrap_or(a);
+                let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+                // Names that are not numbers are left out.
+                let Ok(n) = format!("{int}{frac}").parse::<i128>() else {
+                    continue;
+                };
+                let scale = 10_i128.pow(u32::try_from(frac.len()).expect("short number"));
+                assert_eq!(n * per_um % scale, 0, "{context}: {a} is off the um/{per_um} grid");
+                checked += 1;
+            }
+            Node::List(items) => match node.head() {
+                "PN" | "rotate" => {}
+                // `(place ref x y side angle ...)`
+                "place" => stack.extend([&items[2], &items[3]]),
+                _ => stack.extend(items),
+            },
+        }
+    }
+    assert!(checked > 0, "{context}: no number checked");
+}
+
 fn bounds(points: &[(i64, i64)]) -> [i64; 4] {
     let xs = points.iter().map(|p| p.0);
     let ys = points.iter().map(|p| p.1);
@@ -258,6 +293,7 @@ fn req_rte_151_dsn_export_describes_the_board() {
         assert_eq!(pcb.head(), "pcb");
         assert_eq!(pcb.children("resolution").count(), 1);
         assert_eq!(pcb.children("unit").count(), 1);
+        assert_on_declared_grid(&pcb, rel);
         let s = summary(&pcb);
         assert_eq!(s.components, board.footprints.len(), "{rel}");
 
@@ -488,6 +524,7 @@ fn req_rte_151_dsn_places_pad_shapes_on_both_sides() {
     std::fs::write(&path, text).expect("write board");
     let board = ticad_model::read::load(&path).expect("load board").0;
     let pcb = parse(&write_dsn(&board, "pads.dsn").expect("export").0);
+    assert_on_declared_grid(&pcb, "rotated pads");
     for fp in &board.footprints {
         let want = ticad_model::geom::pad_polygon(&fp.pads[0], 5_000.0);
         let got = read_pad(&pcb, &fp.reference);
