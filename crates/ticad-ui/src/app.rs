@@ -136,7 +136,6 @@ pub struct ShellState {
     pub status: crate::status::StatusBarState,
     pub progress: crate::progress::ProgressTracker,
     pub window_focused: bool,
-    pub(crate) suppress_hover: bool,
     pub osd: crate::osd::OsdState,
     pub messages: crate::status::MessageBar,
     pub drc_prefill: crate::drc_prefill::DrcPrefillDialog,
@@ -457,7 +456,6 @@ impl ShellState {
             drc_prefill: crate::drc_prefill::DrcPrefillDialog::new(),
             cmdline: crate::cmdline::CommandLineState::new(),
             window_focused: true,
-            suppress_hover: false,
             osd: crate::osd::OsdState::default(),
             messages: crate::status::MessageBar::new(),
             synced_jobs: false,
@@ -2905,7 +2903,6 @@ impl Shell {
             || self.board_setup.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
-        self.state.suppress_hover = suppress_keys;
         crate::input::dispatch_key_events(
             root.ctx(),
             &mut self.state,
