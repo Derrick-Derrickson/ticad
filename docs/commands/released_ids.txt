@@ -102,6 +102,7 @@ route.auto
 route.auto_layers
 route.begin
 route.bus
+route.cleanup
 route.commit
 route.finish
 route.fillet
