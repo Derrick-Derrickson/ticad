@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "model.remap_paths"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -204,6 +204,8 @@ const CASES: &[Case] = &[
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
     Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS, setup_may_refuse: false },
+    // The registry example matches no path on the test boards; this rule rewrites every one.
+    Case { id: "model.remap_paths", setup: &[], line: "model.remap_paths rules=\"pattern:^=sweep/\"", setup_may_refuse: false },
     Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply", setup_may_refuse: false },
     Case { id: "swap.gates", setup: &["netlist.import {DIR}/swap.net"], line: "swap.gates {SWAP_REF} A B", setup_may_refuse: false },
     Case { id: "swap.optimise", setup: &["netlist.import {DIR}/swap_opt.net"], line: "swap.optimise all", setup_may_refuse: false },

@@ -781,10 +781,10 @@ pub fn write_model_paths(footprint: &mut Sexpr, paths: &[String]) {
 /// Read the model paths of the board's footprints into `b.model_paths`.
 pub fn read_model_paths(b: &mut crate::board::Board, root: &Sexpr) {
     b.model_paths.clear();
-    for (node, f) in root.children("footprint").zip(b.footprints.iter()) {
+    for node in root.children("footprint") {
         let paths = model_paths_of(node);
-        if !paths.is_empty() && !f.uuid.is_empty() {
-            b.model_paths.insert(f.uuid.clone(), paths);
+        if let Some(uuid) = node.child_str("uuid").filter(|u| !u.is_empty() && !paths.is_empty()) {
+            b.model_paths.insert(uuid.to_owned(), paths);
         }
     }
 }

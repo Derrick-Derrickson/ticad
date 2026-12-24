@@ -452,7 +452,6 @@ place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
 lib.table_add
-model.remap_paths
 lib.table_edit
 lib.table_list
 lib.table_remove
@@ -463,3 +462,4 @@ route.bundle_remove
 route.bundle_route
 lib.search
 plot.layers
+model.remap_paths
