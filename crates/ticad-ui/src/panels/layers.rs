@@ -246,6 +246,7 @@ fn object_class_id(cls: ObjectClass) -> &'static str {
         ObjectClass::Ratsnest => "ratsnest",
         ObjectClass::DrcMarker => "drc_marker",
         ObjectClass::Image => "image",
+        ObjectClass::WireBond => "wire_bond",
     }
 }
 
@@ -266,6 +267,7 @@ fn object_class_label(cls: ObjectClass) -> String {
         ObjectClass::Ratsnest => tr!("layers-class-ratsnest", context: "Object class: ratsnest"),
         ObjectClass::DrcMarker => tr!("layers-class-drc-marker", context: "Object class: DRC markers"),
         ObjectClass::Image => tr!("layers-class-image", context: "Object class: images"),
+        ObjectClass::WireBond => tr!("layers-class-wire-bond", context: "Object class: wire bonds"),
     }
 }
 
