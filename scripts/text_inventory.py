@@ -137,7 +137,7 @@ def strip_tests(tokens):
             if words == ["test"] or (words[:1] == ["cfg"] and "test" in words and "not" not in words):
                 i = end + 1
                 while i < len(tokens) and tokens[i].value not in (";", "{", ",", "}"):
-                    if tokens[i].value == "mod" and tokens[i + 2].value == ";":
+                    if tokens[i].value == "mod" and i + 2 < len(tokens) and tokens[i + 2].value == ";":
                         test_modules.add(tokens[i + 1].value)
                     i = matching_bracket(tokens, i) + 1 if tokens[i].value in ("(", "[") else i + 1
                 if i < len(tokens) and tokens[i].value != "}":
@@ -201,6 +201,7 @@ class Frame:
     def __init__(self, bracket, head="", name=""):
         self.bracket, self.head, self.name = bracket, head, name
         self.arg = 0
+        self.variant = ""  # in a `Display` match block, the variant of the current arm
 
 
 def call_head(tokens, i):
@@ -230,11 +231,43 @@ def block_frame(tokens, i, statement):
         return Frame("{", "fn", words[words.index("fn") + 1])
     if "impl" in words:
         if "Display" in words and "for" in words:
-            return Frame("{", "display", words[-1])
+            # The type name is the last path segment after `for`, before any generic arguments.
+            name = ""
+            for word in words[words.index("for") + 1 :]:
+                if word in ("<", "where"):
+                    break
+                name = word
+            return Frame("{", "display", name)
         return Frame("{", "impl")
     if "enum" in words:
         return Frame("{", "enum", words[words.index("enum") + 1])
     return Frame("{", call_head(tokens, i))
+
+
+def arm_variant(tokens, arrow, enum):
+    """Return `Enum::Variant` for the match arm that ends in the `=>` at `arrow`, or "".
+
+    The pattern must name `enum` or `Self`. For an or-pattern, this is the last alternative.
+    """
+    i = arrow - 1
+    while i >= 2:
+        v = tokens[i].value if tokens[i].type == "punct" else ""
+        if v in (",", "=>", "(", "[", "{"):
+            break
+        if v in (")", "]", "}"):
+            depth = 0
+            while i >= 0:
+                if tokens[i].type == "punct":
+                    depth += (tokens[i].value in ")]}") - (tokens[i].value in "([{")
+                if not depth:
+                    break
+                i -= 1
+            if tokens[i - 1].value == "=>":
+                break  # the block body of the arm before this one
+        elif tokens[i - 1].value == "::" and tokens[i - 2].value in (enum, "Self"):
+            return f"{enum}::{tokens[i].value}"
+        i -= 1
+    return ""
 
 
 def words_of(text):
@@ -296,6 +329,10 @@ class Scanner:
                     stack[-1].arg += 1
                     if stack[-1].bracket == "{":
                         statement = i + 1
+            elif v == "=>" and stack:
+                display = next((f.name for f in reversed(stack) if f.head == "display"), "")
+                if display:
+                    stack[-1].variant = arm_variant(tokens, i, display)
             elif v == ";":
                 statement, const_name = i + 1, ""
             elif v in ("const", "static") and i + 1 < len(tokens):
@@ -352,7 +389,8 @@ class Scanner:
         # A literal in a UI widget call, or any message of the UI crate, never met `tr!`.
         shown = kind == "label" or (self.crate == "ticad-ui" and kind in ("message", "warning", "error"))
         bypass = shown and self.crate in UI_CRATES and not any(h.endswith("tr!") for h in heads)
-        self.add(kind, "", line, text, bypass)
+        ident = next((f.variant for f in reversed(stack) if f.variant), "") if kind == "error" else ""
+        self.add(kind, ident, line, text, bypass)
 
     def editor_text(self, tokens, i, stack):
         """Menu paths, tool titles, tool hints, and property names, which can be single words."""

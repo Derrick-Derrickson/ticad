@@ -25,7 +25,7 @@ The script skips `ticad-testkit` and `#[cfg(test)]` code. Add each new crate to
 | Column | Meaning |
 |---|---|
 | `kind` | `tr`, `command-label`, `command-description`, `label`, `error`, `warning`, `reply`, `cli-help`, or `message` (other prose) |
-| `id` | Catalogue key, command ID, or error variant, where the script can tell |
+| `id` | Catalogue key, command ID, or error variant (`Enum::Variant`), where the script can tell |
 | `file`, `line` | Source location |
 | `text` | English text as written, with format placeholders |
 | `bypasses_tr` | `yes` for a string that the UI shows without a `tr!` call or catalogue entry |
@@ -47,6 +47,8 @@ these from `with_hint`, `.menu`, the functions `title`, `hint`, and `status_hint
 
 The script does not flag the errors and replies of `ticad-edit` or of the engine
 crates, because tl and MCP clients read the text of these strings.
+The errors and replies of `ticad-edit` are in `ui.csv` with the other strings of that crate, so
+the T5.083 reviewer reads them there.
 
 ## Limits
 
