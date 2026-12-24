@@ -136,6 +136,12 @@ enum Touched {
 }
 
 /// The review records of one project, in memory.
+///
+/// The caller keeps two things true. Call [`ReviewSet::follow_objects`] after the board changes,
+/// so that a comment on an object that is later deleted stays at its last location. Open the set
+/// again when the files under `review/` change (for example after `git pull`):
+/// [`ReviewSet::save`] writes each changed thread from memory, so it overwrites, or deletes, a
+/// thread file that changed on disk since [`ReviewSet::open`].
 #[derive(Debug)]
 pub struct ReviewSet {
     dir: PathBuf,
