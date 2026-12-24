@@ -164,6 +164,9 @@ pub struct KillChild {
 impl KillChild {
     /// Spawn `bin` with `args` and `envs`, logging side-channel actions to `log_path`.
     ///
+    /// The child's user directories are moved into `home` beside `log_path`, so a `ticad` session
+    /// never writes into the real ones; a variable in `envs` overrides this.
+    ///
     /// Both `stdout` and `stderr` are drained continuously on background threads so a verbose
     /// child can never block on a full OS pipe buffer.
     pub fn spawn(
@@ -181,6 +184,12 @@ impl KillChild {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let home = log_path.with_file_name("home");
+        cmd.env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("LOCALAPPDATA", home.join("data"))
+            .env("APPDATA", home.join("config"));
         for (k, v) in envs {
             cmd.env(k, v);
         }

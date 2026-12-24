@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use ticad_testkit::kill::KillChild;
 
 /// A temporary directory removed on drop.
 struct TempDir(PathBuf);
@@ -58,4 +59,21 @@ fn req_ui_239_recent_is_kept_by_sessions_and_read_by_run() {
 
     stdout(&home, &["run", c, "project.clear_recent"]);
     assert_eq!(stdout(&home, &["run", c, "project.recent"]), "no recent projects");
+}
+
+/// The `serve` and `gui` children of the forced-kill kit keep their user state beside their log,
+/// not in the developer's own directories.
+#[test]
+fn recent_of_a_kill_kit_child_stays_beside_its_log() {
+    let t = TempDir(std::env::temp_dir().join(format!("ticad-recent-kill-{}", std::process::id())));
+    std::fs::create_dir_all(&t.0).expect("temp dir");
+    let home = t.0.join("home");
+    let board = t.0.join("a.kicad_pcb").display().to_string();
+    stdout(&home, &["new", &board]);
+    let bin = Path::new(env!("CARGO_BIN_EXE_ticad"));
+    let (child, _port) = KillChild::spawn_serve_ephemeral(bin, Path::new(&board), &[], t.0.join("actions.log")).expect("serve");
+    child.kill_now().expect("kill");
+    let other = t.0.join("b.kicad_pcb").display().to_string();
+    stdout(&home, &["new", &other]);
+    assert_eq!(stdout(&home, &["run", &other, "project.recent"]), format!("1  {board}"));
 }
