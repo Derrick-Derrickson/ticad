@@ -11,7 +11,7 @@ use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Sna
 use crate::gerber::writer::{layers_gerber_with_settings, work_items};
 use crate::gerber::{resolve_layer_filenames, GerberSettings};
 use ticad_geom::index::graphic_prims;
-use ticad_geom::poly::{fracture, intersection, union, union_all, Polys, Rule};
+use ticad_geom::poly::{fracture, intersection, ring_area, union, union_all, Polys, Rule};
 use ticad_geom::prim::P;
 use ticad_geom::ItemRef;
 use ticad_model::{Board, GraphicGeom, LayerId, Nm, Point};
