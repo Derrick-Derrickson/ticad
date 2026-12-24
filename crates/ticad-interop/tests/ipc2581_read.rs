@@ -189,6 +189,35 @@ fn ipc2581_reader_models_features_drills_components_and_nets() {
 }
 
 #[test]
+fn ipc2581_import_reads_bond_ply_and_clears_a_replaced_thickness_lock() {
+    let dir = Scratch::new("bond-ply");
+    let mut e = board(&dir.0, 2);
+    let mut locked = e.board().unwrap().stack.clone();
+    for l in locked.layers.iter_mut().filter(|l| l.name == "F.Cu" || l.name == "B.Cu") {
+        l.slab.thickness = 35_000;
+        l.slab.thickness_locked = true;
+    }
+    e.apply(vec![ticad_core::Op::SetBoardPart(ticad_core::ops::BoardPart::Stack(Box::new(locked)))]).unwrap();
+    let xml = dir.0.join("bond.xml");
+    let layer = |n: &str, t: &str| format!(r#"<StackupLayer layerOrGroupRef="{n}" thickness="{t}"/>"#);
+    let stack = [layer("F.Cu", "0.035"), layer("BOND", "0.05"), layer("B.Cu", "0.07")].concat();
+    std::fs::write(
+        &xml,
+        format!(
+            r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Layer name="BOND" layerFunction="DIELBONDPLY"/><Stackup>{stack}</Stackup></CadData></Ecad></IPC-2581>"#
+        ),
+    )
+    .unwrap();
+    let report = e.import_stack(&xml).unwrap();
+    assert!(report.starts_with("Import report (ipc2581,"), "{report}");
+    let s = &e.board().unwrap().stack;
+    assert_eq!(s.layer("dielectric 1").unwrap().sub_type, "prepreg");
+    assert!(s.layer("F.Cu").unwrap().slab.thickness_locked, "an unchanged thickness stays locked");
+    assert!(!s.layer("B.Cu").unwrap().slab.thickness_locked);
+    assert!(report.contains("thickness lock is cleared"), "{report}");
+}
+
+#[test]
 fn ipc2581_import_refuses_to_remove_a_copper_layer_that_holds_items() {
     let dir = Scratch::new("refuse");
     let mut e = board(&dir.0, 4);
@@ -207,6 +236,7 @@ fn ipc2581_import_refuses_to_remove_a_copper_layer_that_holds_items() {
     let before = e.board().unwrap().stack.clone();
     let refused = e.import_stack(&xml).unwrap_err().0;
     assert!(refused.contains("2 copper layers") && refused.contains("In1.Cu"), "{refused}");
+    assert!(refused.contains("stack.set_copper_count") && !refused.contains("move_to="), "{refused}");
     assert_eq!(e.board().unwrap().stack, before);
     e.undo().unwrap();
     e.import_stack(&xml).unwrap();

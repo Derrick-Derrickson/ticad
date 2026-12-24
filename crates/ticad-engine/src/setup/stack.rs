@@ -235,8 +235,9 @@ pub(super) struct CopperChange {
 }
 
 /// Plan the change of the board's copper layers from `current` to `target_ids`. Items on a
-/// removed layer move to `move_to`; without it they refuse the change with `refusal`.
-pub(super) fn copper_change(b: &Board, current: &[LayerId], target_ids: &[LayerId], move_to: Option<&str>, refusal: &str) -> R<CopperChange> {
+/// removed layer move to `move_to`; without it they refuse the change with `refusal`, and `hint`
+/// ends the message with what the caller's command offers instead.
+pub(super) fn copper_change(b: &Board, current: &[LayerId], target_ids: &[LayerId], move_to: Option<&str>, refusal: &str, hint: &str) -> R<CopperChange> {
     let removed: Vec<LayerId> = current.iter().copied().filter(|id| !target_ids.contains(id)).collect();
     let added: Vec<LayerId> = target_ids.iter().copied().filter(|id| !current.contains(id)).collect();
 
@@ -256,7 +257,7 @@ pub(super) fn copper_change(b: &Board, current: &[LayerId], target_ids: &[LayerI
             let target_name = move_to.map(str::trim).filter(|s| !s.is_empty());
             let Some(target_name) = target_name else {
                 return Err(EngineError(format!(
-                    "{refusal}: {total_items} item(s) remain on removed layer(s) ({}); remove or move them, or pass move_to=<layer>",
+                    "{refusal}: {total_items} item(s) remain on removed layer(s) ({}); remove or move them, or {hint}",
                     per_layer.join(", ")
                 )));
             };
@@ -386,7 +387,7 @@ impl Engine {
             .collect();
 
         let CopperChange { mut ops, after_stack, locked_tht: has_locked_tht, removed_pairs } =
-            copper_change(b, &current, &target_ids, move_to, &format!("cannot reduce copper count to {count}"))?;
+            copper_change(b, &current, &target_ids, move_to, &format!("cannot reduce copper count to {count}"), "pass move_to=<layer>")?;
 
         let mut next_stack = b.stack.clone();
         for &id in &removed {

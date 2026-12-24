@@ -45,7 +45,8 @@ impl Engine {
         let mut locked_tht = false;
         let mut note = String::new();
         if target != current {
-            let change = copper_change(b, &current, &target, None, &format!("cannot import a stack with {count} copper layers"))?;
+            let refusal = format!("cannot import a stack with {count} copper layers");
+            let change = copper_change(b, &current, &target, None, &refusal, "first reduce the count with stack.set_copper_count and its move_to")?;
             ops = change.ops;
             after = change.after_stack;
             locked_tht = change.locked_tht;

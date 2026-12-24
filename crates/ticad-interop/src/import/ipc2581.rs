@@ -190,6 +190,7 @@ pub fn read(bytes: &[u8]) -> Result<(Ipc2581, ImportReport), ImportError> {
     }
     let mut r = Walker::default();
     r.doc.revision = revision;
+    r.report = ImportReport::new("ipc2581");
     r.root(&root)?;
     let Walker { mut doc, specs, unknown, mut report, .. } = r;
 
@@ -839,7 +840,7 @@ fn role(doc: &Ipc2581, e: &StackEntry) -> Role {
     match function.as_deref() {
         Some("CONDUCTOR" | "SIGNAL" | "PLANE" | "MIXED" | "CONDFOIL" | "CONDFILM" | "POWER_GROUND") => Role::Copper,
         Some("DIELCORE" | "DIELBASE" | "DIELECTRIC") => Role::Core,
-        Some("DIELPREG" | "DIELADHV") => Role::Prepreg,
+        Some("DIELPREG" | "DIELADHV" | "DIELBONDPLY") => Role::Prepreg,
         Some("SOLDERMASK") => Role::Mask,
         Some("SILKSCREEN" | "LEGEND") => Role::Silk,
         Some("SOLDERPASTE" | "PASTEMASK") => Role::Paste,
@@ -897,7 +898,7 @@ fn top_down<'a>(doc: &Ipc2581, entries: &'a [StackEntry], report: &mut ImportRep
 /// layer): their order from the top, checked against their sides, is what maps them. Mask, silkscreen and paste map by function and by the
 /// side of the copper they lie on. Dielectrics between the same two coppers become one layer
 /// with sublayers, as KiCad stores them. A layer keeps the identity, colour, roughness, cavity
-/// height and thickness lock of the current layer of the same name; the board settings that the
+/// height and, if the thickness is unchanged, thickness lock of the current layer of the same name; the board settings that the
 /// stack-up does not carry (finish name, via plating, spans) are kept.
 pub fn layer_stack(doc: &Ipc2581, current: &LayerStack, copper: &[String], report: &mut ImportReport) -> Result<LayerStack, ImportError> {
     let entries = &stack_of(doc)?.layers;
@@ -993,7 +994,12 @@ pub fn layer_stack(doc: &Ipc2581, current: &LayerStack, copper: &[String], repor
         l.roughness = old.roughness;
         l.cavity_height = old.cavity_height;
         l.slab.color.clone_from(&old.slab.color);
-        l.slab.thickness_locked = old.slab.thickness_locked;
+        // A lock holds the thickness it was set on, not one the file has replaced.
+        if l.slab.thickness == old.slab.thickness {
+            l.slab.thickness_locked = old.slab.thickness_locked;
+        } else if old.slab.thickness_locked {
+            report.approx_object(format!("board stack layer {}", old.name), SourceLocation::new(), "its thickness changed, so its thickness lock is cleared");
+        }
     }
     for old in &current.layers {
         if !layers.iter().any(|l| l.name == old.name && l.kind == old.kind) {
