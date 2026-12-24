@@ -559,6 +559,476 @@ fn non_horizontal_track_labels_stay_inside_copper() {
     }
 }
 
+#[test]
+fn large_board_zoomed_query_labels_items_after_1024() {
+    let mut board = Board::new();
+    board.layers = vec![
+        ticad_model::board::LayerDef {
+            id: LayerId::F_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+        ticad_model::board::LayerDef {
+            id: LayerId::B_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+    ];
+    let filler_net = board.intern_net("FILL");
+    let target_net = board.intern_net("TARGET");
+
+    for i in 0..1100i64 {
+        let x = (i % 50) as f64 * 5.0;
+        let y = (i / 50) as f64 * 5.0;
+        board.tracks.push(make_track(
+            Point::mm(x, y),
+            Point::mm(x + 2.0, y),
+            500_000,
+            filler_net,
+            &format!("fill-trk-{i}"),
+        ));
+        let pad = make_pad(
+            &format!("F{i}"),
+            Point::mm(x, y + 1.0),
+            (500_000, 500_000),
+            0.0,
+            filler_net,
+        );
+        board
+            .footprints
+            .push(make_footprint(&format!("U{i}"), Point::mm(x, y + 1.0), vec![pad]));
+        board.vias.push(Via {
+            pos: Point::mm(x + 1.0, y + 2.0),
+            size: 600_000,
+            drill: 300_000,
+            layers: (LayerId::F_CU, LayerId::B_CU),
+            net: filler_net,
+            unused: UnusedLayers::default(),
+            padstack: Padstack::default(),
+            locked: false,
+            drill_info: DrillInfo::default(),
+            uuid: format!("fill-via-{i}"),
+        });
+    }
+
+    // Place target items after index 1024 in a zoomed-in region around (500, 500),
+    // marked locked so StateMarksProvider also finds them after index 1024.
+    let mut target_trk = make_track(
+        Point::mm(495.0, 500.0),
+        Point::mm(505.0, 500.0),
+        2_000_000,
+        target_net,
+        "target-trk",
+    );
+    target_trk.locked = true;
+    board.tracks.push(target_trk);
+    let target_pad = make_pad(
+        "P99",
+        Point::mm(500.0, 496.0),
+        (3_000_000, 2_000_000),
+        0.0,
+        target_net,
+    );
+    let mut target_fp = make_footprint(
+        "UTARGET",
+        Point::mm(500.0, 496.0),
+        vec![target_pad],
+    );
+    target_fp.locked = true;
+    board.footprints.push(target_fp);
+    board.vias.push(Via {
+        pos: Point::mm(500.0, 504.0),
+        size: 3_000_000,
+        drill: 1_000_000,
+        layers: (LayerId::F_CU, LayerId::B_CU),
+        net: target_net,
+        unused: UnusedLayers::default(),
+        padstack: Padstack::default(),
+        locked: true,
+        drill_info: DrillInfo::default(),
+        uuid: "target-via".to_owned(),
+    });
+
+    let mut session = ticad_core::Session::from_board(board);
+    let _ = session.index();
+    let snapshot = session.snapshot();
+    assert!(snapshot.index().is_some(), "expected copper index on snapshot");
+
+    let editor = EditorState::new();
+    // 20 mm x 20 mm <= 50 mm so the viewport-query path is taken.
+    let mut view = test_view((500.0, 500.0), (20.0, 20.0), (1600, 1600));
+    view.layers = vec![
+        (ticad_render::SceneLayer::Board(LayerId::F_CU), [1.0; 4]),
+        (ticad_render::SceneLayer::Board(LayerId::B_CU), [1.0; 4]),
+    ];
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: true,
+        via_nets: true,
+        pad_numbers: true,
+        via_spans: true,
+    });
+    let mut list = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut list);
+    let texts: Vec<&str> = list
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.contains(&"TARGET"), "missing TARGET net label: {texts:?}");
+    assert!(texts.contains(&"P99"), "missing P99 pad number label: {texts:?}");
+    assert!(texts.contains(&"F.Cu-B.Cu"), "missing via span label: {texts:?}");
+
+    // StateMarksProvider must also emit lock marks for the locked items after index 1024.
+    let marks_provider = ticad_ui::overlays::state_marks::StateMarksProvider::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    marks_provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    let mut marks_initial = OverlayList::new();
+    marks_provider.build(&snapshot, &editor, &view, &mut marks_initial);
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("state marks worker must wake after building lock marks");
+    let mut marks_after = OverlayList::new();
+    marks_provider.build(&snapshot, &editor, &view, &mut marks_after);
+    let lock_glyphs = marks_after
+        .primitives
+        .iter()
+        .filter(|p| {
+            matches!(
+                p,
+                OverlayPrimitive::GlyphMarker {
+                    kind: ticad_render::overlay::GlyphKind::Lock,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(
+        lock_glyphs, 3,
+        "expected 3 lock marks (footprint, track, via) after index 1024, got {lock_glyphs}"
+    );
+}
+
+#[test]
+fn net_hover_cache_miss_with_different_net_falls_back_to_item_outline() {
+    use ticad_ui::overlays::hover::{HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle};
+
+    let mut board = Board::new();
+    let net_a = board.intern_net("NET_A");
+    let net_b = board.intern_net("NET_B");
+    let filler = board.intern_net("FILL");
+
+    for i in 0..1050i64 {
+        let x = (i % 50) as f64 * 5.0;
+        let y = (i / 50) as f64 * 5.0;
+        board.tracks.push(make_track(
+            Point::mm(x, y),
+            Point::mm(x + 1.0, y),
+            300_000,
+            filler,
+            &format!("nh-fill-{i}"),
+        ));
+    }
+
+    // Net A has two tracks: one at (500, 500) and a far-away one at (510, 500).
+    board.tracks.push(make_track(
+        Point::mm(498.0, 500.0),
+        Point::mm(502.0, 500.0),
+        1_000_000,
+        net_a,
+        "net-a-1",
+    ));
+    board.tracks.push(make_track(
+        Point::mm(508.0, 500.0),
+        Point::mm(512.0, 500.0),
+        1_000_000,
+        net_a,
+        "net-a-2",
+    ));
+    // Net B has one track at (500, 505).
+    board.tracks.push(make_track(
+        Point::mm(498.0, 505.0),
+        Point::mm(502.0, 505.0),
+        1_000_000,
+        net_b,
+        "net-b-1",
+    ));
+
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let settings = HoverSettingsHandle::default();
+    settings.set(HoverSettings {
+        enabled: true,
+        mode: HoverHighlightMode::Net,
+        card_enabled: false,
+        max_net_items: 64,
+    });
+    let provider = HoverProvider::with_handle(settings);
+    let (tx, rx) = std::sync::mpsc::channel();
+    provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+
+    let mut editor = EditorState::new();
+    let mut view = test_view((504.0, 502.0), (20.0, 20.0), (1600, 1600));
+    view.layers = vec![(ticad_render::SceneLayer::Board(LayerId::F_CU), [1.0; 4])];
+
+    let cursor_at = |pt: Point| ticad_edit::state::CursorState {
+        raw: pt,
+        snapped: pt,
+        snap_kind: ticad_edit::snap::SnapKind::ObjectHotspot,
+        snap_target: None,
+    };
+
+    // 1. Hover Net A and wait for the worker to cache Net A's outlines.
+    editor.set_cursor(cursor_at(Point::mm(500.0, 500.0)));
+    let mut out_a1 = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut out_a1);
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker must finish Net A outlines");
+
+    // 2. Move hover to Net B; before the worker finishes Net B, must emit Net B's item outline
+    //    (around y=505), NOT Net A's cached outlines (around y=500).
+    editor.set_cursor(cursor_at(Point::mm(500.0, 505.0)));
+    let mut out_b_pending = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut out_b_pending);
+    assert!(
+        !out_b_pending.primitives.is_empty(),
+        "must emit fallback item outline for Net B on cache miss"
+    );
+    for prim in &out_b_pending.primitives {
+        if let OverlayPrimitive::Line { a_mm, b_mm, .. } = prim {
+            assert!(
+                a_mm.1 > 503.0 && b_mm.1 > 503.0,
+                "stale Net A outline leaked while hovering Net B: {a_mm:?} -> {b_mm:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn large_board_wide_view_worker_populates_after_wake() {
+    let mut board = Board::new();
+    let filler_net = board.intern_net("FILL");
+    let wide_net = board.intern_net("WIDE_NET");
+
+    for i in 0..1100i64 {
+        let x = (i % 50) as f64 * 2.0;
+        let y = (i / 50) as f64 * 2.0;
+        board.tracks.push(make_track(
+            Point::mm(x, y),
+            Point::mm(x + 1.0, y),
+            200_000,
+            filler_net,
+            &format!("wfill-{i}"),
+        ));
+    }
+    board.tracks.push(make_track(
+        Point::mm(20.0, 100.0),
+        Point::mm(180.0, 100.0),
+        10_000_000,
+        wide_net,
+        "wide-target",
+    ));
+
+    let snapshot = Snapshot::new(1, Arc::new(board));
+    let editor = EditorState::new();
+    // 200 mm > 50 mm so query_small is false and OverlayWorker is used.
+    let view = test_view((100.0, 100.0), (200.0, 200.0), (1600, 1600));
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: false,
+        via_nets: false,
+        pad_numbers: false,
+        via_spans: false,
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+
+    let mut initial = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut initial);
+    assert!(
+        initial.primitives.is_empty(),
+        "initial wide build should return immediately without blocking"
+    );
+
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker must signal wake after building labels");
+
+    let mut after_wake = OverlayList::new();
+    provider.build(&snapshot, &editor, &view, &mut after_wake);
+    let texts: Vec<&str> = after_wake
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::TextLabel { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        texts.contains(&"WIDE_NET"),
+        "expected WIDE_NET label after worker wake, got {texts:?}"
+    );
+}
+
+
+// Infrastructure test, no requirement (T3.195 review: the zoomed-in label and backdrill paths
+// resolve copper-index numbers by live position, so they stay right after items are removed).
+#[test]
+fn zoomed_labels_and_backdrill_after_removal() {
+    use std::collections::BTreeSet;
+    use ticad_model::padstack::{BackDrill, BackDrillCut, BackDrillStop};
+    use ticad_ui::overlays::backdrill::BackdrillProvider;
+
+    let mut board = Board::new();
+    board.layers = vec![
+        ticad_model::board::LayerDef {
+            id: LayerId::F_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+        ticad_model::board::LayerDef {
+            id: LayerId::B_CU,
+            kind: "signal".to_owned(),
+            user_name: None,
+            function: None,
+        },
+    ];
+    board.stack = ticad_model::stack::LayerStack::default_for(
+        &["F.Cu".into(), "B.Cu".into()],
+        1_600_000,
+    );
+    let back_drill = BackDrill {
+        top: None,
+        bottom: Some(BackDrillCut {
+            stop: BackDrillStop::Stub(200_000),
+            size: 2_000_000,
+        }),
+    };
+    for i in 0..3i64 {
+        let y = i as f64 * 6.0;
+        let trk_net = board.intern_net(&format!("TRK{i}"));
+        board.tracks.push(make_track(
+            Point::mm(0.0, y),
+            Point::mm(8.0, y),
+            1_000_000,
+            trk_net,
+            &format!("rm-trk-{i}"),
+        ));
+        let pad_net = board.intern_net(&format!("PADNET{i}"));
+        let mut pad = make_pad(
+            &format!("N{i}"),
+            Point::mm(12.0, y),
+            (3_000_000, 3_000_000),
+            0.0,
+            pad_net,
+        );
+        pad.layers.insert(LayerId::F_MASK);
+        pad.uuid = format!("rm-pad-{i}");
+        board
+            .footprints
+            .push(make_footprint(&format!("U{i}"), Point::mm(12.0, y), vec![pad]));
+        let via_net = board.intern_net(&format!("VIA{i}"));
+        let mut via = make_via(
+            Point::mm(18.0, y),
+            3_000_000,
+            (LayerId::F_CU, LayerId::B_CU),
+            via_net,
+            &format!("rm-via-{i}"),
+        );
+        via.padstack.back_drill = back_drill.clone();
+        board.vias.push(via);
+    }
+    // Remove the first of each kind: the stores keep a hole at slot 0, so slot numbers and
+    // live positions differ for every remaining item.
+    let first_trk = board.tracks.id_at(0).expect("track 0");
+    board.tracks.remove(first_trk).expect("remove track 0");
+    let first_fp = board.footprints.id_at(0).expect("footprint 0");
+    board.footprints.remove(first_fp).expect("remove footprint 0");
+    let first_via = board.vias.id_at(0).expect("via 0");
+    board.vias.remove(first_via).expect("remove via 0");
+
+    let mut session = ticad_core::Session::from_board(board);
+    let _ = session.index();
+    let snapshot = session.snapshot();
+    assert!(snapshot.index().is_some(), "expected copper index on snapshot");
+
+    let editor = EditorState::new();
+    // 40 mm x 40 mm <= 50 mm, so both providers take the copper-index (zoomed-in) path.
+    let mut view = test_view((10.0, 6.0), (40.0, 40.0), (1600, 1600));
+    view.layers = vec![
+        (ticad_render::SceneLayer::Board(LayerId::F_CU), [1.0; 4]),
+        (ticad_render::SceneLayer::Board(LayerId::B_CU), [1.0; 4]),
+    ];
+    let provider = LabelsProvider::new(LabelSettings {
+        track_nets: true,
+        pad_nets: true,
+        via_nets: true,
+        pad_numbers: true,
+        via_spans: false,
+    });
+    let label_set = |view: &View| -> BTreeSet<String> {
+        let mut list = OverlayList::new();
+        provider.build(&snapshot, &editor, view, &mut list);
+        list.primitives
+            .iter()
+            .filter_map(|p| match p {
+                OverlayPrimitive::TextLabel { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+
+    let texts = label_set(&view);
+    let expected: BTreeSet<String> = [
+        "TRK1", "TRK2", "N1", "N2", "PADNET1", "PADNET2", "VIA1", "VIA2",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(texts, expected, "labels must belong to the remaining items only");
+
+    // Copper hidden, mask shown: the pads are still labelled through their mask layer and the
+    // vias are labelled regardless of copper visibility, as on the whole-board path.
+    let mut mask_view = view.clone();
+    mask_view.layers = vec![(ticad_render::SceneLayer::Board(LayerId::F_MASK), [1.0; 4])];
+    let mask_texts = label_set(&mask_view);
+    let mask_expected: BTreeSet<String> =
+        ["N1", "N2", "PADNET1", "PADNET2", "VIA1", "VIA2"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    assert_eq!(
+        mask_texts, mask_expected,
+        "pads with visible mask and all vias must be labelled with copper hidden"
+    );
+
+    // Backdrill marks sit on the remaining vias only.
+    let mut marks = OverlayList::new();
+    BackdrillProvider::default().build(&snapshot, &editor, &view, &mut marks);
+    let centres: BTreeSet<(i64, i64)> = marks
+        .primitives
+        .iter()
+        .filter_map(|p| match p {
+            OverlayPrimitive::Circle { center_mm, .. } => Some((
+                (center_mm.0 * 1000.0).round() as i64,
+                (center_mm.1 * 1000.0).round() as i64,
+            )),
+            _ => None,
+        })
+        .collect();
+    let want: BTreeSet<(i64, i64)> = [(18_000, 6_000), (18_000, 12_000)].into_iter().collect();
+    assert_eq!(centres, want, "backdrill marks must sit on the remaining vias");
+}
+
 // Infrastructure test, no requirement (T2.085 review: default registry includes labels and prefs sync works).
 #[test]
 fn default_registry_includes_labels_and_prefs_sync() {
