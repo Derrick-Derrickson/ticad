@@ -625,6 +625,11 @@ fn system_item_rows(theme: &CanvasTheme) -> Vec<(&'static str, String, Color)> {
             crate::tr!("prefs-colours-item-non-plated-holes", context: "System colour item"),
             theme.system.non_plated_holes,
         ),
+        (
+            "wire_bonds",
+            crate::tr!("prefs-colours-item-wire-bonds", context: "System colour item"),
+            theme.system.wire_bonds,
+        ),
     ]
 }
 

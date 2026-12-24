@@ -206,6 +206,9 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
             bold: field.style.bold,
             italic: field.style.italic,
             mirrored: field.style.mirror,
+            // As the file reader takes a field without `(unlocked yes)`, so that the board is
+            // the same before and after a save.
+            keep_upright: true,
             ..TextStyle::default()
         },
         font: field.style.face.clone(),

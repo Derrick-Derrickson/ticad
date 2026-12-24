@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use egui::accesskit::{Action, ActionRequest, Node, NodeId, Role, TreeId, TreeUpdate};
+use egui::accesskit::{
+    Action, ActionRequest, HasPopup, Node, NodeId, Role, TreeId, TreeUpdate,
+};
 
 use crate::tokens::Tokens;
 
@@ -376,6 +378,14 @@ pub fn label_response_with(
             node.add_action(Action::Click);
         }
         configure(node);
+    });
+}
+
+/// Publish that a button opens a menu, and whether that menu is open now (UIG-131).
+pub fn label_menu_button(response: &egui::Response, expanded: bool) {
+    response.ctx.accesskit_node_builder(response.id, |node| {
+        node.set_has_popup(HasPopup::Menu);
+        node.set_expanded(expanded);
     });
 }
 
