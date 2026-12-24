@@ -186,6 +186,7 @@ pub struct Registry {
     select_slots: SelectionSlotsHandle,
     query_filter: QueryFilterHandle,
     query_store: QueryStoreHandle,
+    user_libraries: ticad_lib::UserLibraries,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
     place_attach: PlaceAttachHandle,
@@ -235,6 +236,7 @@ impl Default for Registry {
             select_slots: SelectionSlotsHandle::default(),
             query_filter,
             query_store: QueryStoreHandle::default(),
+            user_libraries: ticad_lib::UserLibraries::new(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
             place_attach: PlaceAttachHandle::default(),
@@ -378,6 +380,11 @@ impl Registry {
     /// The query history and saved queries store handle.
     pub fn query_store(&self) -> QueryStoreHandle {
         self.query_store.clone()
+    }
+
+    /// The user's favourite libraries and recently used footprints; clones share one store.
+    pub fn user_libraries(&self) -> ticad_lib::UserLibraries {
+        self.user_libraries.clone()
     }
 
     /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
