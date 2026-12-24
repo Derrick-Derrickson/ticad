@@ -181,10 +181,106 @@ fn escape_closes_an_open_drop_down_before_the_dialog() {
     assert!(!kit.shell().import_board.is_open(), "the second Escape closes the dialog");
 }
 
-fn press_escape(kit: &mut UiTestKit) {
+// Infrastructure test, no requirement: the layer table is operated with keys only (UIG-102).
+#[test]
+fn layer_table_is_usable_from_the_keyboard() {
+    let scratch = Scratch::new("keys");
+    let mut kit = common::start_shell([1280, 800]);
+    open_dialog(&mut kit, &scratch.board());
+    let (f_cu, b_cu) = (LayerId::F_CU.name(), LayerId::B_CU.name());
+    let (silk_f, silk_b) = (LayerId::F_SILKS.name(), LayerId::B_SILKS.name());
+
+    let first = drop_down("L_TOP", &f_cu);
+    tab_to(&mut kit, &first);
+    press(&mut kit, egui::Key::ArrowDown);
+    assert_eq!(focused_name(&kit), drop_down("TopOverlay", &silk_f));
+    press(&mut kit, egui::Key::ArrowUp);
+    assert_eq!(focused_name(&kit), first);
+    press(&mut kit, egui::Key::ArrowDown);
+
+    // F2 opens the drop-down; Escape closes only the drop-down and keeps the row.
+    press(&mut kit, egui::Key::F2);
+    assert!(kit.find_by_name("Drop layer").is_some(), "F2 opens the drop-down");
+    press(&mut kit, egui::Key::ArrowUp);
+    press(&mut kit, egui::Key::Escape);
+    assert!(kit.shell().import_board.is_open());
+    assert!(kit.find_by_name("Drop layer").is_none());
+    assert_eq!(focused_name(&kit), drop_down("TopOverlay", &silk_f), "Escape changes nothing");
+
+    // Space opens it too.
+    press(&mut kit, egui::Key::Space);
+    assert!(kit.find_by_name("Drop layer").is_some(), "Space opens the drop-down");
+    press(&mut kit, egui::Key::Escape);
+
+    // Enter opens it, the arrows pick and Enter confirms: F.Silkscreen is two below B.Cu.
+    press(&mut kit, egui::Key::Enter);
+    assert!(kit.find_by_name("Drop layer").is_some(), "Enter opens the drop-down");
+    press(&mut kit, egui::Key::ArrowUp);
+    press(&mut kit, egui::Key::ArrowUp);
+    press(&mut kit, egui::Key::Enter);
+    assert!(kit.find_by_name("Drop layer").is_none(), "Enter closes the drop-down");
+    assert_eq!(focused_name(&kit), drop_down("TopOverlay", &b_cu));
+
+    // Ctrl+C copies the visible rows as tab-separated text.
+    copy(&mut kit);
+    let all = format!(
+        "L_TOP\t2\t{f_cu}\nTopOverlay\t1\t{b_cu}\nBottomOverlay\t1\t{silk_b}\nScribbles\t1\tDrop layer\n"
+    );
+    assert_eq!(kit.shell().import_board.tsv(), all);
+    assert_eq!(kit.copied_text(), Some(all.as_str()));
+
+    tab_to(&mut kit, "Import");
+    press(&mut kit, egui::Key::Enter);
+    wait_for(&mut kit, "the import", |kit| kit.shell().state.handle.latest().is_some());
+    assert_eq!(track_layers(&kit), vec![LayerId::F_CU, LayerId::F_CU, LayerId::B_CU, LayerId::B_SILKS]);
+}
+
+// Infrastructure test, no requirement: Ctrl+C copies only the rows that pass the filter.
+#[test]
+fn copy_takes_only_the_filtered_layers() {
+    let scratch = Scratch::new("copy");
+    let mut kit = common::start_shell([1280, 800]);
+    open_dialog(&mut kit, &scratch.board());
+
+    tab_to(&mut kit, "Filter layers");
+    kit.feed_events(vec![egui::Event::Text("overlay".to_owned())]);
+    // Leave the text field, where Ctrl+C copies the field's own text.
+    press(&mut kit, egui::Key::Tab);
+    copy(&mut kit);
+    let shown = format!(
+        "TopOverlay\t1\t{}\nBottomOverlay\t1\t{}\n",
+        LayerId::F_SILKS.name(),
+        LayerId::B_SILKS.name()
+    );
+    assert_eq!(kit.shell().import_board.tsv(), shown);
+    assert_eq!(kit.copied_text(), Some(shown.as_str()));
+}
+
+// Infrastructure test, no requirement: saved entries for layers the file lacks are reported.
+#[test]
+fn saved_entries_that_match_no_layer_are_reported() {
+    let scratch = Scratch::new("partial");
+    let board = scratch.board();
+    std::fs::write(mapping_path(&board), format!("L_TOP={},Gone=-\n", LayerId::B_CU.name()))
+        .expect("write saved mapping");
+    let mut kit = common::start_shell([1280, 800]);
+    open_dialog(&mut kit, &board);
+
+    assert!(kit.find_by_name(&drop_down("L_TOP", &LayerId::B_CU.name())).is_some());
+    let notice = "Applied the saved layer mapping. Ignored entries that match no layer: 1.";
+    let plain: Vec<String> = kit
+        .widget_tree()
+        .into_iter()
+        .filter_map(|n| n.name)
+        .map(|n| n.replace(['\u{2068}', '\u{2069}'], ""))
+        .collect();
+    assert!(plain.iter().any(|n| n == notice), "notice shown: {plain:?}");
+}
+
+fn press(kit: &mut UiTestKit, key: egui::Key) {
     for pressed in [true, false] {
         kit.feed_events(vec![egui::Event::Key {
-            key: egui::Key::Escape,
+            key,
             physical_key: None,
             pressed,
             repeat: false,
@@ -192,4 +288,31 @@ fn press_escape(kit: &mut UiTestKit) {
         }]);
     }
     kit.settle();
+}
+
+fn press_escape(kit: &mut UiTestKit) {
+    press(kit, egui::Key::Escape);
+}
+
+fn copy(kit: &mut UiTestKit) {
+    // The window system turns Ctrl+C into this event.
+    kit.feed_events(vec![egui::Event::Copy]);
+    kit.settle();
+}
+
+fn focused_name(kit: &UiTestKit) -> String {
+    kit.focused_node().and_then(|n| n.name).unwrap_or_default()
+}
+
+/// Press Tab until the widget called `name` has the focus.
+fn tab_to(kit: &mut UiTestKit, name: &str) {
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        seen.push(focused_name(kit));
+        if focused_name(kit) == name {
+            return;
+        }
+        press(kit, egui::Key::Tab);
+    }
+    panic!("Tab never reached {name}: {seen:?}");
 }

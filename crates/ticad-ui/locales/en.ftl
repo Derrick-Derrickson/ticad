@@ -1499,6 +1499,7 @@ import-native-for = Native layer for { $layer }: { $native }
 import-drop-layer = Drop layer
 import-no-layers = No layers to map in this file.
 import-mapping-loaded = Applied the saved layer mapping.
+import-mapping-partial = Applied the saved layer mapping. Ignored entries that match no layer: { $count }.
 import-mapping-saved = Saved the layer mapping to { $file }
 import-replaces-unsaved = Importing replaces the open board and its unsaved changes.
 import-save-mapping = Save Mapping

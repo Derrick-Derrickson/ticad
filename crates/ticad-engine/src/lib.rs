@@ -770,7 +770,8 @@ impl Engine {
         let (board, report) = match job.recv() {
             Some(Ok((true, _))) => return Err(EngineError("import cancelled".to_owned())),
             Some(Ok((false, out))) => out.map_err(|e| EngineError(e.0))?,
-            Some(Err(_)) | None => return Err(EngineError("the import failed".to_owned())),
+            Some(Err(_)) => return Err(EngineError("import.board panicked".to_owned())),
+            None => return Err(EngineError("import cancelled".to_owned())),
         };
         let findings = ticad_model::integrity::check_integrity(&board);
         if !findings.is_empty() {

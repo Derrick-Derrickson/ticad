@@ -1501,6 +1501,7 @@ import-native-for = [Ñåŧīvē ŀåŷēř føř { $layer }: { $native } ···
 import-drop-layer = [Đřøp ŀåŷēř ····]
 import-no-layers = [Ñø ŀåŷēřş ŧø måp īñ ŧħīş fīŀē. ············]
 import-mapping-loaded = [Åppŀīēđ ŧħē şåvēđ ŀåŷēř måppīñğ. ············]
+import-mapping-partial = [Åppŀīēđ ŧħē şåvēđ ŀåŷēř måppīñğ. Īğñøřēđ ēñŧřīēş ŧħåŧ måŧčħ ñø ŀåŷēř: { $count }. ·····························]
 import-mapping-saved = [Şåvēđ ŧħē ŀåŷēř måppīñğ ŧø { $file } ··············]
 import-replaces-unsaved = [Īmpøřŧīñğ řēpŀåčēş ŧħē øpēñ þøåřđ åñđ īŧş ŭñşåvēđ čħåñğēş. ·······················]
 import-save-mapping = [Şåvē Måppīñğ ····]

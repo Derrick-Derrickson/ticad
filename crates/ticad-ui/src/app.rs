@@ -4206,6 +4206,7 @@ impl Core {
         if !shell.palette.is_open()
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
+            && !shell.import_board.is_open()
         {
             self.focus.preprocess_input(
                 &self.egui_ctx,

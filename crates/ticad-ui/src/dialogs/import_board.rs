@@ -113,6 +113,11 @@ fn native_layers() -> Vec<LayerId> {
     layers
 }
 
+/// The drop-down's entries: "Drop layer", then every native layer.
+fn choices() -> impl Iterator<Item = Option<LayerId>> {
+    std::iter::once(None).chain(native_layers().into_iter().map(Some))
+}
+
 fn choice_label(choice: Option<LayerId>) -> String {
     choice.map_or_else(
         || tr!("import-drop-layer", context: "Drop-down entry that leaves a foreign layer out"),
@@ -134,6 +139,10 @@ pub struct ImportBoardDialog {
     sort: Option<(SortColumn, bool)>,
     error: Option<String>,
     notice: Option<String>,
+    /// The entry under the cursor of the open drop-down: row index and choice index.
+    highlight: Option<(usize, usize)>,
+    /// Put the keyboard focus on the path field in the next frame, so Tab starts in the dialog.
+    focus_path: bool,
 }
 
 impl ImportBoardDialog {
@@ -154,6 +163,7 @@ impl ImportBoardDialog {
     pub fn open(&mut self, state: &ShellState, file: Option<String>, format: Option<String>) {
         *self = Self {
             open: true,
+            focus_path: true,
             path_text: file.unwrap_or_default(),
             format,
             ..Self::default()
@@ -189,6 +199,13 @@ impl ImportBoardDialog {
         self.job = None;
         match result {
             Ok(Ok(found)) => {
+                // Saved entries for layers this file does not have.
+                let ignored = found.saved.as_ref().map_or(0, |m| {
+                    m.entries()
+                        .keys()
+                        .filter(|name| !found.layers.iter().any(|l| l.name == **name))
+                        .count()
+                });
                 self.rows = found
                     .layers
                     .into_iter()
@@ -204,10 +221,18 @@ impl ImportBoardDialog {
                     })
                     .collect();
                 if found.saved.is_some() {
-                    self.notice = Some(tr!(
-                        "import-mapping-loaded",
-                        context: "Note that a saved layer mapping was applied"
-                    ));
+                    self.notice = Some(if ignored == 0 {
+                        tr!(
+                            "import-mapping-loaded",
+                            context: "Note that a saved layer mapping was applied"
+                        )
+                    } else {
+                        tr!(
+                            "import-mapping-partial",
+                            context: "Note that a saved layer mapping named layers the file does not have",
+                            count = ignored
+                        )
+                    });
                 }
                 self.error = found.saved_error;
                 self.source = Some((
@@ -283,7 +308,8 @@ impl ImportBoardDialog {
         shown
     }
 
-    fn tsv(&self) -> String {
+    /// The visible rows as tab-separated text, as Ctrl+C copies them.
+    pub fn tsv(&self) -> String {
         self.visible_rows()
             .into_iter()
             .map(|i| {
@@ -305,6 +331,45 @@ impl ImportBoardDialog {
         if response.clicked() {
             let ascending = self.sort != Some((column, true));
             self.sort = Some((column, ascending));
+        }
+    }
+
+    /// Keys of the layer table, handled before the drop-downs are drawn: Up and Down move
+    /// between rows, Enter, F2 or Space open a row's drop-down, and in an open one the arrows
+    /// move the cursor and Enter or Space confirm. `ids` are the drop-downs of the `shown` rows.
+    fn table_keys(&mut self, ctx: &egui::Context, shown: &[usize], ids: &[egui::Id]) {
+        let Some(at) = ctx
+            .memory(|m| m.focused())
+            .and_then(|focused| ids.iter().position(|id| *id == focused))
+        else {
+            return;
+        };
+        let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+        let popup = ids[at].with("popup");
+        if !egui::ComboBox::is_open(ctx, ids[at]) {
+            if pressed(egui::Key::ArrowUp) {
+                ctx.memory_mut(|m| m.request_focus(ids[at.saturating_sub(1)]));
+            } else if pressed(egui::Key::ArrowDown) {
+                ctx.memory_mut(|m| m.request_focus(ids[(at + 1).min(ids.len() - 1)]));
+            } else if pressed(egui::Key::F2) {
+                // Enter and Space open it as a click on the focused button.
+                egui::Popup::open_id(ctx, popup);
+            }
+            return;
+        }
+        let row = shown[at];
+        let choices: Vec<Option<LayerId>> = choices().collect();
+        let current = match self.highlight {
+            Some((r, c)) if r == row => c,
+            _ => choices.iter().position(|c| *c == self.rows[row].choice).unwrap_or(0),
+        };
+        if pressed(egui::Key::ArrowUp) {
+            self.highlight = Some((row, current.saturating_sub(1)));
+        } else if pressed(egui::Key::ArrowDown) {
+            self.highlight = Some((row, (current + 1).min(choices.len() - 1)));
+        } else if pressed(egui::Key::Enter) || pressed(egui::Key::Space) {
+            self.rows[row].choice = choices[current];
+            egui::Popup::close_id(ctx, popup);
         }
     }
 
@@ -330,9 +395,16 @@ impl ImportBoardDialog {
                         self.header(ui, SortColumn::Objects, tr!("import-column-objects", context: "Table header: number of objects on a layer"));
                         self.header(ui, SortColumn::Native, tr!("import-column-native", context: "Table header: native layer to import into"));
                         ui.end_row();
-                        for i in self.visible_rows() {
+                        let shown = self.visible_rows();
+                        let ids: Vec<egui::Id> = shown
+                            .iter()
+                            .map(|&i| ui.make_persistent_id(egui::IdSalt::new(("import_layer", i))))
+                            .collect();
+                        self.table_keys(ui.ctx(), &shown, &ids);
+                        for i in shown {
+                            let highlight = self.highlight;
                             let row = &mut self.rows[i];
-                            ui.label(&row.name);
+                            let name_cell = ui.label(&row.name).rect;
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.label(row.objects.to_string());
                             });
@@ -340,12 +412,24 @@ impl ImportBoardDialog {
                             let combo = egui::ComboBox::from_id_salt(("import_layer", i))
                                 .selected_text(selected.clone())
                                 .show_ui(ui, |ui| {
-                                    for choice in std::iter::once(None).chain(native_layers().into_iter().map(Some)) {
+                                    let cursor = highlight.filter(|(r, _)| *r == i).map(|(_, c)| c);
+                                    for (index, choice) in choices().enumerate() {
                                         let label = choice_label(choice);
-                                        let item = ui.selectable_value(&mut row.choice, choice, label.clone());
+                                        let under_cursor = cursor.map_or(row.choice == choice, |c| c == index);
+                                        let item = ui.selectable_label(under_cursor, label.clone());
                                         a11y::label_response(&item, Role::Button, label);
+                                        if item.clicked() {
+                                            row.choice = choice;
+                                        }
+                                        if cursor == Some(index) {
+                                            item.scroll_to_me(None);
+                                        }
                                     }
                                 });
+                            let open = combo.inner.is_some();
+                            if !open && highlight.is_some_and(|(r, _)| r == i) {
+                                self.highlight = None;
+                            }
                             let name = tr!(
                                 "import-native-for",
                                 context: "Accessible name of a layer drop-down",
@@ -353,6 +437,29 @@ impl ImportBoardDialog {
                                 native = selected
                             );
                             a11y::label_response(&combo.response, Role::ComboBox, name);
+                            if combo.response.gained_focus() {
+                                combo.response.scroll_to_me(None);
+                            }
+                            if combo.response.has_focus() {
+                                // Keep the arrows, and Escape while the drop-down is open, from
+                                // moving or dropping the focus.
+                                ui.memory_mut(|m| {
+                                    m.set_focus_lock_filter(
+                                        combo.response.id,
+                                        egui::EventFilter {
+                                            vertical_arrows: true,
+                                            escape: open,
+                                            ..Default::default()
+                                        },
+                                    );
+                                });
+                                ui.painter().rect_stroke(
+                                    name_cell.union(combo.response.rect).expand(2.0),
+                                    ui.visuals().widgets.hovered.corner_radius,
+                                    ui.visuals().selection.stroke,
+                                    egui::StrokeKind::Outside,
+                                );
+                            }
                             ui.end_row();
                         }
                     });
@@ -396,6 +503,9 @@ impl ImportBoardDialog {
                         egui::TextEdit::singleline(&mut self.path_text).desired_width(width * 0.7),
                     );
                     a11y::label_response(&field, Role::TextInput, file_label);
+                    if std::mem::take(&mut self.focus_path) {
+                        field.request_focus();
+                    }
                     let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let label = tr!("import-read-layers", context: "Button that reads the chosen file's layers");
                     let button = ui.add_enabled(!self.path_text.trim().is_empty(), egui::Button::new(&label));
@@ -426,7 +536,8 @@ impl ImportBoardDialog {
                     ui.label(RichText::new(error).color(tokens.fg_negative));
                 }
                 if let Some(notice) = &self.notice {
-                    ui.label(notice);
+                    let response = ui.label(notice);
+                    a11y::label_response(&response, Role::Label, notice.clone());
                 }
                 if state.is_unsaved() {
                     ui.label(
