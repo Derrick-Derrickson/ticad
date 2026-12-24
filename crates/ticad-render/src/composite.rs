@@ -92,6 +92,7 @@ struct CachedLayer {
 /// Caches one resolved RGBA8 texture per board layer and composites them to a target.
 pub struct LayerCache {
     entries: HashMap<SceneLayer, CachedLayer>,
+    pending_entries: HashMap<SceneLayer, CachedLayer>,
     msaa: Option<MsaaScratch>,
     net_table: Option<GpuNetTable>,
     memory_budget_bytes: usize,
@@ -115,6 +116,7 @@ impl LayerCache {
     pub fn with_budget(memory_budget_bytes: usize) -> Self {
         Self {
             entries: HashMap::new(),
+            pending_entries: HashMap::new(),
             msaa: None,
             net_table: None,
             memory_budget_bytes: memory_budget_bytes.max(4096),
@@ -145,6 +147,7 @@ impl LayerCache {
     /// memory early or force a full re-render.
     pub fn invalidate(&mut self) {
         self.entries.clear();
+        self.pending_entries.clear();
         self.total_bytes = 0;
     }
 
@@ -154,6 +157,20 @@ impl LayerCache {
     /// state, so re-uploading or incrementally updating a layer automatically triggers re-rendering
     /// of only the modified layers.
     pub fn draw(&mut self, gpu: &Gpu, scene: &GpuScene, view: &View, params: &CompositeParams, target: &Target) -> PassStats {
+        self.draw_budgeted(gpu, scene, view, params, target, usize::MAX).0
+    }
+
+    /// Render at most `max_dirty_layers` stale layer textures and composite into `target`,
+    /// returning `(stats, remaining_dirty_layers)`.
+    pub fn draw_budgeted(
+        &mut self,
+        gpu: &Gpu,
+        scene: &GpuScene,
+        view: &View,
+        params: &CompositeParams,
+        target: &Target,
+        max_dirty_layers: usize,
+    ) -> (PassStats, usize) {
         let visible = params.ordered_visible();
         let active: Vec<(&CompositeLayerParam, usize)> = visible
             .iter()
@@ -171,6 +188,19 @@ impl LayerCache {
         let mut dirty: Vec<(&CompositeLayerParam, usize)> = Vec::new();
         for &(param, idx) in &active {
             let classes_present = scene.layer_classes_present(idx);
+            let valid_pending = self
+                .pending_entries
+                .get(&param.layer)
+                .is_some_and(|e| is_entry_valid(e, scene.layer_generation(idx), view, planned_px_mm, param.color, classes_present));
+            if valid_pending {
+                if let Some(e) = self.pending_entries.get_mut(&param.layer) {
+                    e.last_used = clock;
+                }
+                continue;
+            }
+            if let Some(stale) = self.pending_entries.remove(&param.layer) {
+                self.total_bytes = self.total_bytes.saturating_sub(stale.bytes);
+            }
             let valid = self
                 .entries
                 .get(&param.layer)
@@ -184,7 +214,10 @@ impl LayerCache {
             }
         }
 
-        if !dirty.is_empty() {
+        let to_render = dirty.len().min(max_dirty_layers);
+        let remaining = dirty.len().saturating_sub(to_render);
+
+        if to_render > 0 {
             let sample_count = view.antialiasing.sample_count();
             let aa_mode = view.antialiasing.shader_mode();
             let msaa = if view.antialiasing.uses_msaa() {
@@ -206,7 +239,7 @@ impl LayerCache {
             let net_table = self.net_table.get_or_insert_with(|| GpuNetTable::new(gpu));
             net_table.update(gpu, &view.nets);
 
-            for (param, idx) in dirty {
+            for (param, idx) in dirty.into_iter().take(to_render) {
                 // When no net-table styles are active, cache layers in opaque white and tint
                 // during compositing so colour/opacity changes avoid re-rendering geometry. Note:
                 // if a layer colour has alpha < 1, overlapping shapes within that layer will not
@@ -230,18 +263,33 @@ impl LayerCache {
                 let entry = create_cached_layer(gpu, scene.layer_generation(idx), cache_px, view, cache_size_mm, baked_color, clock);
                 gpu.encode_layer_pass(&mut enc, scene, idx, &lu, net_table.view(), msaa, &entry.view);
                 stats.geometry_passes += 1;
-                if let Some(old) = self.entries.insert(param.layer, entry) {
+                let new_bytes = entry.bytes;
+                if let Some(old) = self.pending_entries.insert(param.layer, entry) {
                     self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
                 }
-                self.total_bytes += self.entries[&param.layer].bytes;
+                self.total_bytes += new_bytes;
             }
-            self.evict_over_budget(clock);
         }
 
-        self.encode_composite(gpu, &mut enc, view, &visible, params.background, target);
-        stats.composite_passes = 1;
+        // Only commit staged layer textures and composite into `target` once every dirty layer
+        // for this view/revision has rendered, so the user never sees a mix of old and new
+        // revisions or highlight states (UIG-108).
+        if remaining == 0 {
+            for (layer, entry) in self.pending_entries.drain() {
+                if entry.last_used == clock {
+                    if let Some(old) = self.entries.insert(layer, entry) {
+                        self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+                    }
+                } else {
+                    self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+                }
+            }
+            self.evict_over_budget(clock);
+            self.encode_composite(gpu, &mut enc, view, &visible, params.background, target);
+            stats.composite_passes = 1;
+        }
         gpu.queue.submit([enc.finish()]);
-        stats
+        (stats, remaining)
     }
 
     /// Composite already-cached layer textures shifted and scaled to `view` without running any
@@ -530,5 +578,86 @@ mod tests {
         assert!((off2[0] - 0.35).abs() < 1e-6);
         assert!((off2[1] - 0.20).abs() < 1e-6);
         assert_eq!(sc2, [0.5, 0.5]);
+    }
+
+    #[test]
+    fn draw_budgeted_drops_stale_pending_when_reverted() {
+        let gpu = match Gpu::new(None) {
+            Ok(g) => g,
+            Err(e) => {
+                assert!(
+                    std::env::var("TICAD_ALLOW_NO_SOFTWARE").is_ok(),
+                    "no graphics adapter ({e}); install mesa-vulkan-drivers or set TICAD_ALLOW_NO_SOFTWARE=1"
+                );
+                return;
+            }
+        };
+        let sx = ticad_sexpr::parse(
+            r#"(kicad_pcb (version 20240108) (generator ticad)
+                (layers
+                    (0 "F.Cu" signal)
+                    (31 "B.Cu" signal)
+                    (37 "F.SilkS" user)
+                )
+                (net 0 "")
+                (net 1 "SIG1")
+                (net 2 "SIG2")
+                (segment (start 10 15) (end 40 15) (width 4) (layer "F.Cu") (net 1))
+                (gr_line (start 10 25) (end 40 25) (layer "F.SilkS") (width 2))
+                (segment (start 10 35) (end 40 35) (width 4) (layer "B.Cu") (net 2))
+            )"#,
+        )
+        .expect("parse board");
+        let board = ticad_model::read::from_sexpr(&sx).expect("from_sexpr");
+        let scene = crate::Scene::build(&board, &ticad_model::font::FontDb::none());
+        let gs = gpu.upload(&scene);
+
+        let view_plain = View {
+            center_mm: (25.0, 25.0),
+            size_mm: (50.0, 50.0),
+            px: (100, 100),
+            layers: vec![
+                (SceneLayer::Board(LayerId::F_CU), [0.8, 0.2, 0.2, 1.0]),
+                (SceneLayer::Board(LayerId::F_SILKS), [0.2, 0.8, 0.2, 1.0]),
+                (SceneLayer::Board(LayerId::B_CU), [0.2, 0.2, 0.8, 1.0]),
+            ],
+            background: [0.0, 0.0, 0.0],
+            nets: NetTable::new(),
+            classes: ClassTable::default(),
+            antialiasing: Antialiasing::Off,
+        };
+        let params = CompositeParams::from_view(&view_plain);
+        let target = gpu.target(view_plain.px.0, view_plain.px.1);
+
+        let mut fresh_cache = LayerCache::new();
+        fresh_cache.draw(&gpu, &gs, &view_plain, &params, &target);
+        let expected = gpu.read(&target);
+
+        let mut cache = LayerCache::new();
+        let (stats_init, rem_init) = cache.draw_budgeted(&gpu, &gs, &view_plain, &params, &target, usize::MAX);
+        assert_eq!(rem_init, 0);
+        assert_eq!(stats_init.composite_passes, 1);
+
+        // Start a budgeted render with highlight ON, stopping before all 3 layers finish.
+        let mut view_hl = view_plain.clone();
+        view_hl.nets = NetTable::with_highlight(1);
+        let (stats_hl, rem_hl) = cache.draw_budgeted(&gpu, &gs, &view_hl, &params, &target, 2);
+        assert_eq!(stats_hl.geometry_passes, 2);
+        assert_eq!(stats_hl.composite_passes, 0);
+        assert_eq!(rem_hl, 1);
+        assert_eq!(cache.pending_entries.len(), 2);
+
+        // Revert to the original state before the batch finishes: stale pending entries must
+        // be dropped rather than overwriting valid entries.
+        let (stats_rev, rem_rev) = cache.draw_budgeted(&gpu, &gs, &view_plain, &params, &target, 2);
+        assert_eq!(rem_rev, 0);
+        assert_eq!(stats_rev.geometry_passes, 0);
+        assert_eq!(stats_rev.composite_passes, 1);
+        assert!(cache.pending_entries.is_empty());
+        let expected_bytes: usize = cache.entries.values().map(|e| e.bytes).sum();
+        assert_eq!(cache.total_bytes, expected_bytes);
+
+        let got = gpu.read(&target);
+        assert_eq!(got.rgba, expected.rgba, "reverted output must match fresh draw");
     }
 }

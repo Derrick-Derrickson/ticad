@@ -1,11 +1,13 @@
 //! Netlist ECO commands: `netlist.plan`, `netlist.apply`, `netlist.log`, `netlist.rule_diff`,
 //! `netlist.back_annotate`, and `netlist.export`.
 
+use super::lib_recent::noting_placed;
 use super::reply;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use std::path::{Path, PathBuf};
 use ticad_engine::command::Value;
+use ticad_engine::place_auto::pack::parse_arrange_group_by;
 use ticad_engine::Engine;
 
 fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
@@ -45,6 +47,8 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             .doc("Transfer schematic component groups to board groups."),
         ParamSpec::optional("apply_design_blocks", ParamType::Bool, Value::Bool(false))
             .doc("Apply design block layout positions and orientations from the netlist."),
+        ParamSpec::optional("group_by", ParamType::Text, Value::Text("auto".into()))
+            .doc("How added components are grouped beside the board: 'auto' (room, else sheet, else value), 'sheet', 'room', 'value', or 'none'."),
     ];
     s.mcp_name = Some("netlist_plan".into());
     s.read_only = true;
@@ -61,7 +65,12 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 .map(PathBuf::from)
                 .collect();
             let fields = e.project_config().map(|(c, _)| c.fields).unwrap_or_default();
+            let group_new_by = match parse_arrange_group_by(p.str("group_by").unwrap_or("auto")) {
+                Ok(g) => g,
+                Err(err) => return reply(Err(err)),
+            };
             let opts = ticad_engine::eco::PlanOptions {
+                group_new_by,
                 libs,
                 board_path: None,
                 fields,
@@ -101,9 +110,11 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     ];
     s.mcp_name = Some("netlist_apply".into());
     s.example = Some("netlist.apply".into());
+    let user = reg.user_libraries();
+    let prefs = reg.prefs();
     reg.register(
         s,
-        Box::new(|e: &mut Engine, p| {
+        Box::new(move |e: &mut Engine, p| {
             let exclude_owned: Vec<String> = p
                 .str("exclude")
                 .unwrap_or_default()
@@ -113,7 +124,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 .map(str::to_owned)
                 .collect();
             let exclude: Vec<&str> = exclude_owned.iter().map(String::as_str).collect();
-            reply(e.apply_netlist(&exclude))
+            reply(noting_placed(&user, &prefs, e, |e| e.apply_netlist(&exclude)))
         }),
     )?;
 

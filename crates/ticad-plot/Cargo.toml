@@ -1,0 +1,18 @@
+[package]
+name = "ticad-plot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
+ticad-conn = { path = "../ticad-conn" }
+ticad-fab = { path = "../ticad-fab" }
+ticad-render = { path = "../ticad-render" }
+toml = "0.8"
+
+[dev-dependencies]
+rayon = "1"
+ticad-edit = { path = "../ticad-edit" }
+ticad-engine = { path = "../ticad-engine" }
