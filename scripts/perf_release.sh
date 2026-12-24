@@ -38,6 +38,16 @@ for board in $BOARDS; do
 done
 IFS="$IFS_WAS"
 
+# Physical cores: distinct (package, core) pairs in sysfs, as scripts/scale_check.sh counts them.
+CORES=$(for d in /sys/devices/system/cpu/cpu[0-9]*; do
+    printf '%s:%s\n' "$(cat "$d/topology/physical_package_id" 2>/dev/null)" "$(cat "$d/topology/core_id" 2>/dev/null)"
+done | grep -v '^:$' | sort -u | wc -l | tr -d ' ')
+# A measured run pins its workers to physical cores. Stop now rather than after the quiet waits.
+if [ "$DRY" = 0 ] && [ "$CORES" -eq 0 ]; then
+    echo "perf release: cannot read the CPU topology in /sys/devices/system/cpu, so the physical cores are unknown" >&2
+    exit 2
+fi
+
 CARGO_CMD="${PERF_CARGO:-cargo}"
 TARGET="${CARGO_TARGET_DIR:-target}"
 if [ -z "${TICAD:-}" ]; then
@@ -66,11 +76,6 @@ else
     GPU_QUIET="--wait-quiet $WAIT_S $REQUIRE_GPU --settle 20 --quiet-attempts 5 --quiet-span 3"
     SCALE_QUIET="--wait-quiet $WAIT_S --quiet-cpu 20 --quiet-gpu 101 --quiet-run-queue 6 --settle 20 --quiet-attempts 5"
 fi
-
-# Physical cores: distinct (package, core) pairs in sysfs, as scripts/scale_check.sh counts them.
-CORES=$(for d in /sys/devices/system/cpu/cpu[0-9]*; do
-    printf '%s:%s\n' "$(cat "$d/topology/physical_package_id" 2>/dev/null)" "$(cat "$d/topology/core_id" 2>/dev/null)"
-done | grep -v '^:$' | sort -u | wc -l | tr -d ' ')
 
 GPU_NAMES=""
 if command -v nvidia-smi >/dev/null 2>&1; then
@@ -233,7 +238,8 @@ if [ -f "$RUN/$name/output.log" ]; then
 fi
 
 # Each GPU compute stage on and off with a result comparison, on each GPU: the stages' own
-# identity tests, and the DRC clearance comparison on every board. TICAD_STAGE_GPU names the adapter
+# identity tests, recorded under the test target because they open the corpus boards they name, and
+# the DRC clearance comparison on every board. TICAD_STAGE_GPU names the adapter
 # to the tests and TICAD_COMPUTE_GPU to the example; empty is the best hardware one. Identity does
 # not depend on timing, so these wait for a quiet machine but cannot be voided by load.
 gpu_stage() {
@@ -250,7 +256,7 @@ gpu_stages() {
         fab.layer_raster:ticad-fab:req_gpu_output; do
         stage=${spec%%:*}
         spec=${spec#*:}
-        gpu_stage "$stage" "$REF" "$gpu" test --release -p "${spec%:*}" --test "${spec#*:}" -- --nocapture
+        gpu_stage "$stage" "${spec#*:}" "$gpu" test --release -p "${spec%:*}" --test "${spec#*:}" -- --nocapture
     done
     # The generated reference board has no clearance violations: the corpus board gives the
     # comparison something to differ in.

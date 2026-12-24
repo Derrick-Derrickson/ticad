@@ -158,6 +158,8 @@ fn perf_report_flags_slow_frames_slow_scaling_and_differences() {
             let same = if op == "zone_fill" && n == 8 { "DIFFERENT" } else { "same" };
             scale.push_str(&format!("{op}  {n}  {secs:.3}  {:.2}x  -  {same}\n", 1.0 / secs));
         }
+        // The fit lines of `ticad bench scale`: the report judges these and fits nothing itself.
+        scale.push_str(&format!("fit {op:<12}  {}\n", if op == "drc" { "0.500" } else { "0.000" }));
     }
     measurement("scale-ref", "scale", &scale, "");
     measurement("gpu-drc.clearance", "gpu", "", "x: identical: true | gpu-caps identical: false\n");

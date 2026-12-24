@@ -23,7 +23,7 @@ drops that requirement: CPU load is still guarded, GPU load is not, and each of 
 |---|---|---|
 | `latency-*` | `bench latency --gui`: input latency, idle and with the worker pool saturated | maximum, REQ_UI_281 |
 | `fps-*` | `bench fps`: pan and zoom tour of the reference board | slowest frame, REQ_UI_253 |
-| `scale-*` | `bench scale` of the reference board at 1, 2, 4 and 8 threads, workers pinned to physical cores | serial fraction and identity, REQ_UI_293 |
+| `scale-*` | `bench scale` of the reference board at 1, 2, 4 and 8 threads, workers pinned to physical cores | serial fraction (the one `bench scale` prints) and identity, REQ_UI_293 |
 | `gpu-*` | each GPU compute stage on and off on each GPU, results compared (DRC clearance on every board) | identity, REQ_UI_297 |
 
 The GPU stages are the `req_gpu_*` tests and the `gpu_drc` example. The script names the adapter to

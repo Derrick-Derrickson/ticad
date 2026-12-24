@@ -49,7 +49,7 @@ fn pool_or_skip() -> Option<Arc<GpuPool>> {
             Some(Arc::new(pool))
         }
         Err(e) => {
-            assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no software Vulkan adapter available (set TICAD_ALLOW_NO_ADAPTER=1 to skip): {e}");
+            assert!(std::env::var("TICAD_ALLOW_NO_ADAPTER").is_ok(), "no Vulkan adapter `{}` available (set TICAD_ALLOW_NO_ADAPTER=1 to skip): {e}", named.as_deref().unwrap_or(device::SOFTWARE));
             None
         }
     }

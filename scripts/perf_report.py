@@ -19,6 +19,8 @@ PASS, FAIL, VOID, NOT_MEASURED = "pass", "FAIL", "void", "not measured"
 CLASSES = ("PointerMove", "Click", "Drag", "Wheel", "Key", "PaletteKeystroke", "PanelEdit", "CommandStart")
 CLASS_MAX = re.compile(r"^class-max (\w+) idle_ns (\d+) loaded_ns (\d+)$", re.M)
 ROW = re.compile(r"^(drc|zone_fill|connectivity|fab_output)\s+(\d+)\s+([\d.]+)\s+([\d.]+)x\s+\S+\s+(same|DIFFERENT)\s*$")
+# The serial fraction `ticad bench scale` fitted to its unrounded times; `-` when it has none.
+FIT = re.compile(r"^fit (\w+)\s+(-?[\d.]+|-)\s*$", re.M)
 
 
 def limits(path):
@@ -126,15 +128,8 @@ def fps_rows(name, report, lim):
     return [(what, measured, limit, PASS if worst * lim["fps"] <= 1000 else FAIL)]
 
 
-def fit_serial(times):
-    """Amdahl serial fraction by least squares, as `ticad bench scale` fits it."""
-    t1 = times.get(1)
-    points = [(1 - 1 / n, t / t1 - 1 / n) for n, t in times.items() if n > 1] if t1 else []
-    sxx = sum(x * x for x, _ in points)
-    return sum(x * y for x, y in points) / sxx if sxx else None
-
-
 def scale_rows(name, report, cores, dry, lim):
+    fits = dict(FIT.findall(report))
     ops = {}
     for line in report.splitlines():
         m = ROW.match(line)
@@ -150,14 +145,14 @@ def scale_rows(name, report, cores, dry, lim):
                      "identical", PASS if same else FAIL))
         what = f"{name}: {op} serial fraction"
         limit = f"<= {lim['serial']:g}"
-        # Counts above the physical cores are not a measure of scaling.
-        times = {r[0]: r[1] for r in measured if r[0] <= cores}
-        serial = fit_serial(times)
         speedups = ", ".join(f"{r[2]:.2f}x at {r[0]}" for r in measured if r[0] > 1)
-        if dry or cores < 4 or serial is None:
+        if dry or cores < 4:
             why = "dry run" if dry else f"{cores} physical cores, 4 needed"
             rows.append((what, why, limit, NOT_MEASURED))
+        elif fits.get(op, "-") == "-":
+            rows.append((what, "no fit in the report", limit, FAIL))
         else:
+            serial = float(fits[op])
             rows.append((what, f"{serial:.3f} (speed-up {speedups})", limit,
                          PASS if serial <= lim["serial"] else FAIL))
     return rows
