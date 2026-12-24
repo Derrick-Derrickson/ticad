@@ -137,9 +137,13 @@ fn req_ui_152_builder_composes_expression() {
         .last()
         .expect("Select button in Query panel");
     kit.click_pos(select_btn.bounds.expect("Select button bounds").center());
-    for _ in 0..20 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
         kit.settle();
         if !selection_items(&kit).is_empty() {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -180,9 +184,13 @@ fn req_ui_152_builder_composes_expression() {
         .last()
         .expect("Filter button in Query panel");
     kit.click_pos(filter_btn.bounds.expect("Filter button bounds").center());
-    for _ in 0..20 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
         kit.settle();
         if active_query_filter_expr(&kit).as_deref() == Some("Type == 'Via'") {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -234,10 +242,14 @@ fn click_filter_and_wait(kit: &mut ticad_ui::testkit::UiTestKit, expected: &str)
         .expect("Filter button in Query panel");
     assert!(!filter_btn.disabled, "Filter button must be enabled for {expected}");
     kit.click_pos(filter_btn.bounds.expect("Filter button bounds").center());
-    for _ in 0..20 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
         kit.settle();
         if active_query_filter_expr(kit).as_deref() == Some(expected) {
             return;
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

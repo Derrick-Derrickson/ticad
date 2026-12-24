@@ -825,7 +825,27 @@ fn get(e: &Engine, target: &str, prop: Option<&str>) -> Result<String, String> {
     }
 }
 
+/// The items `target` names when it is several item UUIDs separated by spaces.
+fn several(b: &Board, target: &str) -> Option<Vec<ItemRef>> {
+    let words: Vec<&str> = target.split_whitespace().collect();
+    if words.len() < 2 {
+        return None;
+    }
+    words
+        .into_iter()
+        .map(|w| match resolve(b, w) {
+            Ok(Target::Object(r)) if r.uuid == w => Some(r),
+            _ => None,
+        })
+        .collect()
+}
+
 fn remove(e: &mut Engine, target: &str) -> Result<String, String> {
+    if let Some(items) = several(board(e)?, target) {
+        let count = items.len();
+        e.apply(items.into_iter().map(Op::Remove).collect()).map_err(|x| x.0)?;
+        return Ok(format!("removed {count} objects"));
+    }
     let r = match resolve(board(e)?, target)? {
         Target::Design => return Err("object.remove: the design settings cannot be removed".into()),
         Target::Rule(r) => return Err(format!("object.remove: {} {} is not removed by object.remove (use rule.remove for a rule)", r.kind, r.name)),
@@ -887,7 +907,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     )?;
 
     let mut s = CommandSpec::new("object.remove", "Remove an Object");
-    s.description = "Remove one object by its UUID, reference, pad or name.".into();
+    s.description = "Remove one object by its UUID, reference, pad or name, or several by their UUIDs separated by spaces.".into();
     s.menu = Some("Edit/Objects/Remove".into());
     s.keywords = vec!["remove".into(), "delete".into(), "object".into()];
     s.example = Some("object.remove 3f1c2e0a-0b7e-4c1a-9d55-6e0a2a1b7c10".into());

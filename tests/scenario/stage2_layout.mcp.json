@@ -33,6 +33,7 @@
     "tool": "netlist_plan",
     "arguments": {
       "apply_design_blocks": "false",
+      "group_by": "auto",
       "libs": "lib",
       "match_by_reference": "true",
       "override_locks": "false",
@@ -54,7 +55,7 @@
       "items": "74696361-6473-3239-0000-000000000003",
       "mode": "free",
       "relative": "true",
-      "target": "-82.000000mm,-19.000000mm",
+      "target": "-117.000000mm,-19.000000mm",
       "tracks": "leave"
     }
   },
@@ -64,7 +65,7 @@
       "items": "74696361-6473-3239-0000-000000000004",
       "mode": "free",
       "relative": "true",
-      "target": "-21.000000mm,-19.000000mm",
+      "target": "-56.000000mm,-19.000000mm",
       "tracks": "leave"
     }
   },
@@ -74,7 +75,7 @@
       "items": "74696361-6473-3239-0000-000000000005",
       "mode": "free",
       "relative": "true",
-      "target": "-28.000000mm,29.000000mm",
+      "target": "-14.000000mm,15.000000mm",
       "tracks": "leave"
     }
   },
@@ -84,7 +85,7 @@
       "items": "74696361-6473-3239-0000-00000000000f",
       "mode": "free",
       "relative": "true",
-      "target": "-104.000000mm,29.000000mm",
+      "target": "-89.000000mm,15.000000mm",
       "tracks": "leave"
     }
   },
@@ -104,7 +105,7 @@
       "items": "74696361-6473-3239-0000-000000000001",
       "mode": "free",
       "relative": "true",
-      "target": "-126.000000mm,9.000000mm",
+      "target": "-81.000000mm,-13.000000mm",
       "tracks": "leave"
     }
   },
@@ -122,7 +123,7 @@
       "items": "74696361-6473-3239-0000-000000000002",
       "mode": "free",
       "relative": "true",
-      "target": "-87.000000mm,20.000000mm",
+      "target": "-69.000000mm,-1.000000mm",
       "tracks": "leave"
     }
   },
@@ -140,7 +141,7 @@
       "items": "74696361-6473-3239-0000-000000000006",
       "mode": "free",
       "relative": "true",
-      "target": "-101.000000mm,2.000000mm",
+      "target": "-78.000000mm,-12.000000mm",
       "tracks": "leave"
     }
   },
@@ -158,7 +159,7 @@
       "items": "74696361-6473-3239-0000-000000000007",
       "mode": "free",
       "relative": "true",
-      "target": "-86.000000mm,-12.000000mm",
+      "target": "-63.000000mm,-26.000000mm",
       "tracks": "leave"
     }
   },
@@ -184,7 +185,7 @@
       "items": "74696361-6473-3239-0000-00000000000c",
       "mode": "free",
       "relative": "true",
-      "target": "-124.000000mm,20.000000mm",
+      "target": "-102.000000mm,6.000000mm",
       "tracks": "leave"
     }
   },
@@ -210,7 +211,7 @@
       "items": "74696361-6473-3239-0000-000000000008",
       "mode": "free",
       "relative": "true",
-      "target": "-97.000000mm,10.000000mm",
+      "target": "-28.000000mm,-11.000000mm",
       "tracks": "leave"
     }
   },
@@ -264,7 +265,7 @@
       "items": "74696361-6473-3239-0000-00000000000a",
       "mode": "free",
       "relative": "true",
-      "target": "-121.000000mm,10.000000mm",
+      "target": "-76.000000mm,-12.000000mm",
       "tracks": "leave"
     }
   },
@@ -282,7 +283,7 @@
       "items": "74696361-6473-3239-0000-00000000000b",
       "mode": "free",
       "relative": "true",
-      "target": "-105.000000mm,44.000000mm",
+      "target": "-59.000000mm,22.000000mm",
       "tracks": "leave"
     }
   },
@@ -337,15 +338,15 @@
   {
     "tool": "route_to",
     "arguments": {
-      "x": "17.925",
-      "y": "13.975"
+      "x": "17.945",
+      "y": "13.855"
     }
   },
   {
     "tool": "route_to",
     "arguments": {
-      "x": "30.275",
-      "y": "14.225"
+      "x": "29.925",
+      "y": "14.475"
     }
   },
   {
@@ -399,8 +400,8 @@
   {
     "tool": "route_to",
     "arguments": {
-      "x": "20.415",
-      "y": "43.725"
+      "x": "19.965",
+      "y": "43.775"
     }
   },
   {
@@ -416,8 +417,8 @@
   {
     "tool": "route_to",
     "arguments": {
-      "x": "27.725",
-      "y": "43.725"
+      "x": "27.895",
+      "y": "43.925"
     }
   },
   {
@@ -440,8 +441,8 @@
   {
     "tool": "route_to",
     "arguments": {
-      "x": "21.875",
-      "y": "33.345"
+      "x": "22.425",
+      "y": "33.395"
     }
   },
   {
@@ -492,8 +493,8 @@
   {
     "tool": "route_to",
     "arguments": {
-      "x": "58.185",
-      "y": "33.725"
+      "x": "58.125",
+      "y": "33.925"
     }
   },
   {
