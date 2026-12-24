@@ -614,8 +614,9 @@ fn touches_inside(o: &Track, p: Point) -> bool {
     if a == p || e == p {
         return false;
     }
-    let (pa, pe, pp) = (ticad_geom::P::from(a), ticad_geom::P::from(e), ticad_geom::P::from(p));
-    gap(&Prim::Cap { a: pa, b: pe, r: 0.0 }, &Prim::Cap { a: pp, b: pp, r: 0.0 }) <= (o.width / 2) as f64
+    let pp = ticad_geom::P::from(p);
+    let point = Prim::Cap { a: pp, b: pp, r: 0.0 };
+    ticad_geom::index::track_prims(o).iter().any(|prim| gap(prim, &point) <= 0.0)
 }
 
 /// Rip up whatever a costed path for `e` crosses, route `e`, and re-route the ripped connections
@@ -740,6 +741,17 @@ mod tests {
         b.tracks.push(Track { geom: TrackGeom::Segment { a: Point::mm(a.0, a.1), b: Point::mm(e.0, e.1) }, width: 250_000, layer: LayerId::F_CU, net, locked, uuid: uuid.into() });
     }
 
+    /// A half circle of radius 2.5 mm from (5, 0) to (10, 0); its middle is 2.5 mm off the chord.
+    fn arc(b: &mut Board, uuid: &str) {
+        let net = b.intern_net("N");
+        b.tracks.push(Track { geom: TrackGeom::Arc { start: Point::mm(5.0, 0.0), mid: Point::mm(7.5, 2.5), end: Point::mm(10.0, 0.0) }, width: 250_000, layer: LayerId::F_CU, net, locked: false, uuid: uuid.into() });
+    }
+
+    fn via(b: &mut Board, uuid: &str, pos: (f64, f64)) {
+        let net = b.intern_net("N");
+        b.vias.push(Via { pos: Point::mm(pos.0, pos.1), size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: true, unused: Default::default(), padstack: Default::default(), uuid: uuid.into(), drill_info: Default::default() });
+    }
+
     fn uuids(b: &Board) -> Vec<&str> {
         b.tracks.iter().map(|t| t.uuid.as_str()).collect()
     }
@@ -791,5 +803,59 @@ mod tests {
         }
         rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
         assert_eq!(uuids(&b), ["trunk", "branch"]);
+    }
+
+    #[test]
+    fn pruning_keeps_an_arc_that_a_branch_leaves_part_way() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        arc(&mut b, "arc");
+        track(&mut b, "branch", (7.5, 2.5), (7.5, 5.0), false);
+        via(&mut b, "v", (7.5, 5.0));
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["arc", "branch"]);
+    }
+
+    #[test]
+    fn pruning_removes_a_dangling_branch_with_its_arc_stub() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        arc(&mut b, "arc");
+        track(&mut b, "branch", (7.5, 2.5), (7.5, 5.0), false);
+        // Ends on the arc's chord, well clear of the arc itself: not part of the stub.
+        track(&mut b, "apart", (7.5, 0.0), (7.5, -3.0), false);
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["apart"]);
+    }
+
+    #[test]
+    fn pruning_keeps_a_track_whose_loose_end_is_in_a_zone_fill_of_its_net() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "into_zone", (5.0, 0.0), (10.0, 0.0), false);
+        let net = b.intern_net("N");
+        let square = vec![Point::mm(4.0, -1.0), Point::mm(6.0, -1.0), Point::mm(6.0, 1.0), Point::mm(4.0, 1.0)];
+        b.zones.push(Zone {
+            net,
+            layers: Default::default(),
+            name: String::new(),
+            priority: 0,
+            outline: vec![square.clone()],
+            fills: std::sync::Arc::new(vec![(LayerId::F_CU, square)]),
+            clearance: 0,
+            min_thickness: 0,
+            thermal_gap: 0,
+            thermal_bridge_width: 0,
+            keepout: None,
+            pad_connection: Default::default(),
+            island_removal: 0,
+            min_island_area: 0.0,
+            filled: true,
+            teardrop: false,
+            smoothing: None,
+            uuid: "z".into(),
+        });
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["into_zone"]);
     }
 }
