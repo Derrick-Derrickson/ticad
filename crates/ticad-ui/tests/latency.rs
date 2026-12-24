@@ -340,3 +340,77 @@ fn ui_thread_no_call_over_1_ms() {
             .expect("UIG-107 UI-thread sections <= 1 ms on hardware GPU");
     }
 }
+
+// Infrastructure test, no requirement (T3.195: per-phase latency breakdown in report).
+#[test]
+fn latency_report_has_phase_breakdown() {
+    use ticad_ui::latency::PhaseTimings;
+
+    let scratch = Scratch::new("phases");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|p| p.join("corpus/boards").exists())
+        .expect("workspace root with corpus/boards");
+    let board = root.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb");
+    let tmp = scratch.path("pic_programmer.kicad_pcb");
+    std::fs::copy(&board, &tmp).expect("copy corpus board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 2,
+        rounds: 1,
+        ..Default::default()
+    };
+    let res = run_gui_latency(Some(&tmp), &cfg).expect("run_gui_latency succeeds");
+
+    let phases = res.max_frame_timings.phases.phases();
+    assert_eq!(phases.len(), 6);
+    for (name, ns) in phases {
+        assert!(ns > 0, "phase `{name}` must be recorded and non-zero");
+    }
+
+    let report_text = res.to_report_text();
+    let parsed_report = LatencyReport::parse(&report_text).expect("stage-1 report still parses");
+    assert_eq!(parsed_report, res.combined);
+
+    let parsed_phases =
+        PhaseTimings::parse_from_report(&report_text).expect("phase breakdown parses from report");
+    assert_eq!(parsed_phases, res.max_frame_timings.phases);
+}
+
+// Infrastructure test, no requirement (T3.195: reference board input latency <= 5 ms on hardware GPU).
+// Expected to fail on a quiet hardware-GPU run until the follow-ups T3.200 and T3.201 land (idle
+// worst case 13-15 ms after T3.195; see bench/t3195-latency-2026-12-22.txt). The bound stays.
+#[test]
+fn refboard_input_latency_within_bound() {
+    if hardware_adapters().is_empty() {
+        eprintln!(
+            "SKIPPED refboard_input_latency_within_bound: no hardware GPU adapter available (lavapipe only)"
+        );
+        return;
+    }
+    let _lock = MEASURE.lock().unwrap_or_else(|e| e.into_inner());
+    let scratch = Scratch::new("refboard-lat");
+    let ref_path = scratch.path("refboard.kicad_pcb");
+    refboard::write(&RefSpec::default(), &ref_path).expect("write reference board");
+
+    let cfg = GuiLatencyConfig {
+        threads: 2,
+        rounds: 1,
+        ..Default::default()
+    };
+    let (measured, res) = run_guarded_if_gpu(|| run_gui_latency(Some(&ref_path), &cfg));
+    let res = res.expect("run_gui_latency succeeds on reference board");
+    eprintln!("{}", res.summary());
+    if res.kind == DeviceKind::Software {
+        eprintln!(
+            "SKIPPED refboard_input_latency_within_bound: selected adapter is software ({})",
+            res.adapter
+        );
+        return;
+    }
+    res.check_non_timing().expect("non-timing invariants");
+    if measured {
+        res.check_timing()
+            .expect("REQ_UI_281 refboard max input-to-present latency <= 5 ms");
+    }
+}
