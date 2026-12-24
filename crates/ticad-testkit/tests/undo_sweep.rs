@@ -523,7 +523,9 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// which an undo or a redo may order differently from a fresh read of the saved text, so the items
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
-/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
+/// The ratsnest is compared as the sorted net and length of each line of `unrouted`: edges of
+/// equal length (a grid of stitching vias) tie in the spanning tree and the tie goes by list order,
+/// so the pads an edge names may differ while every minimum tree has the same lengths per net.
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -543,7 +545,15 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
+    let unrouted = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0));
+    // "[net] a -> b (length mm)" without its ends; the heading line stays whole.
+    let mut ratsnest: Vec<String> = unrouted
+        .lines()
+        .map(|l| match (l.split_once("] "), l.rsplit_once(" (")) {
+            (Some((net, _)), Some((_, length))) => format!("{net}] ({length}"),
+            _ => l.to_owned(),
+        })
+        .collect();
     ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();
