@@ -154,7 +154,12 @@ pub fn barrel_delay_fs(stack: &LayerStack, a: LayerId, b: LayerId) -> Fs {
     if len == 0 {
         return 0;
     }
-    let (Some(ia), Some(ib)) = (copper_index(stack, a), copper_index(stack, b)) else { return 0 };
-    let er = er_between(stack, ia, ib).unwrap_or(DEFAULT_ER);
-    Velocity::from_er_eff(er).delay_fs(len)
+    Velocity::from_er_eff(barrel_er(stack, a, b)).delay_fs(len)
+}
+
+/// Thickness-weighted permittivity of the dielectrics a barrel between two copper layers
+/// crosses; the default FR4 value when the stack gives none.
+pub(crate) fn barrel_er(stack: &LayerStack, a: LayerId, b: LayerId) -> f64 {
+    let (Some(ia), Some(ib)) = (copper_index(stack, a), copper_index(stack, b)) else { return DEFAULT_ER };
+    er_between(stack, ia, ib).unwrap_or(DEFAULT_ER)
 }
