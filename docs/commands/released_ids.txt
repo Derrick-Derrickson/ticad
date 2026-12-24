@@ -481,5 +481,7 @@ lib.save_as
 calc.track_current
 calc.fusing_current
 calc.via
+lib.pin
+lib.unpin
 calc.spacing_ipc2221
 calc.creepage_iec60664
