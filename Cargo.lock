@@ -1694,6 +1694,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3658,11 +3694,13 @@ dependencies = [
  "rayon",
  "serde_json",
  "ticad-agent",
+ "ticad-api",
  "ticad-core",
  "ticad-drc",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
@@ -3673,6 +3711,16 @@ dependencies = [
  "ticad-ui",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "ticad-3d"
+version = "0.3.0"
+dependencies = [
+ "cc",
+ "flate2",
+ "sha2",
+ "ticad-core",
 ]
 
 [[package]]
@@ -3698,6 +3746,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-api"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde_json",
+ "ticad-dsl",
+ "ticad-edit",
+ "ticad-engine",
+]
+
+[[package]]
 name = "ticad-bridge"
 version = "0.3.0"
 dependencies = [
@@ -3706,6 +3766,15 @@ dependencies = [
  "ticad-drc",
  "ticad-geom",
  "ticad-model",
+]
+
+[[package]]
+name = "ticad-collab"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3733,6 +3802,16 @@ dependencies = [
  "ticad-platform",
  "ticad-sexpr",
  "uuid",
+]
+
+[[package]]
+name = "ticad-doc"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-model",
+ "ticad-project",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3782,12 +3861,14 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
+ "ticad-plot",
  "ticad-project",
  "ticad-render",
  "ticad-route",
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
  "ticad-testkit",
  "toml",
 ]
@@ -3812,6 +3893,7 @@ dependencies = [
  "ticad-lib",
  "ticad-model",
  "ticad-platform",
+ "ticad-plot",
  "ticad-project",
  "ticad-render",
  "ticad-route",
@@ -3840,6 +3922,16 @@ dependencies = [
  "tiny-skia",
  "toml",
  "toml_edit 0.22.27",
+]
+
+[[package]]
+name = "ticad-fetch"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-fetch",
+ "ticad-platform",
+ "ureq",
 ]
 
 [[package]]
@@ -3884,6 +3976,7 @@ name = "ticad-lib"
 version = "0.3.0"
 dependencies = [
  "rayon",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-model",
@@ -3941,6 +4034,22 @@ name = "ticad-platform"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "trash",
+]
+
+[[package]]
+name = "ticad-plot"
+version = "0.3.0"
+dependencies = [
+ "rayon",
+ "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
+ "ticad-fab",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
+ "toml",
 ]
 
 [[package]]
@@ -4038,6 +4147,7 @@ dependencies = [
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",
+ "toml",
 ]
 
 [[package]]
@@ -4344,6 +4454,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
 dependencies = [
  "once_cell",
+]
+
+[[package]]
+name = "trash"
+version = "5.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1720ba5e47e99caccf9c4ffa27fff6721ef3739be724bca9f1cff22e6a4e79"
+dependencies = [
+ "jiff",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "urlencoding",
+ "windows",
 ]
 
 [[package]]

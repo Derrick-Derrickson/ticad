@@ -910,7 +910,10 @@ pub fn replay_journal_on_session(
                 let board = ticad_model::read::board_from_tree(&tree, Some(board_path)).map_err(
                     |e| JournalReplayError::Journal(JournalError::Replay(e.to_string())),
                 )?;
-                session.replace_board_undoable("Recovered board", board);
+                if !session.replace_board_undoable("Recovered board", board) {
+                    let why = ticad_core::SessionError(ticad_core::READ_ONLY_REASON.into());
+                    return Err(JournalReplayError::Session(why));
+                }
                 commits_replayed += 1;
                 last_timestamp_ms = Some(timestamp_ms);
             }

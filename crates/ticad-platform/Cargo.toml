@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[dependencies]
+# The desktop trash of each platform (T3.089): library deletes can be undone there.
+trash = "5"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

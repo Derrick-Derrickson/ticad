@@ -1,0 +1,12 @@
+[package]
+name = "ticad-collab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-core = { path = "../ticad-core" }
+ticad-model = { path = "../ticad-model" }
+
+[dev-dependencies]
+ticad-sexpr = { path = "../ticad-sexpr" }

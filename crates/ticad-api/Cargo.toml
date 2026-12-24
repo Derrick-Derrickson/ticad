@@ -1,0 +1,13 @@
+[package]
+name = "ticad-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ticad-dsl = { path = "../ticad-dsl" }
+ticad-edit = { path = "../ticad-edit" }
+ticad-engine = { path = "../ticad-engine" }
+base64 = "0.22"
+getrandom = "0.3"
+serde_json = "1"
