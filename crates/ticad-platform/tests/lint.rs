@@ -98,6 +98,30 @@ fn platform_lint_finds_fixture_violation() {
 /// The targets the headless crates must keep compiling for.
 const OTHER_TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"];
 
+/// Whether the compiler cargo will use has the standard library of `target`. Asked before cargo
+/// runs, because cargo fetches and builds for a target before it finds the library missing.
+fn std_installed(target: &str) -> bool {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let out = Command::new(rustc).args(["--print", "target-libdir", "--target", target]).output().expect("rustc");
+    let libdir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    out.status.success()
+        && std::fs::read_dir(libdir).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("libcore-") && name.ends_with(".rlib")
+            })
+        })
+}
+
+/// Removes its directory when dropped, so a failed assertion leaves nothing behind.
+struct RemoveDir(PathBuf);
+
+impl Drop for RemoveDir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
 // `cargo check` of everything but the windowed crates. A check never links, so the C and C++
 // code that some dependencies compile in their build scripts is replaced by a stand-in compiler
 // that only creates the files it was asked for. CI's `portability` job runs the same check on
@@ -109,12 +133,26 @@ fn headless_crates_check_for_other_targets() {
     for target in OTHER_TARGETS {
         assert!(ci.contains(&format!("target: {target}")), "CI does not check {target}");
     }
+    let installed: Vec<&str> = OTHER_TARGETS
+        .into_iter()
+        .filter(|target| {
+            let found = std_installed(target);
+            if !found {
+                eprintln!("skipped {target}: not installed (rustup target add {target})");
+            }
+            found
+        })
+        .collect();
+    if installed.is_empty() {
+        return;
+    }
     if Command::new("sh").args(["-c", ":"]).status().map_or(true, |s| !s.success()) {
         eprintln!("skipped: the stand-in C compiler needs sh");
         return;
     }
     let dir = std::env::temp_dir().join(format!("ticad_cross_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    let _remove = RemoveDir(dir.clone());
     let stub = dir.join("cc.sh");
     std::fs::write(
         &stub,
@@ -123,11 +161,12 @@ fn headless_crates_check_for_other_targets() {
     )
     .unwrap();
     let tool = format!("sh {}", stub.display());
-    for target in OTHER_TARGETS {
+    for target in installed {
         let mut cargo = Command::new("cargo");
         cargo
             .current_dir(root())
-            .args(["check", "--workspace", "--exclude", "ticad", "--exclude", "ticad-ui", "--target", target])
+            // Offline: a test never downloads crates.
+            .args(["check", "--offline", "--workspace", "--exclude", "ticad", "--exclude", "ticad-ui", "--target", target])
             // Its own target directory, so the stand-in's empty libraries are never linked.
             .env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("other-targets"));
         for var in ["CC", "CXX", "AR"] {
@@ -135,13 +174,13 @@ fn headless_crates_check_for_other_targets() {
         }
         let out = cargo.output().expect("cargo");
         let err = String::from_utf8_lossy(&out.stderr);
-        if !out.status.success() && err.contains("target may not be installed") {
-            eprintln!("skipped {target}: not installed (rustup target add {target})");
+        // A dependency of this target only that was never fetched: cargo names `--offline`.
+        if !out.status.success() && err.contains("--offline") {
+            eprintln!("skipped {target}: a dependency is not downloaded (cargo fetch --target {target}):\n{err}");
             continue;
         }
         assert!(out.status.success(), "cargo check for {target} failed:\n{err}");
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]

@@ -85,6 +85,7 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
 
 /// Where an installed KiCad keeps its footprint libraries by default (not checked for existence).
 pub fn kicad_footprint_dir() -> PathBuf {
+    // The Windows directory is named after the version: 10.0, the one this release targets.
     if cfg!(windows) {
         env_dir("ProgramFiles")
             .unwrap_or_else(|| r"C:\Program Files".into())
