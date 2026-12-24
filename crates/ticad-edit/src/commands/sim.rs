@@ -33,6 +33,11 @@ fn num(p: &Params, key: &str) -> f64 {
     p.num(key).unwrap_or_default()
 }
 
+/// A value that only removal may leave out; `what` names it in the error.
+fn given(p: &Params, key: &str, what: &str) -> Result<f64, SetupError> {
+    p.num(key).ok_or_else(|| SetupError(format!("{what} is required unless pad is none")))
+}
+
 fn return_arg(p: &Params) -> Option<&str> {
     Some(arg(p, "return")).filter(|t| !t.is_empty())
 }
@@ -48,14 +53,16 @@ fn source(s: &mut SimSetup, b: &Board, p: &Params) -> Result<(), SetupError> {
     if arg(p, "pad") == NONE {
         return s.remove_source(arg(p, "name"));
     }
-    s.set_source(b, arg(p, "name"), arg(p, "pad"), return_arg(p), num(p, "voltage"))
+    let voltage = given(p, "voltage", "a voltage")?;
+    s.set_source(b, arg(p, "name"), arg(p, "pad"), return_arg(p), voltage)
 }
 
 fn sink(s: &mut SimSetup, b: &Board, p: &Params) -> Result<(), SetupError> {
     if arg(p, "pad") == NONE {
         return s.remove_sink(arg(p, "name"));
     }
-    s.set_sink(b, arg(p, "name"), arg(p, "pad"), return_arg(p), num(p, "current"))
+    let current = given(p, "current", "a current")?;
+    s.set_sink(b, arg(p, "name"), arg(p, "pad"), return_arg(p), current)
 }
 
 fn model(s: &mut SimSetup, b: &Board, p: &Params) -> Result<(), SetupError> {
@@ -93,7 +100,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Set Simulation Source",
             "Set or remove a named DC source on a pad, stored with the design.",
             "sim.set_source VIN U1.1 5",
-            vec![text("name"), pad(), ParamSpec::optional("voltage", ParamType::Num, Value::Num(0.0)).doc("Volts."), back()],
+            vec![text("name"), pad(), ParamSpec::optional_keep("voltage", ParamType::Num).doc("Volts; required unless pad is none."), back()],
             source,
         ),
         (
@@ -101,7 +108,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             "Set Simulation Sink",
             "Set or remove a named DC load on a pad, stored with the design.",
             "sim.set_sink LOAD U1.1 0.1",
-            vec![text("name"), pad(), ParamSpec::optional("current", ParamType::Num, Value::Num(0.0)).doc("Amperes."), back()],
+            vec![text("name"), pad(), ParamSpec::optional_keep("current", ParamType::Num).doc("Amperes; required unless pad is none."), back()],
             sink,
         ),
         (

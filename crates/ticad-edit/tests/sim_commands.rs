@@ -41,7 +41,7 @@ fn sim_commands_store_their_arguments_with_the_design() {
         let r = exec_line(&mut e, line).expect("a command").reply;
         assert!(!r.is_error, "{line}: {}", r.text);
     }
-    for line in ["sim.set_port P3 U1.9", "sim.set_source V2 U1.1", "sim.set_current NOPE 1", "sim.set_sink NONE none"] {
+    for line in ["sim.set_port P3 U1.9", "sim.set_source V2 U1.1", "sim.set_sink L2 U1.1", "sim.set_current NOPE 1", "sim.set_sink NONE none"] {
         assert!(exec_line(&mut e, line).expect("a command").reply.is_error, "{line} was accepted");
     }
     e.save(None).unwrap();
