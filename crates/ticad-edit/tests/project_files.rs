@@ -32,6 +32,7 @@ impl Project {
     }
 }
 
+// req: REQ_UI_238
 #[test]
 fn project_files_same_through_tl_and_mcp() {
     let p = Project::new("parity");
