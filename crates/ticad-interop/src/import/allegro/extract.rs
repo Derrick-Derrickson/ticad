@@ -233,7 +233,8 @@ impl Builder {
     }
 
     /// The symbol a row of the symbol view belongs to. A row without a reference designator
-    /// goes to the instance of its symbol nearest to `near`.
+    /// goes to the instance of its symbol nearest to `near`, or, once [`MAX_NEAREST_STEPS`]
+    /// comparisons are used up, to the first instance, without a report (see [`AllegroBoard`]).
     fn owner(&mut self, row: &Row, near: Point) -> Option<usize> {
         let refdes = row.get("REFDES");
         if !refdes.is_empty() {

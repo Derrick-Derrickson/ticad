@@ -127,10 +127,12 @@ fn release_string(data: &[u8]) -> String {
 
 /// Read a board, binary or extract.
 pub fn read_board(data: &[u8]) -> Result<AllegroBoard, AllegroError> {
+    // The format first, so that a large board of an unsupported version is reported as such.
+    let format = detect_format(data)?;
     if data.len() > MAX_FILE_BYTES {
         return Err(AllegroError::Corrupt { offset: 0, what: "file is larger than 1 GiB".into() });
     }
-    match detect_format(data)? {
+    match format {
         SourceFormat::AsciiExtract => extract::read(data),
         SourceFormat::Binary { version, magic } => {
             let db = Db::parse(data, version)?;

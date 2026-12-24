@@ -8,7 +8,7 @@ use ticad_interop::import::allegro::{
 };
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/allegro").join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/import/allegro").join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 

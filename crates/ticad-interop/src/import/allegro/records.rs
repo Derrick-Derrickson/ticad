@@ -19,6 +19,9 @@ pub struct Point {
 }
 
 /// A binary format version, told apart by the file's magic number.
+///
+/// No sample board of 16.0 to 16.5 or of 18.0 was available: [`Version::V160`], [`Version::V162`],
+/// [`Version::V164`], [`Version::V165`] and [`Version::V180`] are untested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Version {
     V160,
@@ -232,6 +235,10 @@ pub struct ConstraintSet {
 }
 
 /// Everything read from one board.
+///
+/// An extract's symbol row with no reference designator goes to the nearest instance of its symbol.
+/// The comparisons this takes are bounded; past the bound such a row goes to the first instance,
+/// and nothing here says that it did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AllegroBoard {
     pub format: SourceFormat,
