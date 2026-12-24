@@ -75,7 +75,9 @@ pub struct BoardDiff {
     /// The list is sorted by section, kind, name, and location.
     pub entries: Vec<DiffEntry>,
     /// This is true when the zone fills differ, or when copper, the board outline, the board
-    /// setup, a net class, or a custom rule changed. The comparison never lists fills as entries.
+    /// setup, a net class, or a custom rule changed. A change of a lock, or of footprint data
+    /// outside copper and the board outline, does not set it. The comparison never lists fills
+    /// as entries.
     pub refill_needed: bool,
 }
 
@@ -529,7 +531,7 @@ impl<'a> Cx<'a> {
             }
             let props = self.footprint_props(x, y);
             if !props.is_empty() {
-                self.refill = true;
+                self.refill = self.refill || self.footprint_affects_fill(x, y);
             }
             self.changed("footprint", y.reference.clone(), y.pos, &x.uuid, &y.uuid, props);
         }
@@ -539,6 +541,46 @@ impl<'a> Cx<'a> {
         self.footprint_pairs = m.pairs;
         self.footprints_removed = m.removed;
         self.footprints_added = m.added;
+    }
+
+    /// This method tells whether a changed footprint differs in data that a zone fill can use.
+    /// It compares copies without the graphics, fields, and barcodes outside copper and the
+    /// board outline, and without the text data and the assembly data.
+    fn footprint_affects_fill(&mut self, x: &Footprint, y: &Footprint) -> bool {
+        let (mut x, mut y) = (x.clone(), y.clone());
+        for f in [&mut x, &mut y] {
+            let private = &f.private_layers;
+            f.graphics.retain(|g| affects_fill(g.layer) && !private.contains(&g.layer));
+            f.fields.retain(|v| v.visible && affects_fill(v.layer));
+            f.barcodes.retain(|c| affects_fill(c.layer));
+        }
+        // Copper text can show the reference or the value.
+        let shows = |name: &str| {
+            [&x, &y].iter().any(|f| {
+                f.fields.iter().any(|v| v.name == name)
+                    || f.graphics.iter().any(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text.contains("${")))
+            })
+        };
+        let (reference, value) = (shows("Reference"), shows("Value"));
+        if !reference {
+            y.reference.clone_from(&x.reference);
+        }
+        if !value {
+            y.value.clone_from(&x.value);
+        }
+        y.locked = x.locked;
+        y.lib_id.clone_from(&x.lib_id);
+        y.attrs.clone_from(&x.attrs);
+        y.heights.clone_from(&x.heights);
+        y.mask_paste.clone_from(&x.mask_paste);
+        y.private_layers.clone_from(&x.private_layers);
+        y.description.clone_from(&x.description);
+        y.keywords.clone_from(&x.keywords);
+        y.datasheet.clone_from(&x.datasheet);
+        y.sheet_path.clone_from(&x.sheet_path);
+        y.symbol_path.clone_from(&x.symbol_path);
+        // The lock set of the board can still report a lock.
+        self.footprint_props(&x, &y).iter().any(|p| p.name != "Locked")
     }
 
     fn footprint_props(&mut self, x: &Footprint, y: &Footprint) -> Vec<PropDiff> {
@@ -739,7 +781,7 @@ impl<'a> Cx<'a> {
             if props.is_empty() && p != q {
                 props.push(opaque("Geometry"));
             }
-            self.refill |= !props.is_empty();
+            self.refill |= more_than_lock(&props);
             let name = self.net_name(q.net).to_owned();
             self.changed("track", name, centre_of(track_bbox(y)), &x.uuid, &y.uuid, props);
         }
@@ -772,7 +814,7 @@ impl<'a> Cx<'a> {
             if props.is_empty() && p != q {
                 props.push(opaque("Other"));
             }
-            self.refill |= !props.is_empty();
+            self.refill |= more_than_lock(&props);
             let name = self.net_name(q.net).to_owned();
             self.changed("via", name, y.pos, &x.uuid, &y.uuid, props);
         }
@@ -808,7 +850,7 @@ impl<'a> Cx<'a> {
             self.table(&p, &q, "", &mut props);
             field(&mut props, "Geometry", &p.geom, &q.geom, debug);
             self.lock(&x.uuid, &y.uuid, &mut props);
-            self.refill |= !props.is_empty() && (affects_fill(x.layer) || affects_fill(y.layer));
+            self.refill |= more_than_lock(&props) && (affects_fill(x.layer) || affects_fill(y.layer));
             self.changed("graphic", y.layer.name(), centre_of(graphic_bbox(y)), &x.uuid, &y.uuid, props);
         }
     }
@@ -851,7 +893,7 @@ impl<'a> Cx<'a> {
             if props.is_empty() && p != q {
                 props.push(opaque("Other"));
             }
-            self.refill |= !props.is_empty();
+            self.refill |= more_than_lock(&props);
             self.changed("zone", y.name.clone(), centre_of(ring_bbox(y.outline.iter().flatten())), ua, ub, props);
         }
     }
@@ -1266,6 +1308,11 @@ impl<'a> Cx<'a> {
             self.named_rules(kind, json(kind, x), json(kind, y), |_, _| Vec::new());
         }
     }
+}
+
+/// This function tells whether an object differs in more than its lock.
+fn more_than_lock(props: &[PropDiff]) -> bool {
+    props.iter().any(|p| p.name != "Locked")
 }
 
 /// This function tells whether a change on the layer can change a zone fill.

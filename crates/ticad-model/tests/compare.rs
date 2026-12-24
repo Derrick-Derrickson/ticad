@@ -357,3 +357,33 @@ fn compare_ignores_the_angle_of_a_library_attribute_and_flags_rule_changes_for_r
     Arc::make_mut(&mut b.rules).min_clearance += 50_000;
     assert!(compare(&a, &b).refill_needed);
 }
+
+#[test]
+fn compare_needs_no_refill_after_a_value_or_lock_change() {
+    let a = pic();
+
+    let mut b = a.clone();
+    footprint(&mut b, "R2").value = "4K7".to_owned();
+    let d = compare(&a, &b);
+    assert_eq!(
+        rows(&d),
+        vec![
+            row(Section::Object, Change::Changed, "footprint", "R2", &["Value"]),
+            row(Section::Component, Change::Changed, "component", "R2", &["Value"]),
+        ]
+    );
+    assert!(!d.refill_needed);
+
+    let mut b = a.clone();
+    let id = b.tracks.iter_ids().next().unwrap().0;
+    b.tracks.get_mut(id).unwrap().locked ^= true;
+    footprint(&mut b, "R2").locked ^= true;
+    let d = compare(&a, &b);
+    assert_eq!(d.entries.len(), 2, "{:?}", d.entries);
+    assert!(d.entries.iter().all(|e| e.props.len() == 1 && e.props[0].name == "Locked"), "{:?}", d.entries);
+    assert!(!d.refill_needed);
+
+    let mut b = a.clone();
+    translate(footprint(&mut b, "R2"), Point::new(1_000_000, 0));
+    assert!(compare(&a, &b).refill_needed);
+}
