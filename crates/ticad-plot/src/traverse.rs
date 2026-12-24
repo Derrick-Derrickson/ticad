@@ -21,7 +21,8 @@ const ARC_ERR: f64 = 2_000.0;
 /// Stroke width of dimension and leader lines and text, which the model does not store.
 const ANNOTATION_WIDTH: Nm = 150_000;
 
-/// The layers a plot of `board` draws, one page each.
+/// The layers a plot of `board` draws, one page each. A plot is a fabrication output, so the
+/// review markup layer is never one of them, even when named.
 pub fn plot_layers<A: PlotAppearance + ?Sized>(board: &Board, appearance: &A, options: &PlotOptions) -> Vec<LayerId> {
     let mut out = Vec::new();
     match &options.layers {
@@ -42,6 +43,7 @@ pub fn plot_layers<A: PlotAppearance + ?Sized>(board: &Board, appearance: &A, op
             }
         }
     }
+    out.retain(|&l| !board.is_review_markup(l));
     out
 }
 
