@@ -144,6 +144,28 @@ fn hand_counted_board() {
     let drawn = statistics(&board, Some(&["e2".to_string()]));
     assert_rows(&drawn, "Board", &[("Width", "10.1000"), ("Height", "5.1000")]);
 
+    // A stored zone fill around the via: 8 x 8 mm with a 2 x 2 mm cut-out, the cut-out joined to
+    // the outline by a slit as KiCad stores it. The cut-out is not copper.
+    let zoned = format!(
+        "{}  (zone (net 3) (net_name \"GND\") (layer \"B.Cu\") (uuid \"z1\")
+    (polygon (pts (xy 26 16) (xy 34 16) (xy 34 24) (xy 26 24)))
+    (filled_polygon (layer \"B.Cu\") (pts (xy 26 16) (xy 34 16) (xy 34 24) (xy 26 24)
+      (xy 26 19) (xy 29 19) (xy 29 21) (xy 31 21) (xy 31 19) (xy 29 19) (xy 26 19))))\n)\n",
+        BOARD.trim_end().strip_suffix(')').unwrap()
+    );
+    std::fs::write(dir.0.join("zoned.kicad_pcb"), zoned).unwrap();
+    let (zoned, _) = ticad_model::load(dir.0.join("zoned.kicad_pcb")).unwrap();
+    let filled = statistics(&zoned, None);
+    assert_area(&filled, "F.Cu", f_cu);
+    assert_area(&filled, "B.Cu", b_cu + 60.0);
+    assert_area(&filled, "Total", f_cu + b_cu + 60.0);
+    let zone_only = statistics(&zoned, Some(&["z1".to_string()]));
+    assert_area(&zone_only, "F.Cu", 0.0);
+    assert_area(&zone_only, "B.Cu", 60.0);
+    assert_area(&zone_only, "Total", 60.0);
+    assert_rows(&zone_only, "Nets", &[("Total", "1")]);
+    assert_rows(&zone_only, "Board", &[("Width", "8.0000"), ("Height", "8.0000")]);
+
     // Identical at every thread count.
     for threads in [1, 8] {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
@@ -179,6 +201,10 @@ print(f"Holes|Total|{len(vias) + sum(p.HasHole() for p in pads)}")
 widths = [t.GetWidth() for t in tracks if t.Type() != pcbnew.PCB_VIA_T]
 if widths:
     print(f"Minimum used|Track width|{min(widths) / 1e6:.4f}")
+# The box of the board edges, line widths included, in nm.
+edges = b.GetBoardEdgesBoundingBox()
+print(f"Edges|Width|{edges.GetWidth()}")
+print(f"Edges|Height|{edges.GetHeight()}")
 "#;
 
 fn corpus_boards() {
@@ -215,6 +241,10 @@ fn corpus_boards() {
         for line in String::from_utf8(out.stdout).unwrap().lines().filter(|l| l.contains('|')) {
             let mut f = line.split('|');
             let (section, item, value) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+            if section == "Edges" {
+                assert_outline_size(&r, item, value.parse().unwrap(), rel);
+                continue;
+            }
             assert_eq!(r.value(section, item), Some(value), "{rel}: {section} / {item} differs from KiCad");
         }
     }
@@ -232,13 +262,17 @@ fn check_against_file(board: &Board, file: &str, r: &Report, rel: &str) {
     assert_eq!(count("Pads", "Total"), pads, "{rel}: pads");
     assert_eq!(count("Vias", "Total"), vias, "{rel}: vias");
     assert_eq!(count("Holes", "Total"), vias + holes, "{rel}: holes");
-    let (w, h) = (r.value("Board", "Width").unwrap(), r.value("Board", "Height").unwrap());
     let bb = board.bbox();
-    // The outline's centre line lies inside the stroked outline's box, by one line width.
-    for (got, stroked) in [(w, bb.width()), (h, bb.height())] {
-        let diff = stroked as f64 / 1e6 - got.parse::<f64>().unwrap();
-        assert!((-0.001..=0.5).contains(&diff), "{rel}: outline size {got} against {stroked}");
-    }
+    assert_outline_size(r, "Width", bb.width(), rel);
+    assert_outline_size(r, "Height", bb.height(), rel);
+}
+
+/// The report's outline width or height against that of the stroked outline's box, in nm. The
+/// outline's centre line lies inside that box, by one line width.
+fn assert_outline_size(r: &Report, item: &str, stroked: i64, rel: &str) {
+    let got = r.value("Board", item).unwrap();
+    let diff = stroked as f64 / 1e6 - got.parse::<f64>().unwrap();
+    assert!((-0.001..=0.5).contains(&diff), "{rel}: outline {item} {got} against {stroked}");
 }
 
 // req: REQ_RUL_181
@@ -318,6 +352,15 @@ fn req_rul_182_statistics_export_to_file() {
     assert_eq!(sink.files()[0].bytes, body.as_bytes());
     let footprints = run(&mut eng, &[("kind", "footprints"), ("format", "csv")]);
     assert!(footprints.text.lines().map(csv_fields).any(|f| f[1] == "CONN, 2"), "{}", footprints.text);
+
+    // Unrouted lengths have four decimals in the rows; the text keeps the reply's two.
+    let unrouted = run(&mut eng, &[("kind", "unrouted"), ("format", "csv")]);
+    assert!(unrouted.text.lines().map(csv_fields).any(|f| f == ["A", "J1.1@20,10", "R1.1@9,10", "11.0000"]), "{}", unrouted.text);
+    let unrouted = run(&mut eng, &[("kind", "unrouted"), ("format", "json")]);
+    let json: serde_json::Value = serde_json::from_str(&unrouted.text).unwrap();
+    assert!(json["rows"].as_array().unwrap().contains(&serde_json::json!(["A", "J1.1@20,10", "R1.1@9,10", "11.0000"])), "{}", unrouted.text);
+    let unrouted = run(&mut eng, &[("kind", "unrouted")]);
+    assert!(unrouted.text.contains("(11.00 mm)"), "{}", unrouted.text);
 
     // The selection scope needs a selection.
     let r = run(&mut eng, &[("kind", "statistics"), ("scope", "selection")]);

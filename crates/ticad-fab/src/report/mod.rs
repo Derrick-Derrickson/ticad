@@ -297,7 +297,8 @@ pub fn unrouted(board: &Board, ratsnest: &[RatsnestEdge], limit: usize) -> Repor
         let net = board.net_name(e.net);
         let length = format!("{:.2}", e.length / 1e6);
         let _ = writeln!(o, "[{net}] {first} -> {second} ({length} mm)");
-        rows.push(vec![net.to_owned(), first, second, length]);
+        // The reply keeps its two decimals; the row has the four of UIG-126.
+        rows.push(vec![net.to_owned(), first, second, format!("{:.4}", e.length / 1e6)]);
     }
     if ratsnest.len() > limit {
         let _ = writeln!(o, "... {} more", ratsnest.len() - limit);
