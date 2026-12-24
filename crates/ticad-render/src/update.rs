@@ -44,15 +44,25 @@ pub fn dirty_scene_layers(changes: &ChangeSet) -> Option<BTreeSet<SceneLayer>> {
 
     let mut touches_holes = false;
     let mut touches_zone = false;
+    let mut touches_bonds = false;
     for r in changes.added.iter().chain(&changes.removed).chain(&changes.modified) {
         match r.kind {
-            ItemKind::Via | ItemKind::Pad | ItemKind::Footprint => touches_holes = true,
+            ItemKind::Via => touches_holes = true,
+            // A wire bond follows its pads.
+            ItemKind::Pad | ItemKind::Footprint => {
+                touches_holes = true;
+                touches_bonds = true;
+            }
             ItemKind::Zone => touches_zone = true,
+            ItemKind::WireBond => touches_bonds = true,
             _ => {}
         }
     }
     if touches_holes {
         dirty.insert(SceneLayer::Holes);
+    }
+    if touches_bonds {
+        dirty.insert(SceneLayer::WireBonds);
     }
     if touches_zone {
         for &layer in layer_areas.keys() {

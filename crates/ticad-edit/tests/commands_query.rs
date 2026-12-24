@@ -319,7 +319,26 @@ fn view_options(e: &mut Engine, r: &Registry, net: &str) {
 
 #[test]
 fn commands_query_make_no_commit() {
-    let (mut e, r) = setup();
+    // The board is a temp copy with a project library table beside it, for lib.footprint_copy.
+    let project = std::env::temp_dir().join(format!("ticad_cq_project_{}", std::process::id()));
+    struct TempProject(std::path::PathBuf);
+    impl Drop for TempProject {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(project.join("cq.pretty")).unwrap();
+    let _project_guard = TempProject(project.clone());
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer");
+    for file in ["pic_programmer.kicad_pcb", "pic_programmer.kicad_pro"] {
+        std::fs::write(project.join(file), std::fs::read(source.join(file)).unwrap()).unwrap();
+    }
+    std::fs::write(project.join("fp-lib-table"), "(fp_lib_table (lib (name cq) (type KiCad) (uri ${KIPRJMOD}/cq.pretty)))\n").unwrap();
+    std::fs::write(project.join("cq.pretty/Part.kicad_mod"), "(footprint \"Part\" (layer \"F.Cu\"))\n").unwrap();
+    let mut e = Engine::new();
+    e.open(&project.join("pic_programmer.kicad_pcb")).unwrap();
+    let r = ticad_edit::commands::registry();
     let (obj_a, obj_b) = {
         let b = e.board().unwrap();
         (b.footprints[0].uuid.clone(), b.tracks[0].uuid.clone())
@@ -728,8 +747,10 @@ fn commands_query_make_no_commit() {
         ),
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
+        ("plot.layers", Params::new()),
         ("lib.table_list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
+        ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
@@ -763,6 +784,9 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("calc.track_current", Params::new().text("current", "1")),
+        ("calc.fusing_current", Params::new().text("width", "1mm")),
+        ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
         ("help.tour", Params::new()),
         ("help.tour_skip", Params::new()),
     ];
