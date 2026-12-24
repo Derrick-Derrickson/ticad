@@ -952,8 +952,7 @@ fn describe_item(
         Some(Item::Pad(p)) => {
             let fp_ref = board
                 .footprints
-                .iter()
-                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .nth(id.index as usize)
                 .map(|fp| fp.reference.as_str())
                 .unwrap_or("");
             let n = net_name(board, p.net);
