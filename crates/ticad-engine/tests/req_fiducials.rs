@@ -93,8 +93,15 @@ fn req_brd_214_fiducial_has_mask_opening_and_rule_area() {
         assert!(area.layers.contains(LayerId::F_CU) && !area.layers.contains(LayerId::B_CU));
         assert!(area.forbids.track && area.forbids.via && area.forbids.zone);
         assert!(!area.forbids.pad && !area.forbids.footprint);
-        // The area covers the whole opening.
-        assert!(area.outline[0].iter().all(|v| ((v.x - mm_f64(5.0)) as f64).hypot((v.y - mm_f64(5.0)) as f64) >= 1e6));
+        // The area covers the whole opening and no more, around each fiducial's own centre.
+        for (reference, x) in [("FID1", 5.0), ("FID2", 55.0)] {
+            let zone = &footprint(b, reference).zones[0].uuid;
+            let outline = b.areas().into_iter().find(|a| a.uuid == *zone).unwrap().outline;
+            assert!(
+                outline[0].iter().all(|v| (1e6..=1.01e6).contains(&((v.x - mm_f64(x)) as f64).hypot((v.y - mm_f64(5.0)) as f64))),
+                "{reference}: {outline:?}"
+            );
+        }
         // The fiducial does not violate its own keep-out. (A bare pad does get the warning that
         // it has no paste opening, which is intended: a fiducial is not soldered.)
         let own = f.pads[0].uuid.clone();
