@@ -170,7 +170,7 @@ fn auto_opts(o: &FinishOptions) -> AutoOptions {
 
 /// The auto-router options for a connection of `net`: a net whose corner style is 90 degrees is
 /// routed on the orthogonal directions only (REQ_RUL_143).
-fn auto_opts_for(o: &FinishOptions, b: &Board, rules: &[StoredRule], net: NetId) -> AutoOptions {
+pub(crate) fn auto_opts_for(o: &FinishOptions, b: &Board, rules: &[StoredRule], net: NetId) -> AutoOptions {
     AutoOptions { orthogonal: stored::corner_style(rules, b, net) == Some(CornerStyle::Deg90), ..auto_opts(o) }
 }
 
@@ -334,15 +334,19 @@ fn begin(b: &Board, idx: &CopperIndex, net: NetId, start: &(Option<String>, Poin
 
 /// Route connection `e` with the walkaround router (either direction, any start layer).
 fn route_edge(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, rules: &[StoredRule]) -> Result<Route, String> {
+    route_edge_with(b, idx, e, &auto_opts_for(o, b, rules, e.net))
+}
+
+/// [`route_edge`] with the auto-router options given.
+pub(crate) fn route_edge_with(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, ao: &AutoOptions) -> Result<Route, String> {
     let mut last = "no start layer".to_owned();
-    let ao = auto_opts_for(o, b, rules, e.net);
     // Both directions: the search window and the cleared end areas make it asymmetric.
     for (from, at, to, tat) in [(e.a_item, e.a, e.b_item, e.b), (e.b_item, e.b, e.a_item, e.a)] {
         let tl = target_layers(idx, to);
         let allowed = ao.track_layers(b);
         for s in starts(b, idx, from, at).into_iter().filter(|s| allowed.contains(&s.2)) {
             let Some(mut r) = begin(b, idx, e.net, &s) else { continue };
-            match auto::autoroute(b, idx, &mut r, tat, tl, &ao) {
+            match auto::autoroute(b, idx, &mut r, tat, tl, ao) {
                 Ok(_) => return Ok(r),
                 Err(why) => last = why,
             }
@@ -699,6 +703,11 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         let mut edges: Vec<RatsnestEdge> = ticad_conn::ratsnest(&work).into_iter().filter(|x| ripped_nets.contains(&x.net) && !given_up.contains(&key(x))).collect();
         order(&mut edges, &work, rules);
         let Some(x) = edges.into_iter().next() else { break };
+        // A re-route that joins nothing leaves a new missing connection, so only the clock ends
+        // this loop then. The attempt is given up whole.
+        if Instant::now() > deadline {
+            return Err("time budget used up".into());
+        }
         let idx3 = CopperIndex::build(&work);
         match route_edge(&work, &idx3, &x, o, rules) {
             Ok(mut r) => {

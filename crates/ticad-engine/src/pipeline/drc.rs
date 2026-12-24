@@ -20,7 +20,7 @@ use ticad_core::snapshot::{Part, Snapshot};
 use ticad_core::ChangeSet;
 use ticad_geom::par::TaskCtx as _;
 use ticad_geom::{ItemIndex, ItemRef};
-use ticad_gpu::CapsuleBroadphase;
+use ticad_gpu::{CapsuleBroadphase, Dispatch};
 use ticad_model::{Board, Nm, Point, Rect};
 
 /// The key of the DRC stage, under which its result is published in the snapshot.
@@ -148,9 +148,21 @@ pub(crate) struct DrcShared {
     epoch: AtomicU64,
     last: Mutex<Option<Arc<DrcOut>>>,
     markers: Mutex<crate::markers::MarkerStore>,
+    /// Where the online stage's copper search runs, once the engine has built a device pool.
+    dispatch: Mutex<Option<Arc<Dispatch>>>,
 }
 
 impl DrcShared {
+    /// The dispatch table the online stage uses from now on (`None`: the CPU).
+    pub(crate) fn set_dispatch(&self, dispatch: Option<Arc<Dispatch>>) {
+        *self.dispatch.lock().unwrap() = dispatch;
+    }
+
+    /// The online stage's dispatch table: a CPU-only one until the engine set one.
+    fn dispatch(&self) -> Arc<Dispatch> {
+        self.dispatch.lock().unwrap().clone().unwrap_or_else(|| Arc::new(Dispatch::new(None)))
+    }
+
     /// Update the marker store for a DRC run and return the new snapshot-ready store.
     pub(crate) fn update_markers(
         &self,
@@ -284,7 +296,7 @@ impl Stage for DrcStage {
             _ => (Scope::Board, NetScope::Board),
         };
         let tasks = ctx.tasks();
-        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, None, &tasks)
+        let out = local_violations(&snap.board, ix.copper(), &bbox, scope, mode, &self.shared.dispatch(), &tasks)
             .and_then(|local| {
                 let mut out = finish(&snap.board, ix.copper(), &conn, &bbox, snap.rev, epoch, mode, None, net_scope, None, None, local, &tasks)?;
                 if tasks.cancelled() {
@@ -361,15 +373,15 @@ fn dirty_rects(dirty: &ChangeSet) -> Option<Vec<Rect>> {
 
 /// Copper and edge violations of `b` in `scope`, or `None` when `task` says the run was
 /// cancelled. An incremental scope keeps the cached violations that touch none of its rectangles
-/// and re-checks the rectangles. `gpu` (a copper search on the GPU) applies to a board or region
-/// check, never to an incremental one.
+/// and re-checks the rectangles. `dispatch` says where the copper search of each check runs, by
+/// how much of the board it covers.
 pub(crate) fn local_violations(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
     bbox: &HashMap<ItemRef, Rect>,
     scope: Scope,
     mode: ticad_drc::DrcMode,
-    gpu: Option<&CapsuleBroadphase>,
+    dispatch: &Dispatch,
     task: &dyn ticad_geom::par::TaskCtx,
 ) -> Option<Vec<Found>> {
     let full = |region: Option<Rect>| {
@@ -377,7 +389,7 @@ pub(crate) fn local_violations(
             return None;
         }
         let opt = ticad_drc::DrcOptions { region, skip_unconnected: false, mode };
-        local_checks(b, idx, &opt, gpu, task)
+        local_checks(b, idx, &opt, dispatch, task)
             .ok()
             .map(|vs| vs.into_iter().map(|v| Found::new(b, bbox, v)).collect())
     };
@@ -392,7 +404,7 @@ pub(crate) fn local_violations(
                     return None;
                 }
                 let o = ticad_drc::DrcOptions { region: Some(*r), skip_unconnected: true, mode };
-                for v in local_checks(b, idx, &o, None, task).ok()? {
+                for v in local_checks(b, idx, &o, dispatch, task).ok()? {
                     let f = Found::new(b, bbox, v);
                     if seen.insert(f.key()) {
                         out.push(f);
@@ -503,12 +515,12 @@ fn local_checks(
     b: &Board,
     idx: &ticad_geom::CopperIndex,
     opt: &ticad_drc::DrcOptions,
-    gpu: Option<&CapsuleBroadphase>,
+    dispatch: &Dispatch,
     task: &dyn ticad_geom::par::TaskCtx,
 ) -> Result<Vec<ticad_drc::Violation>, ticad_geom::par::Cancelled> {
     let cfg = ticad_drc::DrcConfig::from_board(b);
     let drc_ctx = ticad_drc::check::Ctx::new(b, idx, opt)
-        .with_gpu(gpu)
+        .with_dispatch(Some(dispatch))
         .with_task(task);
     let reg = ticad_drc::check::Registry::default_checks();
     let mut out = Vec::new();
@@ -697,8 +709,8 @@ pub(crate) struct Check {
     pub(crate) from: Option<(Arc<DrcOut>, Vec<Rect>)>,
     /// The rules epoch at capture time; the result is only cached while it is still current.
     pub(crate) epoch: u64,
-    /// Copper search on the GPU (a full check on a large board, or when asked for).
-    pub(crate) search: Option<Arc<CapsuleBroadphase>>,
+    /// Where the copper search runs (the GPU for a large board, or when asked for).
+    pub(crate) dispatch: Arc<Dispatch>,
     /// The GPU differential of `TICAD_DRC=both`: the GPU copper search, to compare with the CPU's.
     pub(crate) diff: Option<Arc<CapsuleBroadphase>>,
 }
@@ -725,13 +737,11 @@ impl Check {
             _ => String::new(),
         };
         let incremental = matches!(scope, Scope::Incremental(..));
-        let searching = !incremental && self.search.is_some();
-        if searching {
+        let mode = ticad_drc::DrcMode::Batch;
+        let local = local_violations(b, idx, &bbox, scope, mode, &self.dispatch, task)?;
+        if !incremental && self.dispatch.stats().gpu_runs > 0 {
             note = " | copper search on GPU".into();
         }
-        let mode = ticad_drc::DrcMode::Batch;
-        let gpu = if incremental { None } else { self.search.as_deref() };
-        let local = local_violations(b, idx, &bbox, scope, mode, gpu, task)?;
         if let Some(bp) = &self.diff {
             let opts = ticad_drc::DrcOptions { region: self.region, skip_unconnected: false, mode };
             let cpu: BTreeSet<String> = local.iter().filter(|x| matches!(x.kind, "clearance" | "shorting_items" | "tracks_crossing" | "hole_clearance")).map(Found::key).collect();

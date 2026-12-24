@@ -230,6 +230,7 @@ pub const INTERACTIVE_TOOL_IDS: &[&str] = &[
     "select",
     "select.lasso",
     "move",
+    "wire_bond",
     "route",
     "drag",
     "draw",
@@ -261,6 +262,14 @@ fn tool_entry_for_id(id: &str) -> ToolEntry {
             stage: ToolStage::Place,
             binding: Some("M".into()),
             icon: Some("place".into()),
+            command_id: None,
+        },
+        "wire_bond" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-wire-bond", context: "Toolbox wire bond tool name"),
+            stage: ToolStage::Place,
+            binding: None,
+            icon: Some("wire-bond".into()),
             command_id: None,
         },
         "route" => ToolEntry {
@@ -569,7 +578,7 @@ impl MenuChrome {
                 if let Node::Menu { name, children } = node {
                     let label = localized_menu_name(name);
                     let is_settings = name == "Settings";
-                    ui.menu_button(label, |ui| {
+                    let button = ui.menu_button(label, |ui| {
                         self.draw_menu_nodes(
                             ui,
                             children,
@@ -587,6 +596,14 @@ impl MenuChrome {
                             },
                         );
                     });
+                    crate::a11y::label_menu_button(&button.response, button.inner.is_some());
+                    // The toolbox has a `Route` tool, and names are unique in a window (UIG-131).
+                    if name == "Route" {
+                        button.response.accessible_name(crate::tr!(
+                            "menu-route-accessible",
+                            context: "Screen-reader name of the top-level Route menu"
+                        ));
+                    }
                 }
             }
         });
@@ -677,6 +694,7 @@ impl MenuChrome {
                         egui::accesskit::Role::Button,
                         btn_a11y,
                     );
+                    crate::a11y::label_menu_button(&resp.response, resp.inner.is_some());
                 });
             }
         });
