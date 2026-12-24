@@ -657,7 +657,7 @@ fn bench_latency(args: &[String]) {
         let Some(combined) = combine_gui_latency_runs(&runs) else {
             std::process::exit(1)
         };
-        let text = combined.combined.to_text();
+        let text = combined.to_report_text();
         match flag(args, "--report") {
             Some(out) => {
                 if let Err(e) = std::fs::write(&out, &text) {
@@ -764,6 +764,7 @@ fn bench_fps(args: &[String]) {
         zoom_frames,
         prefer_adapter,
         capture_keyframes: false,
+        ..ticad_ui::fps::FpsConfig::default()
     };
     let (res, quiet_summary) = with_quiet_checked(&wait_args, || match ticad_ui::fps::run_tour(std::path::Path::new(board), &cfg) {
         Ok(r) => {

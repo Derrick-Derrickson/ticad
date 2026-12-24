@@ -37,10 +37,58 @@ const CURVE_SAGITTA_RATIO: f64 = 0.14;
 /// Maximum sagitta in millimetres so very long airwires stay tidy.
 const MAX_CURVE_SAGITTA_MM: f64 = 6.0;
 
+/// Identity of the items an in-progress move touches, for [`RatsnestWorkerKey`].
+#[derive(Clone, PartialEq)]
+struct MovingKey {
+    footprints: Vec<String>,
+    track_ends: Vec<(String, TrackEnd)>,
+}
+
+impl MovingKey {
+    fn from_context(ctx: &MoveContext) -> Self {
+        Self {
+            footprints: ctx.footprints.clone(),
+            track_ends: ctx
+                .track_ends
+                .iter()
+                .map(|t| (t.track_uuid.clone(), t.end))
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct RatsnestWorkerKey {
+    rev: u64,
+    board_ptr: usize,
+    conn_ptr: usize,
+    max_lines: usize,
+    settings: RatsnestViewSettings,
+    selection: Vec<String>,
+    /// Which items an in-progress move touches (footprint UUIDs and track ends). The cached
+    /// list hides the airwires of exactly these items, so a move of other items at the same
+    /// revision must not reuse it. The move offset is left out: the list does not depend on it.
+    moving: Option<MovingKey>,
+    center_mm: (u64, u64),
+    size_mm: (u64, u64),
+    px: (u32, u32),
+    layers: Vec<SceneLayer>,
+    ratsnest_opacity: u32,
+}
+
 /// Overlay provider that draws snapshot ratsnest edges.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RatsnestProvider {
     max_lines: usize,
+    worker: std::sync::Arc<crate::overlays::OverlayWorker<RatsnestWorkerKey>>,
+}
+
+impl std::fmt::Debug for RatsnestProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RatsnestProvider")
+            .field("max_lines", &self.max_lines)
+            .finish()
+    }
 }
 
 impl Default for RatsnestProvider {
@@ -54,6 +102,7 @@ impl RatsnestProvider {
     pub fn new() -> Self {
         Self {
             max_lines: DEFAULT_MAX_RATSNEST_LINES,
+            worker: std::sync::Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -65,6 +114,14 @@ impl RatsnestProvider {
 }
 
 impl OverlayProvider for RatsnestProvider {
+    fn set_wake(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        self.worker.set_wake(wake);
+    }
+
+    fn is_pending(&self) -> bool {
+        self.worker.is_pending()
+    }
+
     fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList) {
         if !view.classes.is_visible(ObjectClass::Ratsnest)
             || view.classes.opacity(ObjectClass::Ratsnest) <= 0.0
@@ -83,35 +140,120 @@ impl OverlayProvider for RatsnestProvider {
         };
 
         let board = &snapshot.board;
-        let local_sel = settings
-            .local_only
-            .then(|| LocalSelection::from_board(board, &editor.selection));
-        let moved = editor
-            .move_context()
-            .map(|ctx| MovedItems::from_context(board, &ctx));
-        let mut net_vis_cache: HashMap<NetId, bool> = HashMap::new();
-        let mut emitted = 0usize;
+        if conn.ratsnest.len() <= 2048 {
+            let local_sel = settings
+                .local_only
+                .then(|| LocalSelection::from_board(board, &editor.selection));
+            let moved = editor
+                .move_context()
+                .map(|ctx| MovedItems::from_context(board, &ctx));
+            emit_ratsnest_sync(
+                board,
+                conn,
+                view,
+                &settings,
+                bounds,
+                local_sel.as_ref(),
+                moved.as_ref(),
+                self.max_lines,
+                out,
+                true,
+            );
+            return;
+        }
 
-        for edge in &conn.ratsnest {
-            if emitted >= self.max_lines {
-                break;
-            }
-            if let Some(ref mv) = moved
-                && mv.touches_edge(edge)
-            {
-                continue;
-            }
-            if let Some(ref sel) = local_sel
-                && !sel.matches_edge(edge)
-            {
-                continue;
-            }
-            if !is_net_visible_cached(board, &settings, edge.net, &mut net_vis_cache) {
-                continue;
-            }
-            if emit_ratsnest_edge(board, view, &settings, edge, bounds, out) {
-                emitted += 1;
-            }
+        let move_ctx = editor.move_context();
+        let selection_items = if settings.local_only {
+            editor.selection.items().to_vec()
+        } else {
+            Vec::new()
+        };
+        let key = RatsnestWorkerKey {
+            rev: snapshot.rev,
+            board_ptr: std::sync::Arc::as_ptr(board) as usize,
+            conn_ptr: std::ptr::from_ref(conn) as usize,
+            max_lines: self.max_lines,
+            settings: settings.clone(),
+            selection: selection_items.clone(),
+            moving: move_ctx.as_ref().map(MovingKey::from_context),
+            center_mm: (view.center_mm.0.to_bits(), view.center_mm.1.to_bits()),
+            size_mm: (view.size_mm.0.to_bits(), view.size_mm.1.to_bits()),
+            px: view.px,
+            layers: view.layers.iter().map(|(l, _)| *l).collect(),
+            ratsnest_opacity: view.classes.opacity(ObjectClass::Ratsnest).to_bits(),
+        };
+        let snap_clone = snapshot.clone();
+        let view_clone = view.clone();
+        let selection_clone = editor.selection.clone();
+        let max_lines = self.max_lines;
+        if let Some(cached) = self.worker.get_or_request(key, move || {
+            let Some(conn_ref) = snap_clone.resolved_connectivity() else {
+                return OverlayList::new();
+            };
+            let local_sel = settings
+                .local_only
+                .then(|| LocalSelection::from_board(&snap_clone.board, &selection_clone));
+            let moved = move_ctx
+                .as_ref()
+                .map(|ctx| MovedItems::from_context(&snap_clone.board, ctx));
+            let mut list = OverlayList::new();
+            emit_ratsnest_sync(
+                &snap_clone.board,
+                conn_ref,
+                &view_clone,
+                &settings,
+                bounds,
+                local_sel.as_ref(),
+                moved.as_ref(),
+                max_lines,
+                &mut list,
+                false,
+            );
+            list
+        }) {
+            out.primitives.extend(cached.primitives);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_ratsnest_sync(
+    board: &Board,
+    conn: &ticad_conn::Connectivity,
+    view: &View,
+    settings: &RatsnestViewSettings,
+    bounds: (f64, f64, f64, f64),
+    local_sel: Option<&LocalSelection>,
+    moved: Option<&MovedItems>,
+    max_lines: usize,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) {
+    let mut net_vis_cache: HashMap<NetId, bool> = HashMap::new();
+    let mut emitted = 0usize;
+
+    for edge in &conn.ratsnest {
+        if emitted >= max_lines {
+            break;
+        }
+        if record_ui_visits {
+            crate::latency::record_ui_item_visit(1);
+        }
+        if let Some(mv) = moved
+            && mv.touches_edge(edge)
+        {
+            continue;
+        }
+        if let Some(sel) = local_sel
+            && !sel.matches_edge(edge)
+        {
+            continue;
+        }
+        if !is_net_visible_cached(board, settings, edge.net, &mut net_vis_cache) {
+            continue;
+        }
+        if emit_ratsnest_edge(board, view, settings, edge, bounds, out) {
+            emitted += 1;
         }
     }
 }
@@ -482,4 +624,34 @@ fn curved_points(a: (f64, f64), b: (f64, f64)) -> Vec<(f64, f64)> {
         pts.push((x, y));
     }
     pts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ticad_edit::tool::MovedTrackEnd;
+
+    // Infrastructure test, no requirement (T3.195 review: the ratsnest worker cache is keyed by
+    // which items move, so a move of other items at the same revision rebuilds the list).
+    #[test]
+    fn moving_key_tracks_moved_items_not_offset() {
+        let ctx = |fps: &[&str], track: &str, end: TrackEnd, dx: i64| MoveContext {
+            footprints: fps.iter().map(|s| (*s).to_owned()).collect(),
+            offset: Point::new(dx, 0),
+            track_ends: vec![MovedTrackEnd {
+                track_uuid: track.to_owned(),
+                end,
+                new_pos: Point::new(dx, 0),
+            }],
+        };
+        let a = MovingKey::from_context(&ctx(&["fp-a"], "t-1", TrackEnd::Start, 0));
+        let a_moved_further = MovingKey::from_context(&ctx(&["fp-a"], "t-1", TrackEnd::Start, 5));
+        let b = MovingKey::from_context(&ctx(&["fp-b"], "t-1", TrackEnd::Start, 0));
+        let other_end = MovingKey::from_context(&ctx(&["fp-a"], "t-1", TrackEnd::End, 0));
+        let other_track = MovingKey::from_context(&ctx(&["fp-a"], "t-2", TrackEnd::Start, 0));
+        assert!(a == a_moved_further, "the offset alone must not invalidate the cached list");
+        assert!(a != b, "a move of another footprint must not reuse the cached list");
+        assert!(a != other_end, "a drag of the other track end must not reuse the cached list");
+        assert!(a != other_track, "a drag of another track must not reuse the cached list");
+    }
 }
