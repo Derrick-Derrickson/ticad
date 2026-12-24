@@ -51,12 +51,14 @@ pub struct Snapshot {
     connectivity: Option<Tagged<Arc<Connectivity>>>,
     violations: Option<Tagged<Arc<Vec<Violation>>>>,
     stages: BTreeMap<String, Tagged<Arc<dyn Any + Send + Sync>>>,
+    /// Set on a read-only session: whether undo and redo may move its history.
+    pub(crate) read_only: Option<(bool, bool)>,
 }
 
 impl Snapshot {
     /// A snapshot of revision `rev` with no derived parts yet.
     pub fn new(rev: u64, board: Arc<Board>) -> Snapshot {
-        Snapshot { rev, board, has_stage_board: false, index: None, connectivity: None, violations: None, stages: BTreeMap::new() }
+        Snapshot { rev, board, has_stage_board: false, index: None, connectivity: None, violations: None, stages: BTreeMap::new(), read_only: None }
     }
 
     /// The stage-updated board if a pipeline stage replaced `board` for this revision.
@@ -153,5 +155,14 @@ impl Latest {
     /// it is not visible outside the crate: readers get `Latest` only to call `load`.
     pub(crate) fn store(&self, s: Arc<Snapshot>) {
         self.cur.store(s);
+    }
+
+    /// Mark the newest snapshot as that of a read-only session, keeping its derived parts.
+    pub(crate) fn set_read_only(&self, moves: (bool, bool)) {
+        self.cur.rcu(|cur| {
+            let mut s = Snapshot::clone(cur);
+            s.read_only = Some(moves);
+            Arc::new(s)
+        });
     }
 }
