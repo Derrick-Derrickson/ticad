@@ -391,11 +391,17 @@ fn odb_reader_reports_what_it_does_not_read() {
     let d = Scratch::new("report");
     let mut files = job_files();
     files.retain(|f| f.0 != "steps/pcb/layers/b.cu/features");
-    files.push(("steps/pcb/layers/b.cu/features", "F 2\n$0 mystery\nP 0 0 0 P 0 0\nB 0 0 code\n"));
+    files.push(("steps/pcb/layers/b.cu/features", "F 3\n$0 mystery\n$1 rhplate200x100x20\nP 0 0 0 P 0 0\nP 1 1 1 P 0 0\nB 0 0 code\n"));
     write_dir(&d.0, &files);
     let job = read_job(&d.0).unwrap();
     let items: BTreeSet<&str> = job.report.entries().iter().map(|e| e.item.as_str()).collect();
-    assert_eq!(items, BTreeSet::from(["B record", "feature count", "symbol mystery"]));
+    assert_eq!(
+        items,
+        BTreeSet::from(["B record", "feature count", "symbol mystery", "symbol rhplate200x100x20"])
+    );
+    let entry = job.report.entries().iter().find(|e| e.item == "symbol rhplate200x100x20").unwrap();
+    assert_eq!(entry.reason, "standard symbol family rhplate is not supported");
+    assert_eq!(entry.location.file.as_deref(), Some("steps/pcb/layers/b.cu/features"));
 }
 
 #[test]

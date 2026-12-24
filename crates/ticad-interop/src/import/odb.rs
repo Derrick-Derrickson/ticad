@@ -144,6 +144,8 @@ pub enum SymbolShape {
     /// its parameters in name order. Lengths are in nanometres, angles in thousandths of a degree,
     /// counts as written.
     Parametric { family: String, params: Vec<i64> },
+    /// A standard family whose parameters are not read yet (reported): the family prefix.
+    Unsupported { family: String },
     /// Draws nothing.
     Null,
     /// Defined by the job under `symbols/`; see [`Job::user_symbols`].
@@ -745,6 +747,11 @@ const PARAMETRIC: [(&str, &str); 18] = [
     ("hole", "lnll"),
 ];
 
+/// Standard symbol families that are recognised by name but whose parameters are not read.
+const UNSUPPORTED: [&str; 8] = [
+    "radhplate", "rhplate", "fhplate", "hplate", "dshape", "cross", "dogbone", "dpack",
+];
+
 /// The geometry of a standard symbol name, or `None` if the name is not a standard one. `unit` is
 /// the number of nanometres per unit of the name's numbers.
 fn standard_symbol(name: &str, unit: i128) -> Option<SymbolShape> {
@@ -770,11 +777,16 @@ fn standard_symbol(name: &str, unit: i128) -> Option<SymbolShape> {
         })
     };
 
+    // Before the other families: `rhplate` and `radhplate` would otherwise be read as `r`.
+    let numbered = |rest: &str| rest.starts_with(|c: char| c.is_ascii_digit() || c == '.');
+    if let Some(family) = UNSUPPORTED.into_iter().find(|f| name.strip_prefix(f).is_some_and(numbered)) {
+        return Some(S::Unsupported { family: family.to_string() });
+    }
     for (family, kinds) in PARAMETRIC {
         let Some(rest) = name.strip_prefix(family) else {
             continue;
         };
-        if !rest.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
+        if !numbered(rest) {
             continue;
         }
         // Drill holes end in a plating status letter; oblong thermals in `r` or `s`.
@@ -1516,7 +1528,8 @@ fn parse_job(files: BTreeMap<String, Vec<u8>>) -> Result<Job, ImportError> {
     // may use further ones; each is read once.
     let mut wanted: Vec<String> = Vec::new();
     for layer in &mut job.layers {
-        resolve(&mut layer.symbols, &layer.name, &files, &mut wanted, &mut losses);
+        let path = format!("{root}/layers/{}/features", layer.name.to_lowercase());
+        resolve(&mut layer.symbols, &path, &files, &mut wanted, &mut losses);
     }
     while let Some(name) = wanted.pop() {
         if job.user_symbols.contains_key(&name) {
@@ -1539,21 +1552,29 @@ fn parse_job(files: BTreeMap<String, Vec<u8>>) -> Result<Job, ImportError> {
     Ok(job)
 }
 
+/// Point the names that the job defines at its own symbols, and report the ones with no geometry.
+/// `file` is the features file that declares them.
 fn resolve(
     symbols: &mut [Symbol],
-    user: &str,
+    file: &str,
     files: &BTreeMap<String, Vec<u8>>,
     wanted: &mut Vec<String>,
     losses: &mut Losses,
 ) {
-    for symbol in symbols.iter_mut().filter(|s| s.shape == SymbolShape::Unknown) {
+    for symbol in symbols {
+        let reason = match &symbol.shape {
+            SymbolShape::Unknown => "not a standard symbol and not defined by the job".to_string(),
+            SymbolShape::Unsupported { family } => {
+                format!("standard symbol family {family} is not supported")
+            }
+            _ => continue,
+        };
         let name = symbol.name.to_lowercase();
         if files.contains_key(&format!("symbols/{name}/features")) {
             symbol.shape = SymbolShape::User;
             wanted.push(name);
         } else {
-            let item = format!("symbol {}", symbol.name);
-            losses.drop(user, 0, &item, "not a standard symbol and not defined by the job");
+            losses.drop(file, 0, &format!("symbol {}", symbol.name), &reason);
         }
     }
 }
@@ -1586,7 +1607,10 @@ mod tests {
             "s_ths200x100x45x4x20", "s_tho200x100x45x4x20", "s_thr200x100x45x4x20",
             "sr_ths200x100x45x4x20", "rc_ths200x100x45x4x20x10", "rc_tho200x100x45x4x20x10",
             "o_th200x100x45x4x20x10", "oblong_ths200x100x45x4x20x10xr", "moire10x10x3x2x200x0",
-            "hole100xpx5x5", "null0",
+            "hole100xpx5x5", "null0", "hplate200x100x20", "rhplate200x100x20",
+            "fhplate200x100x20x20", "radhplate200x100x20", "dshape200x100x20",
+            "cross200x200x20x20x100x100xr", "dogbone200x200x20x20x100x100xr",
+            "dpack200x100x20x20x2x2",
         ] {
             assert!(standard_symbol(name, 1000).is_some(), "{name}");
         }
