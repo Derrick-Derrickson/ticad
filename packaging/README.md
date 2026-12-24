@@ -16,6 +16,8 @@
 
 An entry marked `optional` is left as an empty directory when its source is not in the checkout.
 
+The optional entries are places held for later plan tasks, which have to deliver their files at the source paths in `layout.toml`: templates (T5.006, `share/templates`), samples (T5.007, `share/samples`), documentation (T5.020, `docs/user/_build/html`), and the desktop entry, icons, metadata and MIME file (T5.091, `packaging/desktop/`).
+
 ## How ticad finds its data
 
 ticad looks for `share/ticad` beside the directory that holds the executable (`<prefix>/bin/ticad` reads `<prefix>/share/ticad`), so the same tree works under `/usr`, under `/opt` and unpacked from a tarball. Set `TICAD_DATA_DIR` to a directory laid out like `share/ticad` to use that instead. A binary run from a checkout (`cargo run`, `cargo test`) uses the files in the source tree.
