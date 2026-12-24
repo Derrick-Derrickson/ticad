@@ -11,8 +11,8 @@ use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Sna
 use crate::gerber::writer::{layers_gerber_with_settings, work_items};
 use crate::gerber::{resolve_layer_filenames, GerberSettings};
 use ticad_geom::index::graphic_prims;
-use ticad_geom::poly::{fracture, intersection, ring_area, union, union_all, Polys, Rule};
-use ticad_geom::prim::{Prim, P};
+use ticad_geom::poly::{fracture, intersection, union, union_all, Polys, Rule};
+use ticad_geom::prim::P;
 use ticad_geom::ItemRef;
 use ticad_model::{Board, GraphicGeom, LayerId, Nm, Point};
 use ticad_rules::openings::prim_to_polys;
@@ -99,13 +99,7 @@ fn drawn_openings(b: &Board, layer: LayerId) -> Polys {
         if g.layer != layer || matches!(g.geom, GraphicGeom::Text { .. }) {
             continue;
         }
-        for mut prim in graphic_prims(g) {
-            // A filled outline must wind the same way as the strokes it is merged with.
-            if let Prim::Poly { pts } = &mut prim
-                && ring_area(pts) < 0.0
-            {
-                pts.reverse();
-            }
+        for prim in graphic_prims(g) {
             prim_to_polys(&prim, &mut out);
         }
     }

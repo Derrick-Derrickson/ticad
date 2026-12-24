@@ -187,14 +187,38 @@ fn custom_pads_and_paste_graphics_are_exported_as_polygons() {
         (gr_poly (pts (xy 0 0.25) (xy -2 0.25) (xy -2 -0.25) (xy 0 -0.25)) (width 0) (fill yes))
       )
     )
+    (pad "2" smd custom (at 0 3) (size 1 1) (layers "F.Cu" "F.Paste")
+      (options (clearance outline) (anchor rect))
+      (primitives
+        (gr_poly (pts (xy 0 -0.25) (xy 0 0.25) (xy 2 0.25) (xy 2 -0.25)) (width 0) (fill yes))
+      )
+    )
   )
   (gr_rect (start 4 -1) (end 6 1) (stroke (width 0) (type solid)) (fill solid) (layer "F.Paste") (uuid "g-1"))
 )"#;
-    let s = stencil(&from_sexpr(&parse(pcb).unwrap()).unwrap(), Side::Top);
+    // The margin is zero, so the primitives reach the polygons as the file winds them.
+    let b = from_sexpr(&parse(pcb).unwrap()).unwrap();
+    let s = stencil(&b, Side::Top);
     let rings = &s.apertures[0].rings;
     for (x, inside) in [(-1.5, true), (-0.25, true), (0.25, true), (1.5, true), (2.5, false)] {
         assert_eq!(in_rings(rings, x, 0.01), inside, "x = {x}: {rings:?}");
     }
+    // A primitive wound against the anchor adds to it: no hole where the two overlap.
+    let rings = &s.apertures[1].rings;
+    for x in [-0.25, 0.25, 1.5] {
+        assert!(in_rings(rings, x, 3.01), "x = {x}: {rings:?}");
+    }
+    let files = generate(b);
+    let (cx, cy, step) = (0.75, 3.0, SPAN / PX as f64);
+    let image = rasterise(file(&files, "F_Paste.gbr"), cx - SPAN / 2.0, -cy - SPAN / 2.0, SPAN, PX, PX);
+    let wrong = (0..PX * PX)
+        .filter(|k| {
+            let x = cx - SPAN / 2.0 + ((k % PX) as f64 + 0.5) * step;
+            let y = cy - SPAN / 2.0 + ((k / PX) as f64 + 0.5) * step;
+            in_rings(rings, x, y) != (image[*k as usize] > 127)
+        })
+        .count();
+    assert_eq!(wrong, 0, "polygons and paste Gerber differ: {rings:?}");
     assert!(in_rings(&s.drawn, 5.0, 0.01), "{:?}", s.drawn);
     assert!(!in_rings(&s.drawn, 7.0, 0.01));
 }
