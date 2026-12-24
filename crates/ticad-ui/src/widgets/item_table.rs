@@ -356,6 +356,18 @@ impl ItemTableState {
     }
 }
 
+fn contains_ascii_case_insensitive(haystack: &str, needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    if h.len() < needle.len() {
+        return false;
+    }
+    h.windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 fn build_projection(
     model: &TableModel,
     filter: &str,
@@ -363,8 +375,9 @@ fn build_projection(
     group_by: Option<usize>,
     collapsed_groups: &HashSet<String>,
 ) -> Vec<DisplayEntry> {
-    let query = filter.trim().to_ascii_lowercase();
-    let mut matching: Vec<usize> = if query.is_empty() {
+    let query = filter.trim();
+    let query_bytes = query.as_bytes();
+    let mut matching: Vec<usize> = if query_bytes.is_empty() {
         (0..model.rows.len()).collect()
     } else {
         model
@@ -372,9 +385,10 @@ fn build_projection(
             .iter()
             .enumerate()
             .filter(|(_, row)| {
+                crate::latency::record_ui_item_visit(1);
                 row.cells
                     .iter()
-                    .any(|c| c.display_str().to_ascii_lowercase().contains(&query))
+                    .any(|c| contains_ascii_case_insensitive(c.display_str(), query_bytes))
             })
             .map(|(i, _)| i)
             .collect()

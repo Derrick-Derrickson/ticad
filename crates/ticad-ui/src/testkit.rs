@@ -8,7 +8,11 @@ use std::time::Duration;
 use egui::accesskit::{Node, NodeId, Role, TreeUpdate};
 pub use ticad_render::gpu::DeviceKind;
 
+pub mod a11y;
+
 use crate::app::{HeadlessShell, RegionRects, Shell};
+
+pub mod catalogue;
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -223,6 +227,7 @@ pub struct AccessibleNode {
     pub bounds: Option<egui::Rect>,
     pub disabled: bool,
     pub toggled: Option<bool>,
+    pub expanded: Option<bool>,
 }
 
 /// Incremental AccessKit tree state maintained across frames.
@@ -271,6 +276,7 @@ impl AccessKitTree {
                 bounds,
                 disabled: node.is_disabled(),
                 toggled: node.toggled().map(|t| t == egui::accesskit::Toggled::True),
+                expanded: node.is_expanded(),
             });
             for &child in node.children() {
                 if visited.insert(child) {
@@ -454,11 +460,29 @@ impl UiTestKit {
         }
     }
 
-    /// Drain pending egui settle frames (bounded to 16 frames).
+    /// Drain pending egui settle frames (bounded to 16 frames per pass), then keep stepping
+    /// while the scene or an overlay is still being built off the UI thread or the canvas is
+    /// still redrawing its layers, so screenshots show the settled board (bounded to 30 s).
     pub fn settle(&mut self) {
-        for _ in 0..16 {
-            if !self.step_frame() {
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            // Workers wake the shell before they stop counting as pending, so a result that
+            // finished before this sample is drawn by the pass below.
+            let was_pending = self.headless.is_async_render_pending();
+            let mut frames = 0;
+            while frames < 16 && self.step_frame() {
+                frames += 1;
+            }
+            let now_pending = self.headless.is_async_render_pending();
+            // A layer redraw spread over frames keeps presenting; idle means the canvas is hidden.
+            let canvas_busy = frames == 16 && self.headless.is_canvas_rerender_pending();
+            if (!was_pending && !now_pending && !canvas_busy)
+                || std::time::Instant::now() >= deadline
+            {
                 break;
+            }
+            if now_pending {
+                std::thread::sleep(Duration::from_millis(2));
             }
         }
     }

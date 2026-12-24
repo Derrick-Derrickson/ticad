@@ -269,7 +269,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             Reply::text("no active step to remove")
         }),
         Some(Box::new(move |e| {
-            if enabled_handle.has_handler() || e.route.is_some() {
+            if enabled_handle.has_handler() || e.has_active_route() {
                 Ok(())
             } else {
                 Err("no active route or tool step".into())

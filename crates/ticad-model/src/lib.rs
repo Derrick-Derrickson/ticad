@@ -4,6 +4,7 @@
 pub mod annot;
 pub mod area;
 pub mod board;
+pub mod bundle;
 pub mod compare;
 pub mod component;
 pub mod defaults;
