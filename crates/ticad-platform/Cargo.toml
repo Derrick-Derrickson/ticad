@@ -9,6 +9,8 @@ license.workspace = true
 gpu = ["dep:wgpu"]
 
 [dependencies]
+# The desktop trash of each platform (T3.089): library deletes can be undone there.
+trash = "5"
 wgpu = { version = "30", optional = true }
 
 [target.'cfg(unix)'.dependencies]
