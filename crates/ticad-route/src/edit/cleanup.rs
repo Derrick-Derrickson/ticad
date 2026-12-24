@@ -844,16 +844,8 @@ fn track_shorts_nets(
         }
     }
 
-    // Also check if endpoints fall inside a zone fill of a different net.
-    let (a, b_pt) = t.endpoints();
-    for pt in [a, b_pt] {
-        for fi in idx.fills_containing(t.layer, pt.into()) {
-            let ci = &idx.items[fi as usize];
-            if ci.net != t.net && !copper_item_connectable_from(b, ci, t.net) {
-                return true;
-            }
-        }
-    }
+    // Zone fills are not shorts: a current fill is cut back from other-net copper, so overlap
+    // only means the fill is stale and needs a refill.
     false
 }
 

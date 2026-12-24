@@ -748,6 +748,74 @@ fn cleanup_keeps_via_that_alone_joins_off_centre_track_ends() {
 
 // req: REQ_RTE_095
 #[test]
+fn cleanup_keeps_route_over_stale_other_net_fill() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+    let other = b.net("OTHER").unwrap();
+
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    b.footprints.push(smd_footprint(
+        "U2",
+        Point::new(10 * MM, 5 * MM),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    // The route was drawn after the OTHER zone was filled, so the fill has no gap for it and
+    // the bend lies inside the fill.
+    let outline = vec![
+        Point::new(5 * MM, -5 * MM),
+        Point::new(15 * MM, -5 * MM),
+        Point::new(15 * MM, 2 * MM),
+        Point::new(5 * MM, 2 * MM),
+    ];
+    b.zones.push(Zone {
+        net: other,
+        layers: LayerSet::single(LayerId::F_CU),
+        name: String::new(),
+        priority: 0,
+        outline: vec![outline.clone()],
+        fills: Arc::new(vec![(LayerId::F_CU, outline)]),
+        clearance: 200_000,
+        min_thickness: 100_000,
+        thermal_gap: 200_000,
+        thermal_bridge_width: 200_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Thermal,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: new_uuid(),
+    });
+    let bend = Point::new(10 * MM, 0);
+    b.tracks
+        .push(seg_track(Point::new(0, 0), bend, LayerId::F_CU, sig, false));
+    b.tracks.push(seg_track(
+        bend,
+        Point::new(10 * MM, 5 * MM),
+        LayerId::F_CU,
+        sig,
+        false,
+    ));
+
+    let snap = Snapshot::new(1, Arc::new(b));
+    for remove_dangling_tracks in [false, true] {
+        let opts = CleanupOptions {
+            remove_dangling_tracks,
+            ..CleanupOptions::default()
+        };
+        let report = cleanup_with_report(&snap, &CleanupScope::Board, &opts);
+        assert!(report.items.is_empty(), "got: {:?}", report.items);
+        assert!(report.ops.is_empty(), "got: {:?}", report.ops);
+    }
+}
+
+// req: REQ_RTE_095
+#[test]
 fn cleanup_removes_single_layer_via_in_filled_zone_on_a_pad() {
     let mut b = clean_board();
     let sig = b.net("SIG").unwrap();
