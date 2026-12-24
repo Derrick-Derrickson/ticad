@@ -269,8 +269,7 @@ pub fn cleanup_with_report(
                 if rm_vias[vi] || !via_in_scope(&board, &stack, v, &scope_filter) {
                     continue;
                 }
-                if via_connected_layer_count(&board, &stack, &idx, vi, v, &rm_tracks, &rm_vias) <= 1
-                {
+                if via_is_redundant(&board, &stack, &idx, vi, v, &rm_tracks, &rm_vias) {
                     if v.locked {
                         record_locked(&v.uuid);
                         continue;
@@ -562,7 +561,9 @@ fn is_active_item(ci: &CopperItem, rm_tracks: &[bool], rm_vias: &[bool]) -> bool
     }
 }
 
-fn via_connected_layer_count(
+/// A via is redundant when it joins copper on at most one layer and everything it touches on
+/// that layer stays joined without it.
+fn via_is_redundant(
     b: &Board,
     stack: &[LayerId],
     idx: &CopperIndex,
@@ -570,43 +571,44 @@ fn via_connected_layer_count(
     v: &Via,
     rm_tracks: &[bool],
     rm_vias: &[bool],
-) -> usize {
+) -> bool {
     let span = via_layers(stack, v);
     let self_ref = ItemRef::Via(vi as u32);
     let bbox = via_bbox(v);
-    let mut entries = Vec::new();
-    let mut connected_layers = 0usize;
+    let pos: P = v.pos.into();
+    let mut connected: Option<(LayerId, Vec<usize>, bool)> = None;
 
     for &layer in stack {
         if !span.contains(layer) {
             continue;
         }
         let r = v.size_on(layer).max(v.drill) as f64 / 2.0;
-        let v_prim = Prim::Cap {
-            a: v.pos.into(),
-            b: v.pos.into(),
-            r,
-        };
+        let v_prim = Prim::Cap { a: pos, b: pos, r };
+        let mut touched = touched_copper(
+            idx,
+            layer,
+            v.net,
+            self_ref,
+            std::slice::from_ref(&v_prim),
+            bbox,
+            rm_tracks,
+            rm_vias,
+        );
+        touched.extend(idx.net_fills_containing(layer, v.net, pos).map(|fi| fi as usize));
+        let in_zone = in_net_zone_outline(b, layer, v.net, pos);
 
-        entries.clear();
-        idx.query_nonfill(layer, &bbox, &mut entries);
-        let mut touches = entries.iter().any(|&(item_idx, prim_idx)| {
-            let ci = &idx.items[item_idx as usize];
-            ci.item != self_ref
-                && ci.net == v.net
-                && is_active_item(ci, rm_tracks, rm_vias)
-                && gap(&v_prim, &ci.prims[prim_idx as usize]) <= 0.0
-        });
-
-        if !touches {
-            touches = net_zone_contains(b, idx, layer, v.net, v.pos);
+        if touched.is_empty() && !in_zone {
+            continue;
         }
-
-        if touches {
-            connected_layers += 1;
+        if connected.is_some() {
+            return false;
         }
+        connected = Some((layer, touched, in_zone));
     }
-    connected_layers
+
+    connected.is_none_or(|(layer, touched, in_zone)| {
+        !removal_disconnects(b, idx, layer, v.net, &touched, in_zone)
+    })
 }
 
 fn point_in_zone_outline(z: &ticad_model::board::Zone, p: P) -> bool {
@@ -623,17 +625,18 @@ fn point_in_zone_outline(z: &ticad_model::board::Zone, p: P) -> bool {
     })
 }
 
-fn net_zone_contains(b: &Board, idx: &CopperIndex, layer: LayerId, net: NetId, pt: Point) -> bool {
-    let p: P = pt.into();
-    if idx.net_fills_containing(layer, net, p).next().is_some() {
-        return true;
-    }
+fn in_net_zone_outline(b: &Board, layer: LayerId, net: NetId, p: P) -> bool {
     b.zones.iter().any(|z| {
         z.keepout.is_none()
             && z.net == net
             && z.layers.contains(layer)
             && point_in_zone_outline(z, p)
     })
+}
+
+fn net_zone_contains(b: &Board, idx: &CopperIndex, layer: LayerId, net: NetId, pt: Point) -> bool {
+    let p: P = pt.into();
+    idx.net_fills_containing(layer, net, p).next().is_some() || in_net_zone_outline(b, layer, net, p)
 }
 
 fn endpoint_connected(
@@ -668,9 +671,95 @@ fn endpoint_connected(
 }
 
 fn items_touch(a: &CopperItem, b: &CopperItem) -> bool {
-    a.prims
-        .iter()
-        .any(|pa| b.prims.iter().any(|pb| gap(pa, pb) <= 0.0))
+    // Zone fills carry their outline in `fill` rather than in `prims`.
+    let fill_prim = |ci: &CopperItem| {
+        ci.fill.as_ref().map(|f| Prim::Poly { pts: f.pts.clone() })
+    };
+    let (fa, fb) = (fill_prim(a), fill_prim(b));
+    let pa = fa.as_ref().map_or(a.prims.as_slice(), std::slice::from_ref);
+    let pb = fb.as_ref().map_or(b.prims.as_slice(), std::slice::from_ref);
+    pa.iter().any(|x| pb.iter().any(|y| gap(x, y) <= 0.0))
+}
+
+/// Indices of the active same-net non-fill items on `layer` that `prims` touch.
+#[allow(clippy::too_many_arguments)]
+fn touched_copper(
+    idx: &CopperIndex,
+    layer: LayerId,
+    net: NetId,
+    self_ref: ItemRef,
+    prims: &[Prim],
+    bbox: Rect,
+    rm_tracks: &[bool],
+    rm_vias: &[bool],
+) -> Vec<usize> {
+    let mut entries = Vec::new();
+    idx.query_nonfill(layer, &bbox, &mut entries);
+
+    let mut touched: Vec<usize> = Vec::new();
+    let mut seen_refs: Vec<ItemRef> = Vec::new();
+    for &(item_idx, prim_idx) in &entries {
+        let ci = &idx.items[item_idx as usize];
+        if ci.item == self_ref || ci.net != net || !is_active_item(ci, rm_tracks, rm_vias) {
+            continue;
+        }
+        if prims
+            .iter()
+            .any(|p| gap(p, &ci.prims[prim_idx as usize]) <= 0.0)
+            && !seen_refs.contains(&ci.item)
+        {
+            seen_refs.push(ci.item);
+            touched.push(item_idx as usize);
+        }
+    }
+    touched
+}
+
+/// Whether removing an item would disconnect the `touched` copper (and, with `in_zone`, the
+/// not yet filled same-net zone) that it touches on `layer`.
+fn removal_disconnects(
+    b: &Board,
+    idx: &CopperIndex,
+    layer: LayerId,
+    net: NetId,
+    touched: &[usize],
+    in_zone: bool,
+) -> bool {
+    let n = touched.len();
+    if n == 0 || (n == 1 && !in_zone) {
+        return false;
+    }
+    if n == 1 {
+        let ci = &idx.items[touched[0]];
+        if matches!(ci.item, ItemRef::ZoneFill { .. }) {
+            return false;
+        }
+        let item_pt = ci.prims.first().map(|p| match p {
+            Prim::Cap { a, .. } => *a,
+            Prim::Arc { c, rad, a0, .. } => P::new(c.x + rad * a0.cos(), c.y + rad * a0.sin()),
+            Prim::Poly { pts } => pts.first().copied().unwrap_or(P::new(0.0, 0.0)),
+        });
+        return !item_pt.is_some_and(|p| in_net_zone_outline(b, layer, net, p));
+    }
+
+    // Check if all touched copper items are already connected to each other
+    // by direct contact (e.g. a pad and a track meeting at the same junction
+    // where a stub branches off).
+    let mut visited = vec![false; n];
+    let mut stack = vec![0usize];
+    visited[0] = true;
+    let mut count = 1usize;
+    while let Some(u) = stack.pop() {
+        let cu = &idx.items[touched[u]];
+        for v in 0..n {
+            if !visited[v] && items_touch(cu, &idx.items[touched[v]]) {
+                visited[v] = true;
+                count += 1;
+                stack.push(v);
+            }
+        }
+    }
+    count < n
 }
 
 fn track_bridges_disconnected_copper(
@@ -681,103 +770,33 @@ fn track_bridges_disconnected_copper(
     rm_tracks: &[bool],
     rm_vias: &[bool],
 ) -> bool {
-    let prims = track_prims(t);
-    let bbox = track_bbox(t);
-    let self_ref = ItemRef::Track(ti as u32);
-    let mut entries = Vec::new();
-    idx.query_nonfill(t.layer, &bbox, &mut entries);
-
-    let mut touched_indices: Vec<usize> = Vec::new();
-    let mut seen_refs: Vec<ItemRef> = Vec::new();
-    for &(item_idx, prim_idx) in &entries {
-        let ci = &idx.items[item_idx as usize];
-        if ci.item == self_ref || ci.net != t.net || !is_active_item(ci, rm_tracks, rm_vias) {
-            continue;
-        }
-        if prims
-            .iter()
-            .any(|tp| gap(tp, &ci.prims[prim_idx as usize]) <= 0.0)
-            && !seen_refs.contains(&ci.item)
-        {
-            seen_refs.push(ci.item);
-            touched_indices.push(item_idx as usize);
-        }
-    }
+    let mut touched = touched_copper(
+        idx,
+        t.layer,
+        t.net,
+        ItemRef::Track(ti as u32),
+        &track_prims(t),
+        track_bbox(t),
+        rm_tracks,
+        rm_vias,
+    );
 
     let (a, b_pt) = t.endpoints();
     let mid = match t.geom {
         TrackGeom::Segment { a, b } => Point::new((a.x + b.x) / 2, (a.y + b.y) / 2),
         TrackGeom::Arc { mid, .. } => mid,
     };
-    let mut touches_unfilled_zone = false;
+    let mut in_zone = false;
     for pt in [a, mid, b_pt] {
         for fi in idx.net_fills_containing(t.layer, t.net, pt.into()) {
-            let item = idx.items[fi as usize].item;
-            if !seen_refs.contains(&item) {
-                seen_refs.push(item);
-                touched_indices.push(fi as usize);
+            if !touched.contains(&(fi as usize)) {
+                touched.push(fi as usize);
             }
         }
-        if !touches_unfilled_zone
-            && b.zones.iter().any(|z| {
-                z.keepout.is_none()
-                    && z.net == t.net
-                    && z.layers.contains(t.layer)
-                    && point_in_zone_outline(z, pt.into())
-            })
-        {
-            touches_unfilled_zone = true;
-        }
+        in_zone = in_zone || in_net_zone_outline(b, t.layer, t.net, pt.into());
     }
 
-    if touched_indices.is_empty() {
-        return false;
-    }
-    if touched_indices.len() == 1 && !touches_unfilled_zone {
-        return false;
-    }
-    if touches_unfilled_zone && touched_indices.len() == 1 {
-        let ci = &idx.items[touched_indices[0]];
-        if matches!(ci.item, ItemRef::ZoneFill { .. }) {
-            return false;
-        }
-        let item_pt = ci.prims.first().map(|p| match p {
-            Prim::Cap { a, .. } => *a,
-            Prim::Arc { c, rad, a0, .. } => P::new(c.x + rad * a0.cos(), c.y + rad * a0.sin()),
-            Prim::Poly { pts } => pts.first().copied().unwrap_or(P::new(0.0, 0.0)),
-        });
-        if let Some(p) = item_pt
-            && b.zones.iter().any(|z| {
-                z.keepout.is_none()
-                    && z.net == t.net
-                    && z.layers.contains(t.layer)
-                    && point_in_zone_outline(z, p)
-            })
-        {
-            return false;
-        }
-        return true;
-    }
-
-    // Check if all touched copper items are already connected to each other
-    // by direct contact without `t` (e.g. a pad and a track meeting at the
-    // same junction where a stub branches off).
-    let n = touched_indices.len();
-    let mut visited = vec![false; n];
-    let mut stack = vec![0usize];
-    visited[0] = true;
-    let mut count = 1usize;
-    while let Some(u) = stack.pop() {
-        let cu = &idx.items[touched_indices[u]];
-        for v in 0..n {
-            if !visited[v] && items_touch(cu, &idx.items[touched_indices[v]]) {
-                visited[v] = true;
-                count += 1;
-                stack.push(v);
-            }
-        }
-    }
-    count < n
+    removal_disconnects(b, idx, t.layer, t.net, &touched, in_zone)
 }
 
 fn track_is_dangling(

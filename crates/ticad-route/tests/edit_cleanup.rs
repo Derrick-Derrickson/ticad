@@ -707,3 +707,126 @@ fn cleanup_preserves_overshooting_track_joining_two_pads() {
         "genuine dead-end stub must still be removed"
     );
 }
+
+// req: REQ_RTE_095
+#[test]
+fn cleanup_keeps_via_that_alone_joins_off_centre_track_ends() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    b.footprints.push(smd_footprint(
+        "U2",
+        Point::new(20 * MM, 0),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    // Both tracks end inside the ring of the via, 0.15 mm apart edge to edge.
+    b.tracks.push(seg_track(
+        Point::new(0, 0),
+        Point::new(10 * MM - 200_000, 0),
+        LayerId::F_CU,
+        sig,
+        false,
+    ));
+    b.tracks.push(seg_track(
+        Point::new(10 * MM + 200_000, 0),
+        Point::new(20 * MM, 0),
+        LayerId::F_CU,
+        sig,
+        false,
+    ));
+    b.vias.push(via_at(Point::new(10 * MM, 0), sig, false));
+
+    let snap = Snapshot::new(1, Arc::new(b));
+    let ops = cleanup(&snap, &CleanupScope::Board, &CleanupOptions::default());
+    assert!(ops.is_empty(), "the route between the pads must be kept, got: {ops:?}");
+}
+
+// req: REQ_RTE_095
+#[test]
+fn cleanup_removes_single_layer_via_in_filled_zone_on_a_pad() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    b.footprints.push(smd_footprint(
+        "U1",
+        Point::new(0, 0),
+        &[(Point::new(0, 0), "1", sig)],
+    ));
+    // The fill and the pad overlap, so the via between them joins nothing.
+    let outline = vec![
+        Point::new(-5 * MM, -5 * MM),
+        Point::new(5 * MM, -5 * MM),
+        Point::new(5 * MM, 5 * MM),
+        Point::new(-5 * MM, 5 * MM),
+    ];
+    b.zones.push(Zone {
+        net: sig,
+        layers: LayerSet::single(LayerId::F_CU),
+        name: String::new(),
+        priority: 0,
+        outline: vec![outline.clone()],
+        fills: Arc::new(vec![(LayerId::F_CU, outline)]),
+        clearance: 200_000,
+        min_thickness: 100_000,
+        thermal_gap: 200_000,
+        thermal_bridge_width: 200_000,
+        keepout: None,
+        pad_connection: ZoneConnection::Full,
+        island_removal: 0,
+        min_island_area: 0.0,
+        filled: true,
+        teardrop: false,
+        smoothing: None,
+        uuid: new_uuid(),
+    });
+    let via = via_at(Point::new(0, 0), sig, false);
+    let via_id = via.uuid.clone();
+    b.vias.push(via);
+
+    let snap = Snapshot::new(1, Arc::new(b));
+    let ops = cleanup(&snap, &CleanupScope::Board, &CleanupOptions::default());
+    assert_eq!(ops, vec![Op::RemoveVia { uuid: via_id }]);
+}
+
+// req: REQ_RTE_095
+#[test]
+fn req_rte_095_filter_by_selection() {
+    let mut b = clean_board();
+    let sig = b.net("SIG").unwrap();
+
+    // Two dangling tracks and two unconnected vias, one of each selected.
+    let t_selected = seg_track(Point::new(0, 0), Point::new(5 * MM, 0), LayerId::F_CU, sig, false);
+    let t_other = seg_track(
+        Point::new(0, 5 * MM),
+        Point::new(5 * MM, 5 * MM),
+        LayerId::F_CU,
+        sig,
+        false,
+    );
+    let v_selected = via_at(Point::new(10 * MM, 0), sig, false);
+    let v_other = via_at(Point::new(10 * MM, 5 * MM), sig, false);
+
+    let track_id = t_selected.uuid.clone();
+    let via_id = v_selected.uuid.clone();
+    b.tracks.push(t_selected);
+    b.tracks.push(t_other);
+    b.vias.push(v_selected);
+    b.vias.push(v_other);
+
+    let snap = Snapshot::new(1, Arc::new(b));
+    let scope = CleanupScope::Selection(vec![track_id.clone(), via_id.clone()]);
+    let ops = cleanup(&snap, &scope, &CleanupOptions::default());
+
+    assert_eq!(
+        ops,
+        vec![
+            Op::RemoveTrack { uuid: track_id },
+            Op::RemoveVia { uuid: via_id },
+        ]
+    );
+}
