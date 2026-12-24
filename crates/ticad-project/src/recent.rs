@@ -5,10 +5,11 @@
 //! file atomically, so concurrent ticad processes neither corrupt it nor drop each other's entries.
 
 use serde_json::{Value, json};
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::project::{ProjectError, write_atomic};
 
@@ -17,6 +18,9 @@ pub const MAX_RECENT: usize = 20;
 
 const FILE_NAME: &str = "recent_projects.json";
 const LOCK_NAME: &str = "recent_projects.lock";
+/// The longest a writer waits for the lock: the list is written during an open or a save, which a
+/// stopped process holding the lock must not hang.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 /// One project of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,10 +95,24 @@ impl RecentProjects {
                 std::fs::create_dir_all(dir)?;
                 // Held over the read and the write; released when the handle is dropped.
                 let lock = File::options().create(true).truncate(false).write(true).open(dir.join(LOCK_NAME))?;
-                lock.lock()?;
+                lock_within(&lock, LOCK_WAIT)?;
                 let mut list = read(file)?;
                 change(&mut list);
                 write(file, &list)
+            }
+        }
+    }
+}
+
+fn lock_within(lock: &File, wait: Duration) -> io::Result<()> {
+    let start = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::Error(e)) => return Err(e),
+            Err(TryLockError::WouldBlock) if start.elapsed() < wait => std::thread::sleep(Duration::from_millis(10)),
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "the list is locked by another process"));
             }
         }
     }

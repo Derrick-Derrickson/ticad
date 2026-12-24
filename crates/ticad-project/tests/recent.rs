@@ -129,3 +129,19 @@ fn recent_damaged_file_reads_as_empty_and_is_replaced() {
     r.record(&a).expect("record");
     assert_eq!(paths(&r), [a]);
 }
+
+#[test]
+fn recent_held_lock_is_given_up_on() {
+    let t = Scratch::new("locked");
+    let a = t.board("a");
+    std::fs::create_dir_all(t.state()).expect("state");
+    let held = std::fs::File::create(t.state().join("recent_projects.lock")).expect("lock file");
+    held.lock().expect("lock");
+    let r = RecentProjects::in_dir(&t.state());
+    let err = r.record(&a).expect_err("another holder has the lock");
+    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+    assert!(paths(&r).is_empty(), "reading needs no lock");
+    drop(held);
+    r.record(&a).expect("record");
+    assert_eq!(paths(&r), [a]);
+}
