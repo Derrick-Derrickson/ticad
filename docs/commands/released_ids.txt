@@ -483,3 +483,4 @@ calc.fusing_current
 calc.via
 lib.pin
 lib.unpin
+place.rooms_generate
