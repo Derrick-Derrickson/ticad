@@ -213,6 +213,8 @@ pub fn raw_backtrace(out: &mut [Option<usize>; MAX_FRAMES]) -> usize {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         let mut frames = [std::ptr::null_mut::<libc::c_void>(); MAX_FRAMES];
+        // Not formally async-signal-safe: `prepare_backtrace` loads the unwinder beforehand, and
+        // the signal handler writes its record before calling this, under an alarm.
         // SAFETY: backtrace writes at most MAX_FRAMES pointers into `frames`.
         let n = unsafe { libc::backtrace(frames.as_mut_ptr(), MAX_FRAMES as libc::c_int) }.max(0) as usize;
         let (start, end, bias) = (EXE_START.load(Relaxed), EXE_END.load(Relaxed), EXE_BIAS.load(Relaxed));
@@ -378,6 +380,8 @@ pub fn fault_for_test() {
 mod tests {
     use super::*;
 
+    // Relies on the global ring: no other test in this crate may call `note_command`, since tests
+    // run in parallel.
     #[test]
     fn keeps_the_last_commands_in_order() {
         for i in 0..RECENT_COMMANDS + 3 {

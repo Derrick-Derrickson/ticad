@@ -130,11 +130,13 @@ fn crash_by_fatal_signal_is_recorded_and_the_process_still_dies_of_it() {
     if !os::FATAL_SIGNALS {
         return;
     }
+    // The last case faults with SIGSEGV, then std reports the overflow and aborts, so the
+    // process ends with SIGABRT (6) while the record names the fault.
     for (kind, signal, number) in [("segv", "SIGSEGV", 11), ("abort", "SIGABRT", 6), ("overflow", "SIGSEGV", 6)] {
         let dir = TempDir::new(kind);
         let out = crash(&dir, &[kind], None);
         assert_eq!(os::ending_signal(out.status), Some(number), "{kind}: {out:?}");
-        // A stack overflow faults (SIGSEGV), then std reports it and aborts: one record.
+        // The abort that follows a stack overflow adds no second record.
         let records: Vec<Value> = records(&dir).iter().map(|p| serde_json::from_str(&std::fs::read_to_string(p).unwrap()).expect("JSON")).collect();
         assert_eq!(records.len(), 1, "{kind}: {records:?}");
         // A stack overflow is SIGBUS rather than SIGSEGV on some systems.
@@ -223,6 +225,7 @@ fn text_of(json: &Value) -> String {
         .replace("<thread>", &s(&json["thread"], ""))
 }
 
+// req: REQ_UI_274
 #[test]
 fn crash_record_matches_documented_schema() {
     for kind in ["panic", "abort"] {
@@ -238,6 +241,7 @@ fn crash_record_matches_documented_schema() {
     }
 }
 
+// req: REQ_UI_274
 #[test]
 fn crash_record_has_no_paths_or_parameters() {
     for kind in ["panic", "segv"] {

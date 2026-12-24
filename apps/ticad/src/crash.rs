@@ -22,6 +22,11 @@ const FRAME_MAX: usize = 300;
 /// Panic records written by one process: a command that panics again and again (the engine
 /// catches it and goes on) must not fill the disk.
 const PANIC_RECORDS_MAX: usize = 20;
+/// The commit of the build, set by whoever builds it in `TICAD_COMMIT`.
+const COMMIT: &str = match option_env!("TICAD_COMMIT") {
+    Some(c) => c,
+    None => "unknown",
+};
 
 /// Everything that needs the heap, prepared before any crash.
 struct Setup {
@@ -140,7 +145,7 @@ fn json(crash: &Crash, os_release: &str, buf: &mut [u8]) -> usize {
     o.put(",\n  \"ticad\": {\"version\": ");
     o.string(env!("CARGO_PKG_VERSION"));
     o.put(", \"commit\": ");
-    o.string(env!("TICAD_COMMIT"));
+    o.string(COMMIT);
     o.put("},\n  \"platform\": {\"os\": ");
     o.string(std::env::consts::OS);
     o.put(", \"arch\": ");
@@ -196,7 +201,7 @@ fn text(crash: &Crash, os_release: &str, buf: &mut [u8]) -> usize {
     o.put("\nversion: ");
     o.put(env!("CARGO_PKG_VERSION"));
     o.put("\ncommit: ");
-    o.put(env!("TICAD_COMMIT"));
+    o.put(COMMIT);
     o.put("\nplatform: ");
     o.put(std::env::consts::OS);
     o.put(" ");

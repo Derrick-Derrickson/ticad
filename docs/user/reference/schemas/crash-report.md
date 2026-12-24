@@ -69,7 +69,7 @@ its name.
 | `schema` | Version of this format |
 | `kind`, `signal` | What ended the work; `signal` is `null` for a panic |
 | `time_unix_ms` | Time of the crash, milliseconds since 1970-01-01 UTC |
-| `ticad` | Version, and the Git commit of the build (`unknown` when built outside a checkout) |
+| `ticad` | Version, and the Git commit of the build (`unknown` unless `TICAD_COMMIT` was set when it was built) |
 | `platform` | Operating system, processor architecture, kernel release (empty on Windows), and the graphics adapter, driver and API (`null` when no graphics device was opened) |
 | `thread` | `main`, or the name ticad gave the thread. In a signal record on Linux the name is cut to 15 bytes; on other systems it is empty |
 | `backtrace` | Innermost frame first. A panic gives function names. A signal, or a program without symbols, gives `ticad+0x<offset>` for a frame in the program and `?` for one outside it (Linux with glibc only; empty elsewhere). Look an offset up with `addr2line -f -C -e ticad 0x<offset>` on the same build |
