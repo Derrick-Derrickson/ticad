@@ -4,6 +4,10 @@
 //! Attributes are read from both `%T` commands and `G04` comments.
 //! [`rasterise`] draws the parsed form into a coverage bitmap to compare ticad with KiCad.
 //!
+//! This [`FabLayer`] is the content of one Gerber file, as objects with Y up.
+//! [`crate::fabmodel::FabLayer`] is a different type: one layer of the model built from a board,
+//! as features with Y down (ARCH_OUT_004).
+//!
 //! Coordinates are integer nanometres in the file coordinate system, with Y up.
 //! The reader rounds finer values half away from zero.
 //!
