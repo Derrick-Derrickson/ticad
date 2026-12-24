@@ -149,12 +149,35 @@ impl LabelSettingsHandle {
     }
 }
 
+#[derive(Clone, PartialEq)]
+struct LabelsWorkerKey {
+    rev: u64,
+    board_ptr: usize,
+    settings: LabelSettings,
+    max_labels: usize,
+    ui_scale: u32,
+    center_mm: (u64, u64),
+    size_mm: (u64, u64),
+    px: (u32, u32),
+    layers: Vec<ticad_render::SceneLayer>,
+}
+
 /// Overlay provider that draws net names, pad numbers, and via layer spans on copper in view.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LabelsProvider {
     settings: LabelSettingsHandle,
     readout: Option<CursorReadoutHandle>,
     max_labels: usize,
+    worker: Arc<crate::overlays::OverlayWorker<LabelsWorkerKey>>,
+}
+
+impl std::fmt::Debug for LabelsProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LabelsProvider")
+            .field("settings", &self.settings)
+            .field("max_labels", &self.max_labels)
+            .finish()
+    }
 }
 
 impl Default for LabelsProvider {
@@ -169,6 +192,7 @@ impl LabelsProvider {
             settings: LabelSettingsHandle::new(settings),
             readout: None,
             max_labels: DEFAULT_MAX_LABELS,
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -177,6 +201,7 @@ impl LabelsProvider {
             settings,
             readout: None,
             max_labels: DEFAULT_MAX_LABELS,
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -188,6 +213,7 @@ impl LabelsProvider {
             settings,
             readout: Some(readout),
             max_labels: DEFAULT_MAX_LABELS,
+            worker: Arc::new(crate::overlays::OverlayWorker::new()),
         }
     }
 
@@ -217,6 +243,14 @@ pub fn format_via_span(via: &Via) -> String {
 }
 
 impl OverlayProvider for LabelsProvider {
+    fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.worker.set_wake(wake);
+    }
+
+    fn is_pending(&self) -> bool {
+        self.worker.is_pending()
+    }
+
     fn build(
         &self,
         snapshot: &Snapshot,
@@ -240,20 +274,119 @@ impl OverlayProvider for LabelsProvider {
             return;
         };
 
-        let start_len = out.len();
         let ui_scale = self.ui_scale();
-        let mut emitted = 0usize;
+        let query_small = (bounds.2 - bounds.0) <= 50.0 && (bounds.3 - bounds.1) <= 50.0;
+        let board_items = snapshot.board.tracks.len()
+            + snapshot.board.footprints.len()
+            + snapshot.board.vias.len();
 
-        if settings.track_nets {
-            emitted = self.emit_tracks(snapshot, view, bounds, ui_scale, emitted, out);
+        if query_small && let Some(idx) = snapshot.index() {
+            let start_len = out.len();
+            let mut emitted = 0usize;
+            let (track_indices, pad_indices, via_indices) =
+                query_view_items(idx, &snapshot.board, view, bounds, settings);
+            if settings.track_nets {
+                let tracks = track_indices
+                    .into_iter()
+                    .filter_map(|i| snapshot.board.tracks.nth(i as usize));
+                emitted = emit_tracks_from_iter(
+                    tracks,
+                    snapshot,
+                    view,
+                    bounds,
+                    self.max_labels,
+                    ui_scale,
+                    emitted,
+                    out,
+                    true,
+                );
+            }
+            if (settings.pad_numbers || settings.pad_nets) && emitted < self.max_labels {
+                let pads = pad_indices.into_iter().filter_map(|(fi, pi)| {
+                    let fp = snapshot.board.footprints.nth(fi as usize)?;
+                    fp.pads.get(pi as usize)
+                });
+                emitted = emit_pads_from_iter(
+                    pads,
+                    snapshot,
+                    view,
+                    bounds,
+                    settings,
+                    self.max_labels,
+                    ui_scale,
+                    emitted,
+                    out,
+                    true,
+                );
+            }
+            if (settings.via_nets || settings.via_spans) && emitted < self.max_labels {
+                let vias = via_indices
+                    .into_iter()
+                    .filter_map(|i| snapshot.board.vias.nth(i as usize));
+                let _ = emit_vias_from_iter(
+                    vias,
+                    snapshot,
+                    view,
+                    bounds,
+                    settings,
+                    self.max_labels,
+                    ui_scale,
+                    emitted,
+                    out,
+                    true,
+                );
+            }
+            deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
+            return;
         }
-        if (settings.pad_numbers || settings.pad_nets) && emitted < self.max_labels {
-            emitted = self.emit_pads(snapshot, view, bounds, settings, ui_scale, emitted, out);
+
+        if board_items <= 1024 {
+            let start_len = out.len();
+            emit_all_labels_sync(
+                snapshot,
+                view,
+                bounds,
+                settings,
+                self.max_labels,
+                ui_scale,
+                out,
+                true,
+            );
+            deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
+            return;
         }
-        if (settings.via_nets || settings.via_spans) && emitted < self.max_labels {
-            let _ = self.emit_vias(snapshot, view, bounds, settings, ui_scale, emitted, out);
+
+        let key = LabelsWorkerKey {
+            rev: snapshot.rev,
+            board_ptr: Arc::as_ptr(&snapshot.board) as usize,
+            settings,
+            max_labels: self.max_labels,
+            ui_scale: ui_scale.to_bits(),
+            center_mm: (view.center_mm.0.to_bits(), view.center_mm.1.to_bits()),
+            size_mm: (view.size_mm.0.to_bits(), view.size_mm.1.to_bits()),
+            px: view.px,
+            layers: view.layers.iter().map(|(l, _)| *l).collect(),
+        };
+        let snap_clone = snapshot.clone();
+        let view_clone = view.clone();
+        let max_labels = self.max_labels;
+        if let Some(cached) = self.worker.get_or_request(key, move || {
+            let mut list = OverlayList::new();
+            emit_all_labels_sync(
+                &snap_clone,
+                &view_clone,
+                bounds,
+                settings,
+                max_labels,
+                ui_scale,
+                &mut list,
+                false,
+            );
+            deoverlap_labels(&mut list.primitives, &view_clone, ui_scale);
+            list
+        }) {
+            out.primitives.extend(cached.primitives);
         }
-        deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
     }
 }
 
@@ -298,208 +431,339 @@ fn deoverlap_labels(
     }
 }
 
-impl LabelsProvider {
-    fn emit_tracks(
-        &self,
-        snapshot: &Snapshot,
-        view: &View,
-        bounds: (f64, f64, f64, f64),
-        ui_scale: f32,
-        mut emitted: usize,
-        out: &mut OverlayList,
-    ) -> usize {
-        for trk in snapshot.board.tracks.iter() {
-            if emitted >= self.max_labels {
-                break;
-            }
-            if trk.net.is_none() || !layer_visible(view, trk.layer) {
-                continue;
-            }
-            let net_name = snapshot.board.net_name(trk.net);
-            if net_name.is_empty() {
-                continue;
-            }
-            let width_mm = to_mm(trk.width);
-            if width_mm <= 0.0 {
-                continue;
-            }
-
-            match trk.geom {
-                TrackGeom::Segment { a, b } => {
-                    let a_mm = (to_mm(a.x), to_mm(a.y));
-                    let b_mm = (to_mm(b.x), to_mm(b.y));
-                    let margin = width_mm * 0.5;
-                    let min_x = a_mm.0.min(b_mm.0) - margin;
-                    let max_x = a_mm.0.max(b_mm.0) + margin;
-                    let min_y = a_mm.1.min(b_mm.1) - margin;
-                    let max_y = a_mm.1.max(b_mm.1) + margin;
-                    if !aabb_intersects((min_x, min_y, max_x, max_y), bounds) {
-                        continue;
+/// Find the tracks, pads and vias near the view through the copper index.
+///
+/// Index numbers are live positions in the board's stores (as `CopperIndex` builds them with
+/// `iter().enumerate()`), so callers resolve them with `Store::nth`, never `Store::get`.
+///
+/// Every copper layer of the board is queried, not only the visible ones: a pad whose copper
+/// is hidden but whose mask is shown, or a via when no copper layer is shown, is still labelled
+/// (the emit functions apply the same visibility rules as the whole-board path). Tracks sit on
+/// one layer, so they are only collected from visible layers.
+fn query_view_items(
+    idx: &ticad_geom::CopperIndex,
+    board: &ticad_model::Board,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    settings: LabelSettings,
+) -> (Vec<u32>, Vec<(u32, u32)>, Vec<u32>) {
+    let query_rect = ticad_model::units::Rect {
+        min: ticad_model::Point::new(
+            (bounds.0 * 1_000_000.0) as i64,
+            (bounds.1 * 1_000_000.0) as i64,
+        ),
+        max: ticad_model::Point::new(
+            (bounds.2 * 1_000_000.0) as i64,
+            (bounds.3 * 1_000_000.0) as i64,
+        ),
+    };
+    let want_tracks = settings.track_nets;
+    let want_pads = settings.pad_numbers || settings.pad_nets;
+    let want_vias = settings.via_nets || settings.via_spans;
+    let mut tracks = Vec::new();
+    let mut pads = Vec::new();
+    let mut vias = Vec::new();
+    let mut entries = Vec::new();
+    for l in board.copper_layers().iter() {
+        let tracks_here = want_tracks && layer_visible(view, l);
+        if !tracks_here && !want_pads && !want_vias {
+            continue;
+        }
+        entries.clear();
+        idx.query_nonfill(l, &query_rect, &mut entries);
+        for &(item_idx, _) in &entries {
+            if let Some(cit) = idx.items.get(item_idx as usize) {
+                match cit.item {
+                    ticad_geom::ItemRef::Track(ti) if tracks_here => tracks.push(ti),
+                    ticad_geom::ItemRef::Pad { fp, pad } if want_pads => {
+                        pads.push((fp, pad));
                     }
-
-                    let dx = b_mm.0 - a_mm.0;
-                    let dy = b_mm.1 - a_mm.1;
-                    let len_mm = dx.hypot(dy);
-                    if len_mm <= 0.0 {
-                        continue;
-                    }
-                    let cos_t = (dx / len_mm).abs();
-                    let sin_t = (dy / len_mm).abs();
-                    let height_mm =
-                        fit_oriented_height_mm(len_mm, width_mm, cos_t, sin_t, net_name);
-                    if label_height_px(height_mm, view) < MIN_LABEL_HEIGHT_PX {
-                        continue;
-                    }
-
-                    let text_w_mm = (net_name.chars().count().max(1) as f64) * height_mm;
-                    let along_span_mm = text_w_mm * cos_t + height_mm * sin_t;
-                    let step_mm = (along_span_mm * 3.0).max(height_mm * 10.0);
-                    let count = (len_mm / step_mm)
-                        .floor()
-                        .clamp(1.0, MAX_TRACK_REPEATS as f64) as usize;
-                    for i in 0..count {
-                        if emitted >= self.max_labels {
-                            break;
-                        }
-                        let t = (i as f64 + 0.5) / (count as f64);
-                        let pt = (a_mm.0 + dx * t, a_mm.1 + dy * t);
-                        if point_in_view(pt, bounds, margin)
-                            && emit_centered_label(out, view, pt, height_mm, 0, ui_scale, net_name)
-                        {
-                            emitted += 1;
-                        }
-                    }
+                    ticad_geom::ItemRef::Via(vi) if want_vias => vias.push(vi),
+                    _ => {}
                 }
-                TrackGeom::Arc { start, mid, end } => {
-                    let s_mm = (to_mm(start.x), to_mm(start.y));
-                    let m_mm = (to_mm(mid.x), to_mm(mid.y));
-                    let e_mm = (to_mm(end.x), to_mm(end.y));
-                    let margin = width_mm * 0.5;
-                    if !point_in_view(m_mm, bounds, margin) {
-                        continue;
+            }
+        }
+    }
+    tracks.sort_unstable();
+    tracks.dedup();
+    pads.sort_unstable();
+    pads.dedup();
+    vias.sort_unstable();
+    vias.dedup();
+    (tracks, pads, vias)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_all_labels_sync(
+    snapshot: &Snapshot,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    settings: LabelSettings,
+    max_labels: usize,
+    ui_scale: f32,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) {
+    let mut emitted = 0usize;
+    if settings.track_nets {
+        emitted = emit_tracks_from_iter(
+            snapshot.board.tracks.iter(),
+            snapshot,
+            view,
+            bounds,
+            max_labels,
+            ui_scale,
+            emitted,
+            out,
+            record_ui_visits,
+        );
+    }
+    if (settings.pad_numbers || settings.pad_nets) && emitted < max_labels {
+        let pads = snapshot.board.footprints.iter().flat_map(|fp| {
+            if record_ui_visits {
+                crate::latency::record_ui_item_visit(1);
+            }
+            fp.pads.iter()
+        });
+        emitted = emit_pads_from_iter(
+            pads,
+            snapshot,
+            view,
+            bounds,
+            settings,
+            max_labels,
+            ui_scale,
+            emitted,
+            out,
+            record_ui_visits,
+        );
+    }
+    if (settings.via_nets || settings.via_spans) && emitted < max_labels {
+        let _ = emit_vias_from_iter(
+            snapshot.board.vias.iter(),
+            snapshot,
+            view,
+            bounds,
+            settings,
+            max_labels,
+            ui_scale,
+            emitted,
+            out,
+            record_ui_visits,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_tracks_from_iter<'a>(
+    tracks_iter: impl Iterator<Item = &'a ticad_model::Track>,
+    snapshot: &Snapshot,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    max_labels: usize,
+    ui_scale: f32,
+    mut emitted: usize,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) -> usize {
+    for trk in tracks_iter {
+        if emitted >= max_labels {
+            break;
+        }
+        if record_ui_visits {
+            crate::latency::record_ui_item_visit(1);
+        }
+        if trk.net.is_none() || !layer_visible(view, trk.layer) {
+            continue;
+        }
+        let net_name = snapshot.board.net_name(trk.net);
+        if net_name.is_empty() {
+            continue;
+        }
+        let width_mm = to_mm(trk.width);
+        if width_mm <= 0.0 {
+            continue;
+        }
+
+        match trk.geom {
+            TrackGeom::Segment { a, b } => {
+                let a_mm = (to_mm(a.x), to_mm(a.y));
+                let b_mm = (to_mm(b.x), to_mm(b.y));
+                let margin = width_mm * 0.5;
+                let min_x = a_mm.0.min(b_mm.0) - margin;
+                let max_x = a_mm.0.max(b_mm.0) + margin;
+                let min_y = a_mm.1.min(b_mm.1) - margin;
+                let max_y = a_mm.1.max(b_mm.1) + margin;
+                if !aabb_intersects((min_x, min_y, max_x, max_y), bounds) {
+                    continue;
+                }
+
+                let dx = b_mm.0 - a_mm.0;
+                let dy = b_mm.1 - a_mm.1;
+                let len_mm = dx.hypot(dy);
+                if len_mm <= 0.0 {
+                    continue;
+                }
+                let cos_t = (dx / len_mm).abs();
+                let sin_t = (dy / len_mm).abs();
+                let height_mm =
+                    fit_oriented_height_mm(len_mm, width_mm, cos_t, sin_t, net_name);
+                if label_height_px(height_mm, view) < MIN_LABEL_HEIGHT_PX {
+                    continue;
+                }
+
+                let text_w_mm = (net_name.chars().count().max(1) as f64) * height_mm;
+                let along_span_mm = text_w_mm * cos_t + height_mm * sin_t;
+                let step_mm = (along_span_mm * 3.0).max(height_mm * 10.0);
+                let count = (len_mm / step_mm)
+                    .floor()
+                    .clamp(1.0, MAX_TRACK_REPEATS as f64) as usize;
+                for i in 0..count {
+                    if emitted >= max_labels {
+                        break;
                     }
-                    let chord_dx = e_mm.0 - s_mm.0;
-                    let chord_dy = e_mm.1 - s_mm.1;
-                    let chord_mm = chord_dx.hypot(chord_dy);
-                    let height_mm = if chord_mm > 1e-9 {
-                        let cos_t = (chord_dx / chord_mm).abs();
-                        let sin_t = (chord_dy / chord_mm).abs();
-                        fit_oriented_height_mm(
-                            chord_mm.max(width_mm),
-                            width_mm,
-                            cos_t,
-                            sin_t,
-                            net_name,
-                        )
-                    } else {
-                        fit_height_mm(width_mm, width_mm, net_name)
-                    };
-                    if emit_centered_label(out, view, m_mm, height_mm, 0, ui_scale, net_name) {
+                    let t = (i as f64 + 0.5) / (count as f64);
+                    let pt = (a_mm.0 + dx * t, a_mm.1 + dy * t);
+                    if point_in_view(pt, bounds, margin)
+                        && emit_centered_label(out, view, pt, height_mm, 0, ui_scale, net_name)
+                    {
                         emitted += 1;
                     }
                 }
             }
-        }
-        emitted
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn emit_pads(
-        &self,
-        snapshot: &Snapshot,
-        view: &View,
-        bounds: (f64, f64, f64, f64),
-        settings: LabelSettings,
-        ui_scale: f32,
-        mut emitted: usize,
-        out: &mut OverlayList,
-    ) -> usize {
-        for fp in snapshot.board.footprints.iter() {
-            if emitted >= self.max_labels {
-                break;
-            }
-            for pad in &fp.pads {
-                if emitted >= self.max_labels {
-                    break;
-                }
-                if pad.kind.is_aperture_only() || !any_layer_visible(view, pad.layers) {
+            TrackGeom::Arc { start, mid, end } => {
+                let s_mm = (to_mm(start.x), to_mm(start.y));
+                let m_mm = (to_mm(mid.x), to_mm(mid.y));
+                let e_mm = (to_mm(end.x), to_mm(end.y));
+                let margin = width_mm * 0.5;
+                if !point_in_view(m_mm, bounds, margin) {
                     continue;
                 }
-                let pos_mm = (to_mm(pad.pos.x), to_mm(pad.pos.y));
-                let w_mm = to_mm(pad.size.0);
-                let h_mm = to_mm(pad.size.1);
-                if w_mm <= 0.0 || h_mm <= 0.0 {
-                    continue;
+                let chord_dx = e_mm.0 - s_mm.0;
+                let chord_dy = e_mm.1 - s_mm.1;
+                let chord_mm = chord_dx.hypot(chord_dy);
+                let height_mm = if chord_mm > 1e-9 {
+                    let cos_t = (chord_dx / chord_mm).abs();
+                    let sin_t = (chord_dy / chord_mm).abs();
+                    fit_oriented_height_mm(
+                        chord_mm.max(width_mm),
+                        width_mm,
+                        cos_t,
+                        sin_t,
+                        net_name,
+                    )
+                } else {
+                    fit_height_mm(width_mm, width_mm, net_name)
+                };
+                if emit_centered_label(out, view, m_mm, height_mm, 0, ui_scale, net_name) {
+                    emitted += 1;
                 }
-                let rad = pad.angle.to_radians();
-                let c = rad.cos().abs();
-                let s = rad.sin().abs();
-                let eff_w = w_mm * c + h_mm * s;
-                let eff_h = w_mm * s + h_mm * c;
-                if !point_in_view(pos_mm, bounds, eff_w.max(eff_h) * 0.5) {
-                    continue;
-                }
-
-                let num =
-                    (settings.pad_numbers && !pad.number.is_empty()).then_some(pad.number.as_str());
-                let net = (settings.pad_nets && !pad.net.is_none())
-                    .then(|| snapshot.board.net_name(pad.net))
-                    .filter(|n| !n.is_empty());
-                emitted += emit_stacked_pair(
-                    out,
-                    view,
-                    pos_mm,
-                    eff_w,
-                    eff_h,
-                    num,
-                    net,
-                    ui_scale,
-                    self.max_labels - emitted,
-                );
             }
         }
-        emitted
     }
+    emitted
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn emit_vias(
-        &self,
-        snapshot: &Snapshot,
-        view: &View,
-        bounds: (f64, f64, f64, f64),
-        settings: LabelSettings,
-        ui_scale: f32,
-        mut emitted: usize,
-        out: &mut OverlayList,
-    ) -> usize {
-        for via in snapshot.board.vias.iter() {
-            if emitted >= self.max_labels {
-                break;
-            }
-            let pos_mm = (to_mm(via.pos.x), to_mm(via.pos.y));
-            let size_mm = to_mm(via.size);
-            if size_mm <= 0.0 || !point_in_view(pos_mm, bounds, size_mm * 0.5) {
-                continue;
-            }
-
-            let net = (settings.via_nets && !via.net.is_none())
-                .then(|| snapshot.board.net_name(via.net))
-                .filter(|n| !n.is_empty());
-            let span = settings.via_spans.then(|| format_via_span(via));
-            emitted += emit_stacked_pair(
-                out,
-                view,
-                pos_mm,
-                size_mm * 0.9,
-                size_mm * 0.9,
-                net,
-                span.as_deref(),
-                ui_scale,
-                self.max_labels - emitted,
-            );
+#[allow(clippy::too_many_arguments)]
+fn emit_pads_from_iter<'a>(
+    pads_iter: impl Iterator<Item = &'a ticad_model::Pad>,
+    snapshot: &Snapshot,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    settings: LabelSettings,
+    max_labels: usize,
+    ui_scale: f32,
+    mut emitted: usize,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) -> usize {
+    for pad in pads_iter {
+        if emitted >= max_labels {
+            break;
         }
-        emitted
+        if record_ui_visits {
+            crate::latency::record_ui_item_visit(1);
+        }
+        if pad.kind.is_aperture_only() || !any_layer_visible(view, pad.layers) {
+            continue;
+        }
+        let pos_mm = (to_mm(pad.pos.x), to_mm(pad.pos.y));
+        let w_mm = to_mm(pad.size.0);
+        let h_mm = to_mm(pad.size.1);
+        if w_mm <= 0.0 || h_mm <= 0.0 {
+            continue;
+        }
+        let rad = pad.angle.to_radians();
+        let c = rad.cos().abs();
+        let s = rad.sin().abs();
+        let eff_w = w_mm * c + h_mm * s;
+        let eff_h = w_mm * s + h_mm * c;
+        if !point_in_view(pos_mm, bounds, eff_w.max(eff_h) * 0.5) {
+            continue;
+        }
+
+        let num = (settings.pad_numbers && !pad.number.is_empty()).then_some(pad.number.as_str());
+        let net = (settings.pad_nets && !pad.net.is_none())
+            .then(|| snapshot.board.net_name(pad.net))
+            .filter(|n| !n.is_empty());
+        emitted += emit_stacked_pair(
+            out,
+            view,
+            pos_mm,
+            eff_w,
+            eff_h,
+            num,
+            net,
+            ui_scale,
+            max_labels - emitted,
+        );
     }
+    emitted
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_vias_from_iter<'a>(
+    vias_iter: impl Iterator<Item = &'a Via>,
+    snapshot: &Snapshot,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    settings: LabelSettings,
+    max_labels: usize,
+    ui_scale: f32,
+    mut emitted: usize,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) -> usize {
+    for via in vias_iter {
+        if emitted >= max_labels {
+            break;
+        }
+        if record_ui_visits {
+            crate::latency::record_ui_item_visit(1);
+        }
+        let pos_mm = (to_mm(via.pos.x), to_mm(via.pos.y));
+        let size_mm = to_mm(via.size);
+        if size_mm <= 0.0 || !point_in_view(pos_mm, bounds, size_mm * 0.5) {
+            continue;
+        }
+
+        let net = (settings.via_nets && !via.net.is_none())
+            .then(|| snapshot.board.net_name(via.net))
+            .filter(|n| !n.is_empty());
+        let span = settings.via_spans.then(|| format_via_span(via));
+        emitted += emit_stacked_pair(
+            out,
+            view,
+            pos_mm,
+            size_mm * 0.9,
+            size_mm * 0.9,
+            net,
+            span.as_deref(),
+            ui_scale,
+            max_labels - emitted,
+        );
+    }
+    emitted
 }
 
 #[allow(clippy::too_many_arguments)]

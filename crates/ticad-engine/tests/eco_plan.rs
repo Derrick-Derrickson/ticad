@@ -515,6 +515,7 @@ fn normalize_stage1_for_main_golden(text: &str) -> String {
     out
 }
 
+/// Footprint positions are those of the initial spread beside the board (T3.080).
 const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 (kicad_pcb
 \t(version 20260206)
@@ -557,7 +558,7 @@ const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 \t(footprint \"Stage1:R_Pair\"
 \t\t(layer \"F.Cu\")
 \t\t(uuid \"<UUID>\")
-\t\t(at 65.025 -0.025)
+\t\t(at 65.825 1.671145)
 \t\t(property \"Value\" \"100n\"
 \t\t\t(at 0 0)
 \t\t\t(layer \"F.Fab\")
@@ -599,91 +600,7 @@ const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 \t(footprint \"Stage1:R_Pair\"
 \t\t(layer \"F.Cu\")
 \t\t(uuid \"<UUID>\")
-\t\t(at 67.025 -0.025)
-\t\t(property \"Value\" \"100n\"
-\t\t\t(at 0 0)
-\t\t\t(layer \"F.Fab\")
-\t\t\t(hide yes)
-\t\t\t(uuid \"<UUID>\")
-\t\t\t(effects
-\t\t\t\t(font
-\t\t\t\t\t(size 1 1)
-\t\t\t\t\t(thickness 0.15)
-\t\t\t\t)
-\t\t\t)
-\t\t)
-\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
-\t\t(attr smd)
-\t\t(fp_text user \"C2\"
-\t\t\t(at 0 -1.2 0)
-\t\t\t(layer \"F.SilkS\")
-\t\t\t(uuid \"\")
-\t\t\t(effects
-\t\t\t\t(font
-\t\t\t\t\t(size 0.8 0.8)
-\t\t\t\t\t(thickness 0.12)
-\t\t\t\t)
-\t\t\t)
-\t\t)
-\t\t(pad \"1\" smd rect
-\t\t\t(at -0.5 0)
-\t\t\t(size 0.6 0.6)
-\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
-\t\t\t(net \"/USB_P\")
-\t\t)
-\t\t(pad \"2\" smd rect
-\t\t\t(at 0.5 0)
-\t\t\t(size 0.6 0.6)
-\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
-\t\t\t(net \"/USB_N\")
-\t\t)
-\t)
-\t(footprint \"Stage1:R_Pair\"
-\t\t(layer \"F.Cu\")
-\t\t(uuid \"<UUID>\")
-\t\t(at 69.025 -0.025)
-\t\t(property \"Value\" \"10k\"
-\t\t\t(at 0 0)
-\t\t\t(layer \"F.Fab\")
-\t\t\t(hide yes)
-\t\t\t(uuid \"<UUID>\")
-\t\t\t(effects
-\t\t\t\t(font
-\t\t\t\t\t(size 1 1)
-\t\t\t\t\t(thickness 0.15)
-\t\t\t\t)
-\t\t\t)
-\t\t)
-\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
-\t\t(attr smd)
-\t\t(fp_text user \"R1\"
-\t\t\t(at 0 -1.2 0)
-\t\t\t(layer \"F.SilkS\")
-\t\t\t(uuid \"\")
-\t\t\t(effects
-\t\t\t\t(font
-\t\t\t\t\t(size 0.8 0.8)
-\t\t\t\t\t(thickness 0.12)
-\t\t\t\t)
-\t\t\t)
-\t\t)
-\t\t(pad \"1\" smd rect
-\t\t\t(at -0.5 0)
-\t\t\t(size 0.6 0.6)
-\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
-\t\t\t(net \"GND\")
-\t\t)
-\t\t(pad \"2\" smd rect
-\t\t\t(at 0.5 0)
-\t\t\t(size 0.6 0.6)
-\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
-\t\t\t(net \"/DATA-0\")
-\t\t)
-\t)
-\t(footprint \"Stage1:R_Pair\"
-\t\t(layer \"F.Cu\")
-\t\t(uuid \"<UUID>\")
-\t\t(at 71.025 -0.025)
+\t\t(at 65.825 4.66729)
 \t\t(property \"Value\" \"10k\"
 \t\t\t(at 0 0)
 \t\t\t(layer \"F.Fab\")
@@ -725,7 +642,49 @@ const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 \t(footprint \"Stage1:R_Pair\"
 \t\t(layer \"F.Cu\")
 \t\t(uuid \"<UUID>\")
-\t\t(at 73.025 -0.025)
+\t\t(at 68.425 1.671145)
+\t\t(property \"Value\" \"100n\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"C2\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/USB_P\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/USB_N\")
+\t\t)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 68.425 4.66729)
 \t\t(property \"Value\" \"4k7\"
 \t\t\t(at 0 0)
 \t\t\t(layer \"F.Fab\")
@@ -762,6 +721,48 @@ const STAGE1_SIX_LAYER_MAIN_GOLDEN: &str = "\
 \t\t\t(size 0.6 0.6)
 \t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
 \t\t\t(net \"/DATA-1\")
+\t\t)
+\t)
+\t(footprint \"Stage1:R_Pair\"
+\t\t(layer \"F.Cu\")
+\t\t(uuid \"<UUID>\")
+\t\t(at 71.025 1.671145)
+\t\t(property \"Value\" \"10k\"
+\t\t\t(at 0 0)
+\t\t\t(layer \"F.Fab\")
+\t\t\t(hide yes)
+\t\t\t(uuid \"<UUID>\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 1 1)
+\t\t\t\t\t(thickness 0.15)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(descr \"Two 0603-size pads one millimetre apart, for the stage 1 scenario\")
+\t\t(attr smd)
+\t\t(fp_text user \"R1\"
+\t\t\t(at 0 -1.2 0)
+\t\t\t(layer \"F.SilkS\")
+\t\t\t(uuid \"\")
+\t\t\t(effects
+\t\t\t\t(font
+\t\t\t\t\t(size 0.8 0.8)
+\t\t\t\t\t(thickness 0.12)
+\t\t\t\t)
+\t\t\t)
+\t\t)
+\t\t(pad \"1\" smd rect
+\t\t\t(at -0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"GND\")
+\t\t)
+\t\t(pad \"2\" smd rect
+\t\t\t(at 0.5 0)
+\t\t\t(size 0.6 0.6)
+\t\t\t(layers \"F.Cu\" \"F.Mask\" \"F.Paste\")
+\t\t\t(net \"/DATA-0\")
 \t\t)
 \t)
 \t(gr_arc
