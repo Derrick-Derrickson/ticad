@@ -7,15 +7,21 @@
 //! A command asks for confirmation only where its effect cannot be undone (UIG-004): deletes go
 //! to the desktop trash, `permanent=true` removes for good, and `overwrite=true` replaces an
 //! existing footprint.
+//!
+//! `lib.from_board` (T3.090, REQ_LIB_078) writes the board's footprints into a library; the export
+//! is `ticad_lib::harvest`.
 
 use super::lib_table::{scope_param, target};
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
+use crate::selection::SelectionHandle;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
+use ticad_lib::harvest::{self, ClashPolicy, HarvestReport};
 use ticad_lib::ops::{self, Disposal};
-use ticad_lib::{EntryEdit, LibId, LibTable, PrettyLibrary, Resolver, TableEntry, TableError};
+use ticad_lib::{EntryEdit, LibId, LibTable, PrettyLibrary, Resolver, TableEntry, TableError, TableScope};
 
 type R<T> = Result<T, String>;
 
@@ -282,6 +288,94 @@ fn footprint_paste(e: &Engine, p: &Params) -> R<String> {
     Ok(format!("pasted {}", ids.join(", ")))
 }
 
+/// The library `lib.from_board` writes into: the one a nickname names, or a directory, which is
+/// created and added to the project library table when it is new.
+fn export_target(e: &Engine, text: &str) -> R<PrettyLibrary> {
+    let is_path = text.contains(['/', '\\']) || text.ends_with(".pretty") || text.starts_with("${");
+    if !is_path {
+        return library(e, text).map_err(|m| format!("{m}; or give a directory, such as ${{KIPRJMOD}}/parts.pretty, to make a new library"));
+    }
+    let board = e.board_path();
+    let (resolver, _) = Resolver::for_board(board.as_deref());
+    let (dir, path) = destination(e, &resolver, text)?;
+    if !dir.is_dir() {
+        let nickname = stem(&dir);
+        let create = || ops::create_library(&dir).map_err(text_of);
+        if resolver.entry(&nickname).is_none() {
+            let file = TableScope::Project.file(board.as_deref()).map_err(text_of)?;
+            with_table(&file, |t| t.add(TableEntry::new(nickname, path)), create)?;
+        } else {
+            create()?;
+        }
+    }
+    Ok(PrettyLibrary::open(dir))
+}
+
+fn export_summary(dir: &Path, r: &HarvestReport) -> String {
+    let mut out = format!("{} footprint(s) on the board are in {}", r.placed.len(), dir.display());
+    let mut list = |what: &str, names: &[String]| {
+        if !names.is_empty() {
+            out.push_str(&format!("\n{what} {}: {}", names.len(), names.join(", ")));
+        }
+    };
+    list("written", &r.written);
+    list("already there", &r.unchanged);
+    list("skipped (the library has another footprint of that name)", &r.skipped);
+    for n in &r.renamed {
+        out.push_str(&format!("\nrenamed: {} of {} is {}", n.references.join(", "), n.from, n.to));
+    }
+    for (reference, why) in &r.failed {
+        out.push_str(&format!("\nnot exported: {reference}: {why}"));
+    }
+    out
+}
+
+fn from_board(e: &Engine, p: &Params, selection: &SelectionHandle) -> R<String> {
+    let session = e.s().map_err(text_of)?;
+    let only = match arg(p, "scope") {
+        "" | "all" => None,
+        "selection" => {
+            let selected: BTreeSet<String> = selection.items().into_iter().collect();
+            let chosen: BTreeSet<String> = session.board.footprints.iter().map(|f| f.uuid.clone()).filter(|u| selected.contains(u)).collect();
+            if chosen.is_empty() {
+                return Err("no footprint is selected; select footprints or use scope=all".to_owned());
+            }
+            Some(chosen)
+        }
+        other => return Err(format!("unknown scope `{other}`: use all or selection")),
+    };
+    if session.board.footprints.is_empty() {
+        return Err("the board has no footprints".to_owned());
+    }
+    let clash = ClashPolicy::parse(arg(p, "clash")).ok_or("use clash=skip, overwrite or rename")?;
+    let target = arg(p, "target");
+    if target.is_empty() {
+        return Err("give a library nickname or directory".to_owned());
+    }
+    let lib = export_target(e, target)?;
+    let report = harvest::harvest(session, only.as_ref(), &lib, clash).map_err(text_of)?;
+    let summary = export_summary(lib.dir(), &report);
+    if report.placed.is_empty() && !report.failed.is_empty() { Err(summary) } else { Ok(summary) }
+}
+
+fn register_from_board(reg: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("lib.from_board", "Export Footprints to Library");
+    s.description = "Write each distinct footprint of the board, or of the selected footprints, into a new or existing library, leaving the board as it is.".into();
+    s.menu = Some(LIBRARIES.into());
+    s.keywords = ["lib", "library", "footprint", "export", "board", "make"].map(str::to_owned).to_vec();
+    s.params = vec![
+        ParamSpec::required("target", ParamType::Text)
+            .doc("A library's nickname (see lib.table_list), or a directory: a new one is created and added to the project library table."),
+        ParamSpec::optional("scope", ParamType::Text, Value::Text("all".into())).doc("Which footprints (default all).").choices(["all", "selection"]),
+        ParamSpec::optional("clash", ParamType::Text, Value::Text("rename".into()))
+            .doc("When the library has another footprint of that name: skip it, overwrite it (which cannot be undone) or write under name_2 (default rename).")
+            .choices(["skip", "overwrite", "rename"]),
+    ];
+    s.example = Some("lib.from_board ${KIPRJMOD}/FromBoard.pretty".into());
+    let selection = reg.selection();
+    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(from_board(e, p, &selection))))
+}
+
 struct Command {
     id: &'static str,
     title: &'static str,
@@ -474,5 +568,5 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         let run = c.run;
         reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(run(e, p))))?;
     }
-    Ok(())
+    register_from_board(reg)
 }

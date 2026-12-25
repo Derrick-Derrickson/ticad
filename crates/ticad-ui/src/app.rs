@@ -5731,6 +5731,19 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
+    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
+    /// so the panel does not show them yet.
+    pub fn is_panel_fetch_pending(&mut self) -> bool {
+        use crate::panels::{history, history_versions};
+        let workspace = &mut self.shell.workspace;
+        workspace
+            .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
+            .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<history_versions::VersionsPanel>(history_versions::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+    }
+
     /// `true` while the scene or an overlay is still being built off the UI thread, so the
     /// canvas still shows the previous image (UIG-108).
     pub fn is_async_render_pending(&self) -> bool {
@@ -5747,13 +5760,7 @@ impl HeadlessShell {
         // immediately after `render_initial()` are deterministic even on slow runners.
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut frame = 4u64;
-        while self
-            .shell
-            .workspace
-            .panel_mut::<crate::panels::history::HistoryPanel>(crate::panels::history::PANEL_ID)
-            .is_some_and(|p| p.is_pending_fetch())
-            && Instant::now() < deadline
-        {
+        while self.is_panel_fetch_pending() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
             self.redraw.mark_change();
             self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
