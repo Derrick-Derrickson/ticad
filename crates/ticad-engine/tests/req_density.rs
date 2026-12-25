@@ -191,8 +191,39 @@ fn req_brd_137_congestion_mode_peaks_at_crossing_bundle() {
     )
     .unwrap();
 
+    // One airwire alone uses a small part of a cell's capacity, though it is the board's peak.
     let mut ops = Vec::new();
-    for i in 1..=12u32 {
+    for (refdes, x) in [("IL", 10.0), ("IR", 90.0)] {
+        ops.push(Op::Add(Item::Footprint(make_fp(
+            refdes,
+            x,
+            10.0,
+            &[(0.0, 0.0)],
+        ))));
+        ops.push(Op::SetPadNet {
+            reference: refdes.to_string(),
+            pad: "1".to_string(),
+            net: "ISO".to_string(),
+        });
+    }
+    eng.apply(ops).unwrap();
+
+    let single: std::sync::Arc<DensityMaps> = eng.density_map().expect("pipeline density_map");
+    let grid = &single.congestion;
+    let single_val = cell_at(grid, 50.0, 10.0);
+    assert!(
+        single_val > 0.0 && single_val < 0.40,
+        "one airwire must read as low congestion, got {single_val}"
+    );
+    assert!(grid.values.iter().all(|&v| v < 0.40));
+    assert!((grid.max_raw - 1.0 / grid.capacity).abs() < 1e-9);
+    let cells = grid.format_text();
+    assert!(!cells.split_once('\n').unwrap().1.contains('#'), "{cells}");
+
+    // A bundle of more airwires than the cell can route, all crossing at (50, 50).
+    const BUNDLE: u32 = 40;
+    let mut ops = Vec::new();
+    for i in 1..=BUNDLE {
         let net = format!("SIG{i}");
         let y_left = 48.0 + (i as f64) * 0.2;
         let y_right = 52.0 - (i as f64) * 0.2;
@@ -219,28 +250,6 @@ fn req_brd_137_congestion_mode_peaks_at_crossing_bundle() {
             net,
         });
     }
-    ops.push(Op::Add(Item::Footprint(make_fp(
-        "IL",
-        10.0,
-        10.0,
-        &[(0.0, 0.0)],
-    ))));
-    ops.push(Op::SetPadNet {
-        reference: "IL".to_string(),
-        pad: "1".to_string(),
-        net: "ISO".to_string(),
-    });
-    ops.push(Op::Add(Item::Footprint(make_fp(
-        "IR",
-        90.0,
-        10.0,
-        &[(0.0, 0.0)],
-    ))));
-    ops.push(Op::SetPadNet {
-        reference: "IR".to_string(),
-        pad: "1".to_string(),
-        net: "ISO".to_string(),
-    });
     eng.apply(ops).unwrap();
 
     let maps: std::sync::Arc<DensityMaps> = eng.density_map().expect("pipeline density_map");
@@ -250,13 +259,53 @@ fn req_brd_137_congestion_mode_peaks_at_crossing_bundle() {
     let empty_val = cell_at(grid, 50.0, 80.0);
 
     assert!(
-        crossing_val > iso_val * 4.0,
-        "expected crossing bundle at (50,50) ({crossing_val}) to peak well above isolated net ({iso_val})"
+        grid.capacity < f64::from(BUNDLE),
+        "the bundle must exceed the capacity of {} tracks",
+        grid.capacity
     );
-    assert_eq!(empty_val, 0.0, "empty cell should have zero congestion");
     assert!(
-        (crossing_val - 1.0).abs() < 1e-9,
-        "peak congestion cell should normalize to 1.0, got {crossing_val}"
+        crossing_val >= 0.75,
+        "a bundle over capacity must read as high congestion, got {crossing_val}"
     );
+    assert!(grid.max_raw > 1.0, "raw value is the uncapped ratio, got {}", grid.max_raw);
+    assert!(grid.values.iter().all(|&v| v <= 1.0));
+    assert_eq!(iso_val, single_val, "the bundle must not rescale an unrelated cell");
+    assert_eq!(empty_val, 0.0, "empty cell should have zero congestion");
+    assert!(grid.format_text().split_once('\n').unwrap().1.contains('#'));
     assert!(maps.placement.values.iter().any(|&v| v > 0.0));
+}
+
+#[test]
+fn density_stage_reuses_maps_until_its_inputs_change() {
+    let dir = temp_dir("reuse");
+    let mut eng = Engine::new();
+    eng.new_board(&dir.0.join("reuse.kicad_pcb"), 2, &[], None)
+        .unwrap();
+    eng.apply(vec![Op::Add(Item::Footprint(make_fp(
+        "R1",
+        10.0,
+        10.0,
+        &[(0.0, 0.0), (5.0, 0.0)],
+    )))])
+    .unwrap();
+    let first = eng.density_map().expect("pipeline density_map");
+
+    eng.apply(vec![Op::SetPadPin {
+        reference: "R1".to_string(),
+        pad: "1".to_string(),
+        function: Some("A".to_string()),
+        pin_type: None,
+    }])
+    .unwrap();
+    let renamed = eng.density_map().expect("pipeline density_map");
+    assert!(std::sync::Arc::ptr_eq(&first, &renamed));
+
+    eng.apply(vec![Op::PlaceFootprint {
+        reference: "R1".to_string(),
+        pos: Point::mm(30.0, 20.0),
+        angle: 0.0,
+    }])
+    .unwrap();
+    let moved = eng.density_map().expect("pipeline density_map");
+    assert!(!std::sync::Arc::ptr_eq(&first, &moved));
 }

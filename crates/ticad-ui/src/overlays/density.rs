@@ -14,7 +14,8 @@ use ticad_render::overlay::{
     LabelAnchor, OverlayColor, OverlayList, OverlayToken, StrokePattern,
 };
 
-const LEGEND_BG: OverlayColor = OverlayColor::Rgba([24, 26, 30, 220]);
+/// A token, so the panel stays readable under the text colour of either theme.
+const LEGEND_BG: OverlayColor = OverlayColor::TokenAlpha(OverlayToken::Grid, 210);
 const LEGEND_FONT_PX: f64 = 12.0;
 
 /// Overlay provider for placement density and connection congestion heat maps.
@@ -138,7 +139,7 @@ fn draw_legend(mode: DensityMode, view: &View, out: &mut OverlayList) {
     out.rect(
         min_mm,
         max_mm,
-        Some(OverlayToken::Grid.into()),
+        Some(OverlayToken::Ratsnest.into()),
         Some(LEGEND_BG),
         1.0,
         StrokePattern::Solid,

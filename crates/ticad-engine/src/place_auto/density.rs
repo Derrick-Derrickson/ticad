@@ -1,7 +1,7 @@
 //! Placement density and connection congestion grids (T3.025, REQ_BRD_137, ARCH_PLACE_002).
 
 use crate::airwire_edges;
-use crate::pipeline::{conn, current};
+use crate::pipeline::{conn, current, value};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use ticad_conn::Connectivity;
@@ -49,7 +49,11 @@ impl DensityMode {
     }
 }
 
-/// Placement density or connection congestion over a region, normalised to `0..=1`.
+/// Placement density or connection congestion over a region, in `0..=1`.
+///
+/// `values` of a placement grid are relative to the densest cell. `values` of a congestion grid are
+/// the fraction of the cell's routing capacity that the crossing airwires need, capped at 1 (at or
+/// over capacity); `raw_values` and `max_raw` keep the uncapped ratio.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeatGrid {
     pub x0: f64,
@@ -80,6 +84,17 @@ impl HeatGrid {
         h: f64,
         mode: DensityMode,
     ) -> HeatGrid {
+        Self::from_inputs(&Inputs::gather(b, conn), x0, y0, w, h, mode)
+    }
+
+    fn from_inputs(
+        inputs: &Inputs,
+        x0: f64,
+        y0: f64,
+        w: f64,
+        h: f64,
+        mode: DensityMode,
+    ) -> HeatGrid {
         let w = w.max(1.0);
         let h = h.max(1.0);
         let cell = (w.max(h) / 24.0).max(0.5);
@@ -92,6 +107,10 @@ impl HeatGrid {
             DensityMode::Off => DensityMode::Placement,
             other => other,
         };
+        let segments = inputs
+            .segments
+            .iter()
+            .map(|&(a, c)| (to_mm(a.x), to_mm(a.y), to_mm(c.x), to_mm(c.y)));
 
         let mut capacity = 0.0;
         match effective_mode {
@@ -102,12 +121,10 @@ impl HeatGrid {
                         raw_values[j as usize * nx + i as usize] += val;
                     }
                 };
-                for f in &b.footprints {
-                    for p in &f.pads {
-                        add(to_mm(p.pos.x), to_mm(p.pos.y), 1.0);
-                    }
+                for p in &inputs.pads {
+                    add(to_mm(p.x), to_mm(p.y), 1.0);
                 }
-                for (ax, ay, cx, cy) in collect_ratsnest_segments(b, conn) {
+                for (ax, ay, cx, cy) in segments {
                     let len = ((cx - ax).powi(2) + (cy - ay).powi(2)).sqrt();
                     let steps = (len / (cell / 2.0)).ceil().max(1.0) as usize;
                     for k in 0..=steps {
@@ -121,22 +138,10 @@ impl HeatGrid {
                 }
             }
             DensityMode::Congestion => {
-                let copper_layers = b.layers.iter().filter(|l| l.id.is_copper()).count().max(1) as f64;
-                let track_w_mm = if b.rules.min_track_width > 0 {
-                    to_mm(b.rules.min_track_width)
-                } else {
-                    0.2
-                };
-                let clear_mm = if b.rules.min_clearance > 0 {
-                    to_mm(b.rules.min_clearance)
-                } else {
-                    0.2
-                };
-                let pitch_mm = (track_w_mm + clear_mm).max(0.1);
-                capacity = (copper_layers * (cell / pitch_mm)).max(1.0);
+                capacity = (inputs.copper_layers as f64 * (cell / inputs.pitch_mm)).max(1.0);
 
                 let mut visited = Vec::new();
-                for (ax, ay, cx, cy) in collect_ratsnest_segments(b, conn) {
+                for (ax, ay, cx, cy) in segments {
                     visited.clear();
                     let len = ((cx - ax).powi(2) + (cy - ay).powi(2)).sqrt();
                     let steps = (len / (cell * 0.25)).ceil().max(1.0) as usize;
@@ -162,9 +167,14 @@ impl HeatGrid {
         }
 
         let max_raw = raw_values.iter().cloned().fold(0.0, f64::max);
+        let full_scale = if effective_mode == DensityMode::Congestion {
+            1.0
+        } else {
+            max_raw
+        };
         let mut values = raw_values.clone();
-        if max_raw > 0.0 {
-            values.iter_mut().for_each(|v| *v /= max_raw);
+        if full_scale > 0.0 {
+            values.iter_mut().for_each(|v| *v = (*v / full_scale).min(1.0));
         }
         HeatGrid {
             x0,
@@ -194,6 +204,16 @@ impl HeatGrid {
         }
     }
 
+    /// Values at or below this are shown as empty. Any airwire counts against capacity, however
+    /// small a fraction of it.
+    fn empty_below(&self) -> f64 {
+        if self.mode == DensityMode::Congestion {
+            0.0
+        } else {
+            0.02
+        }
+    }
+
     /// Cells worth drawing: `(x0, y0, x1, y1 in mm, value)`.
     pub fn cells(&self) -> impl Iterator<Item = (f64, f64, f64, f64, f64)> + '_ {
         (0..self.ny)
@@ -204,7 +224,7 @@ impl HeatGrid {
                     self.x0 + i as f64 * self.cell,
                     self.y0 + j as f64 * self.cell,
                 );
-                (v > 0.02).then_some((x, y, x + self.cell, y + self.cell, v))
+                (v > self.empty_below()).then_some((x, y, x + self.cell, y + self.cell, v))
             })
     }
 
@@ -223,7 +243,8 @@ impl HeatGrid {
     pub fn format_text(&self) -> String {
         let mut peak_idx = 0usize;
         let mut peak_val = -1.0f64;
-        for (idx, &v) in self.values.iter().enumerate() {
+        // Raw values, so that cells over capacity are told apart.
+        for (idx, &v) in self.raw_values.iter().enumerate() {
             if v > peak_val {
                 peak_val = v;
                 peak_idx = idx;
@@ -245,13 +266,17 @@ impl HeatGrid {
             self.max_raw
         );
         if self.mode == DensityMode::Congestion {
-            let _ = write!(out, " capacity={:.1}_tracks", self.capacity);
+            let _ = write!(
+                out,
+                " capacity={:.1}_tracks scale=fraction_of_capacity('#'=at_or_over)",
+                self.capacity
+            );
         }
         let _ = writeln!(out, " peak=({peak_x:.2},{peak_y:.2})mm");
         for j in 0..self.ny {
             for i in 0..self.nx {
                 let v = self.values[j * self.nx + i];
-                let ch = if v <= 0.02 {
+                let ch = if v <= self.empty_below() {
                     '.'
                 } else if v >= 0.999 {
                     '#'
@@ -269,21 +294,47 @@ impl HeatGrid {
     }
 }
 
-fn collect_ratsnest_segments(
-    b: &Board,
-    conn: Option<&Connectivity>,
-) -> Vec<(f64, f64, f64, f64)> {
-    if let Some(c) = conn {
-        c.ratsnest
-            .iter()
-            .map(|e| (to_mm(e.a.x), to_mm(e.a.y), to_mm(e.b.x), to_mm(e.b.y)))
-            .collect()
-    } else {
-        airwire_edges(b)
-            .0
-            .into_iter()
-            .map(|(a, c, _, _)| (to_mm(a.x), to_mm(a.y), to_mm(c.x), to_mm(c.y)))
-            .collect()
+/// Everything the grids are computed from: equal inputs give equal maps.
+#[derive(Clone, Debug, PartialEq)]
+struct Inputs {
+    copper_layers: usize,
+    /// Minimum track width plus minimum clearance.
+    pitch_mm: f64,
+    pads: Vec<Point>,
+    /// Ratsnest airwires.
+    segments: Vec<(Point, Point)>,
+}
+
+impl Inputs {
+    fn gather(b: &Board, conn: Option<&Connectivity>) -> Self {
+        let track_w_mm = if b.rules.min_track_width > 0 {
+            to_mm(b.rules.min_track_width)
+        } else {
+            0.2
+        };
+        let clear_mm = if b.rules.min_clearance > 0 {
+            to_mm(b.rules.min_clearance)
+        } else {
+            0.2
+        };
+        let segments = match conn {
+            Some(c) => c.ratsnest.iter().map(|e| (e.a, e.b)).collect(),
+            None => airwire_edges(b)
+                .0
+                .into_iter()
+                .map(|(a, c, _, _)| (a, c))
+                .collect(),
+        };
+        Self {
+            copper_layers: b.layers.iter().filter(|l| l.id.is_copper()).count().max(1),
+            pitch_mm: (track_w_mm + clear_mm).max(0.1),
+            pads: b
+                .footprints
+                .iter()
+                .flat_map(|f| f.pads.iter().map(|p| p.pos))
+                .collect(),
+            segments,
+        }
     }
 }
 
@@ -293,12 +344,16 @@ pub struct DensityMaps {
     pub board_bounds: Rect,
     pub placement: HeatGrid,
     pub congestion: HeatGrid,
+    inputs: Inputs,
 }
 
 impl DensityMaps {
     /// Compute both placement density and connection congestion grids for `b`.
     pub fn compute(b: &Board, conn: Option<&Connectivity>) -> Self {
-        let bbox = b.bbox();
+        Self::from_inputs(b.bbox(), Inputs::gather(b, conn))
+    }
+
+    fn from_inputs(bbox: Rect, inputs: Inputs) -> Self {
         let (x0, y0, w, h) = if bbox.is_empty() {
             (0.0, 0.0, 100.0, 100.0)
         } else {
@@ -309,10 +364,12 @@ impl DensityMaps {
                 to_mm(bbox.height()).max(1.0),
             )
         };
+        let grid = |mode| HeatGrid::from_inputs(&inputs, x0, y0, w, h, mode);
         Self {
             board_bounds: bbox,
-            placement: HeatGrid::build_mode(b, conn, x0, y0, w, h, DensityMode::Placement),
-            congestion: HeatGrid::build_mode(b, conn, x0, y0, w, h, DensityMode::Congestion),
+            placement: grid(DensityMode::Placement),
+            congestion: grid(DensityMode::Congestion),
+            inputs,
         }
     }
 
@@ -326,7 +383,8 @@ impl DensityMaps {
     }
 }
 
-/// Pipeline stage that computes [`DensityMaps`] off the UI thread after connectivity.
+/// Pipeline stage that computes [`DensityMaps`] off the UI thread after connectivity. A commit
+/// that leaves the board bounds, pads, airwires and routing rules alone keeps the previous maps.
 #[derive(Default)]
 pub struct DensityStage;
 
@@ -344,10 +402,15 @@ impl Stage for DensityStage {
         _ctx: &JobCtx,
         snap: &Snapshot,
         _dirty: &ChangeSet,
-        _previous: Option<&Part>,
+        previous: Option<&Part>,
     ) -> Part {
         let conn = current::<Connectivity>(snap, conn::KEY);
-        let maps = DensityMaps::compute(&snap.board, conn.as_deref());
-        Part::Stage(STAGE_KEY, Arc::new(maps))
+        let bbox = snap.board.bbox();
+        let inputs = Inputs::gather(&snap.board, conn.as_deref());
+        let maps = match previous.and_then(value::<DensityMaps>) {
+            Some(prev) if prev.board_bounds == bbox && prev.inputs == inputs => prev,
+            _ => Arc::new(DensityMaps::from_inputs(bbox, inputs)),
+        };
+        Part::Stage(STAGE_KEY, maps)
     }
 }
