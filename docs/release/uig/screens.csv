@@ -59,6 +59,7 @@ preferences.grids,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.help,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.input,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.interface,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
+preferences.libraries,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.mouse,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.packages,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.part_providers,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
@@ -94,3 +95,6 @@ vertex.idle,Tool,crates/ticad-edit/src/tools/vertex.rs,T5.075
 vertex.rejected,Tool,crates/ticad-edit/src/tools/vertex.rs,T5.075
 violation_marker,MainWindow,crates/ticad-ui/src/overlays/markers.rs,T5.063
 violations,Panel,crates/ticad-ui/src/panels/violations.rs,T5.063
+wire_bond.busy,Tool,crates/ticad-edit/src/tools/wire_bond.rs,T5.075
+wire_bond.idle,Tool,crates/ticad-edit/src/tools/wire_bond.rs,T5.075
+wire_bond.rejected,Tool,crates/ticad-edit/src/tools/wire_bond.rs,T5.075

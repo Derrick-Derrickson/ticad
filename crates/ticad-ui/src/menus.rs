@@ -230,6 +230,7 @@ pub const INTERACTIVE_TOOL_IDS: &[&str] = &[
     "select",
     "select.lasso",
     "move",
+    "wire_bond",
     "route",
     "drag",
     "draw",
@@ -261,6 +262,14 @@ fn tool_entry_for_id(id: &str) -> ToolEntry {
             stage: ToolStage::Place,
             binding: Some("M".into()),
             icon: Some("place".into()),
+            command_id: None,
+        },
+        "wire_bond" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-wire-bond", context: "Toolbox wire bond tool name"),
+            stage: ToolStage::Place,
+            binding: None,
+            icon: Some("wire-bond".into()),
             command_id: None,
         },
         "route" => ToolEntry {

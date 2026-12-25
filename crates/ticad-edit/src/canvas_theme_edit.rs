@@ -48,6 +48,7 @@ pub enum ThemeItem {
     Origin,
     PlatedHoles,
     NonPlatedHoles,
+    WireBonds,
     Layer(LayerId),
 }
 
@@ -72,6 +73,7 @@ impl ThemeItem {
             "origin" => Ok(Self::Origin),
             "plated_holes" => Ok(Self::PlatedHoles),
             "non_plated_holes" => Ok(Self::NonPlatedHoles),
+            "wire_bonds" | "wire_bond" => Ok(Self::WireBonds),
             _ => LayerId::from_name(trimmed)
                 .map(Self::Layer)
                 .ok_or_else(|| format!("unknown theme item '{raw}'")),
@@ -96,6 +98,7 @@ impl ThemeItem {
             Self::Origin => theme.system.origin = color,
             Self::PlatedHoles => theme.system.plated_holes = color,
             Self::NonPlatedHoles => theme.system.non_plated_holes = color,
+            Self::WireBonds => theme.system.wire_bonds = color,
             Self::Layer(layer) => theme.set_layer_color(layer, color),
         }
     }
