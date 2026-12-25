@@ -8,21 +8,13 @@
 //! pool and its tiles are run again on the others; with none left the caller gets
 //! [`SpreadError::NoDevice`] and runs the stage on the CPU.
 //!
-//! With one adapter, compute shares the render device. Then [`spread`] takes a [`FrameGate`]:
-//! it submits one tile at a time, only between frames, so a heavy stage never holds a frame back.
-//! A tile is about one [`SLICE_BUDGET`] of GPU time.
+//! With one adapter, compute shares the render device; its queue then submits one pass at a time,
+//! between frames ([`ticad_gpu::gate`]), so the spreader needs no rule of its own for that.
 //!
 //! Threads: `spread` waits for results, so it runs on a worker (a job), never on the UI thread.
-//! The UI thread only calls [`FrameGate::begin_frame`] and drops the guard, which never wait for
-//! a compute device.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
-
-/// Longest GPU time one tile should take on a device shared with the render device.
-pub const SLICE_BUDGET: Duration = Duration::from_millis(1);
+use std::sync::Arc;
 
 /// One compute device's submission queue as the spreader sees it.
 pub trait Lane: Send + Sync {
@@ -90,65 +82,6 @@ pub struct Spread<R> {
     pub ran_on: Vec<usize>,
     /// Tiles run a second time because their device was lost.
     pub reruns: usize,
-    /// Tiles that took longer than [`SLICE_BUDGET`] on a shared device (0 without a gate).
-    pub over_budget: usize,
-}
-
-/// Marks the frames being drawn. The UI thread raises it around the render pass; a shared compute
-/// device submits its next slice only while it is down.
-#[derive(Default)]
-pub struct FrameGate {
-    active: AtomicUsize,
-    lock: Mutex<()>,
-    cv: Condvar,
-}
-
-/// A frame is in progress while this lives.
-pub struct FrameGuard<'a>(&'a FrameGate);
-
-impl Drop for FrameGuard<'_> {
-    fn drop(&mut self) {
-        self.0.active.fetch_sub(1, Ordering::AcqRel);
-        self.0.cv.notify_all();
-    }
-}
-
-impl FrameGate {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// The process's gate, shared by the window and every shared-device spread.
-    pub fn global() -> &'static FrameGate {
-        static GATE: OnceLock<FrameGate> = OnceLock::new();
-        GATE.get_or_init(FrameGate::new)
-    }
-
-    /// A frame starts. Never waits.
-    pub fn begin_frame(&self) -> FrameGuard<'_> {
-        self.active.fetch_add(1, Ordering::AcqRel);
-        FrameGuard(self)
-    }
-
-    pub fn frame_active(&self) -> bool {
-        self.active.load(Ordering::Acquire) > 0
-    }
-
-    /// Wait (on the calling worker) until no frame is in progress.
-    pub fn wait_between_frames(&self) {
-        let mut guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        while self.frame_active() {
-            // A short timeout instead of a notification-only wait: the UI thread never takes the
-            // lock, so a wake-up between the check and the wait is caught by the next turn.
-            guard = self.cv.wait_timeout(guard, Duration::from_micros(500)).unwrap_or_else(|e| e.into_inner()).0;
-        }
-    }
-}
-
-/// The gate to pass to [`spread`] for `pool`: the process's gate when compute shares the render
-/// device (one adapter), none when compute has its own devices.
-pub fn gate_for(pool: &ticad_gpu::GpuPool) -> Option<&'static FrameGate> {
-    pool.shares_render_device().then(FrameGate::global)
 }
 
 fn pick<L: Lane>(lanes: &[Arc<L>]) -> Option<usize> {
@@ -159,19 +92,16 @@ fn pick<L: Lane>(lanes: &[Arc<L>]) -> Option<usize> {
 
 /// Run `tiles` tiles over `lanes`. `submit(lane, tile)` starts one tile on that device and returns
 /// at once with the receiver of its result (as `ComputeQueue::submit` does).
-///
-/// Without a `gate` every tile is submitted first, each to the least-loaded device, then the
-/// results are collected in tile order. With a `gate` (compute shares the render device) the
-/// tiles go one at a time, each only between frames.
+/// Every tile is submitted first, each to the least-loaded device, then the results are collected
+/// in tile order.
 pub fn spread<L: Lane, R, E: Into<TileError>>(
     lanes: &[Arc<L>],
     tiles: usize,
-    gate: Option<&FrameGate>,
     submit: impl Fn(&L, usize) -> Receiver<Result<R, E>>,
 ) -> Result<Spread<R>, SpreadError> {
     let mut results: Vec<Option<R>> = (0..tiles).map(|_| None).collect();
     let mut ran_on = vec![0usize; tiles];
-    let (mut reruns, mut over_budget) = (0usize, 0usize);
+    let mut reruns = 0usize;
 
     // Start tile `t` on the least-loaded live device.
     let start = |t: usize| -> Result<(usize, Receiver<Result<R, E>>), SpreadError> {
@@ -198,28 +128,14 @@ pub fn spread<L: Lane, R, E: Into<TileError>>(
         }
     };
 
-    if let Some(gate) = gate {
-        for t in 0..tiles {
-            gate.wait_between_frames();
-            let began = Instant::now();
-            let at = start(t)?;
-            let (i, r) = finish(t, at, &mut reruns)?;
-            if began.elapsed() > SLICE_BUDGET {
-                over_budget += 1;
-            }
-            ran_on[t] = i;
-            results[t] = Some(r);
-        }
-    } else {
-        let mut flying = Vec::with_capacity(tiles);
-        for t in 0..tiles {
-            flying.push(start(t)?);
-        }
-        for (t, at) in flying.into_iter().enumerate() {
-            let (i, r) = finish(t, at, &mut reruns)?;
-            ran_on[t] = i;
-            results[t] = Some(r);
-        }
+    let mut flying = Vec::with_capacity(tiles);
+    for t in 0..tiles {
+        flying.push(start(t)?);
     }
-    Ok(Spread { results: results.into_iter().map(|r| r.expect("every tile has a result")).collect(), ran_on, reruns, over_budget })
+    for (t, at) in flying.into_iter().enumerate() {
+        let (i, r) = finish(t, at, &mut reruns)?;
+        ran_on[t] = i;
+        results[t] = Some(r);
+    }
+    Ok(Spread { results: results.into_iter().map(|r| r.expect("every tile has a result")).collect(), ran_on, reruns })
 }

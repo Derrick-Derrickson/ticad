@@ -23,5 +23,5 @@ pub use ops::{
     capture_uuid_sequence, new_uuid, set_uuid_sequence, uuid_sequence,
     with_captured_uuid_sequence, with_uuid_sequence, Op, UuidSequence,
 };
-pub use session::{Session, SessionError};
+pub use session::{Session, SessionError, READ_ONLY_REASON};
 pub use snapshot::{Latest, Snapshot};

@@ -133,11 +133,11 @@ fn req_rte_071_total_with_and_without_barrels() {
 #[test]
 fn delay_on_inner_layer_slower_than_outer() {
     let board = load_text("", "h");
-    let outer = velocity(&board.stack, LayerId::F_CU);
-    let inner = velocity(&board.stack, LayerId(4));
+    let outer = velocity(&board.stack, &board.layers, LayerId::F_CU);
+    let inner = velocity(&board.stack, &board.layers, LayerId(4));
     assert!(inner.er_eff > outer.er_eff);
     assert!(inner.fs_per_m > outer.fs_per_m, "inner {inner:?} outer {outer:?}");
-    assert_eq!(velocity(&board.stack, LayerId::B_CU), outer);
+    assert_eq!(velocity(&board.stack, &board.layers, LayerId::B_CU), outer);
 
     // The same 20 mm of track takes longer on the inner layer.
     let on = |layer: &str, tag: &str| metrics(load_text(&seg(0.0, 0.0, 20.0, 0.0, layer, 1), tag));
@@ -148,7 +148,7 @@ fn delay_on_inner_layer_slower_than_outer() {
     // A per-layer override of the effective dielectric constant replaces the derived value.
     let mut board = board;
     board.stack.er_eff_override.insert("In1.Cu".into(), 1.0);
-    let fast = velocity(&board.stack, LayerId(4));
+    let fast = velocity(&board.stack, &board.layers, LayerId(4));
     assert_eq!(fast.er_eff, 1.0);
     assert!(fast.fs_per_m < outer.fs_per_m);
     // Vacuum speed: 3.33564 ns per metre.
@@ -188,7 +188,7 @@ fn delay_sum_is_order_independent() {
     let expected: i64 = board
         .tracks
         .iter()
-        .map(|t| velocity(&board.stack, t.layer).delay_fs(ticad_signal::track_length(t) as Nm))
+        .map(|t| velocity(&board.stack, &board.layers, t.layer).delay_fs(ticad_signal::track_length(t) as Nm))
         .sum();
     assert_eq!(a.routed_delay_fs, expected);
 }

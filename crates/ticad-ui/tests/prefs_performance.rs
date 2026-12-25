@@ -27,6 +27,8 @@ fn req_ui_298_performance_page_lists_adapters_by_name() {
         assert!(std::time::Instant::now() < deadline, "adapters not listed by name; visible: {seen:?}");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    // The window's frames raise the gate that compute on a shared device waits for.
+    assert!(ticad_gpu::FrameGate::global().has_drawn(), "no frame went through the compute gate");
     let seen = names(&kit);
     // Each adapter has a role beside its name, and the page says what needs a restart.
     assert!(seen.iter().any(|n| n.contains("next time ticad starts")), "restart note missing: {seen:?}");

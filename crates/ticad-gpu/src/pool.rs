@@ -5,6 +5,7 @@
 //! adapter (or only a software adapter) is present, compute shares that device.
 
 use crate::device::{self, DeviceError, DeviceInfo, DeviceKind, Opened};
+use crate::gate::FrameGate;
 use crate::queue::ComputeQueue;
 use std::sync::Arc;
 
@@ -310,7 +311,10 @@ impl GpuPool {
         let (render_dev, render_queue, render_info) = render;
         let others: Vec<Opened> = others.into_iter().filter(|(d, _, _)| *d != render_dev).collect();
         let (compute, compute_info) = if others.is_empty() {
-            (vec![ComputeQueue::for_device(&render_dev, &render_queue)], vec![render_info.clone()])
+            let shared = ComputeQueue::for_device(&render_dev, &render_queue);
+            // Compute on the render device goes in slices between the window's frames.
+            shared.set_frame_gate(FrameGate::global());
+            (vec![shared], vec![render_info.clone()])
         } else {
             let queues = others
                 .iter()

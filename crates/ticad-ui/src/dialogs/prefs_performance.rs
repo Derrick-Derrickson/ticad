@@ -76,44 +76,42 @@ impl PerformancePage {
     /// Draw the list. `display_key` is the physical key of the adapter the window is on.
     pub fn draw(&mut self, ui: &mut egui::Ui, display_key: Option<&str>, render_pref: &str, compute_prefs: &[String], tokens: &Tokens) {
         ui.add_space(tokens.space_m);
-        ui.label(
-            RichText::new(crate::tr!("prefs-gpu-adapters-title", context: "Heading of the list of graphics adapters on the Performance page"))
-                .font(tokens.text_heading.clone())
-                .color(tokens.fg_text),
+        named_label(
+            ui,
+            crate::tr!("prefs-gpu-adapters-title", context: "Heading of the list of graphics adapters on the Performance page"),
+            tokens.text_heading.clone(),
+            tokens.fg_text,
         );
         ui.add_space(tokens.space_s);
         let Some(adapters) = self.adapters() else {
-            ui.label(
-                RichText::new(crate::tr!("prefs-gpu-adapters-loading", context: "Shown while the graphics adapters are being read"))
-                    .font(tokens.text_body.clone())
-                    .color(tokens.fg_inactive),
-            );
+            let text = crate::tr!("prefs-gpu-adapters-loading", context: "Shown while the graphics adapters are being read");
+            named_label(ui, text, tokens.text_body.clone(), tokens.fg_inactive);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             return;
         };
         if adapters.is_empty() {
-            ui.label(
-                RichText::new(crate::tr!("prefs-gpu-adapters-none", context: "Shown when no graphics adapter was found"))
-                    .font(tokens.text_body.clone())
-                    .color(tokens.fg_inactive),
-            );
+            let text = crate::tr!("prefs-gpu-adapters-none", context: "Shown when no graphics adapter was found");
+            named_label(ui, text, tokens.text_body.clone(), tokens.fg_inactive);
             return;
         }
         let display = display_key.and_then(|k| adapters.iter().position(|a| a.key == k));
         for line in describe_adapters(adapters, display, render_pref, compute_prefs) {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&line.name).font(tokens.text_body.clone()).color(tokens.fg_text));
-                ui.label(RichText::new(role_text(line.role)).font(tokens.text_body.clone()).color(tokens.fg_inactive));
+                named_label(ui, line.name, tokens.text_body.clone(), tokens.fg_text);
+                named_label(ui, role_text(line.role), tokens.text_body.clone(), tokens.fg_inactive);
             });
         }
         ui.add_space(tokens.space_s);
-        ui.label(
-            RichText::new(crate::tr!(
-                "prefs-gpu-restart-note",
-                context: "Note under the adapter list: which adapter changes apply at once and which need a restart"
-            ))
-            .font(tokens.text_body.clone())
-            .color(tokens.fg_inactive),
+        let note = crate::tr!(
+            "prefs-gpu-restart-note",
+            context: "Note under the adapter list: which adapter changes apply at once and which need a restart"
         );
+        named_label(ui, note, tokens.text_body.clone(), tokens.fg_inactive);
     }
+}
+
+/// A line of text that carries its own accessible name, as the form's labels do.
+fn named_label(ui: &mut egui::Ui, text: String, font: egui::FontId, colour: egui::Color32) {
+    let response = ui.label(RichText::new(&text).font(font).color(colour));
+    crate::a11y::label_response(&response, egui::accesskit::Role::Label, text);
 }

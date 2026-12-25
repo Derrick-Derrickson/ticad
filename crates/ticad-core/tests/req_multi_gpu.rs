@@ -1,13 +1,15 @@
 //! Compute queues per device and render GPU isolation (T3.079, REQ_UI_298, ARCH_REND_006).
 //!
-//! Mock lanes stand in for compute devices, so the scheduling rules are checked on any machine; the
+//! Mock lanes stand in for compute devices, so the spreading rules are checked on any machine; the
 //! hardware test runs on the RTX 4070 Ti and RTX 4070 and says so when only one adapter exists.
+//! What `Dispatch::run` does with several devices, and the slicing on a single one, are tested
+//! against real devices in `crates/ticad-gpu/tests/multi.rs`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use ticad_core::gpu_queue::{spread, FrameGate, Lane, SpreadError, TileError};
+use ticad_core::gpu_queue::{spread, Lane, SpreadError, TileError};
 use ticad_gpu::device::DeviceKind;
 use ticad_gpu::pool::{describe_adapters, find_adapter, least_loaded, plan_layout, AdapterDesc, LayoutError, Role};
 use ticad_gpu::GpuPool;
@@ -72,9 +74,9 @@ impl Lane for Mock {
 }
 
 // The mock lanes are submitted through their own method, not the trait.
-fn run_spread(lanes: &[Arc<Mock>], tiles: usize, gate: Option<&FrameGate>) -> Result<ticad_core::gpu_queue::Spread<usize>, SpreadError> {
+fn run_spread(lanes: &[Arc<Mock>], tiles: usize) -> Result<ticad_core::gpu_queue::Spread<usize>, SpreadError> {
     // `spread` hands back the lane as `&Mock`; recover the Arc from the slice by index identity.
-    spread(lanes, tiles, gate, |lane, tile| {
+    spread(lanes, tiles, |lane, tile| {
         let arc = lanes.iter().find(|l| std::ptr::eq(l.as_ref(), lane)).expect("lane is in the list");
         arc.submit(tile)
     })
@@ -111,19 +113,37 @@ fn req_ui_298_two_adapters_render_and_compute_are_separate() {
         // Two cards may share a name (two RTX 4070 Ti), so the devices are compared, not names.
         assert!(*q.device() != pool.render, "{} computes on the render device", info.name);
     }
-    // Compute passes run on the other device and leave the render device's queue empty.
-    let render_queue = ticad_gpu::ComputeQueue::for_device(&pool.render, &pool.render_queue);
+    // Spread tiles land only on devices other than the render device.
     let lanes: Vec<_> = pool.compute.clone();
-    let out = spread(&lanes, 8, None, |lane, tile| lane.submit(move |_d, _q| tile * 10)).expect("spread");
+    let out = spread(&lanes, 8, |lane, tile| {
+        assert!(*lane.device() != pool.render, "tile {tile} was handed to the render device");
+        lane.submit(move |_d, _q| tile * 10)
+    })
+    .expect("spread");
     assert_eq!(out.results, (0..8).map(|t| t * 10).collect::<Vec<_>>());
-    assert_eq!(render_queue.load(), 0, "the render device got no compute job");
+    assert!(out.ran_on.iter().all(|&i| *lanes[i].device() != pool.render));
+    // So does every pick `Dispatch::run` can make, with more jobs queued than there are devices.
+    let mut held = Vec::new();
+    for _ in 0..pool.compute.len() * 2 {
+        let q = pool.least_loaded().expect("a compute device");
+        assert!(*q.device() != pool.render, "the least-loaded pick is the render device");
+        let (release, wait) = channel::<()>();
+        let done = q.submit(move |_d, _q| {
+            let _ = wait.recv_timeout(Duration::from_secs(20));
+        });
+        held.push((release, done));
+    }
+    for (release, done) in held {
+        drop(release);
+        done.recv_timeout(Duration::from_secs(30)).expect("held pass").expect("pass ok");
+    }
 }
 
 // req: REQ_UI_298
 #[test]
 fn req_ui_298_work_spread_over_all_compute_devices() {
     let lanes = vec![Mock::new(80), Mock::new(80), Mock::new(80)];
-    let out = run_spread(&lanes, 9, None).expect("spread");
+    let out = run_spread(&lanes, 9).expect("spread");
     assert_eq!(out.results, (0..9).map(|t| t * 10).collect::<Vec<_>>(), "results come back in tile order");
     for (i, l) in lanes.iter().enumerate() {
         let n = l.ran.lock().unwrap().len();
@@ -132,62 +152,12 @@ fn req_ui_298_work_spread_over_all_compute_devices() {
     assert_eq!(out.reruns, 0);
     // Which device ran a tile never changes its result.
     let one = vec![Mock::new(1)];
-    let alone = run_spread(&one, 9, None).expect("spread");
+    let alone = run_spread(&one, 9).expect("spread");
     assert_eq!(alone.results, out.results);
     // The least-loaded rule itself: ties go to the earliest device, lost devices are skipped.
     assert_eq!(least_loaded(&[2, 1, 1], &[false; 3]), Some(1));
     assert_eq!(least_loaded(&[2, 1, 1], &[false, true, false]), Some(2));
     assert_eq!(least_loaded(&[0, 0], &[true, true]), None);
-}
-
-// req: REQ_UI_298
-#[test]
-fn req_ui_298_single_adapter_slices_between_frames() {
-    let gate = Arc::new(FrameGate::new());
-    let lane = Mock::new(1);
-    let lanes = vec![lane.clone()];
-    let started_in_frame = Arc::new(AtomicUsize::new(0));
-    let started = Arc::new(AtomicUsize::new(0));
-
-    // A frame is being drawn: the shared device gets no slice until it is done.
-    let frame = gate.begin_frame();
-    let worker = {
-        let (gate, lanes, started_in_frame, started) = (gate.clone(), lanes.clone(), started_in_frame.clone(), started.clone());
-        std::thread::spawn(move || {
-            spread(&lanes, 6, Some(&gate), |l, tile| {
-                started.fetch_add(1, Ordering::AcqRel);
-                if gate.frame_active() {
-                    started_in_frame.fetch_add(1, Ordering::AcqRel);
-                }
-                let _ = l;
-                lanes[0].submit(tile)
-            })
-            .expect("spread")
-        })
-    };
-    std::thread::sleep(Duration::from_millis(60));
-    assert_eq!(started.load(Ordering::Acquire), 0, "no slice may start while a frame is being drawn");
-    // The UI thread starting and ending frames never waits for the compute worker.
-    let t = std::time::Instant::now();
-    drop(frame);
-    let frame2 = gate.begin_frame();
-    drop(frame2);
-    assert!(t.elapsed() < Duration::from_millis(50), "frame begin/end must not wait on compute");
-    let out = worker.join().expect("worker");
-    assert_eq!(out.results, (0..6).map(|t| t * 10).collect::<Vec<_>>());
-    assert_eq!(started.load(Ordering::Acquire), 6, "one slice per tile");
-    assert_eq!(started_in_frame.load(Ordering::Acquire), 0, "every slice started between frames");
-    // Frames that begin while slices run hold the next slice back as well.
-    let frame = gate.begin_frame();
-    let h = {
-        let (gate, lanes) = (gate.clone(), lanes.clone());
-        std::thread::spawn(move || run_spread(&lanes, 2, Some(&gate)).expect("spread"))
-    };
-    std::thread::sleep(Duration::from_millis(30));
-    assert!(lane.ran.lock().unwrap().len() == 6, "no slice ran during the second frame");
-    drop(frame);
-    h.join().expect("worker");
-    assert_eq!(lane.ran.lock().unwrap().len(), 8);
 }
 
 #[test]
@@ -199,7 +169,7 @@ fn device_loss_reroutes_work() {
         std::thread::sleep(Duration::from_millis(20));
         victim.lost.store(true, Ordering::Release);
     });
-    let out = run_spread(&lanes, 9, None).expect("spread");
+    let out = run_spread(&lanes, 9).expect("spread");
     killer.join().unwrap();
     assert_eq!(out.results, (0..9).map(|t| t * 10).collect::<Vec<_>>(), "every tile still has its result");
     assert_eq!(out.reruns, 3, "the three tiles queued on the lost device ran again");
@@ -208,20 +178,20 @@ fn device_loss_reroutes_work() {
     let total: usize = lanes.iter().map(|l| l.ran.lock().unwrap().len()).sum();
     assert_eq!(total, 9);
     // Afterwards the pool no longer hands the lost device any work.
-    let out = run_spread(&lanes, 4, None).expect("spread");
+    let out = run_spread(&lanes, 4).expect("spread");
     assert!(out.ran_on.iter().all(|&i| i != 1));
     // With every device lost the caller is told to use the CPU.
     for l in &lanes {
         l.mark_lost();
     }
-    assert_eq!(run_spread(&lanes, 2, None).unwrap_err(), SpreadError::NoDevice);
+    assert_eq!(run_spread(&lanes, 2).unwrap_err(), SpreadError::NoDevice);
 }
 
 #[test]
 fn failed_pass_on_a_live_device_is_not_rerouted() {
     let lane = Mock::new(1);
     let lanes = vec![lane];
-    let r = spread(&lanes, 2, None, |_l, t| {
+    let r = spread(&lanes, 2, |_l, t| {
         let (tx, rx) = channel();
         let _ = tx.send(if t == 1 { Err(TileError::Failed("shader".into())) } else { Ok(t) });
         rx
