@@ -487,3 +487,5 @@ lib.unpin
 place.rooms_generate
 place.test_point
 edit.test_point
+view.density_map
+place.density_map

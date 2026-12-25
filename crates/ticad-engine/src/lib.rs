@@ -1398,6 +1398,12 @@ impl Engine {
         self.stage_part(pipeline::index::KEY)
     }
 
+    /// Placement density and connection congestion grids of the newest revision, read from the
+    /// pipeline (ARCH_PLACE_002).
+    pub fn density_map(&self) -> R<Arc<place_auto::density::DensityMaps>> {
+        self.stage_part(place_auto::density::STAGE_KEY)
+    }
+
     /// Stage `key`'s result for the newest revision. The snapshot is read first, so a result that
     /// is already current costs nothing; otherwise the call waits for the stage, for at most
     /// `STAGE_WAIT`, and then reports the stall as an error.
@@ -5260,67 +5266,7 @@ impl CopperIndexHandle {
     }
 }
 
-/// Placement density over a region: pads plus airwire length per cell, normalised to 0..1.
-pub struct HeatGrid {
-    pub x0: f64,
-    pub y0: f64,
-    pub cell: f64,
-    pub nx: usize,
-    pub ny: usize,
-    pub values: Vec<f64>,
-}
-
-impl HeatGrid {
-    pub fn build(b: &Board, x0: f64, y0: f64, w: f64, h: f64) -> HeatGrid {
-        let cell = (w.max(h) / 24.0).max(0.5);
-        let (nx, ny) = ((w / cell).ceil().max(1.0) as usize, (h / cell).ceil().max(1.0) as usize);
-        let mut values = vec![0.0f64; nx * ny];
-        let mut add = |x: f64, y: f64, val: f64| {
-            let (i, j) = (((x - x0) / cell).floor(), ((y - y0) / cell).floor());
-            if i >= 0.0 && j >= 0.0 && (i as usize) < nx && (j as usize) < ny {
-                values[j as usize * nx + i as usize] += val;
-            }
-        };
-        for f in &b.footprints {
-            for p in &f.pads {
-                add(to_mm(p.pos.x), to_mm(p.pos.y), 1.0);
-            }
-        }
-        for (a, c, _, _) in airwire_edges(b).0 {
-            let (ax, ay, cx, cy) = (to_mm(a.x), to_mm(a.y), to_mm(c.x), to_mm(c.y));
-            let len = ((cx - ax).powi(2) + (cy - ay).powi(2)).sqrt();
-            let steps = (len / (cell / 2.0)).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                let t = k as f64 / steps as f64;
-                add(ax + (cx - ax) * t, ay + (cy - ay) * t, 0.5 * len / cell / (steps as f64 + 1.0));
-            }
-        }
-        let max = values.iter().cloned().fold(0.0, f64::max);
-        if max > 0.0 {
-            values.iter_mut().for_each(|v| *v /= max);
-        }
-        HeatGrid { x0, y0, cell, nx, ny, values }
-    }
-
-    /// Colour ramp blue (sparse) -> yellow -> red (crowded).
-    pub fn colour(v: f64) -> [u8; 3] {
-        if v < 0.5 {
-            let t = v * 2.0;
-            [(40.0 + 215.0 * t) as u8, (90.0 + 165.0 * t) as u8, (255.0 * (1.0 - t)) as u8]
-        } else {
-            [255, (255.0 * (1.0 - (v - 0.5) * 2.0)) as u8, 0]
-        }
-    }
-
-    /// Cells worth drawing: (x0, y0, x1, y1 in mm, value).
-    pub fn cells(&self) -> impl Iterator<Item = (f64, f64, f64, f64, f64)> + '_ {
-        (0..self.ny).flat_map(move |j| (0..self.nx).map(move |i| (i, j))).filter_map(move |(i, j)| {
-            let v = self.values[j * self.nx + i];
-            let (x, y) = (self.x0 + i as f64 * self.cell, self.y0 + j as f64 * self.cell);
-            (v > 0.02).then_some((x, y, x + self.cell, y + self.cell, v))
-        })
-    }
-}
+pub use place_auto::density::HeatGrid;
 
 /// Pad numbers (once a pad is big enough on screen to hold its label) and reference
 /// designators for both board sides (once the footprint is big enough), so a model can tell

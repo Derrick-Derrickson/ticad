@@ -384,6 +384,11 @@ impl ShellState {
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
+        editor.set_density_mode(
+            view_handle
+                .as_ref()
+                .map_or(Default::default(), ViewHandle::density_map),
+        );
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
@@ -934,6 +939,7 @@ impl ShellState {
         let rulers = vh.rulers();
         let sheet = vh.sheet();
         let grid = vh.grid();
+        let density_map = vh.density_map();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
@@ -941,6 +947,7 @@ impl ShellState {
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
+            self.editor.set_density_mode(density_map);
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -967,6 +974,10 @@ impl ShellState {
             if grid != self.editor.grid_visible() {
                 self.editor.set_grid_visible(grid);
                 self.status.grid_hidden = !grid;
+                changed = true;
+            }
+            if density_map != self.editor.density_mode() {
+                self.editor.set_density_mode(density_map);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {

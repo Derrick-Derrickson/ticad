@@ -1493,6 +1493,12 @@ constraints-empty-groups = [Ñø ñēŧ ğřøŭpş đēfīñēđ. ······�
 constraints-commit-set = [Şēŧ čøñşŧřåīñŧ ··]
 constraints-commit-clear = [Čŀēåř čøñşŧřåīñŧ ···]
 constraints-batch-disconnected = [Fåīŀēđ ŧø åppŀŷ čøñşŧřåīñŧ ŭpđåŧē. ·······]
+# Placement density and congestion overlay (T3.025)
+density-legend-placement = [Pŀåčēmēñŧ đēñşīŧŷ ···]
+density-legend-congestion = [Čøññēčŧīøñ čøñğēşŧīøñ ····]
+density-legend-low = [Łøŵ (đøŧŧēđ) ··]
+density-legend-medium = [Mēđīŭm (đåşħēđ) ···]
+density-legend-high = [Ħīğħ (şøŀīđ) ··]
 
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = [Ŭñpŀåčēđ Čømpøñēñŧş ···]

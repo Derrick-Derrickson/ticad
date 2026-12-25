@@ -93,7 +93,7 @@ fn er_between(stack: &LayerStack, a: usize, b: usize) -> Option<f64> {
         num += t * dielectric_er(l);
         den += t;
     }
-    (den > 0.0).then(|| num / den)
+    (den > 0.0).then_some(num / den)
 }
 
 /// Propagation velocity on a copper layer, from the layer stack.

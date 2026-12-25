@@ -104,6 +104,7 @@ pub(crate) struct ViewShared {
     pub(crate) rulers: bool,
     pub(crate) sheet: bool,
     pub(crate) grid: bool,
+    pub(crate) density_map: ticad_engine::place_auto::density::DensityMode,
 }
 
 impl Default for ViewShared {
@@ -124,6 +125,7 @@ impl Default for ViewShared {
             rulers: false,
             sheet: false,
             grid: DEFAULT_GRID_VISIBLE,
+            density_map: ticad_engine::place_auto::density::DensityMode::Off,
         }
     }
 }
@@ -346,6 +348,37 @@ impl ViewHandle {
         guard.grid = !guard.grid;
         guard.rev = guard.rev.saturating_add(1);
         guard.grid
+    }
+
+    /// Current placement density / congestion overlay mode.
+    pub fn density_map(&self) -> ticad_engine::place_auto::density::DensityMode {
+        self.0.lock().unwrap().density_map
+    }
+
+    /// Set the placement density / congestion overlay mode, bumping the view revision on change.
+    pub fn set_density_map(
+        &self,
+        mode: ticad_engine::place_auto::density::DensityMode,
+    ) -> ticad_engine::place_auto::density::DensityMode {
+        let mut guard = self.0.lock().unwrap();
+        if guard.density_map != mode {
+            guard.density_map = mode;
+            guard.rev = guard.rev.saturating_add(1);
+        }
+        guard.density_map
+    }
+
+    /// Cycle the density map mode (`Off -> Placement -> Congestion -> Off`).
+    pub fn cycle_density_map(&self) -> ticad_engine::place_auto::density::DensityMode {
+        use ticad_engine::place_auto::density::DensityMode;
+        let mut guard = self.0.lock().unwrap();
+        guard.density_map = match guard.density_map {
+            DensityMode::Off => DensityMode::Placement,
+            DensityMode::Placement => DensityMode::Congestion,
+            DensityMode::Congestion => DensityMode::Off,
+        };
+        guard.rev = guard.rev.saturating_add(1);
+        guard.density_map
     }
 }
 

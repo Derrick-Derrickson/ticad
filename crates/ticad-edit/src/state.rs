@@ -92,6 +92,7 @@ pub struct EditorState {
     units: UnitsHandle,
     sheet_visible: bool,
     grid_visible: bool,
+    density_mode: ticad_engine::place_auto::density::DensityMode,
     regional_grids: RegionalGridList,
     route_settings: ticad_route::RouteSettings,
     tool_state_sender: Option<ticad_engine::journal_writer::ToolStateSender>,
@@ -122,6 +123,7 @@ impl Default for EditorState {
             units: UnitsHandle::default(),
             sheet_visible: false,
             grid_visible: crate::view_zoom::DEFAULT_GRID_VISIBLE,
+            density_mode: ticad_engine::place_auto::density::DensityMode::Off,
             regional_grids: RegionalGridList::default(),
             route_settings: ticad_route::RouteSettings::default(),
             tool_state_sender: None,
@@ -636,6 +638,16 @@ impl EditorState {
     /// Set grid overlay visibility.
     pub fn set_grid_visible(&mut self, visible: bool) {
         self.grid_visible = visible;
+    }
+
+    /// Active placement density / congestion overlay mode.
+    pub fn density_mode(&self) -> ticad_engine::place_auto::density::DensityMode {
+        self.density_mode
+    }
+
+    /// Set placement density / congestion overlay mode.
+    pub fn set_density_mode(&mut self, mode: ticad_engine::place_auto::density::DensityMode) {
+        self.density_mode = mode;
     }
 
     /// Regional and rotated grids attached to the editor state.

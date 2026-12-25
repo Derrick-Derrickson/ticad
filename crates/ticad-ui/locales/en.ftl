@@ -1491,6 +1491,12 @@ constraints-empty-groups = No net groups defined.
 constraints-commit-set = Set constraint
 constraints-commit-clear = Clear constraint
 constraints-batch-disconnected = Failed to apply constraint update.
+# Placement density and congestion overlay (T3.025)
+density-legend-placement = Placement density
+density-legend-congestion = Connection congestion
+density-legend-low = Low (dotted)
+density-legend-medium = Medium (dashed)
+density-legend-high = High (solid)
 
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = Unplaced Components
