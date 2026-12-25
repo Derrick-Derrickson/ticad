@@ -181,6 +181,7 @@ pub struct ShellState {
     pub(crate) open_preferences_requested: bool,
     pub(crate) open_shortcuts_requested: bool,
     pub(crate) open_toolbars_requested: bool,
+    pub(crate) open_cleanup_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) last_canvas_rect: Option<egui::Rect>,
@@ -517,6 +518,7 @@ impl ShellState {
             open_preferences_requested: false,
             open_shortcuts_requested: false,
             open_toolbars_requested: false,
+            open_cleanup_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
             last_canvas_rect: None,
@@ -1649,6 +1651,10 @@ impl ShellState {
             let _ = self.activate_interactive_tool("route");
             return;
         }
+        if id == "route.cleanup" && params.0.is_empty() && !from_cmdline {
+            self.open_cleanup_requested = true;
+            return;
+        }
         // The menu and palette start a pair on the canvas: the route tool in pair mode.
         if id == "route.pair" && params.0.is_empty() && !from_cmdline {
             if self.activate_interactive_tool("route")
@@ -2326,6 +2332,7 @@ pub struct Shell {
     pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
     pub toolbars: crate::dialogs::toolbars::ToolbarsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
+    pub cleanup: crate::dialogs::cleanup::CleanupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
     prev_menubar_visible: bool,
@@ -2413,6 +2420,7 @@ impl Shell {
             shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
             toolbars: crate::dialogs::toolbars::ToolbarsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
+            cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
             prev_menubar_visible: true,
@@ -3070,19 +3078,29 @@ impl Shell {
             self.board_setup.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.cleanup.close();
             self.preferences.open();
         }
         if std::mem::take(&mut self.state.open_shortcuts_requested) {
             self.board_setup.close();
             self.preferences.close();
             self.toolbars.close();
+            self.cleanup.close();
             self.shortcuts.open();
         }
         if std::mem::take(&mut self.state.open_toolbars_requested) {
             self.board_setup.close();
             self.preferences.close();
             self.shortcuts.close();
+            self.cleanup.close();
             self.toolbars.open();
+        }
+        if std::mem::take(&mut self.state.open_cleanup_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.cleanup.open();
         }
         self.frame_regions = FrameRegions::default();
         self.state.frame_phases = crate::latency::PhaseTimings::default();
@@ -3108,6 +3126,7 @@ impl Shell {
             || self.shortcuts.is_open()
             || self.toolbars.is_open()
             || self.board_setup.is_open()
+            || self.cleanup.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
         let t_key = Instant::now();
@@ -4451,6 +4470,7 @@ impl Core {
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
             shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
+            shell.cleanup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
                 .draw_close_confirmation(root.ctx(), &shell.state.ui_tokens)
@@ -6052,5 +6072,16 @@ mod tests {
 
         let _ = app.shell.state.handle.close_clean();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn route_cleanup_menu_opens_dialog_without_applying() {
+        let mut app = App::new(None);
+        assert!(!app.shell.state.open_cleanup_requested);
+        app.shell.state.send_command("route.cleanup", Params::new());
+        assert!(
+            app.shell.state.open_cleanup_requested,
+            "GUI route.cleanup without params must request opening the cleanup dialog"
+        );
     }
 }

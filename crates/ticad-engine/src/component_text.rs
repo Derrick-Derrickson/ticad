@@ -207,7 +207,8 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
             italic: field.style.italic,
             mirrored: field.style.mirror,
             // Footprint text is kept upright unless the file says `(unlocked yes)`, which a
-            // field does not record: draw it as a reload of the saved board does.
+            // field does not record: draw it as the file reader does, so that the board is the
+            // same before and after a save.
             keep_upright: true,
             ..TextStyle::default()
         },

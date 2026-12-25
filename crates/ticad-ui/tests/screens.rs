@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use ticad_ui::i18n::set_locale;
 use ticad_ui::testkit::catalogue::{
-    capture, capture_paced, is_plugin_screen, missing_screens, registry_shell, screens,
+    capture, capture_paced, is_plugin_screen, missing_screens, pump_idle, registry_shell, screens,
     screens_csv, Screen, ScreenKind, SCALES, THEMES,
 };
 use ticad_ui::testkit::Screenshot;
@@ -139,6 +139,18 @@ fn catalogue_covers_every_registered_panel_dialog_and_tool() {
     let all = screens(&shell);
     assert!(all.iter().all(|s| !is_plugin_screen(&s.id)));
     assert_eq!(missing_screens(&shell, &all), vec!["unlisted".to_owned()]);
+}
+
+// Infrastructure test, no requirement (T5.018: a screen's background work may be slow).
+#[test]
+fn pump_idle_waits_for_slow_background_work() {
+    let _guard = lock();
+    let mut shell = registry_shell().expect("headless shell starts on lavapipe");
+    // Stands for an engine answer that arrives late, as on a loaded CI runner.
+    let start = std::time::Instant::now();
+    let answered = |_: &_| start.elapsed() >= std::time::Duration::from_secs(3);
+    pump_idle(&mut shell, answered);
+    assert!(answered(&shell), "pump_idle gave up after {:?}", start.elapsed());
 }
 
 // Infrastructure test, no requirement (T5.018: screens.csv matches the running application).

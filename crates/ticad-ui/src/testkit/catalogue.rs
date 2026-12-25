@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ticad_edit::tool::Input;
 use ticad_engine::command::{Params, Value};
@@ -519,11 +519,14 @@ pub fn send_pointer_button(shell: &mut HeadlessShell, pos: egui::Pos2, pressed: 
     );
 }
 
+/// The longest [`pump_idle`] waits for background work, far above what a loaded machine needs.
+const PUMP_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run idle frames until `pred` holds or [`PUMP_LIMIT`] has passed. The limit is wall-clock time:
+/// a count of polls gives up too early when a slow machine is still working on the answer.
 pub fn pump_idle(shell: &mut HeadlessShell, mut pred: impl FnMut(&HeadlessShell) -> bool) {
-    for _ in 0..80 {
-        if pred(shell) {
-            return;
-        }
+    let start = Instant::now();
+    while !pred(shell) && start.elapsed() < PUMP_LIMIT {
         let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
         if pred(shell) {
             return;
@@ -1688,7 +1691,7 @@ fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
     // The hover card appears once the pointer has rested for its delay of wall-clock time, so
     // whether a slow run shows it is chance. No screen shows the card: date the last move ahead,
     // so that the wait cannot run out however long the frames below take.
-    let never = std::time::Instant::now() + Duration::from_secs(3600);
+    let never = Instant::now() + Duration::from_secs(3600);
     shell
         .shell
         .state
