@@ -66,6 +66,7 @@ pub mod rules;
 pub mod route;
 pub mod route_bundle;
 pub mod route_bus;
+pub mod route_cleanup;
 pub mod route_pair;
 pub mod route_drag;
 pub mod route_fillet;
@@ -221,6 +222,7 @@ pub(crate) fn build_registry_with_macro(
     route_bus::register(&mut reg).expect("route bus command");
     route_pair::register(&mut reg).expect("route pair command");
     route_drag::register(&mut reg).expect("route drag command");
+    route_cleanup::register(&mut reg).expect("route cleanup command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_fillet::register(&mut reg).expect("route fillet commands");
     route_teardrop::register(&mut reg).expect("route teardrop commands");
