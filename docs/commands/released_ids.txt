@@ -102,6 +102,7 @@ route.auto
 route.auto_layers
 route.begin
 route.bus
+route.cleanup
 route.commit
 route.finish
 route.fillet
@@ -486,6 +487,7 @@ lib.unpin
 place.rooms_generate
 place.test_point
 edit.test_point
+lib.from_board
 padstack.new
 padstack.save
 padstack.delete

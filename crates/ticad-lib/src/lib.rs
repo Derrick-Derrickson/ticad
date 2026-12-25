@@ -1,5 +1,6 @@
 //! Footprint, padstack, and design-block libraries and resolution.
 
+pub mod harvest;
 pub mod identity;
 pub mod index;
 pub mod library;
