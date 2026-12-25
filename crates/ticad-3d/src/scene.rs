@@ -14,6 +14,7 @@
 //! - large boards give many triangles, mostly from round ends.
 
 use std::any::Any;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -94,6 +95,8 @@ pub struct Scene3d {
 /// A scene being built on the worker pool.
 pub struct PendingScene3d {
     rx: mpsc::Receiver<Result<Scene3d, Failed>>,
+    /// Set once a result has been taken: the worker may not have dropped its sender yet.
+    given: Cell<bool>,
 }
 
 /// Why a scene did not come back from the worker pool. A scene given to [`Scene3d::spawn_update`]
@@ -124,8 +127,14 @@ impl PendingScene3d {
     /// The scene once it is ready, `Ok(None)` until then; never blocks. The scene or the failure
     /// is given once: asking again is an error.
     pub fn try_recv(&self) -> Result<Option<Scene3d>, Failed> {
+        if self.given.get() {
+            return Err(Failed("the scene was already given".to_owned()));
+        }
         match self.rx.try_recv() {
-            Ok(result) => result.map(Some),
+            Ok(result) => {
+                self.given.set(true);
+                result.map(Some)
+            }
             Err(mpsc::TryRecvError::Empty) => Ok(None),
             Err(mpsc::TryRecvError::Disconnected) => Err(Failed::disconnected()),
         }
@@ -139,10 +148,10 @@ impl PendingScene3d {
     fn spawn(f: impl FnOnce() -> Scene3d + Send + 'static) -> PendingScene3d {
         let (tx, rx) = mpsc::channel();
         rayon::spawn(move || {
-            // A panic that left a job of the global pool would abort the program.
+            // A panic that left a job of the global pool would abort the program, so catch it.
             let _ = tx.send(catch_unwind(AssertUnwindSafe(f)).map_err(Failed::panicked));
         });
-        PendingScene3d { rx }
+        PendingScene3d { rx, given: Cell::new(false) }
     }
 }
 
