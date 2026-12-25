@@ -2,6 +2,7 @@
 
 pub mod branch;
 pub mod changes;
+pub mod gpu_queue;
 pub mod history;
 pub mod jobs;
 pub mod latency;

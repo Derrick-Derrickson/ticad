@@ -598,6 +598,7 @@ prefs-page-grids = Grids
 prefs-page-colours = Colours
 prefs-page-shortcuts = Shortcuts
 prefs-page-plugins = Plugins
+prefs-page-performance = Performance
 prefs-page-routing = Routing
 prefs-page-router = Router
 
@@ -1464,3 +1465,15 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+# Performance page: adapter list (T3.079)
+prefs-gpu-adapters-title = Graphics adapters
+prefs-gpu-adapters-loading = Reading graphics adapters…
+prefs-gpu-adapters-none = No graphics adapter was found.
+prefs-gpu-role-render = draws the window
+prefs-gpu-role-compute = computes
+prefs-gpu-role-render-compute = draws the window and computes between frames
+prefs-gpu-role-unused = not used
+prefs-gpu-restart-note = A change of compute adapters applies at once. A change of the render adapter applies the next time ticad starts.
+gpu-render-adapter-restart = The render adapter “{ $name }” is used the next time ticad starts.
+gpu-render-adapter-unavailable = The render adapter “{ $name }” cannot draw this window; using { $used } instead.

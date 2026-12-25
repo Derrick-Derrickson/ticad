@@ -20,7 +20,7 @@
 
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -68,9 +68,20 @@ trait InFlight: Send {
     fn finish(self: Box<Self>);
 }
 
+/// Counts one job against its queue's load while the job is queued or in flight; dropping it
+/// (the job finished, failed, or was never started) takes the job off the count.
+struct LoadGuard(Arc<AtomicUsize>);
+
+impl Drop for LoadGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct Running<T> {
     flight: Flight<T>,
     rtx: Sender<PassResult<T>>,
+    _load: LoadGuard,
 }
 
 impl<T: Send + 'static> InFlight for Running<T> {
@@ -80,8 +91,11 @@ impl<T: Send + 'static> InFlight for Running<T> {
     }
 
     fn finish(self: Box<Self>) {
-        let Running { flight, rtx } = *self;
+        let Running { flight, rtx, _load } = *self;
         let result = catch_unwind(AssertUnwindSafe(move || (flight.collect)())).map_err(|p| PassError(panic_text(p)));
+        // Off the load count before the result is visible, so a caller that has its result sees
+        // the queue as free.
+        drop(_load);
         let _ = rtx.send(result);
     }
 }
@@ -125,6 +139,10 @@ static REGISTRY: Mutex<Vec<Registered>> = Mutex::new(Vec::new());
 pub struct ComputeQueue {
     id: u64,
     device: wgpu::Device,
+    /// Jobs submitted and not yet finished: what the pool compares to pick the least-loaded device.
+    load: Arc<AtomicUsize>,
+    /// Set when the device was lost; the pool then skips this queue.
+    lost: Arc<AtomicBool>,
     tx: Mutex<Option<Sender<Start>>>,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -152,6 +170,8 @@ impl ComputeQueue {
         ComputeQueue {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             device,
+            load: Arc::new(AtomicUsize::new(0)),
+            lost: Arc::new(AtomicBool::new(false)),
             tx: Mutex::new(Some(tx)),
             thread: Mutex::new(Some(thread)),
         }
@@ -160,6 +180,27 @@ impl ComputeQueue {
     /// The device this queue runs its passes on.
     pub fn device(&self) -> &wgpu::Device {
         &self.device
+    }
+
+    /// Jobs submitted to this queue that have not finished yet.
+    pub fn load(&self) -> usize {
+        self.load.load(Ordering::Acquire)
+    }
+
+    /// Whether the device was lost. A lost queue takes no more work from the pool.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire)
+    }
+
+    /// Record that the device was lost (the pool calls this from the device's lost callback, and
+    /// the dispatcher calls it when a pass reports the loss).
+    pub fn mark_lost(&self) {
+        self.lost.store(true, Ordering::Release);
+    }
+
+    /// The flag [`ComputeQueue::mark_lost`] sets, for a callback that outlives a borrow of the queue.
+    pub(crate) fn lost_flag(&self) -> Arc<AtomicBool> {
+        self.lost.clone()
     }
 
     /// Queue `pass`; it runs on the poller and its result is ready at once. The receiver yields
@@ -172,10 +213,13 @@ impl ComputeQueue {
     /// ready; the submitter never waits for it.
     pub fn submit_flight<T: Send + 'static>(&self, start: impl FnOnce(&wgpu::Device, &wgpu::Queue) -> Flight<T> + Send + 'static) -> Receiver<PassResult<T>> {
         let (rtx, rrx) = channel();
+        self.load.fetch_add(1, Ordering::AcqRel);
+        let load = LoadGuard(self.load.clone());
         let job: Start = Box::new(move |d: &wgpu::Device, q: &wgpu::Queue| -> Box<dyn InFlight> {
             match catch_unwind(AssertUnwindSafe(|| start(d, q))) {
-                Ok(flight) => Box::new(Running { flight, rtx }),
+                Ok(flight) => Box::new(Running { flight, rtx, _load: load }),
                 Err(p) => {
+                    drop(load);
                     let _ = rtx.send(Err(PassError(panic_text(p))));
                     Box::new(Failed)
                 }
