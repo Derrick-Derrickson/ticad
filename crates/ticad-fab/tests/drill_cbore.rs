@@ -168,7 +168,7 @@ fn req_brd_045_counterbore_and_countersink_in_drill_files_and_table() {
             .collect();
     for (file, side) in [("cb-top-post-machining-drl.gbr", "Top"), ("cb-bottom-post-machining-drl.gbr", "Bot")] {
         let g = &gerber[file];
-        assert!(g.contains(&format!("TF.FileFunction,Other,PostMachining,{side}")), "{g}");
+        assert!(g.contains(&format!("TF.FileFunction,Other,PostMachining{side}")), "{g}");
         assert!(g.contains("TA.AperFunction,OtherDrill,Counterbore"), "{g}");
         assert!(g.contains("TA.AperFunction,OtherDrill,Countersink"), "{g}");
     }

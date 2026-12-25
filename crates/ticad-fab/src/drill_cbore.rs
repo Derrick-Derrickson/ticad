@@ -113,7 +113,7 @@ pub(crate) fn file_function(span: DrillSpan) -> String {
         Face::Top => "Top",
         Face::Bottom => "Bot",
     };
-    format!("Other,PostMachining,{side}")
+    format!("Other,PostMachining{side}")
 }
 
 /// `TA.AperFunction` of a feature in a Gerber drill file.
