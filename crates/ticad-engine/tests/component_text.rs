@@ -604,3 +604,31 @@ fn kicad7_tstamp_board_text_assembly_saves_cleanly() {
     let r1 = fp(&reloaded, "R1");
     assert!(find_assembly_designator(r1).is_some(), "R1 assembly designator should persist");
 }
+
+#[test]
+fn shown_field_text_is_kept_upright_as_after_reload() {
+    let (_tmp, path, mut e) = new_engine("show_upright");
+    add_footprint(&mut e, "R1", "10k", Point::mm(20.0, 20.0));
+
+    for visible in [false, true] {
+        let (ops, _) = set_component_text_visibility(&e.snapshot().unwrap(), "R1", TextFieldTarget::Both, visible).unwrap();
+        e.apply(ops).unwrap();
+    }
+    let upright = |e: &Engine| {
+        let mut v: Vec<(String, bool)> = fp(e, "R1")
+            .graphics
+            .iter()
+            .filter_map(|g| match &g.geom {
+                GraphicGeom::Text { item, .. } => Some((item.text.clone(), item.style.keep_upright)),
+                _ => None,
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let live = upright(&e);
+    assert_eq!(live, [("10k".to_owned(), true), ("R1".to_owned(), true)]);
+
+    e.save(None).unwrap();
+    assert_eq!(upright(&open_engine(&path)), live);
+}
