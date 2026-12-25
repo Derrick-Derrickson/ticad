@@ -16,6 +16,7 @@
 //! * `stored`: routing priority, corner style and via tenting, read by the router and the via tool.
 //! * `xnet`: extended nets, signal paths through two-pin series passives.
 //! * `sets`: named rule sets assigned by reference to nets and net classes (REQ_RUL_010).
+//! * `si_limits`: signal integrity limits, stored and resolved per net (REQ_RUL_141).
 
 pub mod areas;
 pub mod assembly;
@@ -37,6 +38,7 @@ pub mod scope;
 pub mod trace;
 pub mod stored;
 pub mod sets;
+pub mod si_limits;
 pub mod xnet;
 
 pub use areas::{courtyard_prims, membership, membership_in, shapes_named, AreaIndex, AreaShape, BoardAreas, Membership};

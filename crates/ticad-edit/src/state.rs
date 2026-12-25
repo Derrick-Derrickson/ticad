@@ -340,6 +340,11 @@ impl EditorState {
         self.tools.sync_route(route, snapshot);
     }
 
+    /// As [`EditorState::sync_route`], for the engine's differential pair route.
+    pub fn sync_pair_route(&mut self, pair: Option<&ticad_route::PairRoute>, snapshot: Option<&Snapshot>) {
+        self.tools.sync_pair_route(pair, snapshot);
+    }
+
     fn macro_selection_revision(&self) -> Option<u64> {
         if self.macro_rec.is_recording() {
             self.shared_selection
