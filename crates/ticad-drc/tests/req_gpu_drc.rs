@@ -222,7 +222,7 @@ fn req_ui_296_drc_broad_phase_runs_on_gpu_when_dispatch_says() {
     assert_ne!(size, SizeClass::Small, "the board must be large enough for the default table to offload it");
     let counts = |d: &Dispatch| {
         copper(&b, &idx, None, Some(d));
-        let DispatchStats { cpu_runs, gpu_runs, gpu_fallbacks } = d.stats();
+        let DispatchStats { cpu_runs, gpu_runs, gpu_fallbacks, gpu_reruns: _ } = d.stats();
         (cpu_runs, gpu_runs, gpu_fallbacks)
     };
     assert_eq!(counts(&dispatch(&pool, ComputeMode::On)), (0, 1, 0), "gpu.compute on");

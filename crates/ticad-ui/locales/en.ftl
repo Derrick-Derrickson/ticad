@@ -602,6 +602,7 @@ prefs-page-grids = Grids
 prefs-page-colours = Colours
 prefs-page-shortcuts = Shortcuts
 prefs-page-plugins = Plugins
+prefs-page-performance = Performance
 prefs-page-routing = Routing
 prefs-page-router = Router
 
@@ -1538,3 +1539,15 @@ dialog-cleanup-reason-collinear-merge = Collinear merge
 dialog-cleanup-reason-shorting-nets = Shorting nets
 dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 })
 dialog-cleanup-item-via = Via at ({ $x }, { $y })
+
+# Performance page: adapter list (T3.079)
+prefs-gpu-adapters-title = Graphics adapters
+prefs-gpu-adapters-loading = Reading graphics adapters…
+prefs-gpu-adapters-none = No graphics adapter was found.
+prefs-gpu-adapter-render = { $name } — draws the window
+prefs-gpu-adapter-compute = { $name } — computes
+prefs-gpu-adapter-render-compute = { $name } — draws the window and computes between frames
+prefs-gpu-adapter-unused = { $name } — not used
+prefs-gpu-restart-note = A change of compute adapters applies at once. A change of the render adapter applies the next time ticad starts.
+gpu-render-adapter-restart = The render adapter “{ $name }” is used the next time ticad starts.
+gpu-render-adapter-unavailable = The render adapter “{ $name }” cannot draw this window; using { $used } instead.

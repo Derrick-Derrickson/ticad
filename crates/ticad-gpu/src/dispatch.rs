@@ -56,6 +56,8 @@ pub struct DispatchStats {
     pub cpu_runs: u64,
     pub gpu_runs: u64,
     pub gpu_fallbacks: u64,
+    /// Stage runs repeated on another compute device after one was lost.
+    pub gpu_reruns: u64,
 }
 
 /// Outcome of [`Dispatch::run`], carrying the unconfirmed [`Candidates`], which path ran, and
@@ -82,6 +84,7 @@ pub struct Dispatch {
     cpu_runs: AtomicU64,
     gpu_runs: AtomicU64,
     gpu_fallbacks: AtomicU64,
+    gpu_reruns: AtomicU64,
 }
 
 impl Dispatch {
@@ -93,6 +96,7 @@ impl Dispatch {
             cpu_runs: AtomicU64::new(0),
             gpu_runs: AtomicU64::new(0),
             gpu_fallbacks: AtomicU64::new(0),
+            gpu_reruns: AtomicU64::new(0),
         }
     }
 
@@ -134,28 +138,48 @@ impl Dispatch {
             cpu_runs: self.cpu_runs.load(Ordering::Relaxed),
             gpu_runs: self.gpu_runs.load(Ordering::Relaxed),
             gpu_fallbacks: self.gpu_fallbacks.load(Ordering::Relaxed),
+            gpu_reruns: self.gpu_reruns.load(Ordering::Relaxed),
         }
     }
 
     /// Run `stage` on `input` using the selected path, falling back to `run_cpu` when no GPU
-    /// compute device is available or when `run_gpu` fails.
+    /// compute device is available or when `run_gpu` fails. A GPU stage runs on the least-loaded
+    /// compute device. When that device was lost, it leaves the pool and the stage runs again on
+    /// the next least-loaded one, so queued work is re-run elsewhere; only when no compute device
+    /// is left, or a pass fails on a live device, does the CPU run it.
     pub fn run<S: Stage>(&self, stage: &S, input: &S::Input) -> DispatchOutput<S::Candidate> {
         let size = stage.size_class(input);
         let desired = self.get(&stage.id(), size);
         if desired == Path::Gpu
-            && let Some(device) = self.pool.as_ref().and_then(|p| p.primary_compute())
+            && let Some(pool) = self.pool.as_ref()
         {
-            match stage.run_gpu(device, input) {
-                Ok(candidates) => {
-                    self.gpu_runs.fetch_add(1, Ordering::Relaxed);
-                    return DispatchOutput { candidates, path: Path::Gpu, fallback: None };
+            let mut last_err = None;
+            while let Some(device) = pool.least_loaded() {
+                match stage.run_gpu(device, input) {
+                    Ok(candidates) => {
+                        self.gpu_runs.fetch_add(1, Ordering::Relaxed);
+                        return DispatchOutput { candidates, path: Path::Gpu, fallback: None };
+                    }
+                    Err(err) => {
+                        // The loss itself is recorded by the device's lost callback (or by the stage
+                        // through `mark_lost`); an error alone does not take a device out of the pool.
+                        if device.is_lost() {
+                            self.gpu_reruns.fetch_add(1, Ordering::Relaxed);
+                            last_err = Some(err);
+                            continue;
+                        }
+                        self.gpu_fallbacks.fetch_add(1, Ordering::Relaxed);
+                        self.cpu_runs.fetch_add(1, Ordering::Relaxed);
+                        let candidates = stage.run_cpu(input);
+                        return DispatchOutput { candidates, path: Path::Cpu, fallback: Some(err) };
+                    }
                 }
-                Err(err) => {
-                    self.gpu_fallbacks.fetch_add(1, Ordering::Relaxed);
-                    self.cpu_runs.fetch_add(1, Ordering::Relaxed);
-                    let candidates = stage.run_cpu(input);
-                    return DispatchOutput { candidates, path: Path::Cpu, fallback: Some(err) };
-                }
+            }
+            if let Some(err) = last_err {
+                self.gpu_fallbacks.fetch_add(1, Ordering::Relaxed);
+                self.cpu_runs.fetch_add(1, Ordering::Relaxed);
+                let candidates = stage.run_cpu(input);
+                return DispatchOutput { candidates, path: Path::Cpu, fallback: Some(err) };
             }
         }
         self.cpu_runs.fetch_add(1, Ordering::Relaxed);

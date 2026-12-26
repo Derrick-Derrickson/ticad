@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ticad_core::{ChangeSet, Snapshot};
 use ticad_edit::commands::board::{PREF_AUTOSAVE_HISTORY, PREF_AUTOSAVE_SECS};
 use ticad_edit::keymap::KeymapHandle;
-use ticad_edit::prefs::PrefsHandle;
+use ticad_edit::prefs::{PrefsHandle, PREF_GPU_COMPUTE_ADAPTERS, PREF_GPU_RENDER_ADAPTER};
 use ticad_edit::units::UnitsHandle;
 use ticad_edit::view_pan::MousePanMap;
 use ticad_edit::view_zoom::{ZoomSettings, zoom_percent};
@@ -37,6 +37,32 @@ pub use crate::panels::{DockEdge, Panel};
 use crate::scale::{register_scale_prefs, DisplayScale};
 use crate::tokens::{PortalColorScheme, ThemeMode, ThemeResolver, Tokens};
 pub use crate::workspace::{Pane, Workspace};
+
+/// Deduplication key of the message that a changed render adapter is used from the next start.
+pub(crate) const KEY_RENDER_ADAPTER_RESTART: &str = "gpu.render_adapter_restart";
+
+/// The adapter `gpu.render_adapter` names, when it can draw to `surface` (REQ_UI_298). With the
+/// preference empty, or naming an adapter that cannot present to this window, the window takes the
+/// adapter driving the display, as before.
+fn preferred_render_adapter(instance: &wgpu::Instance, surface: &wgpu::Surface<'_>, pref: &str) -> Option<wgpu::Adapter> {
+    if pref.trim().is_empty() {
+        return None;
+    }
+    let all = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()));
+    let descs: Vec<ticad_gpu::pool::AdapterDesc> = all
+        .iter()
+        .map(|a| {
+            let i = a.get_info();
+            ticad_gpu::pool::AdapterDesc {
+                name: i.name.clone(),
+                key: ticad_gpu::device::physical_key(&i),
+                hardware: ticad_gpu::device::kind_of(&i) == ticad_gpu::device::DeviceKind::Hardware,
+            }
+        })
+        .collect();
+    let adapter = all.get(ticad_gpu::pool::find_adapter(&descs, pref)?)?;
+    adapter.is_surface_supported(surface).then(|| adapter.clone())
+}
 
 /// Where a newly registered panel is docked in the `egui_tiles` tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +160,11 @@ pub struct ShellState {
     pub(crate) appearance_mapper: crate::canvas::appearance_map::AppearanceMapper,
     pub(crate) appearance_handle: Option<ticad_edit::appearance::AppearanceHandle>,
     pub(crate) last_appearance_rev: u64,
+    /// `gpu.render_adapter` as it was when the window's device was chosen; the window keeps that
+    /// adapter until the next start (REQ_UI_298).
+    pub(crate) render_adapter_at_start: Option<String>,
+    /// The render adapter the restart message was last shown for.
+    render_restart_noted: Option<String>,
     pub(crate) board_group_id: crate::multi_view::BoardGroupId,
     pub journal_size: Option<u64>,
     last_autosave_check_ms: Option<u64>,
@@ -476,6 +507,8 @@ impl ShellState {
             appearance_mapper: crate::canvas::appearance_map::AppearanceMapper::new(),
             appearance_handle,
             last_appearance_rev: 0,
+            render_adapter_at_start: None,
+            render_restart_noted: None,
             board_group_id: crate::multi_view::next_board_group_id(),
             journal_size,
             last_autosave_check_ms: None,
@@ -728,6 +761,44 @@ impl ShellState {
             return true;
         }
         false
+    }
+
+    pub(crate) fn read_string_pref(&self, key: &str) -> String {
+        self.prefs_handle
+            .as_ref()
+            .and_then(|p| p.get(key))
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// Hand `gpu.render_adapter` and `gpu.compute_adapters` to the compute side. A change of the
+    /// compute adapters applies at once (the engine rebuilds its pool on next use); the window
+    /// keeps the adapter it started on, so a change of the render adapter says that a restart
+    /// is needed (REQ_UI_298).
+    pub(crate) fn sync_gpu_prefs(&mut self) {
+        let render = self.read_string_pref(PREF_GPU_RENDER_ADAPTER);
+        let compute = self
+            .prefs_handle
+            .as_ref()
+            .and_then(|p| p.get(PREF_GPU_COMPUTE_ADAPTERS))
+            .and_then(|v| v.as_string_list().map(<[String]>::to_vec))
+            .unwrap_or_default();
+        ticad_gpu::pool::set_adapter_prefs(ticad_gpu::pool::AdapterPrefs { render: render.clone(), compute });
+        let Some(started) = self.render_adapter_at_start.clone() else {
+            return;
+        };
+        if render.trim() == started.trim() {
+            self.render_restart_noted = None;
+            self.messages.dismiss_key(KEY_RENDER_ADAPTER_RESTART);
+        } else if self.render_restart_noted.as_deref() != Some(render.trim()) {
+            self.render_restart_noted = Some(render.trim().to_owned());
+            let text = crate::tr!(
+                "gpu-render-adapter-restart",
+                context: "Message bar: a changed render adapter is used from the next start",
+                name = render.trim().to_owned()
+            );
+            self.notify(crate::status::Message::info(text).with_key(KEY_RENDER_ADAPTER_RESTART));
+        }
     }
 
     pub(crate) fn sync_antialiasing(&mut self) -> bool {
@@ -1986,6 +2057,7 @@ impl ShellState {
         if self.sync_antialiasing() {
             changed = true;
         }
+        self.sync_gpu_prefs();
         if self.sync_appearance() {
             changed = true;
         }
@@ -4375,6 +4447,10 @@ impl Core {
         winit_host: Option<WinitHostArgs<'_>>,
     ) -> (egui::PlatformOutput, Option<Instant>) {
         let t0 = Instant::now();
+        // A frame is in progress: compute that shares this device submits its next slice after it
+        // (REQ_UI_298). Raising the gate never waits for a compute device. It stops at the end of
+        // this function, so the wait for the display after `present` is free for compute.
+        let _frame = ticad_gpu::FrameGate::global().begin_frame();
         let t_sync = Instant::now();
         if shell.state.gpu.is_none() {
             shell.state.gpu = Some(self.gpu.clone());
@@ -4383,6 +4459,7 @@ impl Core {
         shell.state.sync_language();
         shell.state.sync_scale(self.egui_ctx.pixels_per_point());
         shell.state.sync_antialiasing();
+        shell.state.sync_gpu_prefs();
         shell.state.sync_label_settings();
         shell.state.sync_cursor_settings();
         shell.state.sync_clearance_settings();
@@ -5125,8 +5202,14 @@ impl ApplicationHandler for App {
             ..wgpu::InstanceDescriptor::new_without_display_handle()
         });
         let surface = instance.create_surface(window.clone()).expect("surface");
+        // `gpu.render_adapter`: the window's adapter, when it can present to this window.
+        let render_pref = self.shell.state.read_string_pref(PREF_GPU_RENDER_ADAPTER).trim().to_owned();
+        let preferred = preferred_render_adapter(&instance, &surface, &render_pref);
         let opened = crate::sw_notice::open_with_fallback(
             |force_fallback| {
+                if !force_fallback && let Some(a) = &preferred {
+                    return Some(a.clone());
+                }
                 pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: if force_fallback {
                         wgpu::PowerPreference::None
@@ -5181,6 +5264,16 @@ impl ApplicationHandler for App {
         surface.configure(&device, &config);
         let gpu = Gpu::from_adapter(device.clone(), queue, &adapter);
         eprintln!("{}", gpu.startup_summary());
+        self.shell.state.render_adapter_at_start = Some(render_pref.clone());
+        if !render_pref.is_empty() && preferred.is_none() {
+            let text = crate::tr!(
+                "gpu-render-adapter-unavailable",
+                context: "Message bar: the chosen render adapter cannot draw this window",
+                name = render_pref.clone(),
+                used = gpu.adapter_name.clone()
+            );
+            self.shell.state.notify(crate::status::Message::warning(text));
+        }
         let notice_kind = match gpu.kind() {
             ticad_render::gpu::DeviceKind::Hardware => crate::sw_notice::GpuNoticeKind::Hardware,
             ticad_render::gpu::DeviceKind::Software => crate::sw_notice::GpuNoticeKind::SoftwareFallback {
@@ -5731,10 +5824,13 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
-    /// so the panel does not show them yet.
+    /// `true` while the History or Versions panel is still loading its rows, or the Preferences
+    /// Performance page its adapter list, off the UI thread, so they are not shown yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
         use crate::panels::{history, history_versions};
+        if self.shell.preferences.is_page_loading() {
+            return true;
+        }
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)

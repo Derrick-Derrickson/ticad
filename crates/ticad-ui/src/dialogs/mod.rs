@@ -6,6 +6,7 @@ pub mod board_setup_stack;
 pub mod cleanup;
 pub mod preferences;
 pub mod prefs_colours;
+pub mod prefs_performance;
 pub mod shortcuts;
 pub mod stack_preview;
 pub mod toolbars;

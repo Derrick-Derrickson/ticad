@@ -604,6 +604,7 @@ prefs-page-grids = [Ğřīđş ···]
 prefs-page-colours = [Čøŀøŭřş ····]
 prefs-page-shortcuts = [Şħøřŧċŭŧş ·····]
 prefs-page-plugins = [Pŀŭğīñş ····]
+prefs-page-performance = [Přfŏřmåñçē ·····]
 prefs-page-routing = [Řøŭŧīñğ ····]
 prefs-page-router = [Řøŭŧēř ···]
 
@@ -1540,3 +1541,15 @@ dialog-cleanup-reason-collinear-merge = [Čøŀŀīñēåř mēřğē ·····
 dialog-cleanup-reason-shorting-nets = [Şħøřŧīñğ ñēŧş ····]
 dialog-cleanup-item-track = [Ŧřåčķ ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 }) ·····]
 dialog-cleanup-item-via = [Vīå åŧ ({ $x }, { $y }) ····]
+
+# Performance page: adapter list (T3.079)
+prefs-gpu-adapters-title = [Ğřåpħīçş åđåpŧēřş ·····]
+prefs-gpu-adapters-loading = [Řēåđīñğ ğřåpħīçş åđåpŧēřş… ·····]
+prefs-gpu-adapters-none = [Ñø ğřåpħīçş åđåpŧēř ŵåş føŭñđ. ·····]
+prefs-gpu-adapter-render = [{ $name } — đřåŵş ŧħē ŵīñđøŵ ·····]
+prefs-gpu-adapter-compute = [{ $name } — çømpŭŧēş ·····]
+prefs-gpu-adapter-render-compute = [{ $name } — đřåŵş ŧħē ŵīñđøŵ åñđ çømpŭŧēş ƀēŧŵēēñ ƒřåmēş ·····]
+prefs-gpu-adapter-unused = [{ $name } — ñøŧ ŭşēđ ·····]
+prefs-gpu-restart-note = [Å çħåñğē øƒ çømpŭŧē åđåpŧēřş åppŀīēş åŧ øñçē. Å çħåñğē øƒ ŧħē řēñđēř åđåpŧēř åppŀīēş ŧħē ñēxŧ ŧīmē ŧīçåđ şŧåřŧş. ·····]
+gpu-render-adapter-restart = [Ťħē řēñđēř åđåpŧēř “{ $name }” īş ŭşēđ ŧħē ñēxŧ ŧīmē ŧīçåđ şŧåřŧş. ·····]
+gpu-render-adapter-unavailable = [Ťħē řēñđēř åđåpŧēř “{ $name }” çåññøŧ đřåŵ ŧħīş ŵīñđøŵ; ŭşīñğ { $used } īñşŧēåđ. ·····]

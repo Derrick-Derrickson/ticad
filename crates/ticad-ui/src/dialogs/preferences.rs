@@ -30,6 +30,7 @@ pub struct PreferencesDialog {
     search_query: String,
     form: PropertyForm,
     colours: super::prefs_colours::ColoursPage,
+    performance: super::prefs_performance::PerformancePage,
     last_error: Option<String>,
 }
 
@@ -47,6 +48,7 @@ impl PreferencesDialog {
             search_query: String::new(),
             form: PropertyForm::new("preferences_dialog"),
             colours: super::prefs_colours::ColoursPage::new(),
+            performance: super::prefs_performance::PerformancePage::new(),
             last_error: None,
         }
     }
@@ -57,12 +59,19 @@ impl PreferencesDialog {
 
     pub fn open(&mut self) {
         self.open = true;
+        self.performance.refresh();
         self.last_error = None;
+    }
+
+    /// `true` while the open Performance page is still waiting for its adapter list.
+    pub fn is_page_loading(&self) -> bool {
+        self.open && self.selected_page == "Performance" && self.performance.is_loading()
     }
 
     pub fn open_page(&mut self, page: &str) {
         self.open = true;
         self.selected_page = page.to_owned();
+        self.performance.refresh();
         self.last_error = None;
     }
 
@@ -366,6 +375,28 @@ impl PreferencesDialog {
                                             && let Some(shell_state) = state.as_deref_mut()
                                         {
                                             self.colours.draw(ui, shell_state, tokens);
+                                        }
+                                        if self.selected_page == "Performance" {
+                                            let render_pref = prefs
+                                                .get(ticad_edit::prefs::PREF_GPU_RENDER_ADAPTER)
+                                                .and_then(|v| v.as_str().map(str::to_owned))
+                                                .unwrap_or_default();
+                                            let compute_prefs = prefs
+                                                .get(ticad_edit::prefs::PREF_GPU_COMPUTE_ADAPTERS)
+                                                .and_then(|v| v.as_string_list().map(<[String]>::to_vec))
+                                                .unwrap_or_default();
+                                            let display_key = state
+                                                .as_deref()
+                                                .and_then(|s| s.gpu.as_ref())
+                                                .and_then(|g| g.adapter_info.as_ref())
+                                                .map(ticad_gpu::device::physical_key);
+                                            self.performance.draw(
+                                                ui,
+                                                display_key.as_deref(),
+                                                &render_pref,
+                                                &compute_prefs,
+                                                tokens,
+                                            );
                                         }
                                     }
 

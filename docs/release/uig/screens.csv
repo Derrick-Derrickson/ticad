@@ -63,6 +63,7 @@ preferences.libraries,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.0
 preferences.mouse,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.packages,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.part_providers,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
+preferences.performance,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.plugins,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.selection,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.session,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068

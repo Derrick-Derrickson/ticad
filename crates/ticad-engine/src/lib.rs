@@ -233,6 +233,8 @@ pub struct Engine {
     broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
     /// Render and compute devices, built once on first GPU compute use.
     pool: Option<Arc<ticad_gpu::GpuPool>>,
+    /// The adapter preferences generation the pool was built for (`ticad_gpu::pool::prefs_generation`).
+    pool_gen: u64,
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
@@ -393,7 +395,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, pool_gen: 0, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -4460,11 +4462,23 @@ impl Engine {
     /// explicit `TICAD_COMPUTE_GPU`, compute shares that device (one GPU: one device);
     /// otherwise it takes the compute device from the shared adapter selection.
     pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
+        // A change of `gpu.compute_adapters` applies at once: the pool is rebuilt for it.
+        if self.pool.is_some() && self.pool_gen != ticad_gpu::pool::prefs_generation() {
+            self.pool = None;
+            self.broadphase = None;
+            // The online stage's table holds the old pool.
+            self.drc_shared.set_dispatch(None);
+        }
+        // A lost compute device leaves the pool: the broadphase moves to one that is left.
+        if self.broadphase.as_ref().is_some_and(|b| b.queue().is_lost()) {
+            self.broadphase = None;
+        }
         if self.broadphase.is_none() {
             if self.pool.is_none() {
+                self.pool_gen = ticad_gpu::pool::prefs_generation();
                 self.pool = self.build_pool().map(Arc::new);
             }
-            if let Some(q) = self.pool.as_ref().and_then(|p| p.compute.first()) {
+            if let Some(q) = self.pool.as_ref().and_then(|p| p.least_loaded()) {
                 self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
             }
         }
@@ -4477,12 +4491,14 @@ impl Engine {
     fn build_pool(&self) -> Option<ticad_gpu::GpuPool> {
         use ticad_gpu::{device, GpuPool};
         let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
+        let prefs = ticad_gpu::pool::adapter_prefs();
         match (&self.gpu, want) {
             (Some(g), None) => {
-                // A device set from outside (the UI's) still leaves the other hardware GPUs to
-                // compute, as `GpuPool::open` does; with none, compute shares the render device.
+                // A device set from outside (the UI's) still leaves the other GPUs to compute,
+                // those `gpu.compute_adapters` names or else every other hardware GPU, as
+                // `GpuPool::open_with_prefs` does; with none, compute shares the render device.
                 let others = match (&g.adapter_info, g.kind()) {
-                    (Some(info), device::DeviceKind::Hardware) => device::open_other_hardware(info),
+                    (Some(info), kind) => ticad_gpu::pool::open_compute_others(info, kind, &prefs.compute),
                     _ => Vec::new(),
                 };
                 Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), others))
@@ -4491,7 +4507,7 @@ impl Engine {
                 let other = device::open(Some(&w)).ok()?;
                 Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), vec![other]))
             }
-            (None, _) => GpuPool::open().ok(),
+            (None, _) => GpuPool::open_with_prefs(Some(&prefs.render), &prefs.compute).ok(),
         }
     }
 
