@@ -498,5 +498,6 @@ git.stage
 git.unstage
 git.commit
 git.log
+route.selected
 project.set_revision
 project.add_revision_entry
