@@ -512,3 +512,4 @@ padstack.delete
 padstack.list
 padstack.apply
 reuse.replicate_placement
+reuse.replicate_routing

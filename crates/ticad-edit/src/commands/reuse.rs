@@ -1,19 +1,15 @@
-//! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167).
+//! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167) and
+//! `reuse.replicate_routing` (T3.082, REQ_BRD_168, REQ_RTE_094).
 
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
-use ticad_engine::command::Value;
+use ticad_engine::command::{Params, Value};
 use ticad_engine::reuse::replicate::{replicate_placement, ReplicationRequest, ReplicationSource};
+use ticad_engine::reuse::replicate_routing::RoutingRequest;
 
-pub fn register(r: &mut Registry) -> Result<(), String> {
-    let selection = r.selection();
-    let mut s = CommandSpec::new("reuse.replicate_placement", "Replicate Placement");
-    s.description = "Copy the component placement of a reference channel to each matching channel about an anchor component in one undo step.".into();
-    s.keywords = vec!["reuse".into(), "replicate".into(), "multichannel".into(), "channel".into(), "room".into()];
-    s.menu = Some("Place/Replicate Placement".into());
-    s.mcp_name = Some("reuse_replicate_placement".into());
-    s.example = Some("reuse.replicate_placement /CH1/ U1".into());
-    s.params = vec![
+/// The parameters that name the reference channel and its targets, which both replications take.
+fn channel_params() -> Vec<ParamSpec> {
+    vec![
         ParamSpec::required("source", ParamType::Text)
             .doc("The reference channel: a sheet name such as /CH1/, or 'selection' for the selected components."),
         ParamSpec::required("anchor", ParamType::Text)
@@ -23,32 +19,67 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         ParamSpec::optional("map", ParamType::Text, Value::Text(String::new()))
             .doc("Pairs chosen by hand, R1:R101,..., one group per target channel with ';' between groups."),
-    ];
+    ]
+}
+
+/// The request those parameters make; `selected` holds the selected items.
+fn channel_request<'a>(p: &'a Params, selected: &'a [String]) -> ReplicationRequest<'a> {
+    let source = p.str("source").unwrap_or("").trim();
+    ReplicationRequest {
+        source: if source.eq_ignore_ascii_case("selection") {
+            ReplicationSource::Items(selected)
+        } else {
+            ReplicationSource::Sheet(source)
+        },
+        anchor: p.str("anchor").unwrap_or(""),
+        targets: p.str("targets"),
+        map: p.str("map").unwrap_or(""),
+    }
+}
+
+pub fn register(r: &mut Registry) -> Result<(), String> {
+    let selection = r.selection();
+    let mut s = CommandSpec::new("reuse.replicate_placement", "Replicate Placement");
+    s.description = "Copy the component placement of a reference channel to each matching channel about an anchor component in one undo step.".into();
+    s.keywords = vec!["reuse".into(), "replicate".into(), "multichannel".into(), "channel".into(), "room".into()];
+    s.menu = Some("Place/Replicate Placement".into());
+    s.mcp_name = Some("reuse_replicate_placement".into());
+    s.example = Some("reuse.replicate_placement /CH1/ U1".into());
+    s.params = channel_params();
+    let selected = selection.clone();
     r.register(
         s,
         Box::new(move |e, p| {
             let res = (|| {
-                let source = p.str("source").unwrap_or("").trim();
-                let selected;
-                let source = if source.eq_ignore_ascii_case("selection") {
-                    selected = selection.items();
-                    ReplicationSource::Items(&selected)
-                } else {
-                    ReplicationSource::Sheet(source)
-                };
-                let request = ReplicationRequest {
-                    source,
-                    anchor: p.str("anchor").unwrap_or(""),
-                    targets: p.str("targets"),
-                    map: p.str("map").unwrap_or(""),
-                };
-                let outcome = replicate_placement(&*e.snapshot()?, &request)?;
+                let selected = selected.items();
+                let outcome = replicate_placement(&*e.snapshot()?, &channel_request(p, &selected))?;
                 if !outcome.ops.is_empty() {
                     e.apply(outcome.ops)?;
                 }
                 Ok(outcome.text)
             })();
             reply(res)
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("reuse.replicate_routing", "Replicate Routing");
+    s.description = "Copy the tracks, vias and zones of a reference channel to each matching channel, on that channel's nets, in one undo step; a region DRC reports copper that breaks rules.".into();
+    s.keywords = vec!["reuse".into(), "replicate".into(), "multichannel".into(), "channel".into(), "routing".into()];
+    s.menu = Some("Route/Replicate Routing".into());
+    s.mcp_name = Some("reuse_replicate_routing".into());
+    s.example = Some("reuse.replicate_routing /CH1/ U1".into());
+    s.params = channel_params();
+    s.params.push(
+        ParamSpec::optional("replace", ParamType::Bool, Value::Bool(false))
+            .doc("Also remove the other routing that the target channels have on their nets; locked items stay."),
+    );
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let selected = selection.items();
+            let request =
+                RoutingRequest { channels: channel_request(p, &selected), replace: p.bool("replace").unwrap_or(false) };
+            reply(e.replicate_routing(&request).map(|outcome| outcome.text))
         }),
     )?;
 
