@@ -617,3 +617,29 @@ fn req_lib_040_flip_op_is_its_own_inverse() {
     ops::apply(&mut s.board, inv).unwrap();
     assert_eq!(dump(&s.board, "U1"), before, "applying the inverse restores the footprint");
 }
+
+/// A counterbore or countersink of a pad changes face with its footprint, as `pcbnew` 10.0.9
+/// does, so the drill outputs machine the right side.
+// req: REQ_BRD_045
+#[test]
+fn req_brd_045_flip_moves_pad_post_machining_to_the_other_face() {
+    use ticad_model::padstack::Face;
+    let dir = TempDir::new("post-machining");
+    let text = format!(
+        r#"(kicad_pcb (version 20260206) (generator "pcbnew") (general (thickness 1.6)) {LAYERS}
+  (footprint "Lib:H" (layer "F.Cu") (uuid "11111111-1111-1111-1111-111111111111") (at 10 10)
+    (property "Reference" "H1" (at 0 0 0) (layer "F.SilkS") (uuid "22222222-2222-2222-2222-222222222222"))
+    (pad "1" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "F&B.Cu" "*.Mask")
+      (front_post_machining counterbore (size 6) (depth 1))
+      (uuid "33333333-3333-3333-3333-333333333333"))))"#
+    );
+    let mut s = open_text(&dir, &text);
+    let faces = |s: &Session| -> Vec<Face> {
+        s.board.footprint("H1").unwrap().pads[0].padstack.post_machining.iter().map(|p| p.face).collect()
+    };
+    assert_eq!(faces(&s), [Face::Top]);
+    flip(&mut s, "H1", FlipAxis::TopBottom);
+    assert_eq!(faces(&s), [Face::Bottom]);
+    flip(&mut s, "H1", FlipAxis::LeftRight);
+    assert_eq!(faces(&s), [Face::Top]);
+}
