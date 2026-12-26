@@ -63,6 +63,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
+    ("git.", "acts on the Git repository of the project, not on the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
     ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),
