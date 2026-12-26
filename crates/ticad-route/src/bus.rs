@@ -109,7 +109,7 @@ const DIRS8: [F; 8] = [(1.0, 0.0), (DIAG, DIAG), (0.0, 1.0), (-DIAG, DIAG), (-1.
 fn unit(a: Point, b: Point) -> Option<F> {
     let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
     let len = (dx * dx + dy * dy).sqrt();
-    (len >= 1.0).then(|| (dx / len, dy / len))
+    (len >= 1.0).then_some((dx / len, dy / len))
 }
 
 fn snap8(v: F) -> F {
