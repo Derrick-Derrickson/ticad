@@ -11,7 +11,12 @@ occt = ["dep:cc"]
 
 [dependencies]
 ticad-core = { path = "../ticad-core" }
+ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
+# The 2D renderer's tessellation; nothing here touches the GPU.
+ticad-render = { path = "../ticad-render" }
 flate2 = "1"
+rayon = "1"
 sha2 = "0.11"
 
 [build-dependencies]
