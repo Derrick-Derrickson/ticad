@@ -75,6 +75,10 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: None },
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
+    Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
+    Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
+    Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
+    Case { id: "git.unstage", pre: &["git.init", "git.stage ."], line: Some("git.unstage .") },
     Case { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },
     Case { id: "find.next", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
     Case { id: "find.previous", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
@@ -150,6 +154,7 @@ const CASES: &[Case] = &[
     Case { id: "route.fillet", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net=GND\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net=GND\"", "select.all_on_layer F.Cu"], line: None },
     Case { id: "route.follow", pre: &["region.add flex_tail flex 181,115,188,118", "route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.follow flex_tail 0.5 x=182.69 y=116.84") },
     Case { id: "route.pick", pre: &["route.variants {P0} {P1} count=4"], line: None },
+    Case { id: "route.selected", pre: &["route.unroute board"], line: Some("route.selected {P0} {P1}") },
     Case { id: "route.shove", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.shove x=182.69 y=116.84") },
     Case { id: "route.teardrops_add", pre: &[], line: Some("route.teardrops_add board") },
     Case { id: "route.teardrops_remove", pre: &["route.teardrops_add board"], line: Some("route.teardrops_remove board") },
@@ -309,6 +314,7 @@ const CASES: &[Case] = &[
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
+    ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
 ];
 
