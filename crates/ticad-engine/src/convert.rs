@@ -435,6 +435,7 @@ impl Engine {
             footprints: !settings.allow_footprints.unwrap_or(true),
             keep_in: None,
             height: None,
+            stencil: None,
         };
 
         let mut ops = Vec::with_capacity(count + extracted.sources.len());

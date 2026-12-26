@@ -260,6 +260,7 @@ pub fn generate_rooms(
         footprints: false,
         keep_in: None,
         height: None,
+        stencil: None,
     };
 
     let mut ops = Vec::new();

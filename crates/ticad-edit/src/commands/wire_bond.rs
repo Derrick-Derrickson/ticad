@@ -14,7 +14,7 @@ use ticad_model::wire_bond::{locate_pad, LoopProfile, WireBond, DEFAULT_DIAMETER
 use ticad_model::{Board, Item, NetId};
 
 /// Resolve a pad argument: either a pad UUID directly, or `REF:PAD` / `REF.PAD`.
-fn resolve_pad_uuid(board: &Board, spec: &str) -> Result<(String, NetId), EngineError> {
+pub(super) fn resolve_pad_uuid(board: &Board, spec: &str) -> Result<(String, NetId), EngineError> {
     let trimmed = spec.trim();
     if trimmed.is_empty() {
         return Err(EngineError("pad identifier cannot be empty".into()));

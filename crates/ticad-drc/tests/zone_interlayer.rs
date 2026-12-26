@@ -141,6 +141,7 @@ fn req_rul_048_overlapping_outlines_of_different_net_zones_flagged() {
         footprints: false,
         height: None,
         keep_in: None,
+        stencil: None,
     });
     b.zones.push(keepout_zone);
 

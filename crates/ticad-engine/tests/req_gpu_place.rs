@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ticad_drc::courtyard::{courtyard_shape, Trial};
 use ticad_engine::place_auto::score_stage::{apply_placement, best_placements, exact_score, rank, Placement, ScoreBatch, SCORE_STAGE};
 use ticad_engine::{courtyard_overlaps, Engine};
 use ticad_gpu::{device, ComputeMode, Dispatch, GpuPool, Path as DPath, SizeClass, Stage};
@@ -149,6 +150,40 @@ fn req_ui_297_placement_score_identical_gpu_cpu() {
     }
     assert!(gpu_runs > 0, "the stage never ran on the GPU");
     assert!(with_overlap > 0, "no candidate overlapped a courtyard: the batch does not test the overlap pairs");
+}
+
+// req: REQ_BRD_200
+#[test]
+fn req_brd_200_batch_scores_do_not_count_alternates_as_overlapping() {
+    let dir = TmpDir::new("alternates");
+    let mut b = board(&dir, BOARDS[0]);
+    let fps: Vec<_> = b.footprints.iter().collect();
+    // Two same-side footprints with a courtyard, and a third to move.
+    let with: Vec<usize> = (0..fps.len()).filter(|&i| !courtyard_shape(fps[i], Trial::NONE).rect.is_empty()).collect();
+    let a = with[0];
+    let c = *with[1..].iter().find(|&&i| fps[i].layer == fps[a].layer).unwrap();
+    let other = *with.iter().find(|&&i| i != a && i != c).unwrap();
+    let (a_id, c_id, at, angle) = (fps[a].uuid.clone(), fps[c].uuid.clone(), fps[a].pos, fps[a].angle);
+    let stack = Placement::from_indices(&[(c, at, angle)]).unwrap();
+    let conflicting = exact_score(&b, &stack).overlaps.len();
+
+    let v = b.add_variant("alt");
+    b.variant_mut(&v).unwrap().set_fitted(&a_id, Some(false));
+    b.variant_mut(&v).unwrap().set_fitted(&c_id, Some(true));
+    let id = b.footprints.id_at(c).unwrap();
+    let mut f = b.footprints[c].clone();
+    f.attrs.dnp = true;
+    b.footprints.replace(id, f);
+
+    // Stacking them is a candidate move, then the board as it is with another part moving.
+    let stacked = apply_placement(&b, &stack);
+    let elsewhere = Placement::from_indices(&[(other, stacked.footprints[other].pos, 0.0)]).unwrap();
+    for (start, p) in [(&b, &stack), (&stacked, &elsewhere)] {
+        let sb = ScoreBatch::new(start, std::slice::from_ref(p)).unwrap();
+        let scored = sb.confirm(sb.run_cpu(&()).as_slice().to_vec());
+        assert_eq!(scored[0].overlaps, exact_score(start, p).overlaps.len());
+    }
+    assert!(exact_score(&b, &stack).overlaps.len() < conflicting);
 }
 
 // req: REQ_UI_296

@@ -61,6 +61,7 @@ pub fn pending_job_for_command(cmd_id: &str) -> Option<(&'static str, &'static s
         "zone.fill" => Some(("zone.fill", "Fill selected zones")),
         "check.drc" => Some(("check.drc", "Running DRC")),
         "check.library" => Some(("check.library", "check.library")),
+        "import.board" => Some(("import.board", "Importing board")),
         _ => None,
     }
 }

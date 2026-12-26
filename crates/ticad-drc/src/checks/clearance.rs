@@ -6,6 +6,7 @@ use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
 use crate::broadphase_stage;
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{
     anchor, fan_vecs, item_uuid, rules, sort_violations_in, DrcOptions, Resolver,
@@ -275,6 +276,10 @@ fn emit_pair_violation(
     } else {
         "clearance"
     };
+    // Alternates do not conflict, but their copper still shorts (REQ_BRD_200).
+    if matches!(kind, "clearance" | "hole_clearance") && items_of_alternates(b, it.item, jt.item) {
+        return;
+    }
     let rule = if crossing {
         "tracks crossing".to_owned()
     } else {

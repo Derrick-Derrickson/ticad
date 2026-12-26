@@ -34,7 +34,7 @@ use super::identity;
 use super::{read_pcbdoc_bytes, CFB_MAGIC};
 use crate::import::layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
 use crate::import::report::ImportReport;
-use crate::import::{ImportError, ImportOptions, Importer};
+use crate::import::{ImportError, ImportOptions, Importer, LayerPreview};
 use crate::loss::SourceLocation;
 
 /// Board importer for Altium Designer `.PcbDoc` files (binary CFB and ASCII).
@@ -70,6 +70,14 @@ impl Importer for AltiumImporter {
             .map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
         let label = path.display().to_string();
         build_board(&doc, options, Some(&label))
+    }
+
+    fn layers(&self, path: &Path) -> Result<Vec<LayerPreview>, ImportError> {
+        let bytes = std::fs::read(path)
+            .map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
+        let doc = read_pcbdoc_bytes(&bytes)
+            .map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
+        Ok(layer_previews(&doc))
     }
 }
 
@@ -336,6 +344,17 @@ pub fn build_board(
     let mut free_pads: Vec<Pad> = Vec::new();
     for (idx, pad) in doc.pads.iter().enumerate() {
         let net = resolve_net_idx(pad.common.net_index);
+        // A surface pad goes with its layer when the mapping drops it.
+        if !pad.common.layer.eq_ignore_ascii_case("MULTILAYER")
+            && layer_map.is_dropped(&canonical_layer_name(&pad.common.layer))
+        {
+            report.drop_object(
+                format!("pad:{}", pad.common.layer),
+                loc(source, "pad"),
+                format!("layer '{}' dropped by layer mapping", pad.common.layer),
+            );
+            continue;
+        }
         let built = build_pad(pad, net, board_copper, &layer_map, &mut report, &mut uuids, source);
         if let Some(ci) = pad.common.component_index
             && ci >= 0
@@ -708,13 +727,11 @@ fn mechanical_layer_names(props: &PropertyList) -> BTreeMap<u32, String> {
     names
 }
 
-fn build_layers_and_stack(
+/// The Altium layers of `doc` (canonical names), its V9 stack entries, and the layers as
+/// [`auto_map`] takes them.
+fn foreign_layers(
     doc: &AltiumBoardDoc,
-    options: &ImportOptions,
-    board: &mut Board,
-    report: &mut ImportReport,
-    source: Option<&str>,
-) -> (LayerMap, Vec<StackLayer>, String) {
+) -> (BTreeSet<String>, BTreeMap<u32, V9StackEntry>, Vec<ForeignLayer>) {
     let mut seen_names: BTreeSet<String> = BTreeSet::new();
     for base in [
         "TOP",
@@ -822,6 +839,53 @@ fn build_layers_and_stack(
         }
         foreign_layers.push(fl);
     }
+    (seen_names, v9_layers, foreign_layers)
+}
+
+/// The layer table shown before import: each layer, its automatic match and how many
+/// primitives are on it.
+fn layer_previews(doc: &AltiumBoardDoc) -> Vec<LayerPreview> {
+    let (seen_names, _, foreign) = foreign_layers(doc);
+    let matched = auto_map(&foreign);
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut count = |name: &str| *counts.entry(canonical_layer_name(name)).or_default() += 1;
+    doc.pads.iter().for_each(|p| count(&p.common.layer));
+    doc.tracks.iter().for_each(|t| count(&t.common.layer));
+    doc.arcs.iter().for_each(|a| count(&a.common.layer));
+    doc.fills.iter().for_each(|f| count(&f.common.layer));
+    doc.texts.iter().for_each(|t| count(&t.common.layer));
+    // The same choice between the two region lists as the import makes.
+    let regions = if doc.shape_based_regions.is_empty() {
+        &doc.regions
+    } else {
+        &doc.shape_based_regions
+    };
+    regions.iter().for_each(|r| count(&r.common.layer));
+    doc.polygons
+        .iter()
+        .for_each(|p| count(p.get("LAYER").unwrap_or("TOP")));
+    doc.dimensions
+        .iter()
+        .filter_map(|d| d.get("DIMENSIONLAYER").or_else(|| d.get("LAYER")))
+        .for_each(&mut count);
+    seen_names
+        .into_iter()
+        .map(|name| LayerPreview {
+            matched: matched.resolve(&name),
+            objects: counts.get(&name).copied().unwrap_or(0),
+            name,
+        })
+        .collect()
+}
+
+fn build_layers_and_stack(
+    doc: &AltiumBoardDoc,
+    options: &ImportOptions,
+    board: &mut Board,
+    report: &mut ImportReport,
+    source: Option<&str>,
+) -> (LayerMap, Vec<StackLayer>, String) {
+    let (seen_names, v9_layers, foreign_layers) = foreign_layers(doc);
 
     let mut resolved = if options.auto_map_unlisted {
         auto_map(&foreign_layers)
@@ -2743,6 +2807,7 @@ fn import_region(
                 footprints: false,
                 keep_in: None,
                 height: None,
+                stencil: None,
             }),
             pad_connection: ZoneConnection::None,
             island_removal: 0,
@@ -2845,6 +2910,7 @@ fn import_polygon_cutout(
             footprints: false,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
         pad_connection: ZoneConnection::None,
         island_removal: 0,

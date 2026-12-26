@@ -176,7 +176,7 @@ fn req_rul_067_router_via_uses_style_of_net_and_region() {
         min_thickness: 100_000,
         thermal_gap: 200_000,
         thermal_bridge_width: 200_000,
-        keepout: Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, height: None, keep_in: None }),
+        keepout: Some(Keepout { tracks: false, vias: false, pads: false, copperpour: false, footprints: false, height: None, keep_in: None, stencil: None }),
         pad_connection: ZoneConnection::Thermal,
         island_removal: 1,
         min_island_area: 0.0,
