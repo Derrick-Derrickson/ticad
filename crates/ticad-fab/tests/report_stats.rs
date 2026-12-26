@@ -166,6 +166,14 @@ fn hand_counted_board() {
     assert_rows(&zone_only, "Nets", &[("Total", "1")]);
     assert_rows(&zone_only, "Board", &[("Width", "8.0000"), ("Height", "8.0000")]);
 
+    // A counterbore is in the drill table, and is not a further hole.
+    let bored = BOARD.replace("(drill 3)", "(drill 3) (front_post_machining counterbore (size 5) (depth 1))");
+    std::fs::write(dir.0.join("bored.kicad_pcb"), bored).unwrap();
+    let (bored, _) = ticad_model::load(dir.0.join("bored.kicad_pcb")).unwrap();
+    let cbore = statistics(&bored, None);
+    assert_rows(&cbore, "Holes", &[("Plated", "3"), ("Non-plated", "1"), ("Total", "4")]);
+    assert_rows(&cbore, "Drill table", &[("NPTH round 3.0000 mm, F.Cu to B.Cu", "1"), ("counterbore 5.0000 mm, F.Cu", "1")]);
+
     // Identical at every thread count.
     for threads in [1, 8] {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();

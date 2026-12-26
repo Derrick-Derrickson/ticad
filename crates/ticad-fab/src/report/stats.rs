@@ -25,6 +25,7 @@ use ticad_geom::{CopperIndex, ItemRef, Prim, P};
 use ticad_model::board::PadKind;
 use ticad_model::footprint::MountType;
 use ticad_model::geom::graphic_bbox;
+use ticad_model::padstack::PostMachiningMode;
 use ticad_model::units::{Nm, Point, Rect};
 use ticad_model::{Board, LayerId, NetId, Pad, Via};
 
@@ -105,7 +106,11 @@ pub fn statistics_with(board: &Board, index: &CopperIndex, connectivity: &Connec
     rows.count("Nets", "Total", nets.as_ref().map_or(board.nets.len().saturating_sub(1), HashSet::len));
 
     let drills = DrillTable::from_board(&picked, 0);
-    let holes = |plated: bool| drills.tools().iter().filter(|t| t.back_drill.is_none() && t.plated == plated).map(|t| t.quantity).sum::<usize>();
+    // Back drills, counterbores and countersinks work on a hole that is already counted.
+    let holes = |plated: bool| {
+        let drilled = drills.tools().iter().filter(|t| t.back_drill.is_none() && t.post_machining.is_none());
+        drilled.filter(|t| t.plated == plated).map(|t| t.quantity).sum::<usize>()
+    };
     rows.count("Holes", "Plated", holes(true));
     rows.count("Holes", "Non-plated", holes(false));
     rows.count("Holes", "Total", holes(true) + holes(false));
@@ -113,18 +118,28 @@ pub fn statistics_with(board: &Board, index: &CopperIndex, connectivity: &Connec
     // Tools that differ only in tolerance read the same here, so their quantities are added.
     let mut table: Vec<(String, usize)> = Vec::new();
     for t in drills.tools() {
-        let item = format!(
-            "{} {}{} {} mm, {} to {}",
-            if t.plated { "PTH" } else { "NPTH" },
-            if t.back_drill.is_some() { "back drill " } else { "" },
-            match t.shape {
-                HoleShape::Round => "round",
-                HoleShape::Slot => "slot width",
-            },
-            len(t.finished_size),
-            t.span.start.name(),
-            t.span.end.name(),
-        );
+        let item = match t.post_machining {
+            Some(p) => {
+                let mode = match p.mode {
+                    PostMachiningMode::Counterbore => "counterbore",
+                    PostMachiningMode::Countersink => "countersink",
+                };
+                format!("{mode} {} mm, {}", len(t.finished_size), t.span.start.name())
+            }
+            None => format!(
+                "{} {}{} {} mm, {} to {}",
+                if t.plated { "PTH" } else { "NPTH" },
+                if t.back_drill.is_some() { "back drill " } else { "" },
+                match t.shape {
+                    HoleShape::Round => "round",
+                    HoleShape::Slot => "slot width",
+                    HoleShape::RectSlot => "rect slot width",
+                },
+                len(t.finished_size),
+                t.span.start.name(),
+                t.span.end.name(),
+            ),
+        };
         match table.iter_mut().find(|(i, _)| *i == item) {
             Some((_, n)) => *n += t.quantity,
             None => table.push((item, t.quantity)),
@@ -143,7 +158,7 @@ pub fn statistics_with(board: &Board, index: &CopperIndex, connectivity: &Connec
 
     let track_width = picked.tracks.iter().map(|t| t.width).min();
     let clearance = layers.iter().filter_map(|l| l.1).min_by(f64::total_cmp).map(|c| c.round() as Nm);
-    let drill = drills.tools().iter().map(|t| t.finished_size).min();
+    let drill = drills.tools().iter().filter(|t| t.post_machining.is_none()).map(|t| t.finished_size).min();
     rows.add("Minimum used", "Track width", opt_len(track_width), "mm");
     rows.add("Minimum used", "Clearance", opt_len(clearance), "mm");
     rows.add("Minimum used", "Drill", opt_len(drill), "mm");
