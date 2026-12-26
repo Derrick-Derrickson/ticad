@@ -84,7 +84,14 @@ fn closest(b: &Board, x: &Cluster, y: &Cluster) -> Link {
     best
 }
 
-fn edge(b: &Board, net: NetId, cl: &[&Cluster], from: usize, to: usize) -> RatsnestEdge {
+fn edge(b: &Board, net: NetId, cl: &[&Cluster], from: usize, to: usize, known_dist: Option<f64>) -> RatsnestEdge {
+    if let Some(d) = known_dist
+        && cl[from].len() == 1
+        && cl[to].len() == 1
+    {
+        let (p, q) = (cl[from][0], cl[to][0]);
+        return RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d };
+    }
     let (d, p, q) = closest(b, cl[from], cl[to]);
     RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d }
 }
@@ -103,7 +110,7 @@ pub(crate) fn mst_naive(b: &Board, net: NetId, cl: &[&Cluster]) -> Vec<RatsnestE
     for _ in 1..k {
         let Some(j) = (0..k).filter(|&j| !in_tree[j]).min_by(|&x, &y| edge_order(b, &best[x].0, &best[y].0)) else { break };
         in_tree[j] = true;
-        out.push(edge(b, net, cl, best[j].1, j));
+        out.push(edge(b, net, cl, best[j].1, j, None));
         for m in 0..k {
             if !in_tree[m] {
                 let link = closest(b, cl[j], cl[m]);
@@ -257,37 +264,57 @@ pub(crate) fn mst_edges_in(b: &Board, net: NetId, cl: &[&Cluster], ctx: &dyn Tas
     if k < TREE_MIN {
         return Ok(mst_naive(b, net, cl));
     }
-    let (pts, tree) = one_task(ctx, || {
+    let tree = one_task(ctx, || {
         let pts: Vec<(i64, i64, u32)> = cl.iter().enumerate().flat_map(|(m, c)| c.iter().map(move |a| (a.0.x, a.0.y, m as u32))).collect();
-        let tree = Tree::build(pts.clone());
-        (pts, tree)
+        Tree::build(pts)
     })?;
     // The sparse graph: every cluster pair that is the nearest, in some sector, for one of the
     // anchors of one of them.
     let mut pairs: Vec<(u32, u32)> = if ctx.scheduled() {
-        let ranges: Vec<std::ops::Range<usize>> = (0..pts.len()).step_by(1000).map(|s| s..(s + 1000).min(pts.len())).collect();
+        let ranges: Vec<std::ops::Range<usize>> = (0..tree.pts.len()).step_by(1000).map(|s| s..(s + 1000).min(tree.pts.len())).collect();
         let parts = par_items(&ranges, ctx, |_, r, _| {
-            let mut out = Vec::new();
-            for &(x, y, own) in &pts[r.clone()] {
-                let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
+            let mut out = Vec::with_capacity(r.len() * 8);
+            let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
+            for &(x, y, own) in &tree.pts[r.clone()] {
+                near.d = [f64::INFINITY; 8];
+                near.found.clear();
                 nearest(&tree, 0, (x, y), own, &mut near);
-                for (_, m) in near.found {
+                for &(_, m) in &near.found {
                     out.push((own.min(m), own.max(m)));
                 }
             }
             out
         })?;
-        parts.into_iter().flatten().collect()
+        let total: usize = parts.iter().map(|p| p.len()).sum();
+        let mut out = Vec::with_capacity(total);
+        for p in parts {
+            out.extend(p);
+        }
+        out
     } else {
-        pts.par_iter()
-            .with_min_len(256)
-            .map(|&(x, y, own)| {
+        let parts: Vec<Vec<(u32, u32)>> = tree
+            .pts
+            .par_chunks(256)
+            .map(|chunk| {
+                let mut out = Vec::with_capacity(chunk.len() * 8);
                 let mut near = Near { d: [f64::INFINITY; 8], found: Vec::new() };
-                nearest(&tree, 0, (x, y), own, &mut near);
-                near.found.into_iter().map(|(_, m)| (own.min(m), own.max(m))).collect::<Vec<_>>()
+                for &(x, y, own) in chunk {
+                    near.d = [f64::INFINITY; 8];
+                    near.found.clear();
+                    nearest(&tree, 0, (x, y), own, &mut near);
+                    for &(_, m) in &near.found {
+                        out.push((own.min(m), own.max(m)));
+                    }
+                }
+                out
             })
-            .flatten()
-            .collect()
+            .collect();
+        let total: usize = parts.iter().map(|p| p.len()).sum();
+        let mut out = Vec::with_capacity(total);
+        for p in parts {
+            out.extend(p);
+        }
+        out
     };
     let pairs = one_task(ctx, move || {
         if ctx.scheduled() {
@@ -317,11 +344,25 @@ pub(crate) fn mst_edges_in(b: &Board, net: NetId, cl: &[&Cluster], ctx: &dyn Tas
         } else {
             by_rank.par_sort_unstable_by(order);
         }
-        let mut adj: Vec<Vec<(u32, u32)>> = vec![Vec::new(); k];
+        let mut deg = vec![0u32; k];
+        for &(x, y) in &pairs {
+            deg[x as usize] += 1;
+            deg[y as usize] += 1;
+        }
+        let mut head = vec![0u32; k + 1];
+        for i in 0..k {
+            head[i + 1] = head[i] + deg[i];
+        }
+        let mut cur = head[..k].to_vec();
+        let mut adj = vec![(0u32, 0u32); head[k] as usize];
         for (rank, &i) in by_rank.iter().enumerate() {
             let (x, y) = pairs[i as usize];
-            adj[x as usize].push((y, rank as u32));
-            adj[y as usize].push((x, rank as u32));
+            let px = cur[x as usize] as usize;
+            cur[x as usize] += 1;
+            adj[px] = (y, rank as u32);
+            let py = cur[y as usize] as usize;
+            cur[y as usize] += 1;
+            adj[py] = (x, rank as u32);
         }
         // Prim on the sparse graph: the heap holds (rank, candidate, tree member); an entry is
         // current when it is the candidate's best.
@@ -332,7 +373,7 @@ pub(crate) fn mst_edges_in(b: &Board, net: NetId, cl: &[&Cluster], ctx: &dyn Tas
         let mut j = 0usize;
         loop {
             in_tree[j] = true;
-            for &(m, rank) in &adj[j] {
+            for &(m, rank) in &adj[head[j] as usize..head[j + 1] as usize] {
                 let m = m as usize;
                 if !in_tree[m] && rank < best[m].0 {
                     best[m] = (rank, j);
@@ -352,7 +393,7 @@ pub(crate) fn mst_edges_in(b: &Board, net: NetId, cl: &[&Cluster], ctx: &dyn Tas
             };
             let Some(m) = next else { break };
             j = m;
-            out.push(edge(b, net, cl, best[j].1, j));
+            out.push(edge(b, net, cl, best[j].1, j, Some(links[by_rank[best[j].0 as usize] as usize].0)));
         }
         if out.len() + 1 != k {
             // Not reached for finite distances; the plain loop is the answer if it ever is.
