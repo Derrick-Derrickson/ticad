@@ -1,5 +1,6 @@
-//! `reuse.replicate_placement` as a command (T3.081, REQ_BRD_167): registry, tl and MCP parity,
-//! a selected reference channel, one undo step and the unchanged board on a partial mapping.
+//! `reuse.replicate_placement` (T3.081, REQ_BRD_167) and `reuse.replicate_routing` (T3.082,
+//! REQ_BRD_168) as commands: registry, tl and MCP parity, a selected reference channel, one undo
+//! step and the unchanged board on a partial mapping.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -111,4 +112,65 @@ fn req_brd_167_replicate_placement_command_returns_partial_mapping() {
     assert_eq!(sets[0].map, "U1:U11");
     assert_eq!(e.s().expect("session").to_kicad_string(), before);
     assert_eq!(e.s().expect("session").history().len(), history);
+}
+
+/// The two channels placed alike, with a track on the reference channel's internal net.
+fn routed_board(tag: &str) -> (Scratch, PathBuf) {
+    let parts = [
+        ("U1", "U", "A", "20 20", 1),
+        ("R1", "R", "A", "25 20", 1),
+        ("U11", "U", "B", "60 50", 2),
+        ("R11", "R", "B", "65 50", 2),
+    ];
+    let mut body = String::new();
+    for (i, (reference, lib, sheet, at, net)) in parts.iter().enumerate() {
+        body += &format!(
+            "(footprint \"l:{lib}\" (layer \"F.Cu\") (uuid \"00000000-0000-0000-0000-{i:012}\") (at {at})\n\
+             (property \"Reference\" \"{reference}\" (at 0 -2) (layer \"F.SilkS\"))\n\
+             (path \"/sheet-{sheet}/sym-{lib}\") (sheetname \"/{sheet}/\")\n\
+             (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (net {net} \"N{net}\") (uuid \"10000000-0000-0000-0000-{i:012}\")))\n"
+        );
+    }
+    let pcb = format!(
+        "(kicad_pcb (version 20241229) (generator \"ticad\")\n\
+         (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (37 \"F.SilkS\" user))\n(net 0 \"\")\n\
+         (net 1 \"N1\")\n(net 2 \"N2\")\n{body}\
+         (segment (start 20 20) (end 25 20) (width 0.25) (layer \"F.Cu\") (net 1) (uuid \"20000000-0000-0000-0000-000000000000\")))\n"
+    );
+    let dir = Scratch::new(tag);
+    let path = dir.0.join("board.kicad_pcb");
+    std::fs::write(&path, pcb).expect("write board");
+    (dir, path)
+}
+
+// req: REQ_BRD_168
+#[test]
+fn req_brd_168_replicate_routing_command_parity_and_one_undo_step() {
+    const ROUTING: &str = "reuse.replicate_routing";
+    let (_dir, path) = routed_board("routing");
+    let params = Params::new().text("source", "/A/").text("anchor", "U1");
+    let outcome = parity_run(&registry, &path, &[], ROUTING, params.clone(), |reg, p| {
+        format_line(reg, ROUTING, p).expect("format_line")
+    });
+    assert_eq!(outcome.steps, 1);
+
+    let selected = Params::new().text("source", "selection").text("anchor", "U1").text("targets", "/B/");
+    let by_selection = parity_run(&registry, &path, &["select.set U1 R1"], ROUTING, selected, |reg, p| {
+        format_line(reg, ROUTING, p).expect("format_line")
+    });
+    assert!(by_selection.bytes == outcome.bytes, "a sheet and its selected components give one board");
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    let before = e.s().expect("session").to_kicad_string();
+    let done = e.invoke(ROUTING, params);
+    assert!(!done.is_error, "{}", done.text);
+    let b = e.board().expect("board");
+    let net = b.net("N2").expect("net");
+    let copied: Vec<_> = b.tracks.iter().filter(|t| t.net == net).map(|t| t.endpoints()).collect();
+    let at = |x, y| Point::new(mm_f64(x), mm_f64(y));
+    assert_eq!(copied, [(at(60.0, 50.0), at(65.0, 50.0))]);
+    e.undo().expect("undo");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
 }

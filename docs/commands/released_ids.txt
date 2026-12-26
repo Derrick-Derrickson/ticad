@@ -518,4 +518,5 @@ sim.set_sink
 sim.set_model
 sim.set_power
 sim.set_current
+reuse.replicate_routing
 lib.filter
