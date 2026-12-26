@@ -518,6 +518,7 @@ sim.set_sink
 sim.set_model
 sim.set_power
 sim.set_current
+reuse.replicate_routing
 project.recent
 project.open_recent
 project.clear_recent
