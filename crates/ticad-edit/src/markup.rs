@@ -82,7 +82,7 @@ pub fn commit(e: &mut Engine, ops: Vec<Op>) -> Result<(), String> {
     if !is_markup_commit(e.board().map_err(|x| x.0)?, &ops) {
         return Err("review markup may not change the design".into());
     }
-    e.apply(ops).map_err(|x| x.0)
+    e.s_mut().map_err(|x| x.0)?.apply_review("Review markup", ops).map_err(|x| x.0)
 }
 
 /// Draw the dashed outline of every graphic and a square at the anchor of every text on a visible
@@ -283,6 +283,7 @@ fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, exampl
     s.menu = Some(format!("Edit/Markup/{}", title.trim_start_matches("Markup ")));
     s.params = params;
     s.example = Some(example.into());
+    s.review = true;
     s
 }
 

@@ -247,8 +247,6 @@ fn markup_layer_absent_from_every_fabrication_output() {
     assert_ne!(ticad_fab::gerber_layer(&note, layer, "b"), ticad_fab::gerber_layer(&plain, layer, "b"));
 }
 
-// The read-only session itself is T4.021, not on main: this checks that every markup command makes
-// commits of the review kind, which is what such a session accepts.
 #[test]
 fn markup_allowed_in_read_only_session_kind() {
     let (_dir, _path, reg, mut e) = engine("kind");
@@ -287,4 +285,21 @@ fn markup_allowed_in_read_only_session_kind() {
     let edit = Op::RemoveTrack { uuid: "seg-1".into() };
     assert!(markup::commit(&mut e, vec![edit]).is_err());
     assert_eq!(board(&e).tracks.iter().count(), 1);
+
+    // A read-only session accepts every markup command, its undo and redo, and no design edit.
+    let (_dir, _path, reg, mut e) = engine("readonly");
+    e.s_mut().unwrap().set_read_only();
+    for (_, line) in MARKUP {
+        run(&reg, &mut e, line);
+    }
+    run(&reg, &mut e, "markup.toggle");
+    let marked = board(&e).graphics.len();
+    run(&reg, &mut e, "edit.undo");
+    run(&reg, &mut e, "edit.redo");
+    assert_eq!(board(&e).graphics.len(), marked);
+    let line = "draw.line Dwgs.User 0,0 5,5";
+    let (id, params) = ticad_edit::tl::parse_line(&reg, line).unwrap().unwrap();
+    let refused = reg.invoke(&mut e, &id, params);
+    assert!(refused.is_error && refused.text.contains(ticad_core::READ_ONLY_REASON), "{}", refused.text);
+    assert_eq!(board(&e).graphics.len(), marked);
 }
