@@ -18,8 +18,6 @@ toml = "0.8"
 toml_edit = "0.22"
 
 [dev-dependencies]
-ticad-edit = { path = "../ticad-edit" }
-ticad-engine = { path = "../ticad-engine" }
 toml = "0.8"
 png = "0.18"
 ticad-model = { path = "../ticad-model" }
