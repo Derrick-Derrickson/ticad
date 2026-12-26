@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use ticad_edit::Registry;
 use ticad_engine::Engine;
-use ticad_testkit::{corpus, rules_state};
+use ticad_testkit::{channel_twins, corpus, rules_state};
 
 /// The corpus board the sweep runs on: a 4-layer board, so the stack commands have inner layers.
 const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -125,7 +125,8 @@ const MATCHED_BUS: &str = "matched.set wf_bus length longest 0.5";
 /// The placeholders in both are filled in per board by `words`: `{U0}` and `{U1}` are the UUIDs of
 /// the first two footprints, `{R0}` the reference of the first, `{N0}` and `{N1}` the first two
 /// named nets, `{NP}` a net with two pads and `{P0}` and `{P1}` those pads (REF.PAD), and
-/// `{MATERIALS}` the materials library. A swept command without a case runs its registry example.
+/// `{MATERIALS}` the materials library; `{TWIN_A}`, `{TWIN_B}` and `{TWIN_TRACK}` are
+/// `channel_twins`. A swept command without a case runs its registry example.
 struct Case {
     id: &'static str,
     setup: &'static [&'static str],
@@ -237,6 +238,7 @@ const CASES: &[Case] = &[
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
     Case { id: "reuse.replicate_placement", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: "reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
+    Case { id: "reuse.replicate_routing", setup: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: "reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}", setup_may_refuse: true },
     Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
@@ -383,6 +385,7 @@ struct Words {
     swap_val: String,
     swap_p1: String,
     swap_p2: String,
+    twins: [String; 3],
 }
 
 /// The names of `e`'s board: the first two footprint UUIDs (the second is empty on a one-footprint
@@ -439,6 +442,7 @@ fn words(e: &Engine) -> Words {
         swap_val,
         swap_p1,
         swap_p2,
+        twins: channel_twins(b).map_or_else(Default::default, |t| [t.source, t.target, t.track]),
     }
 }
 
@@ -463,6 +467,9 @@ fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str, dir: &Path) -> S
         .replace("{SWAP_REF}", &w.swap_ref)
         .replace("{SWAP_P1}", &w.swap_p1)
         .replace("{SWAP_P2}", &w.swap_p2)
+        .replace("{TWIN_A}", &w.twins[0])
+        .replace("{TWIN_B}", &w.twins[1])
+        .replace("{TWIN_TRACK}", &w.twins[2])
         .replace("{DIR}", &dir_str)
 }
 
