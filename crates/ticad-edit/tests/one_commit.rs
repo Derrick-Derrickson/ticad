@@ -906,6 +906,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r1.is_error, "setup track: {}", r1.text);
             Params::new().text("scope", "board")
         }
+        "route.selected" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.selected: {}", r.text);
+            let b = e.board().unwrap();
+            let pads = b
+                .nets
+                .iter()
+                .filter(|n| !n.is_empty())
+                .find_map(|n| {
+                    let id = b.net(n)?;
+                    let pads: Vec<String> = b.footprints.iter().flat_map(|f| f.pads.iter().filter(|p| p.net == id).map(|p| format!("{}.{}", f.reference, p.number))).collect();
+                    (pads.len() == 2).then(|| pads.join("-"))
+                })
+                .expect("a net with two pads");
+            Params::new().text("items", &pads)
+        }
         "route.teardrops_add" => Params::new().text("scope", "board"),
         "route.teardrops_remove" => {
             let r = e.invoke("route.teardrops_add", Params::new().text("scope", "board"));
