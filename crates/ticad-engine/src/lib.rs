@@ -859,6 +859,20 @@ impl Engine {
         Ok(report.to_text())
     }
 
+    /// Export the open board as a SPECCTRA DSN design (`REQ_RTE_151`, `ARCH_IO_008`).
+    pub fn export_dsn(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("dsn"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
     /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
         self.last_saved_hash
@@ -3361,6 +3375,7 @@ impl Engine {
         extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
+        ticad_interop::export::register_generators(&mut reg).map_err(EngineError)?;
         ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
