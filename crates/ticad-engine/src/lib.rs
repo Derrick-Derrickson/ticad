@@ -336,6 +336,31 @@ impl Engine {
         self.run_or_defer_with(false, work, done)
     }
 
+    /// Run `work` as the foreground job `key`, which the status bar shows with its progress and
+    /// can cancel, then `done` with its result. Under the commit thread the reply comes when the
+    /// job ends and the commit thread is free meanwhile; otherwise the caller waits for it.
+    /// `done` gets an error if the job panicked or never delivered.
+    pub fn run_job<T: Send + 'static>(
+        &mut self,
+        key: &str,
+        title: &str,
+        work: impl FnOnce(&ticad_core::jobs::JobCtx) -> T + Send + 'static,
+        done: impl FnOnce(&mut Engine, Result<T, String>) -> Reply + Send + 'static,
+    ) -> Reply {
+        let jobs = self.jobs();
+        let (key, title) = (key.to_owned(), title.to_owned());
+        self.run_or_defer_uninstalled(
+            move || {
+                let handle = jobs.spawn_titled(ticad_core::jobs::JobClass::Foreground, key.clone(), title, work);
+                match handle.recv() {
+                    Some(Ok(out)) => Ok(out),
+                    Some(Err(_)) | None => Err(format!("the job {key} failed")),
+                }
+            },
+            done,
+        )
+    }
+
     fn run_or_defer_with<T: Send + 'static>(&mut self, install: bool, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         let jobs = install.then(|| self.jobs.get_or_insert_with(shared_jobs).clone());
         let run = move || match jobs {

@@ -76,6 +76,10 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: None },
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
+    Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
+    Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
+    Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
+    Case { id: "git.unstage", pre: &["git.init", "git.stage ."], line: Some("git.unstage .") },
     Case { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },
     Case { id: "find.next", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
     Case { id: "find.previous", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
@@ -310,6 +314,7 @@ const CASES: &[Case] = &[
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
+    ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
     ("project.recent", "lists the saved and opened files: the registry leg of a read-only run saves a scratch copy of the board before the command and the other legs do not, so their lists differ by the kit's own save. `ticad-edit/tests/recent.rs` covers the list it replies"),
 ];

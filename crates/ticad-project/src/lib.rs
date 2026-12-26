@@ -10,6 +10,8 @@ mod project;
 mod recent;
 mod settings;
 mod template;
+mod vcs;
+mod vcs_git2;
 pub mod watch;
 
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
@@ -25,4 +27,6 @@ pub use settings::{
     ProTextGraphicDefaults, Settings, grid_choices, settings_from_json,
 };
 pub use template::{TemplateError, apply_rule_template, fresh_uuids, fresh_uuids_with, new_from_template, new_from_template_with, rules_target, save_template, strip_for_template, uuids_in};
+pub use vcs::{Change, CommitInfo, Committed, FileStatus, Vcs, VcsError, VcsResult, Monitor, Unwatched};
+pub use vcs_git2::VcsRepo;
 pub use watch::{DirTarget, FileChanged, FileWatcher, WatchTarget, WatchedKind, board_watch_targets};
