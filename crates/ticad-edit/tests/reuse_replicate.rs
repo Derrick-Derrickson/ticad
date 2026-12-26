@@ -1,6 +1,7 @@
-//! `reuse.replicate_placement` (T3.081, REQ_BRD_167) and `reuse.replicate_routing` (T3.082,
-//! REQ_BRD_168) as commands: registry, tl and MCP parity, a selected reference channel, one undo
-//! step and the unchanged board on a partial mapping.
+//! `reuse.replicate_placement` (T3.081, REQ_BRD_167), `reuse.replicate_routing` (T3.082,
+//! REQ_BRD_168) and `reuse.copy_pattern` (T3.084, REQ_BRD_177) as commands: registry, tl and MCP
+//! parity, a selected reference channel, one undo step and the unchanged board on a partial
+//! mapping.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -171,6 +172,28 @@ fn req_brd_168_replicate_routing_command_parity_and_one_undo_step() {
     let copied: Vec<_> = b.tracks.iter().filter(|t| t.net == net).map(|t| t.endpoints()).collect();
     let at = |x, y| Point::new(mm_f64(x), mm_f64(y));
     assert_eq!(copied, [(at(60.0, 50.0), at(65.0, 50.0))]);
+    e.undo().expect("undo");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
+}
+
+// req: REQ_BRD_177
+#[test]
+fn req_brd_177_copy_pattern_command_parity_and_one_undo_step() {
+    const PATTERN: &str = "reuse.copy_pattern";
+    let (_dir, path) = board("pattern");
+    let params = Params::new().text("source", "U1,R1").text("target", "R11,U11").text("anchor", "U1");
+    let outcome = parity_run(&registry, &path, &[], PATTERN, params.clone(), |reg, p| {
+        format_line(reg, PATTERN, p).expect("format_line")
+    });
+    assert_eq!(outcome.steps, 1);
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    let before = e.s().expect("session").to_kicad_string();
+    let done = e.invoke(PATTERN, params);
+    assert!(!done.is_error, "{}", done.text);
+    assert_eq!(position(&e, "R11"), Point::new(mm_f64(65.0), mm_f64(50.0)));
     e.undo().expect("undo");
     assert_eq!(e.s().expect("session").to_kicad_string(), before);
 }
