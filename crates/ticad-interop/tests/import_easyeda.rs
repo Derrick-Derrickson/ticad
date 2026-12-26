@@ -63,14 +63,12 @@ fn save_and_reopen(board: &Board) -> Board {
 // req: REQ_LIB_169
 #[test]
 fn req_lib_169_easyeda_file_import() {
-    // KiCad's counts of the same files, and where ticad differs (see PROVENANCE.md).
+    // KiCad's counts of the same files (see PROVENANCE.md).
     let samples: BTreeMap<String, BTreeMap<String, BTreeMap<String, usize>>> =
         serde_json::from_slice(&std::fs::read(fixture("counts.json")).unwrap()).unwrap();
     assert_eq!(samples.len(), 2);
     for (name, sample) in &samples {
-        let mut expected = sample["kicad"].clone();
-        expected.extend(sample["differs"].clone());
-        let expected = &expected;
+        let expected = &sample["kicad"];
         let (board, report) = import(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(report.format, "easyeda");
         assert_eq!(&counts(&board), expected, "{name}: {:#?}", report.entries());
@@ -124,11 +122,16 @@ fn easyeda_positions_and_arcs() {
     assert_eq!(r1.pos, mm(10.16, 10.16));
     assert_eq!(r1.pads[0].pos, mm(9.398, 10.16));
     assert_eq!(r1.pads[0].size, (762_000, 889_000));
+    // As in KiCad, the copper arc is a drawing that keeps its net, not a track.
+    assert!(board.tracks.iter().all(|t| !matches!(t.geom, TrackGeom::Arc { .. })));
     let (start, mid, end) = board
-        .tracks
+        .graphics
         .iter()
-        .find_map(|t| match t.geom {
-            TrackGeom::Arc { start, mid, end } => Some((start, mid, end)),
+        .find_map(|g| match g.geom {
+            GraphicGeom::Simple(Shape::Arc { start, mid, end }) if g.layer == LayerId::F_CU => {
+                assert_eq!(board.net_name(g.net), "SIG");
+                Some((start, mid, end))
+            }
             _ => None,
         })
         .unwrap();
@@ -379,6 +382,70 @@ fn easyeda_bounds_footprint_expansion() {
     let data = zip(&[("PCB/b.epcb", &board), ("FOOTPRINT/f.efoo", &footprint)]);
     let error = import_bytes(&data).unwrap_err();
     assert!(error.0.contains("expand"), "{error}");
+}
+
+/// The expected kinds, layers, nets and priorities are those of KiCad 10.0.9's import.
+#[test]
+fn easyeda_solid_regions_and_fills_are_zones() {
+    let doc = br#"{"head":{"docType":"3"},"shape":[
+        "SOLIDREGION~1~GND~M 0 0 L 10 0 L 10 10 L 0 10 Z M 4 4 L 6 4 L 6 6 Z~solid~a~0",
+        "SOLIDREGION~3~~M 20 0 L 30 0 L 30 10 Z~solid~b~0",
+        "SOLIDREGION~3~~M 40 0 L 50 0 L 50 10 Z~cutout~c~0",
+        "LIB~100~0~package`P`~90~~g~1#@$SOLIDREGION~1~~M 100 0 L 110 0 L 110 10 Z~cutout~d~0"]}"#;
+    let (board, _) = import_bytes(doc).unwrap();
+    assert_eq!(board.zones.len(), 3);
+    let copper = board.zones.iter().find(|z| z.layers.contains(LayerId::F_CU)).unwrap();
+    assert_eq!((board.net_name(copper.net), copper.priority, copper.outline.len()), ("GND", 100, 2));
+    assert_eq!((copper.clearance, copper.min_thickness, copper.fills.len()), (0, 0, 1));
+    let silk: Vec<_> = board.zones.iter().filter(|z| z.layers.contains(LayerId::F_SILKS)).collect();
+    assert_eq!(silk.iter().map(|z| (z.keepout.is_some(), z.fills.len())).collect::<Vec<_>>(), [(false, 1), (true, 0)]);
+    // A cut-out in a footprint is a rule area of the footprint, at the place it has in the file.
+    let fp = &board.footprints[0];
+    assert_eq!(fp.zones.len(), 1);
+    assert_eq!(fp.zone_on_board(&fp.zones[0]).outline[0], [mm(25.4, 0.0), mm(27.94, 0.0), mm(27.94, 2.54)]);
+    let reloaded = save_and_reopen(&board);
+    assert_eq!(reloaded.zones.len(), 3);
+    assert_eq!(reloaded.footprints[0].zones.len(), 1);
+    let fills = |b: &Board| b.zones.iter().map(|z| z.fills.len()).sum::<usize>();
+    assert_eq!(fills(&reloaded), 2);
+
+    let tri = |x: i32| format!("[{x},0,\"L\",{},0,{},100,{x},0]", x + 100, x + 100);
+    let pcb = format!("[\"FILL\",\"f\",0,\"GND\",1,1,0,[{},{}],0]\n", tri(0), tri(200));
+    let (board, _) = import_bytes(&zip(&[("PCB/b.epcb", &pcb)])).unwrap();
+    let z = board.zones.iter().next().unwrap();
+    assert_eq!((board.zones.len(), board.net_name(z.net), z.priority, z.fills.len()), (1, "GND", 500, 2));
+    // Two separate areas in one fill: the outline is their bounding box.
+    assert_eq!(z.outline.len(), 1);
+    let corners: std::collections::BTreeSet<_> = z.outline[0].iter().map(|p| (p.x, p.y)).collect();
+    assert_eq!(corners, [(0, 0), (7_620_000, 0), (7_620_000, -2_540_000), (0, -2_540_000)].into());
+}
+
+#[test]
+fn easyeda_lists_layers_for_preview() {
+    let registry = ImporterRegistry::with_builtins();
+    let importer = registry.get("easyeda").unwrap();
+    for name in ["board_std.json", "board_pro.epro"] {
+        let layers = importer.layers(&fixture(name)).unwrap();
+        let get = |n: &str| layers.iter().find(|l| l.name == n).unwrap_or_else(|| panic!("{name}: {n}"));
+        assert_eq!(get("TopLayer").matched, Some(LayerId::F_CU), "{name}");
+        assert_eq!(get("BottomLayer").matched, Some(LayerId::B_CU), "{name}");
+        assert_eq!(get("Inner1").matched, Some(LayerId::inner(1)), "{name}");
+        assert_eq!(get("BoardOutLine").matched, Some(LayerId::EDGE_CUTS), "{name}");
+        assert!(get("BoardOutLine").objects > 0 && get("TopSilkLayer").objects > 0, "{name}: {layers:?}");
+    }
+    // Objects of a bottom footprint count on the flipped layer, once for each placement.
+    let pcb = "[\"COMPONENT\",\"a\",0,1,0,0,0,{\"Footprint\":\"f\"},0]\n\
+               [\"COMPONENT\",\"b\",0,2,0,0,0,{\"Footprint\":\"f\"},0]\n\
+               [\"LINE\",\"l\",0,\"\",1,0,0,10,0,6,0]\n";
+    let footprint = "[\"FILL\",\"h\",0,\"\",3,6,0,[[\"CIRCLE\",0,0,40]],0]\n";
+    let path = std::env::temp_dir().join(format!("ticad_easyeda_layers_{}", std::process::id()));
+    std::fs::write(&path, zip(&[("PCB/b.epcb", pcb), ("FOOTPRINT/f.efoo", footprint)])).unwrap();
+    let layers = importer.layers(&path);
+    std::fs::remove_file(&path).unwrap();
+    let layers = layers.unwrap();
+    let objects = |n: &str| layers.iter().find(|l| l.name == n).unwrap().objects;
+    assert_eq!((objects("TopLayer"), objects("TopSilkLayer"), objects("BottomSilkLayer")), (1, 1, 1), "{layers:?}");
+    assert!(importer.layers(&fixture("counts.json")).is_err());
 }
 
 /// A ZIP archive of stored entries.

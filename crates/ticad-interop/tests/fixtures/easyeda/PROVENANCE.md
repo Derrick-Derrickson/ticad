@@ -4,8 +4,4 @@
 
 KiCad 10.0.9 imports both (`kicad-cli pcb import`). `counts.json` holds, under `kicad`, the object counts of those imported boards, taken with `pcbnew`: tracks include copper arcs and exclude vias, zones include rule areas, and outline and texts are board drawings.
 
-`differs` holds the counts where ticad does not follow KiCad:
-
-- `tracks`, standard edition: a copper `ARC` is a track arc in ticad and a copper drawing in KiCad.
-- `zones`: KiCad makes a zone of a solid region (standard edition, here on the silkscreen) and of the multi-layer fill that cuts a hole (professional edition, on `Edge.Cuts`). ticad makes a filled drawing of the first and an outline of the second.
-- `outline`, professional edition: the same multi-layer fill.
+ticad's counts of both files equal these. To get them it follows KiCad in three places: a copper `ARC` of the standard edition is a drawing, not a track; a solid region of the standard edition is a zone, whatever its layer; and a fill of a professional edition board is a zone, the multi-layer fill that cuts a hole included (on `Edge.Cuts`).

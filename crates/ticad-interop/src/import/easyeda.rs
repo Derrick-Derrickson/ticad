@@ -11,7 +11,7 @@
 //! does not hold is reported. Input is untrusted: sizes, entry counts and coordinates are
 //! bounded, and archive entries are read into memory, never extracted to disk.
 
-use super::{auto_map, ForeignLayer, ImportError, ImportOptions, ImportReport, Importer};
+use super::{auto_map, ForeignLayer, ImportError, ImportOptions, ImportReport, Importer, LayerPreview};
 use super::{LayerFunction, LayerMap};
 use crate::loss::SourceLocation;
 use serde_json::Value;
@@ -19,6 +19,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
+use ticad_geom::poly::{self, Polys};
+use ticad_geom::prim::P;
 use ticad_model::annot::{HAlign, TextItem, TextStyle, VAlign};
 use ticad_model::padstack::Padstack;
 use ticad_model::stack::LayerStack;
@@ -40,6 +42,10 @@ const MAX_OBJECTS: usize = 2_000_000;
 const MAX_POINTS: usize = 1_000_000;
 /// Coordinates and sizes beyond 2 m are rejected.
 const MAX_NM: f64 = 2.0e9;
+/// Zone priority KiCad gives a standard edition solid region.
+const SOLID_PRIORITY: u32 = 100;
+/// Zone priority KiCad gives a professional edition fill. A pour's is this less its order.
+const FILL_PRIORITY: u32 = 500;
 /// Standard edition canvas unit: 10 mil.
 const STD_UNIT_NM: f64 = 254_000.0;
 /// Professional edition PCB unit: 1 mil.
@@ -69,12 +75,7 @@ impl Importer for EasyEdaImporter {
     }
 
     fn import(&self, path: &Path, options: &ImportOptions) -> Result<(Board, ImportReport), ImportError> {
-        let err = |e: std::io::Error| ImportError(format!("{}: {e}", path.display()));
-        let mut data = Vec::new();
-        std::fs::File::open(path).map_err(err)?.take(MAX_BYTES + 1).read_to_end(&mut data).map_err(err)?;
-        if data.len() as u64 > MAX_BYTES {
-            return Err(ImportError(format!("{}: file is larger than {MAX_BYTES} bytes", path.display())));
-        }
+        let data = read_file(path)?;
         let source = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if data.starts_with(b"PK") {
             import_pro(&data, options, source)
@@ -82,6 +83,32 @@ impl Importer for EasyEdaImporter {
             import_std(&data, options, source)
         }
     }
+
+    fn layers(&self, path: &Path) -> Result<Vec<LayerPreview>, ImportError> {
+        let data = read_file(path)?;
+        let (layers, objects) = if data.starts_with(b"PK") { pro_preview(&data)? } else { std_preview(&data)? };
+        let foreign: Vec<SourceLayer> = layers.values().cloned().collect();
+        let matched = auto_map(&foreign_layers(&foreign));
+        Ok(layers
+            .into_iter()
+            .map(|(id, (name, _))| LayerPreview {
+                matched: matched.resolve(&name),
+                objects: objects.get(&id).copied().unwrap_or(0),
+                name,
+            })
+            .collect())
+    }
+}
+
+/// The bytes of the file at `path`, up to [`MAX_BYTES`].
+fn read_file(path: &Path) -> Result<Vec<u8>, ImportError> {
+    let err = |e: std::io::Error| ImportError(format!("{}: {e}", path.display()));
+    let mut data = Vec::new();
+    std::fs::File::open(path).map_err(err)?.take(MAX_BYTES + 1).read_to_end(&mut data).map_err(err)?;
+    if data.len() as u64 > MAX_BYTES {
+        return Err(ImportError(format!("{}: file is larger than {MAX_BYTES} bytes", path.display())));
+    }
+    Ok(data)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -90,6 +117,13 @@ impl Importer for EasyEdaImporter {
 
 /// Source layer: the name used for layer mapping and its function.
 type SourceLayer = (String, LayerFunction);
+
+/// The source layers of a file by their number, and the number of objects on each.
+type Preview = (BTreeMap<u32, SourceLayer>, BTreeMap<u32, usize>);
+
+fn foreign_layers(layers: &[SourceLayer]) -> Vec<ForeignLayer> {
+    layers.iter().map(|(name, f)| ForeignLayer::new(name.clone()).with_function(*f)).collect()
+}
 
 struct Builder {
     board: Board,
@@ -101,10 +135,7 @@ struct Builder {
 
 impl Builder {
     fn new(layers: &[SourceLayer], options: &ImportOptions, source: String) -> Self {
-        let foreign: Vec<ForeignLayer> = layers
-            .iter()
-            .map(|(name, f)| ForeignLayer::new(name.clone()).with_function(*f))
-            .collect();
+        let foreign = foreign_layers(layers);
         let mut map = if options.auto_map_unlisted { auto_map(&foreign) } else { LayerMap::new() };
         map.apply_overrides(&options.layer_map);
         let mut report = ImportReport::new("easyeda").with_source(source.clone());
@@ -246,11 +277,55 @@ impl Builder {
         self.count();
     }
 
-    fn keepout_pour(&mut self, outline: Vec<Point>, layer: LayerId) {
+    /// A rule area that keeps zone fills out of `outline`.
+    fn keepout_pour(&mut self, outline: Vec<Point>, layer: LayerId) -> Zone {
         let mut z = self.zone(outline, layer, "", "cutout");
         z.filled = false;
         z.keepout = Some(Keepout { copperpour: true, ..Keepout::default() });
-        self.push_zone(z);
+        z
+    }
+
+    /// A zone that holds a filled area of the file, as KiCad makes of one. The fill is the area
+    /// inside `rings` by the even-odd rule. `rings` is also the outline, unless one ring lies
+    /// outside the first: a zone reads every further outline ring as a hole, so the outline is
+    /// then the bounding box, as in KiCad's import of a professional edition fill.
+    fn solid_zone(&mut self, rings: Vec<Vec<Point>>, layer: LayerId, net: &str, priority: u32) -> Option<Zone> {
+        let pts: Vec<Vec<P>> = rings.iter().map(|r| r.iter().map(|&p| P::from(p)).collect()).collect();
+        let area = poly::union(Polys::from(pts), Polys::new(), poly::Rule::EvenOdd);
+        let fills: Vec<(LayerId, Vec<Point>)> = poly::fracture(&area)
+            .into_iter()
+            .map(|r| (layer, r.into_iter().map(|p| Point::new(p.x.round() as Nm, p.y.round() as Nm)).collect()))
+            .collect();
+        let first = rings.first()?.clone();
+        let net = if layer.is_copper() { net } else { "" };
+        let mut z = self.zone(first, layer, net, "");
+        let outer = Polys::ring(&z.outline[0].iter().map(|&p| P::from(p)).collect::<Vec<_>>());
+        if rings[1..].iter().flatten().all(|&p| poly::contains(&outer, P::from(p))) {
+            z.outline = rings;
+        } else {
+            let (mut min, mut max) = (z.outline[0][0], z.outline[0][0]);
+            for p in rings.iter().flatten() {
+                min = Point::new(min.x.min(p.x), min.y.min(p.y));
+                max = Point::new(max.x.max(p.x), max.y.max(p.y));
+            }
+            z.outline = vec![vec![min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)]];
+        }
+        z.priority = priority;
+        z.fills = Arc::new(fills);
+        Some(z)
+    }
+
+    /// Report what differs for a filled area that became a zone on a layer without copper.
+    fn non_copper_zone(&mut self, layer: LayerId, item: &str) {
+        if layer == LayerId::EDGE_CUTS {
+            let reason = "a filled area on the board outline is a zone on Edge.Cuts, as in KiCad: \
+                          it is not part of the outline";
+            self.approx(item, reason);
+        }
+        if !layer.is_copper() {
+            let reason = "a zone on a layer without copper: refilling zones removes its fill";
+            self.approx(item, reason);
+        }
     }
 
     fn text_item(&mut self, t: &TextSpec, layer: LayerId) -> TextItem {
@@ -310,7 +385,7 @@ impl Builder {
         if self.board.footprints.iter().any(|f| !f.pads.is_empty()) {
             self.approx("pads", "per-pad solder mask and paste expansions are not read");
         }
-        if !self.board.zones.is_empty() {
+        if self.board.zones.iter().any(|z| z.keepout.is_none() && z.fills.is_empty()) {
             self.approx("zones", "saved pour fills are not imported: refill the zones");
         }
         if self.report.imported_objects > 0 {
@@ -335,6 +410,7 @@ impl Builder {
         let b = &self.board;
         used.extend(b.tracks.iter().map(|t| t.layer));
         used.extend(b.zones.iter().flat_map(|z| z.layers.iter()));
+        used.extend(b.footprints.iter().flat_map(|f| &f.zones).flat_map(|z| z.layers.iter()));
         used.extend(b.graphics.iter().map(|g| g.layer));
         used.extend(b.texts.iter().map(|t| t.layer));
         for fp in &b.footprints {
@@ -483,7 +559,14 @@ impl Builder {
         bottom: bool,
         pads: Vec<Pad>,
         graphics: Vec<Graphic>,
+        mut zones: Vec<Zone>,
     ) {
+        // Footprint zones are in the footprint's frame.
+        for z in &mut zones {
+            for p in z.outline.iter_mut().flatten() {
+                *p = (*p - pos).rotated(-angle);
+            }
+        }
         let (layer, silk, fab) = if bottom {
             (LayerId::B_CU, LayerId::B_SILKS, LayerId::B_FAB)
         } else {
@@ -509,7 +592,7 @@ impl Builder {
             graphics,
             barcodes: Vec::new(),
             mask_paste: Default::default(),
-            zones: Vec::new(),
+            zones,
             private_layers: Vec::new(),
             net_tie_groups: Vec::new(),
             jumper_groups: Vec::new(),
@@ -790,6 +873,7 @@ struct Std {
 struct Parts {
     pads: Vec<Pad>,
     graphics: Vec<Graphic>,
+    zones: Vec<Zone>,
     reference: String,
     value: String,
     bottom_text: bool,
@@ -914,7 +998,12 @@ impl Std {
                     .collect::<Option<Vec<_>>>()?;
                 let Some(layer) = self.b.layer(layer_name, item) else { return Some(()) };
                 for shape in shapes {
-                    self.stroke(shape, width, layer, s(3), parts.as_deref_mut());
+                    // As in KiCad, a copper arc of this edition is a drawing, not a track.
+                    if parts.is_none() && layer.is_copper() {
+                        self.b.graphic(GraphicGeom::Simple(shape), width, layer, false, s(3));
+                    } else {
+                        self.stroke(shape, width, layer, s(3), parts.as_deref_mut());
+                    }
                 }
             }
             "CIRCLE" => {
@@ -1118,21 +1207,43 @@ impl Std {
                     self.b.layer(layer_name, item)
                 };
                 let Some(layer) = layer else { return Some(()) };
-                for pts in polys {
-                    if kind == "cutout" && layer.is_copper() {
-                        self.b.keepout_pour(pts, layer);
-                        continue;
-                    }
-                    let outline = layer == LayerId::EDGE_CUTS;
-                    let width = if outline { mm_f64(0.1) } else { 0 };
-                    let geom = GraphicGeom::Poly(pts);
-                    match parts.as_deref_mut() {
-                        Some(p) => {
-                            let uuid = self.b.next_uuid();
-                            p.graphics.push(Graphic { geom, layer, width, filled: !outline, net: NetId::NONE, uuid });
-                            self.b.count();
+                // KiCad makes a rule area of a cut-out and a zone of a solid region.
+                if kind == "cutout" {
+                    for pts in polys {
+                        let mut z = self.b.keepout_pour(pts, layer);
+                        z.priority = SOLID_PRIORITY;
+                        match parts.as_deref_mut() {
+                            Some(p) => {
+                                p.zones.push(z);
+                                self.b.count();
+                            }
+                            None => self.b.push_zone(z),
                         }
-                        None => self.b.graphic(geom, width, layer, !outline, s(2)),
+                    }
+                } else if kind == "solid" && parts.is_none() {
+                    let mut z = self.b.solid_zone(polys, layer, s(2), SOLID_PRIORITY)?;
+                    z.clearance = 0;
+                    z.min_thickness = 0;
+                    z.pad_connection = ZoneConnection::Full;
+                    self.b.push_zone(z);
+                    self.b.non_copper_zone(layer, item);
+                } else {
+                    let outline = layer == LayerId::EDGE_CUTS;
+                    if kind == "solid" {
+                        // A footprint zone is neither filled nor plotted, so the area would be lost.
+                        self.b.approx(item, "a solid region of a footprint is a filled drawing, not a zone");
+                    }
+                    for pts in polys {
+                        let width = if outline { mm_f64(0.1) } else { 0 };
+                        let geom = GraphicGeom::Poly(pts);
+                        match parts.as_deref_mut() {
+                            Some(p) => {
+                                let uuid = self.b.next_uuid();
+                                p.graphics.push(Graphic { geom, layer, width, filled: !outline, net: NetId::NONE, uuid });
+                                self.b.count();
+                            }
+                            None => self.b.graphic(geom, width, layer, !outline, s(2)),
+                        }
                     }
                 }
             }
@@ -1160,7 +1271,7 @@ impl Std {
     /// A pad or hole outside any footprint gets a footprint of its own.
     fn free_pad(&mut self, pad: Pad) {
         let (at, reference) = (pad.pos, format!("PAD{}", self.b.board.footprints.len() + 1));
-        self.b.footprint("free_pad", reference, String::new(), at, 0.0, false, vec![pad], Vec::new());
+        self.b.footprint("free_pad", reference, String::new(), at, 0.0, false, vec![pad], Vec::new(), Vec::new());
     }
 
     fn library(&mut self, record: &str, item: &str) -> Option<()> {
@@ -1195,7 +1306,7 @@ impl Std {
         let angle = if bottom { (angle + 180.0).rem_euclid(360.0) } else { angle };
         let package = param("package").unwrap_or("unknown");
         let value = param("value").map_or(parts.value, str::to_owned);
-        self.b.footprint(package, parts.reference, value, pos, angle, bottom, parts.pads, parts.graphics);
+        self.b.footprint(package, parts.reference, value, pos, angle, bottom, parts.pads, parts.graphics, parts.zones);
         Some(())
     }
 
@@ -1241,25 +1352,18 @@ impl Std {
     }
 }
 
-fn import_std(data: &[u8], options: &ImportOptions, source: String) -> Result<(Board, ImportReport), ImportError> {
+/// The first PCB document of a standard edition file, its source layers, the number of inner
+/// copper layers, and the number of further PCB documents.
+fn std_source(data: &[u8]) -> Result<(Value, BTreeMap<u32, SourceLayer>, u8, usize), ImportError> {
     let mut docs = Vec::new();
     std_pcb_docs(parse_json(data)?, 0, &mut docs)?;
     let others = docs.len().saturating_sub(1);
     let Some(doc) = docs.into_iter().next() else {
         return Err(ImportError("no EasyEDA PCB document (docType 3) in the file".to_owned()));
     };
-    let shapes: Vec<&str> = doc["shape"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
 
     // Source layers in use, and the inner layers that are in use or enabled.
-    let mut used: BTreeSet<u32> = BTreeSet::new();
-    for shape in &shapes {
-        for record in shape.split("#@$") {
-            let f: Vec<&str> = record.split('~').collect();
-            if let Some(id) = std_layer_field(f[0]).and_then(|i| f.get(i)).and_then(|v| v.trim().parse().ok()) {
-                used.insert(id);
-            }
-        }
-    }
+    let mut used: BTreeSet<u32> = std_records(&doc).filter_map(|f| std_record_layer(&f)).collect();
     for line in doc["layers"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let f: Vec<&str> = line.split('~').collect();
         if f.get(5) == Some(&"true")
@@ -1275,12 +1379,43 @@ fn import_std(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
             layers.insert(id, l);
         }
     }
+    Ok((doc, layers, inner.len() as u8, others))
+}
+
+/// The fields of every record of a document, those inside footprints included.
+fn std_records(doc: &Value) -> impl Iterator<Item = Vec<&str>> {
+    let shapes = doc["shape"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    shapes.flat_map(|s| s.split("#@$")).map(|r| r.split('~').collect())
+}
+
+fn std_record_layer(f: &[&str]) -> Option<u32> {
+    std_layer_field(f[0]).and_then(|i| f.get(i)).and_then(|v| v.trim().parse().ok())
+}
+
+fn std_preview(data: &[u8]) -> Result<Preview, ImportError> {
+    let (doc, layers, _, _) = std_source(data)?;
+    let mut objects = BTreeMap::new();
+    for f in std_records(&doc) {
+        // The designator and name of a footprint are its fields, not texts on a layer.
+        if f[0] == "TEXT" && matches!(f.get(1), Some(&("P" | "N"))) {
+            continue;
+        }
+        if let Some(id) = std_record_layer(&f) {
+            *objects.entry(id).or_default() += 1;
+        }
+    }
+    Ok((layers, objects))
+}
+
+fn import_std(data: &[u8], options: &ImportOptions, source: String) -> Result<(Board, ImportReport), ImportError> {
+    let (doc, layers, inner, others) = std_source(data)?;
+    let shapes: Vec<&str> = doc["shape"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let foreign: Vec<SourceLayer> = layers.values().cloned().collect();
     let origin = (
         doc.pointer("/head/x").and_then(number).unwrap_or(0.0),
         doc.pointer("/head/y").and_then(number).unwrap_or(0.0),
     );
-    let mut std = Std { b: Builder::new(&foreign, options, source), origin, layers, inner: inner.len() as u8 };
+    let mut std = Std { b: Builder::new(&foreign, options, source), origin, layers, inner };
     if others > 0 {
         std.b.dropped("document", "only the first PCB document of the file is imported");
     }
@@ -1673,7 +1808,7 @@ impl Pro {
         }
         let attr = |k: &str| attrs.get(k).cloned().unwrap_or_default();
         let value = attrs.get("Value").or_else(|| attrs.get("Name")).cloned().unwrap_or_default();
-        self.b.footprint(package, attr("Designator"), value, pos, place.angle, place.bottom, pads, graphics);
+        self.b.footprint(package, attr("Designator"), value, pos, place.angle, place.bottom, pads, graphics, Vec::new());
         Some(())
     }
 
@@ -1735,7 +1870,7 @@ impl Pro {
             "PAD" => {
                 if let Some(pad) = self.pad(r, Placement::BOARD, text_of(r, 3).to_owned(), item)? {
                     let (at, n) = (pad.pos, self.b.board.footprints.len() + 1);
-                    self.b.footprint("free_pad", format!("PAD{n}"), String::new(), at, 0.0, false, vec![pad], Vec::new());
+                    self.b.footprint("free_pad", format!("PAD{n}"), String::new(), at, 0.0, false, vec![pad], Vec::new(), Vec::new());
                 }
             }
             "POLY" => {
@@ -1752,7 +1887,6 @@ impl Pro {
                     .iter()
                     .map(|p| polygon(p, &pro_point))
                     .collect::<Option<Vec<_>>>()?;
-                let width = len(5)?;
                 // Layer 12 (multi) holds board cut-outs.
                 let layer = if num_of(r, 4) == Some(12.0) {
                     Some(LayerId::EDGE_CUTS)
@@ -1760,10 +1894,10 @@ impl Pro {
                     self.layer(num_of(r, 4), item)
                 };
                 if let Some(layer) = layer {
-                    let edge = layer == LayerId::EDGE_CUTS;
-                    for pts in polys {
-                        self.b.graphic(GraphicGeom::Poly(pts), width, layer, !edge, text_of(r, 3));
-                    }
+                    // As in KiCad, one zone for each fill of the board.
+                    let z = self.b.solid_zone(polys, layer, text_of(r, 3), FILL_PRIORITY)?;
+                    self.b.push_zone(z);
+                    self.b.non_copper_zone(layer, item);
                 }
             }
             "POUR" => {
@@ -1779,7 +1913,7 @@ impl Pro {
                 }
                 let mut z = self.b.zone(outline, layer, text_of(r, 3), text_of(r, 6));
                 // EasyEDA pours lower orders first; in ticad the higher priority wins.
-                z.priority = 1000u32.saturating_sub(num_of(r, 7).unwrap_or(0.0) as u32);
+                z.priority = FILL_PRIORITY.saturating_sub(num_of(r, 7).unwrap_or(0.0) as u32);
                 self.b.push_zone(z);
             }
             "STRING" => {
@@ -1906,21 +2040,9 @@ impl Pro {
     }
 }
 
-fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(Board, ImportReport), ImportError> {
-    let files = read_archive(data)?;
-    let project = match files.get("project.json") {
-        Some(data) => parse_json(data)?,
-        None => Value::Null,
-    };
-    let mut boards = files.iter().filter(|(n, _)| n.ends_with(".epcb"));
-    let Some((board_name, board_data)) = boards.next() else {
-        return Err(ImportError("the project archive holds no PCB (.epcb)".to_owned()));
-    };
-    let other_boards: Vec<String> = boards.map(|(n, _)| n.clone()).collect();
-    let (records, bad_lines) = pro_records(board_data);
-
+fn pro_source_layers(records: &[Vec<Value>]) -> BTreeMap<u32, SourceLayer> {
     let mut used: BTreeSet<u32> = [1, 2, 11].into();
-    for r in &records {
+    for r in records {
         let i = match text_of(r, 0) {
             "LINE" | "ARC" | "PAD" | "POUR" | "FILL" | "POLY" => 4,
             "STRING" | "COMPONENT" => 3,
@@ -1933,29 +2055,59 @@ fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
     }
     // Footprint layers are only known per footprint, so every outer layer is offered too.
     used.extend([3, 4, 5, 6, 7, 8, 9, 10, 48, 49, 50]);
-    let layers: BTreeMap<u32, SourceLayer> = used.iter().filter_map(|&id| Some((id, pro_layer(id)?))).collect();
-    let inner = used.iter().filter(|id| (15..=44).contains(*id)).map(|id| (id - 14) as u8).max().unwrap_or(0);
-    let foreign: Vec<SourceLayer> = layers.values().cloned().collect();
-    let mut pro = Pro {
-        b: Builder::new(&foreign, options, source),
-        layers,
-        inner,
-        pad_nets: HashMap::new(),
-    };
-    for name in &other_boards {
-        pro.b.dropped(name, "only the first PCB of the project is imported");
-    }
-    if bad_lines > 0 {
-        let reason = format!("{bad_lines} lines are not records");
-        pro.b.dropped(board_name, &reason);
-    }
+    used.iter().filter_map(|&id| Some((id, pro_layer(id)?))).collect()
+}
 
-    let mut attrs: HashMap<&str, BTreeMap<String, String>> = HashMap::new();
+fn pro_preview(data: &[u8]) -> Result<Preview, ImportError> {
+    let files = read_archive(data)?;
+    let project = match files.get("project.json") {
+        Some(data) => parse_json(data)?,
+        None => Value::Null,
+    };
+    let Some((_, board)) = files.iter().find(|(n, _)| n.ends_with(".epcb")) else {
+        return Err(ImportError("the project archive holds no PCB (.epcb)".to_owned()));
+    };
+    let (records, _) = pro_records(board);
+    let attrs = pro_attributes(&records);
+    let layer_of = |r: &[Value]| match text_of(r, 0) {
+        "LINE" | "ARC" | "PAD" | "POUR" | "FILL" | "POLY" => num_of(r, 4).map(|id| id as u32),
+        "STRING" => num_of(r, 3).map(|id| id as u32),
+        _ => None,
+    };
+    let mut objects: BTreeMap<u32, usize> = BTreeMap::new();
+    // Each footprint is read once, however often it is placed.
+    let mut footprints: HashMap<String, BTreeMap<u32, usize>> = HashMap::new();
     for r in &records {
-        match text_of(r, 0) {
-            "PAD_NET" => {
-                pro.pad_nets.insert((text_of(r, 1).to_owned(), text_of(r, 2).to_owned()), text_of(r, 3).to_owned());
+        if let Some(id) = layer_of(r) {
+            *objects.entry(id).or_default() += 1;
+        }
+        if text_of(r, 0) != "COMPONENT" {
+            continue;
+        }
+        let uuid = pro_component(r, &attrs, &project).remove("Footprint").unwrap_or_default();
+        let counts = footprints.entry(uuid).or_insert_with_key(|uuid| {
+            let mut counts = BTreeMap::new();
+            let data = files.get(&format!("FOOTPRINT/{uuid}.efoo"));
+            for r in data.map(|d| pro_records(d).0).unwrap_or_default() {
+                if let Some(id) = layer_of(&r) {
+                    *counts.entry(id).or_default() += 1;
+                }
             }
+            counts
+        });
+        for (&id, &n) in counts.iter() {
+            let id = if num_of(r, 3) == Some(2.0) { flipped(id) } else { id };
+            *objects.entry(id).or_default() += n;
+        }
+    }
+    Ok((pro_source_layers(&records), objects))
+}
+
+/// The attributes of each component of the board, by component id.
+fn pro_attributes(records: &[Vec<Value>]) -> HashMap<&str, BTreeMap<String, String>> {
+    let mut attrs: HashMap<&str, BTreeMap<String, String>> = HashMap::new();
+    for r in records {
+        match text_of(r, 0) {
             "COMPONENT" => {
                 let own = attrs.entry(text_of(r, 1)).or_default();
                 for (k, v) in r.get(7).and_then(Value::as_object).into_iter().flatten() {
@@ -1973,6 +2125,61 @@ fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
             _ => {}
         }
     }
+    attrs
+}
+
+/// The attributes of one component. Its device in project.json supplies those it does not set.
+fn pro_component(
+    r: &[Value],
+    attrs: &HashMap<&str, BTreeMap<String, String>>,
+    project: &Value,
+) -> BTreeMap<String, String> {
+    let mut own = attrs.get(text_of(r, 1)).cloned().unwrap_or_default();
+    let device = own
+        .get("Device")
+        .and_then(|d| project.get("devices")?.get(d)?.get("attributes")?.as_object());
+    for (k, v) in device.into_iter().flatten() {
+        if let Some(v) = v.as_str() {
+            own.entry(k.clone()).or_insert_with(|| v.to_owned());
+        }
+    }
+    own
+}
+
+fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(Board, ImportReport), ImportError> {
+    let files = read_archive(data)?;
+    let project = match files.get("project.json") {
+        Some(data) => parse_json(data)?,
+        None => Value::Null,
+    };
+    let mut boards = files.iter().filter(|(n, _)| n.ends_with(".epcb"));
+    let Some((board_name, board_data)) = boards.next() else {
+        return Err(ImportError("the project archive holds no PCB (.epcb)".to_owned()));
+    };
+    let other_boards: Vec<String> = boards.map(|(n, _)| n.clone()).collect();
+    let (records, bad_lines) = pro_records(board_data);
+
+    let layers = pro_source_layers(&records);
+    let inner = layers.keys().filter(|id| (15..=44).contains(*id)).map(|id| (id - 14) as u8).max().unwrap_or(0);
+    let foreign: Vec<SourceLayer> = layers.values().cloned().collect();
+    let mut pro = Pro {
+        b: Builder::new(&foreign, options, source),
+        layers,
+        inner,
+        pad_nets: HashMap::new(),
+    };
+    for name in &other_boards {
+        pro.b.dropped(name, "only the first PCB of the project is imported");
+    }
+    if bad_lines > 0 {
+        let reason = format!("{bad_lines} lines are not records");
+        pro.b.dropped(board_name, &reason);
+    }
+
+    let attrs = pro_attributes(&records);
+    for r in records.iter().filter(|r| text_of(r, 0) == "PAD_NET") {
+        pro.pad_nets.insert((text_of(r, 1).to_owned(), text_of(r, 2).to_owned()), text_of(r, 3).to_owned());
+    }
     pro.rules(&records);
 
     // Parsed footprints with their size in the archive, and the total size placed so far.
@@ -1986,16 +2193,7 @@ fn import_pro(data: &[u8], options: &ImportOptions, source: String) -> Result<(B
         let kind = text_of(r, 0);
         let item = format!("record#{i}/{kind}");
         let ok = if kind == "COMPONENT" {
-            let mut own = attrs.get(text_of(r, 1)).cloned().unwrap_or_default();
-            // The component's device in project.json supplies the attributes it does not set.
-            let device = own
-                .get("Device")
-                .and_then(|d| project.get("devices")?.get(d)?.get("attributes")?.as_object());
-            for (k, v) in device.into_iter().flatten() {
-                if let Some(v) = v.as_str() {
-                    own.entry(k.clone()).or_insert_with(|| v.to_owned());
-                }
-            }
+            let own = pro_component(r, &attrs, &project);
             let uuid = own.get("Footprint").cloned().unwrap_or_default();
             let title = project
                 .get("footprints")
