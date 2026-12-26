@@ -491,4 +491,5 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
 mech.release
