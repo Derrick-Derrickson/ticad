@@ -20,6 +20,7 @@ fn spec(kind: Kind, columns: &[(&str, &str)], skip: &[&str]) -> OutputSpec {
         columns: columns.iter().map(|(h, t)| (h.to_string(), t.to_string())).collect(),
         group_by: vec![],
         skip: skip.iter().map(|s| s.to_string()).collect(),
+        only: vec![],
         sort: None,
         separator: ",".into(),
         quote: if kind == Kind::Placement { Quote::Never } else { Quote::Needed },

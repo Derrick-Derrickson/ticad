@@ -7,6 +7,7 @@ pub mod cleanup;
 pub mod import_board;
 pub mod preferences;
 pub mod prefs_colours;
+pub mod reuse_mapping;
 pub mod shortcuts;
 pub mod stack_preview;
 pub mod toolbars;
