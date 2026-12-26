@@ -184,6 +184,12 @@ pub struct ShellState {
     pub(crate) open_preferences_requested: bool,
     pub(crate) open_shortcuts_requested: bool,
     pub(crate) open_toolbars_requested: bool,
+    /// `(file, format)` of an `import.board` that waits for the Import Board dialog.
+    pub(crate) open_import_board_requested: Option<(Option<String>, Option<String>)>,
+    /// Translation report of the latest import, and a counter bumped with each one.
+    pub(crate) import_report: Option<Arc<ticad_interop::import::ImportReport>>,
+    pub(crate) import_report_gen: u64,
+    show_import_report: bool,
     pub(crate) open_cleanup_requested: bool,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
@@ -522,6 +528,10 @@ impl ShellState {
             open_preferences_requested: false,
             open_shortcuts_requested: false,
             open_toolbars_requested: false,
+            open_import_board_requested: None,
+            import_report: None,
+            import_report_gen: 0,
+            show_import_report: false,
             open_cleanup_requested: false,
             unsaved_cached: false,
             canvas_layer_id: None,
@@ -1230,7 +1240,16 @@ impl ShellState {
                     self.messages.dismiss_key(crate::live::EXTERNAL_FILE_CHANGE_KEY);
                 }
             }
-            "board.open" | "board.save" if !reply.is_error => {
+            "board.open" | "board.save" | "import.board" if !reply.is_error => {
+                if cmd == "import.board" {
+                    self.import_report = self
+                        .handle
+                        .query(|e| e.last_import_report().cloned())
+                        .flatten()
+                        .map(Arc::new);
+                    self.import_report_gen += 1;
+                    self.show_import_report = true;
+                }
                 self.disk_diverged = false;
                 self.pending_save_params = None;
                 self.external_change_msg_id = None;
@@ -1696,6 +1715,13 @@ impl ShellState {
                     return;
                 }
             }
+        }
+        // The layer mapping is a decision to make before the import runs (UIG-090). A typed
+        // command line, or a call that already carries `map`, runs as given.
+        if id == "import.board" && !from_cmdline && params.get("map").is_none() {
+            let text = |name| params.str(name).filter(|s| !s.is_empty()).map(str::to_owned);
+            self.open_import_board_requested = Some((text("file"), text("format")));
+            return;
         }
         if id == "board.open"
             && self.manage_documents
@@ -2338,6 +2364,7 @@ pub struct Shell {
     pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
     pub toolbars: crate::dialogs::toolbars::ToolbarsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
+    pub import_board: crate::dialogs::import_board::ImportBoardDialog,
     pub cleanup: crate::dialogs::cleanup::CleanupDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -2426,6 +2453,7 @@ impl Shell {
             shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
             toolbars: crate::dialogs::toolbars::ToolbarsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
+            import_board: crate::dialogs::import_board::ImportBoardDialog::new(),
             cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -2591,6 +2619,7 @@ impl Shell {
             self.preferences.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             match page_opt {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
@@ -2600,6 +2629,7 @@ impl Shell {
             self.preferences.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             let snap = self.state.snapshot.clone();
             self.board_setup
                 .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
@@ -3021,6 +3051,7 @@ impl Shell {
         "shortcuts",
         "toolbars",
         "board_setup",
+        "import_board",
         "drc_prefill",
         "close_confirmation",
     ];
@@ -3034,6 +3065,7 @@ impl Shell {
             Box::new(crate::panels::eco_review::EcoReviewPanel::new()),
             crate::panels::DefaultPlacement::hidden(crate::panels::DockEdge::Trailing),
         );
+        crate::dialogs::import_board::ImportReportPanel::register(self);
     }
 
     pub fn set_menubar(&mut self, slot: RegionSlot) {
@@ -3084,6 +3116,7 @@ impl Shell {
             self.board_setup.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             self.cleanup.close();
             self.preferences.open();
         }
@@ -3091,6 +3124,7 @@ impl Shell {
             self.board_setup.close();
             self.preferences.close();
             self.toolbars.close();
+            self.import_board.close();
             self.cleanup.close();
             self.shortcuts.open();
         }
@@ -3098,14 +3132,28 @@ impl Shell {
             self.board_setup.close();
             self.preferences.close();
             self.shortcuts.close();
+            self.import_board.close();
             self.cleanup.close();
             self.toolbars.open();
+        }
+        if let Some((file, format)) = self.state.open_import_board_requested.take() {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.cleanup.close();
+            self.import_board.open(&self.state, file, format);
+        }
+        if std::mem::take(&mut self.state.show_import_report) {
+            self.workspace
+                .show_panel(crate::dialogs::import_board::REPORT_PANEL_ID);
         }
         if std::mem::take(&mut self.state.open_cleanup_requested) {
             self.board_setup.close();
             self.preferences.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             self.cleanup.open();
         }
         self.frame_regions = FrameRegions::default();
@@ -3132,6 +3180,7 @@ impl Shell {
             || self.shortcuts.is_open()
             || self.toolbars.is_open()
             || self.board_setup.is_open()
+            || self.import_board.is_open()
             || self.cleanup.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
@@ -4398,6 +4447,7 @@ impl Core {
         if !shell.palette.is_open()
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
+            && !shell.import_board.is_open()
         {
             self.focus.preprocess_input(
                 &self.egui_ctx,
@@ -4476,6 +4526,7 @@ impl Core {
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
             shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
+            shell.import_board.draw(root.ctx(), &mut shell.state);
             shell.cleanup.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
