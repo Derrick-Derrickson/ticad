@@ -53,6 +53,7 @@ pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
 use ticad_drc::courtyard::{courtyard_box, courtyard_shape, shapes_overlap, CourtyardShape};
+use ticad_drc::variant_filter::alternates;
 pub use ticad_drc::courtyard::{courtyard_gaps, CourtyardGap, Hit, Trial};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
@@ -2243,7 +2244,19 @@ impl Engine {
         let shape = courtyard_shape(me, Trial::NONE);
         let mr = shape.rect;
         let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
-        let overlaps: Vec<&str> = neighbours().filter(|o| shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))).map(|o| o.reference.as_str()).collect();
+        let mine = b.footprints.iter().position(|f| f.uuid == me.uuid).expect("footprint is on the board");
+        let overlaps: Vec<&str> = b
+            .footprints
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                o.reference != reference
+                    && o.layer == me.layer
+                    && shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))
+                    && !alternates(b, mine, *i)
+            })
+            .map(|(_, o)| o.reference.as_str())
+            .collect();
         // An open outline is not checked: name it, with the neighbours whose box it may touch.
         let mut open: Vec<&str> = Vec::new();
         if courtyard_is_open(me) {
@@ -5441,7 +5454,7 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
             let (f, g) = (&b.footprints[i], &b.footprints[j]);
-            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) {
+            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) && !alternates(b, i, j) {
                 out.push((f.reference.clone(), g.reference.clone()));
             }
         }
