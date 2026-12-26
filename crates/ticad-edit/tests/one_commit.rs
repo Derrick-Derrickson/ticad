@@ -179,6 +179,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
                 "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                "lib.from_board" => Params::new().text("target", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }

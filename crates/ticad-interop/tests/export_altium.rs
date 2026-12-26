@@ -1445,6 +1445,7 @@ fn req_lib_190_altium_export_polygons_rules_and_classes() {
             footprints: false,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
         pad_connection: ZoneConnection::None,
         island_removal: 0,
