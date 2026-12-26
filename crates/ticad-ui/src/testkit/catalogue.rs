@@ -1685,19 +1685,7 @@ fn open_pick_menu(shell: &mut HeadlessShell) {
 /// so that animations and timers look the same in every run. `frame_pause` stalls each of those
 /// last frames, as a slow machine does.
 fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
-    let mut quiet = 0;
-    for _ in 0..400 {
-        let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending() {
-            quiet = 0;
-        } else {
-            quiet += 1;
-            if quiet >= 10 {
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_until_quiet(shell);
     // The hover card appears once the pointer has rested for its delay of wall-clock time, so
     // whether a slow run shows it is chance. No screen shows the card: date the last move ahead,
     // so that the wait cannot run out however long the frames below take.
@@ -1715,6 +1703,39 @@ fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
     shell.wait_gpu();
 }
 
+/// Whether an answer the screen depends on is still being worked out off the UI thread.
+fn has_background_work(shell: &HeadlessShell) -> bool {
+    shell.is_async_render_pending()
+        || shell.shell.state.has_pending_replies()
+        || shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| t.has_pending_work())
+}
+
+/// Run idle frames until there is no background work and nothing has redrawn for a while. A
+/// slow machine can leave an answer outstanding for longer than any quiet spell, so background
+/// work is waited for up to [`PUMP_LIMIT`]. Redraws are only followed for a fixed number of
+/// frames, and so is a panel's load: a panel hidden while loading never takes its answer.
+fn wait_until_quiet(shell: &mut HeadlessShell) {
+    let start = Instant::now();
+    let (mut frames, mut quiet) = (0, 0);
+    while quiet < 10 && start.elapsed() < PUMP_LIMIT {
+        let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
+        let working = has_background_work(shell);
+        frames += 1;
+        if frames >= 400 && !working {
+            break;
+        }
+        let redrawing =
+            drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending();
+        quiet = if working || redrawing { 0 } else { quiet + 1 };
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn open_board(shell: &mut HeadlessShell, board: &Path) {
     let run = |shell: &mut HeadlessShell, line: &str| {
         let result = ticad_dsl::exec_line(&mut &shell.shell.state.handle, line)
@@ -1722,12 +1743,10 @@ fn open_board(shell: &mut HeadlessShell, board: &Path) {
         assert!(!result.reply.is_error, "{line}: {}", result.reply.text);
     };
     run(shell, &format!("board.open path=\"{}\"", board.display()));
-    for _ in 0..200 {
+    let start = Instant::now();
+    while shell.shell.state.snapshot.is_none() && start.elapsed() < PUMP_LIMIT {
         shell.shell.state.poll_changes();
         shell.shell.poll_documents();
-        if shell.shell.state.snapshot.is_some() {
-            break;
-        }
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(shell.shell.state.snapshot.is_some(), "no snapshot");
