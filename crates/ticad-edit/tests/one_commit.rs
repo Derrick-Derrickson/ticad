@@ -134,6 +134,19 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "git.stage" | "git.unstage" | "git.commit" => {
+            let r = e.invoke("git.init", Params::new());
+            assert!(!r.is_error, "setup git.init: {}", r.text);
+            if id != "git.stage" {
+                let r = e.invoke("git.stage", Params::new().text("path", "."));
+                assert!(!r.is_error, "setup git.stage: {}", r.text);
+            }
+            let config = dir.join(".git/config");
+            let mut text = std::fs::read_to_string(&config).unwrap();
+            text.push_str("[user]\n\tname = Test Author\n\temail = author@example.invalid\n");
+            std::fs::write(config, text).unwrap();
+            if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
+        }
         "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
         "lib.table_edit" | "lib.table_remove" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
