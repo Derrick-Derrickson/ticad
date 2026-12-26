@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::board::{Board, PadShape};
+use crate::board::{Board, PadShape, Via};
 use crate::ext::{self, ExtError, Value};
 use crate::footprint::Footprint;
 use crate::layer::LayerId;
@@ -94,11 +94,14 @@ fn write_map(e: &mut Sexpr, key: &str, m: BTreeMap<String, Value>) -> Result<(),
     ext::set_value(e, key, &Value::Map(m))
 }
 
-/// True if the shapes, the protection or the test point of the vias differ between `a` and `b`.
+/// True if the shapes, the protection, the test point, the library name or the slot of the vias
+/// differ between `a` and `b`.
 pub fn vias_changed(a: &Board, b: &Board) -> bool {
-    let shapes = |x: &Board| -> BTreeMap<String, (Option<Value>, Protection, Option<TestPoint>)> {
-        x.vias.iter().map(|v| (v.uuid.clone(), (v.padstack.extra_to_value(), v.padstack.protection, v.padstack.test_point))).collect()
+    let of = |v: &Via| {
+        let p = &v.padstack;
+        (p.extra_to_value(), p.protection_to_value(p.test_point), p.protection, p.test_point)
     };
+    let shapes = |x: &Board| -> BTreeMap<String, _> { x.vias.iter().map(|v| (v.uuid.clone(), of(v))).collect() };
     shapes(a) != shapes(b)
 }
 
@@ -214,7 +217,8 @@ pub enum PostMachiningMode {
 }
 
 /// A counterbore or countersink made from one face: diameter, depth and angle (degrees; zero
-/// for a counterbore).
+/// for a counterbore). A countersink may have a zero depth: its diameter and angle then give it
+/// (see [`PostMachining::machined_depth`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PostMachining {
     pub face: Face,
@@ -222,6 +226,23 @@ pub struct PostMachining {
     pub size: Nm,
     pub depth: Nm,
     pub angle: f64,
+}
+
+impl PostMachining {
+    /// The depth to machine in a finished hole of diameter `hole`: the stated depth, or for a
+    /// countersink without one the depth at which its cone narrows to the hole. `None` if the
+    /// feature does not give a positive depth.
+    pub fn machined_depth(&self, hole: Nm) -> Option<Nm> {
+        if self.depth != 0 {
+            return (self.depth > 0).then_some(self.depth);
+        }
+        let cone = self.mode == PostMachiningMode::Countersink && self.angle > 0.0 && self.angle < 180.0;
+        if !cone || hole <= 0 || self.size <= hole {
+            return None;
+        }
+        let depth = ((self.size - hole) as f64 / 2.0 / (self.angle / 2.0).to_radians().tan()).round() as Nm;
+        (depth > 0).then_some(depth)
+    }
 }
 
 /// How one side of a via is protected. Each flag is one KiCad node: `open` is the solder mask
@@ -441,6 +462,64 @@ impl TestPoint {
     }
 }
 
+/// The outline of a slotted hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlotShape {
+    /// Straight sides and round ends.
+    Oval,
+    /// Square corners.
+    Rect,
+}
+
+impl SlotShape {
+    pub fn name(self) -> &'static str {
+        match self {
+            SlotShape::Oval => "oval",
+            SlotShape::Rect => "rect",
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "oval" => Some(SlotShape::Oval),
+            "rect" => Some(SlotShape::Rect),
+            _ => None,
+        }
+    }
+}
+
+/// A via hole that is a slot, not a round drill (REQ_LIB_038): `length` along the direction
+/// `rotation` (degrees, as a pad angle; 0 is +x) and `width` across it. The via's `drill` holds
+/// the width, the size of the tool that cuts it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HoleSlot {
+    pub shape: SlotShape,
+    pub length: Nm,
+    pub width: Nm,
+    pub rotation: f64,
+}
+
+impl HoleSlot {
+    fn to_value(self) -> Value {
+        Value::Map(BTreeMap::from([
+            ("shape".to_owned(), Value::Str(self.shape.name().to_owned())),
+            ("length".to_owned(), Value::Length(self.length)),
+            ("width".to_owned(), Value::Length(self.width)),
+            ("rotation".to_owned(), Value::Str(self.rotation.to_string())),
+        ]))
+    }
+
+    fn from_value(v: &Value) -> Option<HoleSlot> {
+        let Value::Map(m) = v else { return None };
+        let (Some(Value::Str(shape)), Some(Value::Length(length)), Some(Value::Length(width)), Some(Value::Str(rotation))) =
+            (m.get("shape"), m.get("length"), m.get("width"), m.get("rotation"))
+        else {
+            return None;
+        };
+        let rotation = rotation.parse::<f64>().ok().filter(|r| r.is_finite())?;
+        Some(HoleSlot { shape: SlotShape::from_name(shape)?, length: *length, width: *width, rotation })
+    }
+}
+
 /// Padstack definition. `layers` is empty in `Normal` mode; in `FrontInnerBack` mode it holds
 /// entries keyed `F.Cu`, `In1.Cu` (standing for every inner layer) and `B.Cu`; in `Custom`
 /// mode one entry per copper layer (a layer without an entry falls back to the owner's shape).
@@ -463,6 +542,11 @@ pub struct Padstack {
     /// The test point details (kind and side). A via's mark is this value; a pad's mark is its
     /// `FabProperty::TestPoint`, and this holds only the details (see `Pad::test_point`).
     pub test_point: Option<TestPoint>,
+    /// Name of the library padstack this pad or via took its definition from (REQ_LIB_032);
+    /// empty when none.
+    pub library: String,
+    /// A via's hole when it is a slot (REQ_LIB_038). A pad's slot is its drill size instead.
+    pub slot: Option<HoleSlot>,
 }
 
 impl Padstack {
@@ -541,7 +625,8 @@ impl Padstack {
 
     /// The extension value holding what KiCad's nodes cannot express: the protection when it is
     /// not `is_native` (a map with `top` and `bottom`, each the list of its set flags, absent when
-    /// unset), and `test_point` when given. `None` when neither is needed.
+    /// unset), `test_point` when given, the `library` name and the hole `slot`. `None` when none
+    /// of them is needed.
     pub fn protection_to_value(&self, test_point: Option<TestPoint>) -> Option<Value> {
         let mut m = BTreeMap::new();
         if !self.protection.is_native() {
@@ -554,6 +639,12 @@ impl Padstack {
         }
         if let Some(t) = test_point {
             m.insert("test_point".to_owned(), t.to_value());
+        }
+        if !self.library.is_empty() {
+            m.insert("library".to_owned(), Value::Str(self.library.clone()));
+        }
+        if let Some(s) = self.slot {
+            m.insert("slot".to_owned(), s.to_value());
         }
         (!m.is_empty()).then_some(Value::Map(m))
     }
@@ -569,6 +660,11 @@ impl Padstack {
             };
         }
         self.test_point = m.get("test_point").and_then(TestPoint::from_value);
+        self.library = match m.get("library") {
+            Some(Value::Str(n)) => n.clone(),
+            _ => String::new(),
+        };
+        self.slot = m.get("slot").and_then(HoleSlot::from_value);
     }
 
     /// Is this a non-normal padstack with entries (so the owner's own shape is not used on
@@ -686,8 +782,11 @@ impl Padstack {
                     PostMachiningMode::Countersink => "countersink",
                 };
                 // KiCad 10: `(front_post_machining counterbore (size X) (depth Y))`; the angle is
-                // only there for a countersink.
-                let mut v = vec![a(head), a(mode), l(vec![a("size"), a(&fmt_mm(p.size))]), l(vec![a("depth"), a(&fmt_mm(p.depth))])];
+                // only there for a countersink, and a countersink may have no depth.
+                let mut v = vec![a(head), a(mode), l(vec![a("size"), a(&fmt_mm(p.size))])];
+                if p.depth != 0 || p.mode == PostMachiningMode::Counterbore {
+                    v.push(l(vec![a("depth"), a(&fmt_mm(p.depth))]));
+                }
                 if p.mode == PostMachiningMode::Countersink {
                     v.push(l(vec![a("angle"), a(&fmt_f(p.angle))]));
                 }
@@ -876,7 +975,13 @@ fn post_machining_from_node(c: &Sexpr, head: &str) -> Option<PostMachining> {
         _ => return None,
     };
     let length = |h: &str| c.child(h).and_then(|s| s.arg(0)).and_then(|a| a.as_str()).and_then(parse_mm);
-    Some(PostMachining { face, mode, size: length("size")?, depth: length("depth")?, angle: c.child_f64("angle").unwrap_or(0.0) })
+    // KiCad writes no depth for a countersink given by its diameter and angle.
+    let depth = match length("depth") {
+        Some(d) => d,
+        None if mode == PostMachiningMode::Countersink && c.child("depth").is_none() => 0,
+        None => return None,
+    };
+    Some(PostMachining { face, mode, size: length("size")?, depth, angle: c.child_f64("angle").unwrap_or(0.0) })
 }
 
 /// Load the stub back-drill cuts of the pads and vias of `b` from the board node `root`.
