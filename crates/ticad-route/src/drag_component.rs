@@ -1,6 +1,7 @@
 //! Component move with attached tracks: stretch and re-route (T2.542, REQ_BRD_104,
 //! REQ_BRD_105, REQ_RTE_082, ARCH_ROUTE_002, ARCH_PLACE_001).
 
+use ticad_core::mech_owner::is_owned;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ticad_core::{ops, Op, Snapshot};
@@ -103,6 +104,11 @@ pub fn drag_component(
                     .push(format!("track '{}' is locked; left in place", t.uuid));
                 continue;
             }
+            if is_owned(orig, &t.uuid) {
+                out.warnings
+                    .push(format!("track '{}' is mechanically owned; left in place", t.uuid));
+                continue;
+            }
             out.ops.push(Op::Replace(Item::Track(stretch_track(
                 t,
                 da.unwrap_or(Point::ZERO),
@@ -158,6 +164,11 @@ pub fn drag_component(
         if t.locked {
             handled_tracks.insert(t.uuid.clone());
             warnings.push(format!("track '{}' is locked; left in place", t.uuid));
+            continue;
+        }
+        if is_owned(orig, &t.uuid) {
+            handled_tracks.insert(t.uuid.clone());
+            warnings.push(format!("track '{}' is mechanically owned; left in place", t.uuid));
             continue;
         }
 

@@ -2,6 +2,7 @@
 
 use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::lock::describe_item;
 use ticad_core::Op;
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, Reply};
@@ -129,15 +130,20 @@ fn run_unroute(e: &mut Engine, sel: &SelectionHandle, scope_raw: &str, target_ra
     {
         return Reply::error(err.0);
     }
-    if report.skipped_locked.is_empty() {
-        Reply::text(format!("unrouted {n_tracks} track(s) and {n_vias} via(s)"))
-    } else {
-        Reply::text(format!(
-            "unrouted {n_tracks} track(s) and {n_vias} via(s); skipped {} locked item(s): {}",
+    let mut text = format!("unrouted {n_tracks} track(s) and {n_vias} via(s)");
+    if !report.skipped_locked.is_empty() {
+        text.push_str(&format!(
+            "; skipped {} locked item(s): {}",
             report.skipped_locked.len(),
             report.skipped_locked.join(", ")
-        ))
+        ));
     }
+    if !report.skipped_owned.is_empty() {
+        let names: Vec<String> =
+            report.skipped_owned.iter().map(|u| describe_item(&snap.board, None, u)).collect();
+        text.push_str(&format!("; mechanically owned and left: {}", names.join(", ")));
+    }
+    Reply::text(text)
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {

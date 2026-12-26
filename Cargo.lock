@@ -3841,10 +3841,12 @@ dependencies = [
  "serde_json",
  "ticad-conn",
  "ticad-drc",
+ "ticad-engine",
  "ticad-fab",
  "ticad-geom",
  "ticad-model",
  "ticad-platform",
+ "ticad-route",
  "ticad-sexpr",
  "uuid",
 ]

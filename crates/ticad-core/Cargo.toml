@@ -18,3 +18,5 @@ ticad-platform = { path = "../ticad-platform" }
 
 [dev-dependencies]
 ticad-fab = { path = "../ticad-fab" }
+ticad-engine = { path = "../ticad-engine" }
+ticad-route = { path = "../ticad-route" }

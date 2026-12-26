@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ticad_core::lock::is_locked;
+use ticad_core::lock::{describe_item, is_locked};
+use ticad_core::mech_owner::is_owned;
 use ticad_core::ops::{BoardPart, ItemRef};
 use ticad_core::{Op, Snapshot};
 use ticad_model::area::{overlaps, within, RoomBinding};
@@ -489,7 +490,8 @@ pub fn replicate_routing(snapshot: &Snapshot, request: &RoutingRequest) -> Resul
     let old: Vec<&Copper> =
         all.iter().filter(|c| in_scope.contains(c.uuid()) && !matched.contains(c.uuid())).collect();
     let (locked, unlocked): (Vec<&Copper>, Vec<&Copper>) = old.iter().copied().partition(|c| is_locked(b, c.uuid()));
-    let removed = if request.replace { unlocked } else { Vec::new() };
+    let (owned, unowned): (Vec<&Copper>, Vec<&Copper>) = unlocked.into_iter().partition(|c| is_owned(b, c.uuid()));
+    let removed = if request.replace { unowned } else { Vec::new() };
     let gone: BTreeSet<&str> = removed.iter().map(|c| c.uuid()).collect();
 
     let mut taken: BTreeSet<String> = b
@@ -565,6 +567,10 @@ pub fn replicate_routing(snapshot: &Snapshot, request: &RoutingRequest) -> Resul
     }
     if request.replace && !locked.is_empty() {
         text.push_str(&format!("; {} locked item(s) left", locked.len()));
+    }
+    if request.replace && !owned.is_empty() {
+        let names: Vec<String> = owned.iter().map(|c| describe_item(b, Some(c.kind()), c.uuid())).collect();
+        text.push_str(&format!("; mechanically owned and left: {}", names.join(", ")));
     }
     if outside > 0 {
         text.push_str(&format!("; {outside} item(s) of boundary nets partly outside the region not copied"));

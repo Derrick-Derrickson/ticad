@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use ticad_core::lock::is_locked;
+use ticad_core::mech_owner::is_owned;
 use ticad_core::{Op, Snapshot};
 use ticad_model::area::{within, RuleArea};
 use ticad_model::board::Board;
@@ -64,6 +65,8 @@ pub struct ArrangeOutcome {
     pub moved: Vec<String>,
     pub unplaced: Vec<String>,
     pub locked: Vec<String>,
+    /// Mechanically owned components, which stay where they are.
+    pub owned: Vec<String>,
 }
 
 impl ArrangeOutcome {
@@ -75,6 +78,13 @@ impl ArrangeOutcome {
                 "{} locked stayed: {}",
                 self.locked.len(),
                 self.locked.join(", ")
+            ));
+        }
+        if !self.owned.is_empty() {
+            parts.push(format!(
+                "{} mechanically owned stayed: {}",
+                self.owned.len(),
+                self.owned.join(", ")
             ));
         }
         if !self.unplaced.is_empty() {
@@ -443,6 +453,7 @@ pub fn arrange_components(
     let mut seen = HashSet::new();
     let mut active_items = Vec::new();
     let mut locked = Vec::new();
+    let mut owned = Vec::new();
     let mut unplaced = Vec::new();
 
     for raw_uuid in uuids {
@@ -455,6 +466,10 @@ pub fn arrange_components(
         let f = &board.footprints[fp_idx];
         if is_locked(board, &f.uuid) {
             locked.push(f.reference.clone());
+            continue;
+        }
+        if is_owned(board, &f.uuid) {
+            owned.push(f.reference.clone());
             continue;
         }
 
@@ -512,6 +527,7 @@ pub fn arrange_components(
     };
 
     locked.sort();
+    owned.sort();
     unplaced.sort();
 
     Ok(ArrangeOutcome {
@@ -519,6 +535,7 @@ pub fn arrange_components(
         moved: final_state.moved,
         unplaced,
         locked,
+        owned,
     })
 }
 

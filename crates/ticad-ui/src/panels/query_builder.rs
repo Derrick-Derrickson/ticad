@@ -217,6 +217,7 @@ pub fn query_property_catalog() -> Vec<QueryProperty> {
             "DiffPairClass" => ("Diff Pair Class", QueryPropKind::Str),
             "NetGroup" => ("Net Group", QueryPropKind::Str),
             "ComponentClass" => ("Component Class", QueryPropKind::Str),
+            "Mechanical_Owner" => ("Mechanically Owned", QueryPropKind::Bool),
             other => (other, QueryPropKind::Str),
         };
         out.push(QueryProperty {

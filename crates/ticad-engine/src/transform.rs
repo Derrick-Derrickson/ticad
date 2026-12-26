@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 use ticad_core::lock::{describe_item, is_locked};
+use ticad_core::mech_owner::skip_owned;
 use ticad_core::ops::{find_item, norm_angle, BoardPart, ItemRef};
 use ticad_core::{Op, Snapshot};
 use ticad_model::annot::Anchor;
@@ -613,11 +614,32 @@ fn rotate_one(b: &Board, kind: ItemKind, uuid: &str, deg: f64, pivot: Point) -> 
 
 /// Build operations for one commit to move `selection` (UUIDs) according to `target`,
 /// returning the operations and any items partly outside a moved room that stayed in place.
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`move_items_skipping_owned`] to get their names.
 pub fn move_items_with_report(
     snapshot: &Snapshot,
     selection: &[String],
     target: MoveTarget,
 ) -> Result<(Vec<Op>, Vec<String>), EngineError> {
+    move_items_skipping_owned(snapshot, selection, target).map(|m| (m.ops, m.partly_outside))
+}
+
+/// What a move or rotation of a selection does.
+pub struct TransformPlan {
+    pub ops: Vec<Op>,
+    /// Items partly outside a moved room, which stay in place.
+    pub partly_outside: Vec<String>,
+    /// Mechanically owned objects of a group move, which stay in place.
+    pub owned: Vec<String>,
+}
+
+/// [`move_items_with_report`], also reporting the mechanically owned objects left in place.
+pub fn move_items_skipping_owned(
+    snapshot: &Snapshot,
+    selection: &[String],
+    target: MoveTarget,
+) -> Result<TransformPlan, EngineError> {
     let b = &snapshot.board;
     let targets = collect_targets(b, selection)?;
     let delta = match target {
@@ -684,6 +706,7 @@ pub fn move_items_with_report(
         }
     }
 
+    let owned = skip_owned(b, &mut expanded, |(_, u)| u);
     let mut ops: Vec<Op> = expanded
         .iter()
         .map(|(kind, uuid)| move_one(b, *kind, uuid, delta))
@@ -706,10 +729,13 @@ pub fn move_items_with_report(
         }
         ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
     }
-    Ok((ops, partly_outside))
+    Ok(TransformPlan { ops, partly_outside, owned })
 }
 
 /// Build operations for one commit to move `selection` (UUIDs) according to `target`.
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`move_items_skipping_owned`] to get their names.
 pub fn move_items(
     snapshot: &Snapshot,
     selection: &[String],
@@ -720,18 +746,32 @@ pub fn move_items(
 
 /// Build operations for one commit to rotate `selection` (UUIDs) by `angle_deg` degrees
 /// (positive = CCW, negative = CW) about `pivot`.
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`rotate_items_skipping_owned`] to get their names.
 pub fn rotate_items(
     snapshot: &Snapshot,
     selection: &[String],
     angle_deg: f64,
     pivot: RotatePivot,
 ) -> Result<Vec<Op>, EngineError> {
+    rotate_items_skipping_owned(snapshot, selection, angle_deg, pivot).map(|p| p.ops)
+}
+
+/// [`rotate_items`], also reporting the mechanically owned objects left in place.
+pub fn rotate_items_skipping_owned(
+    snapshot: &Snapshot,
+    selection: &[String],
+    angle_deg: f64,
+    pivot: RotatePivot,
+) -> Result<TransformPlan, EngineError> {
     if !angle_deg.is_finite() {
         return Err(EngineError("rotation angle must be finite".into()));
     }
     let b = &snapshot.board;
-    let targets = collect_targets(b, selection)?;
+    let mut targets = collect_targets(b, selection)?;
     let shared_pivot = (pivot == RotatePivot::Centre).then(|| selection_centre(b, &targets));
+    let owned = skip_owned(b, &mut targets, |(_, u)| u);
     let mut ops: Vec<Op> = targets
         .iter()
         .map(|(kind, uuid)| {
@@ -757,7 +797,7 @@ pub fn rotate_items(
         }
         ops.push(Op::SetBoardPart(BoardPart::ZoneCutouts(cutouts)));
     }
-    Ok(ops)
+    Ok(TransformPlan { ops, partly_outside: Vec::new(), owned })
 }
 
 fn is_placement_kind(kind: ItemKind) -> bool {
@@ -770,6 +810,9 @@ fn is_placement_kind(kind: ItemKind) -> bool {
 /// Build operations for one commit to rotate `selection` (UUIDs) in `direction` by the configured
 /// `Udeg` increments (`placement_step_udeg` for footprints/copper, `graphics_step_udeg` for
 /// graphics/annotations).
+///
+/// Mechanically owned objects of a mixed selection are left out without a report; use
+/// [`rotate_by_increment_skipping_owned`] to get their names.
 pub fn rotate_by_increment(
     snapshot: &Snapshot,
     selection: &[String],
@@ -778,13 +821,26 @@ pub fn rotate_by_increment(
     graphics_step_udeg: Udeg,
     pivot: RotatePivot,
 ) -> Result<Vec<Op>, EngineError> {
+    rotate_by_increment_skipping_owned(snapshot, selection, direction, placement_step_udeg, graphics_step_udeg, pivot)
+        .map(|p| p.ops)
+}
+
+/// [`rotate_by_increment`], also reporting the mechanically owned objects left in place.
+pub fn rotate_by_increment_skipping_owned(
+    snapshot: &Snapshot,
+    selection: &[String],
+    direction: RotateDirection,
+    placement_step_udeg: Udeg,
+    graphics_step_udeg: Udeg,
+    pivot: RotatePivot,
+) -> Result<TransformPlan, EngineError> {
     if placement_step_udeg <= 0 || graphics_step_udeg <= 0 {
         return Err(EngineError(
             "rotation increment must be greater than 0 degrees".into(),
         ));
     }
     let b = &snapshot.board;
-    let targets = collect_targets(b, selection)?;
+    let mut targets = collect_targets(b, selection)?;
     let sign = match direction {
         RotateDirection::Ccw => 1.0,
         RotateDirection::Cw => -1.0,
@@ -795,8 +851,9 @@ pub fn rotate_by_increment(
     } else {
         sign * (graphics_step_udeg as f64 / UDEG_PER_DEG as f64)
     };
+    let owned = skip_owned(b, &mut targets, |(_, u)| u);
 
-    Ok(targets
+    let ops = targets
         .iter()
         .map(|(kind, uuid)| {
             let (p, deg) = match shared_pivot {
@@ -815,5 +872,6 @@ pub fn rotate_by_increment(
             };
             rotate_one(b, *kind, uuid, deg, p)
         })
-        .collect())
+        .collect();
+    Ok(TransformPlan { ops, partly_outside: Vec::new(), owned })
 }

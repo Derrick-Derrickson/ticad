@@ -908,6 +908,10 @@ impl Codec for BoardPart {
                 n.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
             BoardPart::Bundles(v) => { enc.u8(20); ticad_model::bundle::to_value(v).encode().encode(enc); }
+            BoardPart::MechanicalOwner(m) => {
+                enc.u8(21);
+                m.iter().cloned().collect::<Vec<String>>().encode(enc);
+            }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -937,6 +941,7 @@ impl Codec for BoardPart {
                 let bundles = ticad_model::ext::Value::decode(&s).as_ref().and_then(ticad_model::bundle::from_value);
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
+            21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }

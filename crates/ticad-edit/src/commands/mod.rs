@@ -48,6 +48,7 @@ pub mod lib_recent;
 pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
+mod mech;
 pub mod markers;
 pub mod menus_part_b;
 pub mod paste;
@@ -285,6 +286,7 @@ pub(crate) fn build_registry_with_macro(
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
+    mech::register(&mut reg).expect("mechanical ownership command family");
     unused_pads::register(&mut reg).expect("unused_pads command family");
     rules::register(&mut reg).expect("rules exchange command family");
     sim::register(&mut reg).expect("simulation setup command family");

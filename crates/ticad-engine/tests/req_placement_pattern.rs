@@ -2,11 +2,14 @@
 //! The boards are synthetic: two sets of components with no channel structure to rely on.
 
 use std::path::PathBuf;
+use ticad_core::mech_owner::set_owned_op;
+use ticad_core::ops::ItemRef;
 use ticad_engine::reuse::match_circuits;
 use ticad_engine::reuse::pattern::{copy_pattern, Pattern, PatternRequest};
 use ticad_engine::Engine;
 use ticad_model::board::Board;
 use ticad_model::footprint::Footprint;
+use ticad_model::item::ItemKind;
 use ticad_model::layer::LayerId;
 use ticad_model::units::{mm_f64, Point};
 
@@ -265,4 +268,21 @@ fn copy_pattern_leaves_locked_parts_and_refuses_bad_requests() {
     assert!(refused(&["U1", "ZZ9"], &TARGET, "U1").contains("ZZ9"));
     assert!(refused(&[], &TARGET, "U1").contains("source"));
     assert!(refused(&SOURCE, &[], "U1").contains("target"));
+}
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_copy_pattern_leaves_mechanically_owned_targets() {
+    let (_dir, mut e) = open("owned", &stages());
+    let item = ItemRef::new(ItemKind::Footprint, fp(e.board().expect("board"), "R11").uuid.clone());
+    let flag = set_owned_op(e.board().expect("board"), &[item], true).expect("flag").expect("a change");
+    e.apply(vec![flag]).expect("flag");
+
+    let done = run(&e, &SOURCE, &TARGET, "U1", "").expect("copy");
+    assert_eq!(done.owned, ["R11"], "{}", done.text);
+    assert!(done.text.contains("mechanically owned and left: R11"), "{}", done.text);
+    e.apply(done.ops).expect("the other targets are placed");
+    let b = e.board().expect("board");
+    assert_pose(b, "R11", 95.0, 80.0, 0.0, LayerId::F_CU);
+    assert_pose(b, "R12", 66.0, 50.0, 90.0, LayerId::F_CU);
 }

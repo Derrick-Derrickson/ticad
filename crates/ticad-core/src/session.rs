@@ -93,6 +93,31 @@ pub struct Session {
     review_entries: BTreeSet<EntryId>,
 }
 
+/// Which of the commit layer's object guards a commit passes through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// An ordinary edit: locks and mechanical ownership.
+    Electrical,
+    /// An authorised system command that may change locked objects: mechanical ownership only.
+    LockOverride,
+    /// A change from mechanical CAD: locks only.
+    MechanicalExchange,
+    /// A change that was checked when first made (undo, redo, journal replay): neither.
+    Replay,
+}
+
+impl Gate {
+    fn check(self, b: &Board, op: &Op) -> Result<(), OpError> {
+        if matches!(self, Gate::Electrical | Gate::MechanicalExchange) {
+            crate::lock::check_op(b, op)?;
+        }
+        if matches!(self, Gate::Electrical | Gate::LockOverride) {
+            crate::mech_owner::check_op(b, op)?;
+        }
+        Ok(())
+    }
+}
+
 /// One commit made inside a scope: its flip payload and the net names it interned.
 struct ScopedCommit {
     payload: Payload,
@@ -149,6 +174,7 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::MechanicalOwner(_))
         | Op::SetBoardPart(BoardPart::Bundles(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => Rect::EMPTY,
@@ -186,6 +212,7 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::MechanicalOwner(_))
         | Op::SetBoardPart(BoardPart::Bundles(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => false,
@@ -742,9 +769,10 @@ impl Session {
         }
         let prev_user = self.user;
         self.user = author;
-        // The recorded operations already hold what the follow-up did.
+        // The journalled commit was checked when it was made, and the recorded operations already
+        // hold what the follow-up did.
         let follow_up = self.follow_up.take();
-        let res = self.commit(Some(title), ops, true, false);
+        let res = self.commit(Some(title), ops, Gate::Replay, false);
         self.follow_up = follow_up;
         self.user = prev_user;
         res?;
@@ -758,28 +786,34 @@ impl Session {
 
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group, false, false)
+        self.commit(None, group, Gate::Electrical, false)
     }
 
     /// Apply a group of ops atomically, overriding object locks (for authorized system commands
     /// such as netlist updates).
     pub fn apply_with_lock_override(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group, true, false)
+        self.commit(None, group, Gate::LockOverride, false)
+    }
+
+    /// Apply a mechanical-exchange commit: a change that comes from mechanical CAD, which may
+    /// move, rotate and delete mechanically owned objects (REQ_LIB_152). Object locks still apply.
+    pub fn apply_mechanical_exchange(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
+        self.commit(Some(title), group, Gate::MechanicalExchange, false)
     }
 
     /// Apply a group of ops atomically as one history entry with the given title (the command).
     /// Inside a commit scope the scope names the entry and this title is not used.
     pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(Some(title), group, false, false)
+        self.commit(Some(title), group, Gate::Electrical, false)
     }
 
     /// Like [`Session::apply_named`], for a commit of the review kind (comments, review records
     /// and markup, which leave the design as it is). A read-only session accepts these.
     pub fn apply_review(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(Some(title), group, false, true)
+        self.commit(Some(title), group, Gate::Electrical, true)
     }
 
-    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, override_lock: bool, review: bool) -> Result<(), SessionError> {
+    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, gate: Gate, review: bool) -> Result<(), SessionError> {
         // Nothing to change (a refill that found no difference): no revision and no undo step.
         if group.is_empty() {
             return Ok(());
@@ -791,7 +825,7 @@ impl Session {
         }
         // The latest snapshot holds the board as it is before these operations.
         let before = self.follow_up.clone().filter(|_| !review).map(|f| (f, self.latest.load()));
-        let (mut inv, mut changes) = self.apply_group(group, override_lock)?;
+        let (mut inv, mut changes) = self.apply_group(group, gate)?;
         let nets = self.new_net_names();
         let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
         if let Some((follow_up, before)) = before {
@@ -859,7 +893,7 @@ impl Session {
 
     /// Apply a group of ops all or nothing: a failing op rolls back the ones before it and
     /// returns its error. Returns the group's inverse (in undo order) and the change it made.
-    fn apply_group(&mut self, group: Vec<Op>, override_lock: bool) -> Result<(Vec<Op>, ChangeSet), SessionError> {
+    fn apply_group(&mut self, group: Vec<Op>, gate: Gate) -> Result<(Vec<Op>, ChangeSet), SessionError> {
         let mark = self.log.as_ref().map(Vec::len);
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
@@ -867,9 +901,7 @@ impl Session {
         for mut op in group {
             // A new item's uuid is fixed before it is applied, so the logged op names the same item.
             crate::branch::fix_new_uuids(&mut op);
-            if !override_lock
-                && let Err(e) = crate::lock::check_op(&self.board, &op)
-            {
+            if let Err(e) = gate.check(&self.board, &op) {
                 for i in inv.into_iter().rev() {
                     let r = ops::apply(&mut self.board, i);
                     debug_assert!(r.is_ok(), "rollback failed: {r:?}");
@@ -988,7 +1020,7 @@ impl Session {
                 // Names interned since history last moved belong to no entry: drop them first.
                 self.board.truncate_nets(self.net_mark);
                 // Undoing or redoing an already-applied history entry is never lock-gated.
-                let (inv, mut changes) = self.apply_group(ops, true)?;
+                let (inv, mut changes) = self.apply_group(ops, Gate::Replay)?;
                 let nets = self.new_net_names();
                 changes.title = title.clone();
                 changes.author = user;

@@ -22,6 +22,7 @@ use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::numeric::LengthUnit;
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::Padstack;
+use ticad_core::mech_owner;
 use ticad_model::reflect::{Reflect, Unit, Value, ValueError, ValueType};
 use ticad_model::region::BoardRegion;
 use ticad_model::reflect::{back_drill_name, back_drill_resolve};
@@ -505,6 +506,10 @@ pub(crate) fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, St
     if name == "UUID" {
         return Ok(Value::Str(item.uuid().to_owned()));
     }
+    // Held by the board, not by the item (REQ_LIB_151).
+    if name == mech_owner::PROPERTY && mech_owner::can_be_owned(item.kind()) {
+        return Ok(Value::Bool(mech_owner::is_owned(b, item.uuid())));
+    }
     let v = reflected_get(item, name).map_err(|_| unknown_prop("object.get", name, item.kind()))?;
     Ok(match v {
         Value::Str(s) if is_back_drill(name) => Value::Str(back_drill_name(&s, |uid| b.stack.layer_by_uid(uid).map(|l| l.name.clone()))),
@@ -740,10 +745,30 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
         }
         Target::Object(r) => {
             let mut item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
+            let mut owned = None;
+            let mut replace = false;
             for (name, text) in list {
-                set_item_prop(e, &mut item, "object.set", name, text)?;
+                if *name == mech_owner::PROPERTY {
+                    match parse_value(e, ValueType::Bool, text).map_err(|m| format!("object.set: {name}: {m}"))? {
+                        Value::Bool(v) => owned = Some(v),
+                        _ => return Err(format!("object.set: {name}: expected true or false")),
+                    }
+                } else {
+                    set_item_prop(e, &mut item, "object.set", name, text)?;
+                    replace = true;
+                }
             }
-            Ok(vec![Op::Replace(item)])
+            let mut ops = Vec::new();
+            if replace {
+                ops.push(Op::Replace(item));
+            }
+            if let Some(owned) = owned
+                && let Some(op) = mech_owner::set_owned_op(b, std::slice::from_ref(&r), owned).map_err(|x| format!("object.set: {}", x.0))?
+            {
+                // Releasing comes before the other changes, flagging after them.
+                ops.insert(if owned { ops.len() } else { 0 }, op);
+            }
+            Ok(ops)
         }
         Target::Rule(r) => rule_ops(e, &r, list),
     }

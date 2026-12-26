@@ -587,6 +587,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
             Params::new().text("items", "U3")
         }
+        "mech.release" => {
+            let r = e.invoke("object.set", Params::new().text("target", "U3").text("props", "Mechanical_Owner=true"));
+            assert!(!r.is_error, "setup object.set: {}", r.text);
+            Params::new().text("items", "U3")
+        }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
         "array.polar" => Params::new()
             .text("centre", "0,0")

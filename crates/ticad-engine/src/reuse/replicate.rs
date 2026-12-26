@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ticad_core::lock::is_locked;
+use ticad_core::mech_owner::is_owned;
 use ticad_core::ops::{flip_footprint_in_place, norm_angle, place_footprint_in_place, BoardPart, FlipAxis};
 use ticad_core::{Op, Snapshot};
 use ticad_model::board::Board;
@@ -52,6 +53,8 @@ pub struct Replication {
     pub channels: usize,
     /// Locked target components that differ from the reference and were left.
     pub locked: Vec<String>,
+    /// Mechanically owned target components that differ from the reference and were left.
+    pub owned: Vec<String>,
 }
 
 fn error(text: impl Into<String>) -> EngineError {
@@ -333,7 +336,7 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
     let Channels { anchor, sets, .. } = channels(b, request)?;
     let channels = sets.len();
     if let Some((text, partial)) = incomplete(&sets) {
-        return Ok(Replication { ops: Vec::new(), text, partial, channels, locked: Vec::new() });
+        return Ok(Replication { ops: Vec::new(), text, partial, channels, locked: Vec::new(), owned: Vec::new() });
     }
     refuse_conflicts(&sets)?;
 
@@ -342,6 +345,7 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
     let mut lib_changed = false;
     let mut ops = Vec::new();
     let mut locked = Vec::new();
+    let mut owned = Vec::new();
     for set in &sets {
         let pairs: Vec<(&Footprint, &Footprint)> =
             set.uuid_pairs().into_iter().map(|(s, t)| (by_uuid[s], by_uuid[t])).collect();
@@ -352,6 +356,10 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
             let Some(next) = posed(t, &frame.copy_of(s, &b.layer_pairs), &b.layer_pairs) else { continue };
             if t.locked || is_locked(b, &t.uuid) {
                 locked.push(t.reference.clone());
+                continue;
+            }
+            if is_owned(b, &t.uuid) {
+                owned.push(t.reference.clone());
                 continue;
             }
             // As `text.move` does, keep the library's text places for `text.reset`.
@@ -370,5 +378,8 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
     if !locked.is_empty() {
         text.push_str(&format!("; locked and left: {}", locked.join(", ")));
     }
-    Ok(Replication { ops, text, partial: Vec::new(), channels, locked })
+    if !owned.is_empty() {
+        text.push_str(&format!("; mechanically owned and left: {}", owned.join(", ")));
+    }
+    Ok(Replication { ops, text, partial: Vec::new(), channels, locked, owned })
 }

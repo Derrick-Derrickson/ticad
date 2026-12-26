@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use ticad_core::lock::is_locked;
+use ticad_core::mech_owner::is_owned;
 use ticad_core::ops::{flip_footprint_in_place, norm_angle, place_footprint_in_place, FlipAxis};
 use ticad_core::{Op, Snapshot};
 use ticad_model::board::Board;
@@ -38,6 +39,8 @@ pub struct Pattern {
     pub partial: Option<PartialMapping>,
     /// Locked target components that differ from the pattern and were left.
     pub locked: Vec<String>,
+    /// Mechanically owned target components that differ from the pattern and were left.
+    pub owned: Vec<String>,
 }
 
 fn error(text: impl Into<String>) -> EngineError {
@@ -122,7 +125,7 @@ pub fn copy_pattern(snapshot: &Snapshot, request: &PatternRequest) -> Result<Pat
             mapping.unmatched().join(", "),
             partial.to_line()
         );
-        return Ok(Pattern { ops: Vec::new(), text, partial: Some(partial), locked: Vec::new() });
+        return Ok(Pattern { ops: Vec::new(), text, partial: Some(partial), locked: Vec::new(), owned: Vec::new() });
     }
     // Differing nets do not matter: the sets may be wired differently to the rest of the board.
     for conflict in mapping.conflicts() {
@@ -147,10 +150,15 @@ pub fn copy_pattern(snapshot: &Snapshot, request: &PatternRequest) -> Result<Pat
     let frame = Frame { from, to };
     let mut ops = Vec::new();
     let mut locked = Vec::new();
+    let mut owned = Vec::new();
     for (s, t) in pairs {
         let Some(next) = posed(t, &frame.copy_of(s, &b.layer_pairs), b) else { continue };
         if t.locked || is_locked(b, &t.uuid) {
             locked.push(t.reference.clone());
+            continue;
+        }
+        if is_owned(b, &t.uuid) {
+            owned.push(t.reference.clone());
             continue;
         }
         ops.push(Op::Replace(Item::Footprint(next)));
@@ -165,5 +173,8 @@ pub fn copy_pattern(snapshot: &Snapshot, request: &PatternRequest) -> Result<Pat
     if !locked.is_empty() {
         text.push_str(&format!("; locked and left: {}", locked.join(", ")));
     }
-    Ok(Pattern { ops, text, partial: None, locked })
+    if !owned.is_empty() {
+        text.push_str(&format!("; mechanically owned and left: {}", owned.join(", ")));
+    }
+    Ok(Pattern { ops, text, partial: None, locked, owned })
 }

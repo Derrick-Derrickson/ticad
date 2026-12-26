@@ -124,7 +124,9 @@ pub fn teardrop_updates(before: &Board, after: &Board, changes: &ChangeSet) -> V
     for s in &all {
         let followed = known.contains(s.g.uuid.as_str())
             && !(old.same(&new, s.track) && old.same(&new, s.target));
-        if followed && !s.g.members.iter().any(|m| ticad_core::lock::is_locked(after, m)) {
+        // A locked or mechanically owned teardrop stays as it is (REQ_LIB_152).
+        let kept = s.g.members.iter().any(|m| ticad_core::lock::is_locked(after, m) || ticad_core::mech_owner::is_owned(after, m));
+        if followed && !kept {
             affected.push(s);
         } else {
             claimed.insert(s.key());
