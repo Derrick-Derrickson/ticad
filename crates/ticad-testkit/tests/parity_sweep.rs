@@ -324,6 +324,7 @@ const CASES: &[Case] = &[
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
+    ("project.new", "refuses to overwrite the project it creates, so, as for board.new, the second leg would find the first leg's files"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
     ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),

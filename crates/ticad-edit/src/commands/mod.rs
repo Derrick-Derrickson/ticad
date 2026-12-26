@@ -59,6 +59,7 @@ pub mod place_reannotate;
 pub mod place_region;
 pub mod place_rooms;
 pub mod place_testpoint;
+pub mod project_templates;
 pub mod plane;
 pub mod plot;
 pub mod reuse;
@@ -166,6 +167,7 @@ pub(crate) fn build_registry_with_macro(
     }
     analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
+    project_templates::register(&mut reg).expect("project template commands");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");

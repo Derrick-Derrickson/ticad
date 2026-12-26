@@ -4,6 +4,7 @@
 //! mechanical features, plus the project and rule files beside it. A new board copies it with
 //! fresh UUIDs and the new name. A rule template is a `.kicad_dru` file applied to a new board.
 
+use crate::template_catalogue::{MANIFEST_FILE, PREVIEW_FILE};
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use ticad_sexpr::{FormatMode, Sexpr};
@@ -109,7 +110,7 @@ fn design_name(board: &Path) -> Result<String, TemplateError> {
 
 /// The one board of a template folder. Several boards are allowed only when one is named after
 /// the folder; that one is the template's board.
-fn find_board(template: &Path) -> Result<PathBuf, TemplateError> {
+pub(crate) fn find_board(template: &Path) -> Result<PathBuf, TemplateError> {
     let mut boards: Vec<PathBuf> = std::fs::read_dir(template)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "kicad_pcb"))
@@ -142,9 +143,9 @@ fn write_new(target: &Path, bytes: &[u8]) -> Result<(), TemplateError> {
 }
 
 /// Create the board `dest` (a `.kicad_pcb` path that must not exist) from the template
-/// project directory `template`. Every file of the template is copied into the destination
-/// directory; the files named after the template's board take the new name, and the board
-/// gets fresh UUIDs. Every target is checked before anything is written, so a refusal (for
+/// project directory `template`. The files of the template are copied into the destination
+/// directory, except the catalogue's [`MANIFEST_FILE`] and [`PREVIEW_FILE`]; the files named
+/// after the template's board take the new name, and the board gets fresh UUIDs. Every target is checked before anything is written, so a refusal (for
 /// example a `.kicad_pro` already in the destination folder) leaves the folder untouched.
 pub fn new_from_template(template: &Path, dest: &Path) -> Result<(), TemplateError> {
     new_from_template_with(template, dest, &mut || uuid::Uuid::new_v4().to_string())
@@ -167,6 +168,10 @@ pub fn new_from_template_with(template: &Path, dest: &Path, fresh: &mut dyn FnMu
             continue;
         }
         let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+        // The catalogue's description and preview belong to the template, not to the project.
+        if file == MANIFEST_FILE || file == PREVIEW_FILE {
+            continue;
+        }
         let target = match file.strip_prefix(&format!("{old_name}.")) {
             Some(rest) => dest_dir.join(format!("{new_name}.{rest}")),
             None => dest_dir.join(&file),
