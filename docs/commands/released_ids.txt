@@ -505,3 +505,4 @@ git.commit
 git.log
 route.selected
 place.fiducial
+reuse.replicate_placement

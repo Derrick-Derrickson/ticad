@@ -224,7 +224,7 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
     }
 }
 
-fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind, old_layer: LayerId) {
+pub(crate) fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind, old_layer: LayerId) {
     let Some(field) = fp.field(kind.field_name()).cloned() else {
         return;
     };
