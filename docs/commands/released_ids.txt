@@ -38,6 +38,7 @@ edit.repeat
 edit.rip_net
 edit.undo
 export.altium
+export.pcad
 export.idf
 fab.export
 fab.exporters
@@ -489,3 +490,6 @@ lib.unpin
 place.rooms_generate
 place.test_point
 edit.test_point
+lib.from_board
+analysis.export
+analysis.run

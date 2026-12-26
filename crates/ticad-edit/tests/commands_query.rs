@@ -19,6 +19,28 @@ fn rev(e: &mut Engine) -> u64 {
     e.s_mut().unwrap().rev()
 }
 
+/// A stub analysis: `analysis.run` and `analysis.export` need one, and none ships yet.
+struct StubAnalysis;
+
+impl ticad_signal::analysis::Analysis for StubAnalysis {
+    fn id(&self) -> &'static str {
+        "stub"
+    }
+    fn params(&self) -> ticad_signal::analysis::Schema {
+        Vec::new()
+    }
+    fn run(
+        &self,
+        s: &ticad_core::Snapshot,
+        _: &ticad_signal::analysis::Params,
+        _: &ticad_core::jobs::JobCtx,
+    ) -> ticad_signal::analysis::AnalysisResult {
+        use ticad_signal::analysis::{AnalysisResult, Cell, Column, Row};
+        let rows = s.board.nets.iter().skip(1).map(|n| Row { cells: vec![Cell::Text(n.clone())], items: Vec::new() });
+        AnalysisResult { columns: vec![Column::new("net")], rows: rows.collect(), ..AnalysisResult::default() }
+    }
+}
+
 #[test]
 fn commands_query_replies_match_engine_methods() {
     let (mut e, r) = setup();
@@ -453,11 +475,18 @@ fn commands_query_make_no_commit() {
     let report_str = report_path.to_string_lossy().into_owned();
     let altium_out_path = std::env::temp_dir().join(format!("ticad_cq_altium_{}.PcbDoc", std::process::id()));
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
+    let pcad_out_path = std::env::temp_dir().join(format!("ticad_cq_pcad_{}.pcb", std::process::id()));
+    let pcad_out_str = pcad_out_path.to_string_lossy().into_owned();
     let idf_out_path = std::env::temp_dir().join(format!("ticad_cq_idf_{}.emn", std::process::id()));
     let idf_out_str = idf_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
+    let analysis_path = std::env::temp_dir().join(format!("ticad_cq_analysis_{}.csv", std::process::id()));
+    let analysis_str = analysis_path.to_string_lossy().into_owned();
+    r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
     let calls: Vec<(&str, Params)> = vec![
+        ("analysis.run", Params::new().text("id", "stub")),
+        ("analysis.export", Params::new().text("id", "stub").text("file", &analysis_str)),
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
         ("query.net", Params::new().text("net", &net)),
@@ -761,6 +790,7 @@ fn commands_query_make_no_commit() {
         ("cursor.click", Params::new()),
         ("cursor.double_click", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
+        ("export.pcad", Params::new().text("file", &pcad_out_str)),
         ("export.idf", Params::new().text("file", &idf_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
@@ -828,5 +858,7 @@ fn commands_query_make_no_commit() {
     let _ = std::fs::remove_file(idf_out_path.with_extension("emp"));
     let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
+    let _ = std::fs::remove_file(&pcad_out_path);
     let _ = std::fs::remove_file(&net_report_path);
+    let _ = std::fs::remove_file(&analysis_path);
 }
