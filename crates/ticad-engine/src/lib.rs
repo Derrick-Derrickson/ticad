@@ -330,7 +330,7 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
     }
 

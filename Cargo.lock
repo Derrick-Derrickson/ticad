@@ -4142,6 +4142,7 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde_json",
  "ticad-conn",
  "ticad-core",
  "ticad-geom",
@@ -4170,6 +4171,7 @@ dependencies = [
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
 ]
 
 [[package]]
