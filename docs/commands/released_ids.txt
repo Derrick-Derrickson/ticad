@@ -498,6 +498,7 @@ git.stage
 git.unstage
 git.commit
 git.log
+route.selected
 project.recent
 project.open_recent
 project.clear_recent
