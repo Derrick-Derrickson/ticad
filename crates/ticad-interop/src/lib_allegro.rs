@@ -35,7 +35,7 @@
 //! written by Allegro was available when the reader was written, so they, the arc columns in
 //! particular, are as documented and not checked against a real file. A real board extract
 //! disagrees with them on arcs, circles and `J!` lines: see [`crate::import::allegro`], whose
-//! reader is separate from this one. A directory library leaves
+//! reader is separate from this one (issue #822). A directory library leaves
 //! out the binary padstack (`.pad`) and board (`.brd`) files: they are not symbols.
 //!
 //! The library path is one file, or a directory whose files are read together.

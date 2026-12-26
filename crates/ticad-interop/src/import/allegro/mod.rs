@@ -7,7 +7,7 @@
 //! (`lib_allegro` takes the direction from `GRAPHIC_DATA_8`), a circle gives its width and height
 //! (`lib_allegro` takes a radius and a line width), and `J!` lines describe the job (`lib_allegro`
 //! takes them as rows). `lib_allegro` should move to the line and column handling of `extract.rs`
-//! (`records()`, `Row`, `unit()`).
+//! (`records()`, `Row`, `unit()`); see issue #822.
 
 mod extract;
 pub mod reader;
