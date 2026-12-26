@@ -786,6 +786,8 @@ fn commands_query_make_no_commit() {
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
+        ("help.contents", Params::new()),
+        ("help.open", Params::new().text("id", "route.begin")),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
         ("cursor.up", Params::new()),

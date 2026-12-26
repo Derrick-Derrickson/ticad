@@ -78,6 +78,8 @@ pub struct CommandSpec {
     pub acts_on_selection: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
+    /// Help page relative to the documentation root; `None` derives it from the ID (`help`).
+    pub help_page: Option<String>,
 }
 
 impl CommandSpec {
@@ -204,6 +206,7 @@ pub struct Registry {
     next_unrouted: NextUnroutedHandle,
     analysis: crate::commands::analysis::AnalysisHandle,
     console_echo: ConsoleEchoHandle,
+    help: crate::help::HelpHandle,
 }
 
 impl Default for Registry {
@@ -255,6 +258,7 @@ impl Default for Registry {
             next_unrouted: NextUnroutedHandle::default(),
             analysis: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            help: crate::help::HelpHandle::default(),
         }
     }
 }
@@ -285,6 +289,11 @@ impl Registry {
     /// The command catalog; clone the handle into handlers that inspect registered commands.
     pub fn catalog(&self) -> CommandCatalogHandle {
         self.catalog.clone()
+    }
+
+    /// The desktop opener of the help commands; a front end sets it.
+    pub fn help(&self) -> crate::help::HelpHandle {
+        self.help.clone()
     }
 
     /// The display unit state; clone the handle into handlers that write lengths.

@@ -56,6 +56,32 @@ pub fn system_data_dirs() -> Vec<PathBuf> {
     }
 }
 
+/// Asks the desktop to open a local file with the application the user chose for its type. The
+/// path must be absolute, so the opener cannot take it for an option or a URL.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    let mut child = open_command(path)?.spawn()?;
+    // Collect the opener when it exits, without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command> {
+    if !path.is_absolute() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not absolute"));
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = std::process::Command::new(program);
+    // Rebuilt from its parts for native separators: `explorer` does not accept `/`.
+    command.arg(path.components().collect::<PathBuf>()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    Ok(command)
+}
+
 /// Directories searched for system fonts, existing ones only.
 pub fn system_font_dirs() -> Vec<PathBuf> {
     let mut c: Vec<PathBuf> = Vec::new();
@@ -365,6 +391,15 @@ fn format_utc_fallback(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_command_takes_only_absolute_paths() {
+        let file = std::env::temp_dir().join("page one.html");
+        let command = open_command(&file).expect("absolute path");
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
+        assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
+        assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
 
     #[test]
     fn cpu_max_parsing() {
