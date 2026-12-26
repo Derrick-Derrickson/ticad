@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod align;
+pub mod analysis;
 pub mod area;
 pub mod array;
 pub mod array_polar;
@@ -35,6 +36,7 @@ pub mod file_history;
 pub mod find_text;
 pub mod findings;
 pub mod flip;
+pub mod git;
 mod global_edit;
 pub mod group;
 pub mod import;
@@ -157,12 +159,14 @@ pub(crate) fn build_registry_with_macro(
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
+    analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
+    git::register(&mut reg).expect("git command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");

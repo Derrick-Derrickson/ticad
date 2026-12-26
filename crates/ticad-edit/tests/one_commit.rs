@@ -134,6 +134,19 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "git.stage" | "git.unstage" | "git.commit" => {
+            let r = e.invoke("git.init", Params::new());
+            assert!(!r.is_error, "setup git.init: {}", r.text);
+            if id != "git.stage" {
+                let r = e.invoke("git.stage", Params::new().text("path", "."));
+                assert!(!r.is_error, "setup git.stage: {}", r.text);
+            }
+            let config = dir.join(".git/config");
+            let mut text = std::fs::read_to_string(&config).unwrap();
+            text.push_str("[user]\n\tname = Test Author\n\temail = author@example.invalid\n");
+            std::fs::write(config, text).unwrap();
+            if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
+        }
         "job.new" => Params::new().text("job", "release"),
         "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" => {
             let r = e.invoke("job.new", Params::new().text("job", "release"));
@@ -188,6 +201,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
                 "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                "lib.from_board" => Params::new().text("target", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }
@@ -253,6 +267,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("id", "latest")
         }
         "place.flip" => Params::new().text("ref", "U3"),
+        "place.alternate" => Params::new().text("ref", "R1").text("of", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
         "script.run" => {
             // Two operations of one script: still one history entry.

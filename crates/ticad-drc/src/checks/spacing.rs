@@ -13,6 +13,7 @@ use ticad_model::*;
 use ticad_rules::scope::{Ctx as ScopeCtx, Subject};
 use ticad_rules::{Resolver, Rule, RuleKind, Severity};
 
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{anchor, sort_violations_in, DrcMode, DrcOptions, Violation, DRC_EPSILON, DRC_TILE};
 
@@ -306,7 +307,11 @@ fn same_net_spacing_in(
                 if j == i || (j < i && lower_checked) || !seen.insert(j) {
                     continue;
                 }
-                if jt.hole_only || jt.net != it.net || same_fp_graphics(it.item, jt.item) {
+                if jt.hole_only
+                    || jt.net != it.net
+                    || same_fp_graphics(it.item, jt.item)
+                    || items_of_alternates(b, it.item, jt.item)
+                {
                     continue;
                 }
                 for sl in it.layers.intersect(jt.layers).iter() {
@@ -552,7 +557,7 @@ fn physical_clearance_in(
                 if j == i || (j < i && lower_checked) || !seen.insert(j) {
                     continue;
                 }
-                if jt.hole_only || same_fp_graphics(it.item, jt.item) {
+                if jt.hole_only || same_fp_graphics(it.item, jt.item) || items_of_alternates(b, it.item, jt.item) {
                     continue;
                 }
                 for sl in it.layers.intersect(jt.layers).iter() {
@@ -642,7 +647,7 @@ fn physical_clearance_in(
                         if j == i || (j < i && lower_checked) || !seen.insert(j) {
                             continue;
                         }
-                        if same_fp_graphics(it.item, jt.item) {
+                        if same_fp_graphics(it.item, jt.item) || items_of_alternates(b, it.item, jt.item) {
                             continue;
                         }
                         let s_i = Subject {

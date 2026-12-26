@@ -38,6 +38,7 @@ edit.repeat
 edit.rip_net
 edit.undo
 export.altium
+export.pcad
 fab.export
 fab.exporters
 fab.preset_list
@@ -492,3 +493,13 @@ lib.unpin
 place.rooms_generate
 place.test_point
 edit.test_point
+lib.from_board
+analysis.export
+analysis.run
+place.alternate
+git.init
+git.status
+git.stage
+git.unstage
+git.commit
+git.log

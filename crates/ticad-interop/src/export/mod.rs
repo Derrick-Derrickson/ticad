@@ -1,6 +1,7 @@
 //! Exporters that write the board for other design tools (`ARCH_IO_008`).
 
 pub mod altium;
+pub mod pcad;
 
 use crate::loss::{LossEntry, LossKind, SourceLocation};
 use std::fmt;
@@ -145,6 +146,7 @@ impl ExporterRegistry {
     pub fn with_builtins() -> Self {
         let mut reg = Self::new();
         reg.register(Box::new(altium::AltiumExporter));
+        reg.register(Box::new(pcad::PcadExporter));
         reg
     }
 
