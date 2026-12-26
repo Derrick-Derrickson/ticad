@@ -201,6 +201,7 @@ fn req_brd_007_plated_and_unplated_slot_created_and_reloaded() {
         columns: vec![("Ref".into(), "{refs}".into()), ("Val".into(), "{value}".into())],
         group_by: vec![],
         skip: vec!["dnp".into(), "exclude_from_bom".into()],
+        only: vec![],
         sort: None,
         separator: ",".into(),
         quote: Quote::Needed,
