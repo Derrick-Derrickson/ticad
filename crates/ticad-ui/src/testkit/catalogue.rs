@@ -1677,7 +1677,7 @@ fn settle(shell: &mut HeadlessShell) {
     let mut quiet = 0;
     for _ in 0..400 {
         let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if drew || shell.is_canvas_rerender_pending() {
+        if drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending() {
             quiet = 0;
         } else {
             quiet += 1;
@@ -1743,6 +1743,7 @@ pub fn capture(
     )?;
     shell.shell.register_default_panels();
     shell.egui_ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+    shell.shell.state.hover_card_suppressed = true;
     shell.set_scale_factor(factor);
     let mut params = Params::default();
     let name = match theme {
