@@ -79,3 +79,54 @@ fn req_lib_151_flag_is_set_read_and_released_by_commands() {
     assert!(!d.read_only);
     assert!(descriptor(ItemKind::Pad, "Mechanical_Owner").is_none());
 }
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_cleanup_and_teardrop_removal_leave_owned_copper() {
+    let reg = registry();
+    let mut e = Engine::new();
+    let dir = std::env::temp_dir().join(format!("ticad_mech_cleanup_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _temp = Temp(dir.clone());
+    let file = dir.join("c.kicad_pcb");
+    // Two dangling tracks, and a track ending on a pad much wider than itself, for a teardrop.
+    let segment = |n: u32, from: &str, to: &str| {
+        format!("(segment (start {from}) (end {to}) (width 0.25) (layer \"F.Cu\") (net 1) (uuid \"00000000-0000-0000-0000-00000000000{n}\"))\n")
+    };
+    let text = format!(
+        "(kicad_pcb (version 20241229) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (net 0 \"\") (net 1 \"SIG\")\n\
+         (footprint \"l:p\" (layer \"F.Cu\") (uuid \"00000000-0000-0000-0000-000000000010\") (at 10 10)\n\
+         (property \"Reference\" \"J1\" (at 0 -2) (layer \"F.SilkS\"))\n\
+         (pad \"1\" smd rect (at 0 0) (size 1.5 1.5) (layers \"F.Cu\") (net 1 \"SIG\") (uuid \"00000000-0000-0000-0000-000000000011\")))\n\
+         {}{}{})\n",
+        segment(1, "30 30", "35 30"),
+        segment(2, "30 40", "35 40"),
+        segment(3, "10 10", "20 10"),
+    );
+    std::fs::write(&file, text).unwrap();
+    e.open(&file).unwrap();
+    let run = |e: &mut Engine, id: &str, args: &[(&str, &str)]| {
+        let params = args.iter().fold(Params::new(), |p, (k, v)| p.text(k, v));
+        let r = reg.invoke(e, id, params);
+        (r.is_error, r.text)
+    };
+
+    let r = run(&mut e, "route.teardrops_add", &[("scope", "board")]);
+    assert!(!r.0, "{}", r.1);
+    let zone = e.board().unwrap().zones.iter().find(|z| z.teardrop).expect("teardrop").uuid.clone();
+    let owned_track = "00000000-0000-0000-0000-000000000001";
+    for target in [owned_track, zone.as_str()] {
+        let r = run(&mut e, "object.set", &[("target", target), ("props", "Mechanical_Owner=true")]);
+        assert!(!r.0, "{}", r.1);
+    }
+
+    let r = run(&mut e, "route.teardrops_remove", &[("scope", "board")]);
+    assert!(!r.0 && r.1.contains("removed 0 teardrop(s); mechanically owned and left: zone"), "{}", r.1);
+    assert!(e.board().unwrap().zones.iter().any(|z| z.uuid == zone));
+
+    let r = run(&mut e, "route.cleanup", &[]);
+    assert!(!r.0 && r.1.contains("mechanically owned and left: track"), "{}", r.1);
+    let has = |e: &Engine, uuid: &str| e.board().unwrap().tracks.iter().any(|t| t.uuid == uuid);
+    assert!(has(&e, owned_track), "the owned dangling track stays");
+    assert!(!has(&e, "00000000-0000-0000-0000-000000000002"), "the other dangling track goes");
+}

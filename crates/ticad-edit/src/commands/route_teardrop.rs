@@ -2,11 +2,12 @@
 
 use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::lock::describe_item;
 use ticad_engine::command::Value;
 use ticad_engine::{Engine, Reply};
 use ticad_model::Nm;
 use ticad_route::edit::teardrop::{
-    teardrops_remove_with_report, teardrops_with_report, TeardropParams, TeardropScope,
+    teardrops_remove_leaving_owned, teardrops_with_report, TeardropParams, TeardropScope,
 };
 
 fn resolve_uuids(sel: &SelectionHandle, raw_items: &str) -> Vec<String> {
@@ -79,13 +80,18 @@ fn run_remove(e: &mut Engine, sel: &SelectionHandle, scope_raw: &str, items_raw:
         Ok(s) => s,
         Err(msg) => return Reply::error(format!("route.teardrops_remove: {msg}")),
     };
-    let (ops, count) = teardrops_remove_with_report(&snap, &scope);
+    let (ops, count, owned) = teardrops_remove_leaving_owned(&snap, &scope);
     if !ops.is_empty()
         && let Err(err) = e.apply(ops)
     {
         return Reply::error(err.0);
     }
-    Reply::text(format!("removed {count} teardrop(s)"))
+    let mut text = format!("removed {count} teardrop(s)");
+    if !owned.is_empty() {
+        let names: Vec<String> = owned.iter().map(|u| describe_item(&snap.board, None, u)).collect();
+        text.push_str(&format!("; mechanically owned and left: {}", names.join(", ")));
+    }
+    Reply::text(text)
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {

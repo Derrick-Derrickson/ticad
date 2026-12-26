@@ -2,6 +2,7 @@
 
 use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::lock::describe_item;
 use ticad_core::Op;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
@@ -145,6 +146,11 @@ fn run_cleanup(e: &mut Engine, sel: &SelectionHandle, p: &Params) -> Reply {
             report.skipped_locked.len(),
             report.skipped_locked.join(", ")
         ));
+    }
+    if !report.skipped_owned.is_empty() {
+        let names: Vec<String> =
+            report.skipped_owned.iter().map(|u| describe_item(&snap.board, None, u)).collect();
+        msg.push_str(&format!("; mechanically owned and left: {}", names.join(", ")));
     }
     Reply::text(msg)
 }
