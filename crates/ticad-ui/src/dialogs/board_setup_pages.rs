@@ -439,6 +439,7 @@ const DESIGN_RULES_PATHS: &[&str] = &[
     "defaults.zone.thermal_gap",
     "defaults.zone.thermal_bridge_width",
     "zones.auto_refill",
+    "teardrops.auto_update",
 ];
 
 fn custom_rule_enabled_key(name: &str) -> String {
@@ -817,6 +818,14 @@ impl BoardSetupPage for DesignRulesPage {
                 unit,
                 "zones.auto_refill",
                 crate::tr!("board-setup-field-zones-auto-refill", context: "Field label"),
+                false,
+            ),
+            reflected_setting_field(
+                board,
+                pending,
+                unit,
+                "teardrops.auto_update",
+                crate::tr!("board-setup-field-teardrops-auto-update", context: "Field label"),
                 false,
             ),
         ];
