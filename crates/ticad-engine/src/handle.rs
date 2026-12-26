@@ -10,6 +10,7 @@
 //! latest-snapshot pointer, and change subscriptions move to the new session.
 
 use crate::command::{Dispatch, Params};
+use crate::invocation::{self, Origin};
 use crate::{Engine, Finish, RecoveryStatus, Reply};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use std::any::Any;
@@ -32,6 +33,8 @@ pub struct Command {
     /// Route-step images for this command: `None` keeps the engine's setting, `Some(false)` runs
     /// it with images off (tl).
     images: Option<bool>,
+    /// The sender's front end, set again on the commit thread while the command runs.
+    origin: Option<Origin>,
 }
 
 /// One command in an atomic batch executed inside a single commit scope.
@@ -53,6 +56,7 @@ enum Msg {
         title: String,
         commands: Vec<BatchCommand>,
         reply: Sender<Reply>,
+        origin: Option<Origin>,
     },
     /// Read-only: the engine is borrowed, never mutated.
     Query(Query, Sender<Box<dyn Any + Send>>),
@@ -225,13 +229,16 @@ impl EngineHandle {
             title: title.into(),
             commands,
             reply,
+            origin: invocation::current(),
         });
         rx
     }
 
     fn send_command(&self, id: &str, params: Params, images: Option<bool>) -> Receiver<Reply> {
         let (reply, rx) = mpsc::channel();
-        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone(), images };
+        // Only `invoke_tl` turns images off, so such a command is tl unless an outer caller said otherwise.
+        let origin = invocation::current().or_else(|| (images == Some(false)).then_some(Origin::Tl));
+        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone(), images, origin };
         // If the thread is gone the send fails and `rx` reports closed to the caller.
         let _ = self.tx.send(Msg::Run(cmd));
         rx
@@ -564,13 +571,14 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Run(cmd) => {
-                let Command { id, params, reply, resume, images } = cmd;
+                let Command { id, params, reply, resume, images, origin } = cmd;
                 let saved_images = engine.route_image.enabled;
                 if let Some(on) = images {
                     engine.route_image.enabled = on;
                 }
                 engine.set_defer_ok(true);
-                let out = match catch_unwind(AssertUnwindSafe(|| engine.invoke(&id, params))) {
+                let run = || invocation::with_carried(origin, || engine.invoke(&id, params));
+                let out = match catch_unwind(AssertUnwindSafe(run)) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command '{id}' failed: {}", panic_text(&*p))),
                 };
@@ -608,6 +616,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 title,
                 commands,
                 reply,
+                origin,
             } => {
                 let mark = engine.s_mut().ok().map(|s| s.begin_scope());
                 let batch_finish = engine.dispatcher().map(|d| d.batch_guard());
@@ -615,7 +624,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 let mut failed = false;
                 for cmd in commands {
                     let r = match catch_unwind(AssertUnwindSafe(|| {
-                        engine.invoke(&cmd.id, cmd.params)
+                        invocation::with_carried(origin, || engine.invoke(&cmd.id, cmd.params))
                     })) {
                         Ok(r) => r,
                         Err(p) => Reply::error(format!(

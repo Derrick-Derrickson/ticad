@@ -25,6 +25,7 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-lib = { path = "../ticad-lib" }
 ticad-signal = { path = "../ticad-signal" }
 rayon = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 ticad-dsl = { path = "../ticad-dsl" }

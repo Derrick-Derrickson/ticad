@@ -83,6 +83,7 @@ pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
+pub mod invocation;
 pub mod journal_writer;
 pub mod library_compare;
 pub mod markers;

@@ -144,6 +144,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(file) = ticad_lib::UserLibraries::default_path() {
         reg.user_libraries().attach(file);
     }
+    if let Some(path) = crate::usage::UsageHandle::default_path() {
+        reg.usage().attach(path);
+    }
     reg
 }
 
@@ -320,6 +323,7 @@ pub(crate) fn build_registry_with_macro(
     crate::next_unrouted::register(&mut reg).expect("next unrouted command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
+    crate::usage::register(&mut reg).expect("usage data command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);

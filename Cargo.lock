@@ -3916,6 +3916,7 @@ dependencies = [
  "ticad-signal",
  "ticad-testkit",
  "toml",
+ "uuid",
 ]
 
 [[package]]
