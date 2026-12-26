@@ -38,6 +38,8 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
+    Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
@@ -310,10 +312,33 @@ const EXEMPT: &[(&str, &str)] = &[
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
 ];
 
+/// A stub analysis: `analysis.run` and `analysis.export` need one, and none ships yet.
+struct StubAnalysis;
+
+impl ticad_signal::analysis::Analysis for StubAnalysis {
+    fn id(&self) -> &'static str {
+        "stub"
+    }
+    fn params(&self) -> ticad_signal::analysis::Schema {
+        Vec::new()
+    }
+    fn run(
+        &self,
+        s: &ticad_core::Snapshot,
+        _: &ticad_signal::analysis::Params,
+        _: &ticad_core::jobs::JobCtx,
+    ) -> ticad_signal::analysis::AnalysisResult {
+        use ticad_signal::analysis::{AnalysisResult, Cell, Column, Row};
+        let rows = s.board.nets.iter().skip(1).map(|n| Row { cells: vec![Cell::Text(n.clone())], items: Vec::new() });
+        AnalysisResult { columns: vec![Column::new("net")], rows: rows.collect(), ..AnalysisResult::default() }
+    }
+}
+
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
     r.cursor_click().set_handler(|_| true);
+    r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
     // help.report_bug must not start a browser from a test.
     r.help().set_opener(|_| Ok(()));
     r.prefs()

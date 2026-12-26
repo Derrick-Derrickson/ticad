@@ -489,5 +489,7 @@ place.rooms_generate
 place.test_point
 edit.test_point
 lib.from_board
+analysis.export
+analysis.run
 help.report_bug
 help.version_info
