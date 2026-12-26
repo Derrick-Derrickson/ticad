@@ -3,10 +3,12 @@
 //! are never read or written here.
 
 pub mod history;
+mod job;
 pub mod journal;
 pub mod materials;
 mod pathvars;
 mod project;
+pub mod review_file;
 mod samples;
 mod settings;
 mod template;
@@ -15,6 +17,7 @@ mod vcs_git2;
 pub mod watch;
 
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
+pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, parse_job_param};
 pub use journal::{
     AutosaveHistoryPolicy, JOURNAL_MAGIC, Journal, JournalError, JournalFile, JournalFs,
     JournalHeader, RealJournalFs, RecordPayload, board_hash,
