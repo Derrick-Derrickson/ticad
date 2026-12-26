@@ -200,6 +200,17 @@ fn allegro_reader_reports_unsupported_version_clearly() {
 
     assert_eq!(read_board(b"(kicad_pcb (version 1))"), Err(AllegroError::NotAllegro));
     assert_eq!(read_board(b""), Err(AllegroError::NotAllegro));
+
+    // Over the size limit, either form is too large rather than corrupt. Only the pages
+    // written here are touched.
+    let mut large = vec![0u8; (1 << 30) + 1];
+    for head in [&b"A!"[..], &0x0014_0900u32.to_le_bytes()] {
+        large[..head.len()].copy_from_slice(head);
+        assert_eq!(read_board(&large), Err(AllegroError::TooLarge { bytes: large.len() }));
+    }
+    let m = message(&large);
+    assert!(m.contains("too large") && m.contains("1 GiB"), "{m}");
+    assert!(!m.contains("corrupt"), "{m}");
 }
 
 #[test]

@@ -31,6 +31,8 @@ pub enum AllegroError {
     Corrupt { offset: usize, what: String },
     /// A line of an extract does not parse.
     Extract { line: usize, what: String },
+    /// The file, of either form, is larger than the reader takes.
+    TooLarge { bytes: usize },
 }
 
 const EXPORT_HINT: &str = "export the board from Allegro as an ASCII extract (the extracta tool, \
@@ -66,6 +68,11 @@ impl fmt::Display for AllegroError {
             AllegroError::Extract { line, what } => {
                 write!(f, "Allegro extract line {line}: {what}")
             }
+            AllegroError::TooLarge { bytes } => write!(
+                f,
+                "Allegro board is too large: {bytes} bytes, and at most {MAX_FILE_BYTES} (1 GiB) \
+                 are read"
+            ),
         }
     }
 }
@@ -130,7 +137,7 @@ pub fn read_board(data: &[u8]) -> Result<AllegroBoard, AllegroError> {
     // The format first, so that a large board of an unsupported version is reported as such.
     let format = detect_format(data)?;
     if data.len() > MAX_FILE_BYTES {
-        return Err(AllegroError::Corrupt { offset: 0, what: "file is larger than 1 GiB".into() });
+        return Err(AllegroError::TooLarge { bytes: data.len() });
     }
     match format {
         SourceFormat::AsciiExtract => extract::read(data),
