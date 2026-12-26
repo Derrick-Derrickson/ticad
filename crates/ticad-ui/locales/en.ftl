@@ -1501,3 +1501,75 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+# Clean Up Tracks and Vias dialog (T3.015)
+dialog-cleanup-title = Clean Up Routing
+dialog-cleanup-scope-label = Scope:
+dialog-cleanup-scope-board = Entire Board
+dialog-cleanup-scope-net = Net
+dialog-cleanup-scope-net-class = Net Class
+dialog-cleanup-scope-layer = Layer
+dialog-cleanup-scope-selection = Selection
+dialog-cleanup-target-label = Target:
+dialog-cleanup-opt-single-layer-vias = Single-layer vias
+dialog-cleanup-opt-dangling-tracks = Dangling tracks
+dialog-cleanup-opt-tracks-inside-pads = Tracks inside pads
+dialog-cleanup-opt-duplicates = Duplicate and zero-length segments
+dialog-cleanup-opt-collinear = Merge collinear segments
+dialog-cleanup-opt-shorts = Shorting tracks
+dialog-cleanup-col-item = Item
+dialog-cleanup-col-reason = Reason
+dialog-cleanup-col-net = Net
+dialog-cleanup-col-layer = Layer
+dialog-cleanup-empty = No redundant tracks or vias found.
+dialog-cleanup-action = Clean Up
+dialog-cleanup-close = Close
+dialog-cleanup-count = { $count ->
+    [one] 1 item to clean up
+   *[other] { $count } items to clean up
+}
+dialog-cleanup-computing = Computing preview…
+dialog-cleanup-reason-single-layer-via = Single-layer via
+dialog-cleanup-reason-dangling-track = Dangling track
+dialog-cleanup-reason-track-inside-pad = Track inside pad
+dialog-cleanup-reason-duplicate-segment = Duplicate segment
+dialog-cleanup-reason-zero-length-segment = Zero-length segment
+dialog-cleanup-reason-collinear-merge = Collinear merge
+dialog-cleanup-reason-shorting-nets = Shorting nets
+dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 })
+dialog-cleanup-item-via = Via at ({ $x }, { $y })
+
+## Import Board dialog and report (T4.084)
+cmd-import-board-title = Import Board…
+dialog-import-board-title = Import Board
+import-file-label = File to import:
+import-read-layers = Read Layers
+import-reading = Reading the file…
+import-read-failed = The file could not be read.
+import-format = Format: { $format }
+import-filter-label = Filter layers
+import-column-foreign = Foreign Layer
+import-column-objects = Objects
+import-column-native = Native Layer
+import-native-for = Native layer for { $layer }: { $native }
+import-drop-layer = Drop layer
+import-no-layers = No layers to map in this file.
+import-mapping-loaded = Applied the saved layer mapping.
+import-mapping-partial = Applied the saved layer mapping. Ignored entries that match no layer: { $count }.
+import-mapping-saved = Saved the layer mapping to { $file }
+import-replaces-unsaved = Importing replaces the open board and its unsaved changes.
+import-save-mapping = Save Mapping
+import-confirm = Import
+import-cancel = Cancel
+panel-import-report = Import Report
+import-report-clean = Nothing was dropped or approximated.
+import-report-empty = No import report. Run Import Board to make one.
+import-report-kind = Kind
+import-report-item = Item
+import-report-location = Location
+import-report-reason = Reason
+import-report-summary = Imported objects: { $objects }. Imported rules: { $rules }. Dropped or approximated: { $losses }.
+import-kind-dropped-object = Dropped object
+import-kind-approximated-object = Approximated object
+import-kind-dropped-rule = Dropped rule
+import-kind-approximated-rule = Approximated rule

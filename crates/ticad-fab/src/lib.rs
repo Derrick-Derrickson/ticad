@@ -26,6 +26,7 @@ pub mod plugin_export;
 pub mod presets;
 pub mod raster_stage;
 pub mod report;
+pub mod stencil;
 pub mod variant;
 
 pub use drill::excellon::{excellon, excellon_with_allowance, excellon_with_origin};
