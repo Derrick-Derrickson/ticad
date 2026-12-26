@@ -141,6 +141,9 @@ pub fn registry_from_environment() -> Registry {
     if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
         let _ = reg.query_store().attach_user_dir(dir);
     }
+    if let Some(dir) = crate::tour::TourHandle::default_state_dir() {
+        reg.tour().attach(&dir);
+    }
     if let Some(file) = ticad_lib::UserLibraries::default_path() {
         reg.user_libraries().attach(file);
     }
@@ -150,22 +153,28 @@ pub fn registry_from_environment() -> Registry {
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
-    build_registry_with_macro(plugins, project, None)
+    build_registry_with_macro(plugins, project, None, None)
 }
 
-/// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] across
-/// `plugin.reload` so active macro recordings are not dropped.
+/// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] and
+/// [`crate::tour::TourHandle`] across `plugin.reload`, so that active macro recordings and the
+/// first-run tour are not dropped.
 pub(crate) fn build_registry_with_macro(
     plugins: &Arc<script::PluginState>,
     project: Option<&Path>,
     macro_rec: Option<crate::macro_rec::MacroHandle>,
+    tour: Option<crate::tour::TourHandle>,
 ) -> Registry {
     let mut reg = Registry::new();
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
+    if let Some(handle) = tour {
+        reg.set_tour(handle);
+    }
     analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
+    crate::tour::register(&mut reg).expect("tour command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");

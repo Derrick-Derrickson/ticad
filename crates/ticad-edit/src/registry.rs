@@ -32,6 +32,7 @@ use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::tools::place::PlaceAttachHandle;
 use crate::tools::steps::ToolBackHandle;
+use crate::tour::TourHandle;
 use crate::units::UnitsHandle;
 use crate::view_zoom::ViewHandle;
 use crate::vis_presets::VisPresetsHandle;
@@ -177,6 +178,7 @@ pub struct Registry {
     language: LanguageHandle,
     vis_presets: VisPresetsHandle,
     workspace: WorkspaceHandle,
+    tour: TourHandle,
     documents: DocumentsHandle,
     generation: u64,
     view: ViewHandle,
@@ -228,6 +230,7 @@ impl Default for Registry {
             language: LanguageHandle::default(),
             vis_presets: VisPresetsHandle::default(),
             workspace: WorkspaceHandle::default(),
+            tour: TourHandle::default(),
             documents: DocumentsHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
@@ -347,6 +350,11 @@ impl Registry {
     /// The workspace handle; clone into handlers that show panels or reset the layout.
     pub fn workspace(&self) -> WorkspaceHandle {
         self.workspace.clone()
+    }
+
+    /// The first-run tour; clone into `help.*` handlers and the tour overlay.
+    pub fn tour(&self) -> TourHandle {
+        self.tour.clone()
     }
 
     /// The document manager handle; clone into handlers that close or switch open boards.
@@ -486,6 +494,11 @@ impl Registry {
 
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
+    }
+
+    /// Keep the tour of an earlier registry; call before the `help.*` commands are registered.
+    pub(crate) fn set_tour(&mut self, handle: TourHandle) {
+        self.tour = handle;
     }
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
