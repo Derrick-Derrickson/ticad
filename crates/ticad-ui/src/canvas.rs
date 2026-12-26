@@ -103,7 +103,7 @@ impl CanvasRenderer {
         view: Option<&View>,
         composite: Option<&CompositeParams>,
         appearance_rev: u64,
-        snap_rev: Option<u64>,
+        scene_rev: Option<u64>,
         px: Option<(u32, u32)>,
         view_changed: bool,
     ) -> bool {
@@ -147,7 +147,7 @@ impl CanvasRenderer {
         let params = composite
             .cloned()
             .unwrap_or_else(|| CompositeParams::from_view(&v));
-        let key = ViewKey::new(snap_rev.unwrap_or(0), appearance_rev, &v, &params);
+        let key = ViewKey::new(scene_rev.unwrap_or(0), appearance_rev, &v, &params);
         let state_changed = self.last_view.as_ref() != Some(&key);
 
         if self.layer_cache.cached_layer_count() == 0 {
@@ -161,9 +161,16 @@ impl CanvasRenderer {
             self.rerender_pending = true;
             dirty = true;
         } else if self.rerender_pending || state_changed {
-            self.last_stats = self.layer_cache.draw(gpu, scene, &v, &params, target);
-            self.rerender_pending = false;
-            self.last_view = Some(key);
+            let (stats, remaining) =
+                self.layer_cache
+                    .draw_budgeted(gpu, scene, &v, &params, target, 2);
+            self.last_stats = stats;
+            if remaining == 0 {
+                self.rerender_pending = false;
+                self.last_view = Some(key);
+            } else {
+                self.rerender_pending = true;
+            }
             dirty = true;
         }
 
@@ -199,14 +206,19 @@ pub(crate) fn canvas_ui(
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(16));
     }
-    let board_bbox = state
-        .snapshot
-        .as_ref()
-        .map(|s| s.board.bbox())
-        .unwrap_or(ticad_model::units::Rect {
+    let t_snap_bbox = std::time::Instant::now();
+    let board_bbox = if !state.fitted || state.scrollbars {
+        state.board_bbox()
+    } else {
+        ticad_model::units::Rect {
             min: Point::ZERO,
             max: Point::ZERO,
-        });
+        }
+    };
+    state.frame_phases.snapshot_access_ns = state
+        .frame_phases
+        .snapshot_access_ns
+        .saturating_add(t_snap_bbox.elapsed().as_nanos() as u64);
     let rect = if state.scrollbars {
         scrollbars::ScrollbarLayout::compute(outer_rect, &state.editor.view, board_bbox)
             .canvas_rect
@@ -275,6 +287,7 @@ pub(crate) fn canvas_ui(
     });
 
     // Dispatch pointer and wheel events through input router with press-time state (UIG-140).
+    let t_ev = std::time::Instant::now();
     let mut gesture_changed = crate::input::dispatch_canvas_pointer_and_wheel(
         ui,
         &response,
@@ -312,7 +325,12 @@ pub(crate) fn canvas_ui(
         state.record_view_gesture();
         view_changed = true;
     }
+    state.frame_phases.event_handling_ns = state
+        .frame_phases
+        .event_handling_ns
+        .saturating_add(t_ev.elapsed().as_nanos() as u64);
 
+    let t_snap_view = std::time::Instant::now();
     let (appearance, canvas_theme) = state.appearance_and_theme();
     let palette = canvas_overlay_palette(&canvas_theme);
     let appearance_rev = appearance.revision();
@@ -355,6 +373,10 @@ pub(crate) fn canvas_ui(
         composite_for_draw = Some(mapped.composite.clone());
         view
     });
+    state.frame_phases.snapshot_access_ns = state
+        .frame_phases
+        .snapshot_access_ns
+        .saturating_add(t_snap_view.elapsed().as_nanos() as u64);
 
     if let Some((id, size)) = canvas_tex
         && size == px
@@ -369,6 +391,7 @@ pub(crate) fn canvas_ui(
     }
 
     // Overlay pass on top of the board image.
+    let t_ovl = std::time::Instant::now();
     let crosshair_active = state.editor.cursor().is_some()
         && (state.cursor_settings.get().always_visible || state.editor.operation_in_progress());
     if crosshair_active && !pan_drag_active && ui.rect_contains_pointer(rect) {
@@ -386,7 +409,8 @@ pub(crate) fn canvas_ui(
             .cursor_readout
             .set_canvas_scale(state.scale.effective_canvas_scale());
         let now = std::time::Instant::now();
-        let hover_settings = state.hover_settings.get();
+        let mut hover_settings = state.hover_settings.get();
+        hover_settings.card_enabled &= !state.hover_card_suppressed;
         let pointer_on_canvas = ui.rect_contains_pointer(rect) && !pan_drag_active;
         let pointer_board = if pointer_on_canvas {
             state.editor.cursor().map(|c| c.raw)
@@ -429,6 +453,7 @@ pub(crate) fn canvas_ui(
         );
         let mut assembled = state.overlays.assemble(snap, &state.editor, v);
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
+        pick_menu::outline_footprints(&snap.board, &state.reuse_highlight, &mut assembled);
         if !assembled.is_empty() {
             let painter = ui.painter().with_clip_rect(rect);
             paint_overlay_list(
@@ -442,18 +467,21 @@ pub(crate) fn canvas_ui(
                 &palette,
             );
         }
-        state.hover_tracker.with_lock(|tr| {
-            crate::overlays::hover::show_hover_card(
-                ui.ctx(),
-                rect,
-                tr,
-                snap,
-                display_unit,
-                hover_settings,
-                &state.ui_tokens,
-                now,
-            );
-        });
+        // The card waits for a still pointer, which is how it rests while a menu is open.
+        if !state.context_menu_open && !state.pick_menu.is_open() {
+            state.hover_tracker.with_lock(|tr| {
+                crate::overlays::hover::show_hover_card(
+                    ui.ctx(),
+                    rect,
+                    tr,
+                    snap,
+                    display_unit,
+                    hover_settings,
+                    &state.ui_tokens,
+                    now,
+                );
+            });
+        }
     } else {
         state.hover_tracker.with_lock(|tr| tr.clear());
         state.status.hover_info = None;
@@ -466,6 +494,10 @@ pub(crate) fn canvas_ui(
     if let Some(slot) = overlay_slot {
         slot(ui.painter(), rect, ppp, state);
     }
+    state.frame_phases.overlay_build_ns = state
+        .frame_phases
+        .overlay_build_ns
+        .saturating_add(t_ovl.elapsed().as_nanos() as u64);
 
     if state.gesture_recorder.is_active() {
         let pts: Vec<egui::Pos2> = state

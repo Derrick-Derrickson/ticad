@@ -212,3 +212,54 @@ trend drc           0.085 -> 0.113 (+0.029) [0.085, 0.093, 0.095, 0.096, 0.113]
 trend zone_fill     0.008 -> 0.032 (+0.023) [0.008, 0.015, 0.015, 0.022, 0.032]
 trend connectivity  0.212 -> 0.096 (-0.117) [0.212, 0.056, 0.089, 0.086, 0.096]
 trend fab_output    0.073 -> 0.082 (+0.009) [0.073, 0.076, 0.068, 0.071, 0.082]
+
+== T3.197 (connectivity serial fraction trend; measured 2026-12-24, same machine and limits)
+`scripts/scale_check.sh` with the release binary of branch plan/T3.197 (at e90f2057; ticad-conn,
+ticad-geom, ticad-model and Cargo.lock are unchanged from there to 0eccdd50), exit 0, identity
+`same` in every row. The connectivity trend is under the +0.03 flag:
+  stage 2 gate (T3.197 task text)  0.041 -> 0.091 (+0.050)
+  this report, AFTER above         0.032 -> 0.085 (+0.053)
+  T3.197                           0.050 -> 0.057 (+0.008)
+The run rose by 0.033 in fab_output, which this task does not touch. Fresh runs on 2026-12-25 at
+0eccdd50 ended NOT MEASURED (the machine was never quiet). The report in full:
+load samples valid: 287 samples (0 over limit), max foreign cpu busy 6.4 per cent, max foreign run queue 2, max foreign gpu 0.0 per cent
+physical cores 6 (logical 12); workers pinned: one physical core each
+board refboard.kicad_pcb (timed)
+load 0.791 s (not bounded)
+index build 0.045 s (included in drc)
+speed-up bound applies at 6 threads (cores available 12)
+operation     threads   time (s)   speed-up  serial frac  identity
+drc                 1      4.299      1.00x            -  same
+zone_fill           1      7.544      1.00x            -  same
+connectivity        1      0.491      1.00x            -  same
+fab_output          1      1.710      1.00x            -  same
+drc                 2      2.240      1.92x        0.042  same
+zone_fill           2      3.812      1.98x        0.011  same
+connectivity        2      0.257      1.91x        0.050  same
+fab_output          2      0.866      1.97x        0.013  same
+drc                 3      1.620      2.65x        0.065  same
+zone_fill           3      2.599      2.90x        0.017  same
+connectivity        3      0.181      2.71x        0.053  same
+fab_output          3      0.604      2.83x        0.030  same
+drc                 4      1.289      3.34x        0.066  same
+zone_fill           4      1.979      3.81x        0.016  same
+connectivity        4      0.143      3.44x        0.055  same
+fab_output          4      0.482      3.55x        0.042  same
+drc                 5      1.072      4.01x        0.062  same
+zone_fill           5      1.642      4.60x        0.022  same
+connectivity        5      0.121      4.07x        0.057  same
+fab_output          5      0.412      4.15x        0.051  same
+drc                 6      0.957      4.49x        0.067  same
+zone_fill           6      1.415      5.33x        0.025  same
+connectivity        6      0.105      4.66x        0.057  same
+fab_output          6      0.351      4.87x        0.046  same
+serial fraction fitted over threads 1,2,3,4,5,6
+fit drc           0.063
+fit zone_fill     0.020
+fit connectivity  0.055
+fit fab_output    0.041
+serial fraction trend (2 to 6 threads, flag rise > 0.03)
+trend drc           0.042 -> 0.067 (+0.025) [0.042, 0.065, 0.066, 0.062, 0.067]
+trend zone_fill     0.011 -> 0.025 (+0.014) [0.011, 0.017, 0.016, 0.022, 0.025]
+trend connectivity  0.050 -> 0.057 (+0.008) [0.050, 0.053, 0.055, 0.057, 0.057]
+trend fab_output    0.013 -> 0.046 (+0.033) [0.013, 0.030, 0.042, 0.051, 0.046]  WARNING: rose by more than 0.03

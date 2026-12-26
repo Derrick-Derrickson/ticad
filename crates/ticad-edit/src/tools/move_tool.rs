@@ -1,12 +1,15 @@
 //! Interactive move tool: user-chosen anchor point, one-after-another (`edit.move_each`),
 //! push/avoid background resolution, and optimal-position vector (T2.549, REQ_BRD_088,
-//! REQ_BRD_090, REQ_BRD_107, ARCH_PLACE_001, ARCH_UI_006).
+//! REQ_BRD_090, REQ_BRD_107, ARCH_PLACE_001, ARCH_UI_006). The preview job runs in the
+//! interactive class and also highlights courtyard overlaps ([`crate::tools::move_collision`],
+//! T3.061, REQ_BRD_202).
 
 use crate::appearance::AppearanceHandle;
 use crate::params::{ParamSpec, ParamType};
 use crate::pick::{pick, Filter};
 use crate::selection::Selection;
 use crate::snap::{SnapContext, Snapper};
+use crate::tools::move_collision::{self, Collisions, PlacementQuery};
 use crate::tool::{
     Input, Key, Modifiers, MouseButton, Overlay, OverlayColor, OverlayPrimitive, Schema, Tool,
     ToolCommand, ToolStep,
@@ -14,12 +17,13 @@ use crate::tool::{
 use crate::units::{DisplayUnits, UnitsHandle};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
+use ticad_core::jobs::{JobClass, Jobs};
 use ticad_core::{Op, Snapshot};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::courtyard;
-use ticad_engine::place_modes::{courtyard_hits, parse_place_mode, resolve_move, PlaceMode};
+use ticad_engine::place_modes::{parse_place_mode, resolve_move, PlaceMode};
 use ticad_geom::ItemIndex;
 use ticad_model::item::Item;
 use ticad_model::read::translate_graphic;
@@ -35,9 +39,10 @@ pub const DEFAULT_MAX_CENTROID_SAMPLES: usize = 512;
 const DEFAULT_PICK_RADIUS_NM: Nm = 500_000;
 const DEFAULT_DRAG_THRESHOLD_NM: Nm = 100_000;
 
+static NEXT_JOB_KEY: AtomicU64 = AtomicU64::new(0);
+
 const OUTLINE_COLOR: OverlayColor = OverlayColor::rgba(255, 200, 80, 220);
 const COURTYARD_COLOR: OverlayColor = OverlayColor::rgba(140, 210, 255, 200);
-const ERROR_COLOR: OverlayColor = OverlayColor::rgba(235, 70, 70, 235);
 const VECTOR_COLOR: OverlayColor = OverlayColor::rgba(110, 240, 170, 230);
 const ANCHOR_COLOR: OverlayColor = OverlayColor::rgba(255, 240, 120, 240);
 const TEXT_COLOR: OverlayColor = OverlayColor::rgba(240, 240, 245, 240);
@@ -89,6 +94,10 @@ struct MoveSession {
     moved_footprints: Vec<MovedFootprintPreview>,
     non_footprint_uuids: Vec<String>,
     snapshot: Arc<Snapshot>,
+    /// Overlaps of the latest cursor position the background job answered.
+    collisions: Collisions,
+    /// Item index of `snapshot`, kept once built so no later job builds it again.
+    index: Arc<OnceLock<Arc<ItemIndex>>>,
 }
 
 #[derive(Clone)]
@@ -105,10 +114,12 @@ struct MoveJobResult {
     gen_id: u64,
     centroids: HashMap<String, Option<Point>>,
     moved_footprints: Vec<MovedFootprintPreview>,
+    collisions: Collisions,
 }
 
 struct PendingMoveJob {
-    handle: JoinHandle<()>,
+    /// The plain thread used without a job scheduler; a scheduled job has nothing to join.
+    handle: Option<JoinHandle<()>>,
     rx: Mutex<mpsc::Receiver<MoveJobResult>>,
 }
 
@@ -181,6 +192,10 @@ pub struct MoveTool {
     job_generation: Arc<AtomicU64>,
     pending_job: Option<PendingMoveJob>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    jobs: Option<Arc<Jobs>>,
+    /// Job key of this tool, so that only its own newer job supersedes an older one.
+    job_key: String,
+    queries: Vec<Arc<dyn PlacementQuery>>,
 }
 
 impl Default for MoveTool {
@@ -216,7 +231,16 @@ impl MoveTool {
             job_generation: Arc::new(AtomicU64::new(0)),
             pending_job: None,
             wake: None,
+            jobs: None,
+            job_key: format!("move.preview.{}", NEXT_JOB_KEY.fetch_add(1, Ordering::Relaxed)),
+            queries: move_collision::default_queries(),
         }
+    }
+
+    /// Add a bounded placement query whose hits are highlighted with the courtyard overlaps.
+    pub fn with_placement_query(mut self, query: Arc<dyn PlacementQuery>) -> Self {
+        self.queries.push(query);
+        self
     }
 
     pub fn with_snapper(mut self, snapper: Arc<Snapper>) -> Self {
@@ -398,6 +422,8 @@ impl MoveTool {
             moved_footprints,
             non_footprint_uuids,
             snapshot: snap_arc,
+            collisions: Collisions::default(),
+            index: Arc::default(),
         };
         self.phase = MovePhase::Moving(Box::new(session));
         self.schedule_preview_job();
@@ -465,16 +491,17 @@ impl MoveTool {
         let max_samples = self.max_centroid_samples;
         let gen_ref = self.job_generation.clone();
         let wake = self.wake.clone();
+        let base = session.snapshot.clone();
+        let index_cell = session.index.clone();
+        let queries = self.queries.clone();
         let (tx, rx) = mpsc::channel();
 
-        let handle = std::thread::spawn(move || {
-            if gen_ref.load(Ordering::Acquire) != gen_id {
+        let run = move |cancelled: &dyn Fn() -> bool| {
+            // A result for an older cursor position is dropped.
+            let stale = || cancelled() || gen_ref.load(Ordering::Acquire) != gen_id;
+            if stale() {
                 return;
             }
-            let index = working_snap
-                .stage(ticad_engine::pipeline::index::KEY)
-                .and_then(|v| v.clone().downcast::<ItemIndex>().ok())
-                .unwrap_or_else(|| Arc::new(ItemIndex::build(&working_snap.board)));
 
             let mut centroids = cached_centroids;
             let mut moved_footprints = placed_footprints;
@@ -498,7 +525,7 @@ impl MoveTool {
             }
 
             for uuid in &active_uuids {
-                if gen_ref.load(Ordering::Acquire) != gen_id {
+                if stale() {
                     return;
                 }
                 let Some(orig_fp) = working_snap
@@ -513,11 +540,6 @@ impl MoveTool {
                     .remove(uuid)
                     .unwrap_or_else(|| shift_footprint(orig_fp, delta));
                 let eff_delta = moved_fp.pos - orig_fp.pos;
-                let overlap = if mode == PlaceMode::Free {
-                    !courtyard_hits(&working_snap.board, &index, orig_fp, eff_delta).is_empty()
-                } else {
-                    false
-                };
                 let centroid = *centroids.entry(uuid.clone()).or_insert_with(|| {
                     compute_connection_centroid(&working_snap.board, uuid, max_samples)
                 });
@@ -530,7 +552,7 @@ impl MoveTool {
                         new_pos: moved_fp.pos,
                         delta: eff_delta,
                         footprint: moved_fp,
-                        courtyard_overlap: overlap,
+                        courtyard_overlap: false,
                         optimal_centroid: centroid,
                     },
                 );
@@ -561,18 +583,54 @@ impl MoveTool {
                 );
             }
 
-            if gen_ref.load(Ordering::Acquire) != gen_id {
+            // Courtyard overlaps of every footprint at its trial position, through the index of
+            // the unchanged board.
+            let index = index_cell.get().cloned().unwrap_or_else(|| {
+                let built = ticad_engine::pipeline::index::of(&base);
+                let _ = index_cell.set(built.clone());
+                built
+            });
+            let at_trial: Vec<&Footprint> = moved_footprints.iter().map(|p| &p.footprint).collect();
+            let collisions = move_collision::find(
+                &base.board,
+                &index,
+                &at_trial,
+                &active_uuids,
+                &queries,
+                delta,
+                &stale,
+            );
+            for preview in &mut moved_footprints {
+                preview.courtyard_overlap = collisions.involves(&preview.original_uuid);
+            }
+
+            if stale() {
                 return;
             }
             let _ = tx.send(MoveJobResult {
                 gen_id,
                 centroids,
                 moved_footprints,
+                collisions,
             });
             if let Some(w) = wake {
                 w();
             }
-        });
+        };
+
+        let handle = match &self.jobs {
+            Some(jobs) => {
+                // The result comes back on the channel, so the job handle is not kept.
+                drop(jobs.spawn_titled(
+                    JobClass::Interactive,
+                    self.job_key.clone(),
+                    "move.preview",
+                    move |ctx| run(&|| ctx.cancelled()),
+                ));
+                None
+            }
+            None => Some(std::thread::spawn(move || run(&|| false))),
+        };
 
         self.pending_job = Some(PendingMoveJob {
             handle,
@@ -581,8 +639,8 @@ impl MoveTool {
     }
 
     fn finish_pending_job(&mut self) {
-        if let Some(job) = self.pending_job.take() {
-            let _ = job.handle.join();
+        if let Some(handle) = self.pending_job.take().and_then(|job| job.handle) {
+            let _ = handle.join();
         }
     }
 
@@ -596,10 +654,8 @@ impl MoveTool {
                     if let Some(idx) = session.working_board.footprints.by_uuid(&prev_uuid) {
                         let orig_fp = session.working_board.footprints[idx].clone();
                         let moved_fp = shift_footprint(&orig_fp, delta);
-                        let index = ItemIndex::build(&session.working_board);
-                        let overlap =
-                            !courtyard_hits(&session.working_board, &index, &orig_fp, delta)
-                                .is_empty();
+                        // The next preview job asks again for the placed footprint.
+                        let overlap = session.collisions.involves(&orig_fp.uuid);
                         session.working_board.footprints.replace(idx, moved_fp.clone());
                         upsert_moved_preview(
                             &mut session.placed_footprints,
@@ -665,6 +721,7 @@ impl MoveTool {
                 session.current_anchor = next_anchor;
                 session.dragged = false;
                 session.click_place = true;
+                session.collisions = Collisions::default();
                 let (next_moved_fps, non_fps) =
                     build_initial_previews(&session.working_board, &[next_uuid], Point::ZERO);
                 let mut moved_fps = session.placed_footprints.clone();
@@ -973,18 +1030,26 @@ impl Tool for MoveTool {
             return false;
         };
         let mut latest: Option<MoveJobResult> = None;
+        let mut closed = false;
         if let Ok(rx) = job.rx.lock() {
-            while let Ok(res) = rx.try_recv() {
-                latest = Some(res);
+            loop {
+                match rx.try_recv() {
+                    Ok(res) => latest = Some(res),
+                    Err(e) => {
+                        closed = e == mpsc::TryRecvError::Disconnected;
+                        break;
+                    }
+                }
             }
         }
         let Some(res) = latest else {
+            // A job cancelled from the status bar ends without a result.
+            if closed {
+                self.finish_pending_job();
+            }
             return false;
         };
-        let finished = self.pending_job.take();
-        if let Some(j) = finished {
-            let _ = j.handle.join();
-        }
+        self.finish_pending_job();
         let current_gen = self.job_generation.load(Ordering::Acquire);
         if res.gen_id != current_gen {
             return false;
@@ -992,6 +1057,7 @@ impl Tool for MoveTool {
         if let MovePhase::Moving(session) = &mut self.phase {
             session.centroids = res.centroids;
             session.moved_footprints = res.moved_footprints;
+            session.collisions = res.collisions;
             self.sync_preview_cache();
             return true;
         }
@@ -1024,27 +1090,21 @@ impl Tool for MoveTool {
             }
             // New courtyard
             let crtyd = courtyard(&fp_prev.footprint);
-            if !crtyd.is_empty() {
-                if fp_prev.courtyard_overlap {
-                    ov.push(OverlayPrimitive::Rect {
-                        a: crtyd.min,
-                        b: crtyd.max,
-                        filled: false,
-                        color: ERROR_COLOR,
-                    });
-                    push_error_hatch(&mut ov, &crtyd);
-                } else {
-                    ov.push(OverlayPrimitive::DashedRect {
-                        a: crtyd.min,
-                        b: crtyd.max,
-                        color: COURTYARD_COLOR,
-                    });
-                }
+            if !crtyd.is_empty() && !fp_prev.courtyard_overlap {
+                ov.push(OverlayPrimitive::DashedRect {
+                    a: crtyd.min,
+                    b: crtyd.max,
+                    color: COURTYARD_COLOR,
+                });
             }
             // Optimal-position vector (dashed segments + arrowhead wings, UIG-045)
             if let Some(centroid) = fp_prev.optimal_centroid {
                 push_dashed_vector(&mut ov, fp_prev.new_pos, centroid);
             }
+        }
+        // Overlapping courtyards, the moved ones and the others, hatched (UIG-060).
+        if let MovePhase::Moving(session) = &self.phase {
+            session.collisions.draw(&mut ov, data.delta);
         }
         // Offset readout (UIG-060)
         let readout = format_delta(data.delta, self.units.get());
@@ -1067,15 +1127,15 @@ impl Tool for MoveTool {
             MovePhase::Idle => Some("Move: click or drag selection · A pick anchor · Esc exit".into()),
             MovePhase::PickAnchor { .. } => Some("Pick anchor point · Esc cancel".into()),
             MovePhase::Moving(s) => {
-                if self.move_each {
-                    Some(format!(
-                        "Place item {} of {} · Esc cancel",
-                        s.active_index + 1,
-                        s.uuids.len()
-                    ))
+                let step = if self.move_each {
+                    format!("Place item {} of {}", s.active_index + 1, s.uuids.len())
                 } else {
-                    Some("Move selection · Esc cancel".into())
-                }
+                    "Move selection".to_owned()
+                };
+                Some(match s.collisions.hint() {
+                    Some(overlap) => format!("{step} · {overlap} · Esc cancel"),
+                    None => format!("{step} · Esc cancel"),
+                })
             }
         }
     }
@@ -1102,6 +1162,10 @@ impl Tool for MoveTool {
 
     fn set_wake(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         self.wake = Some(wake);
+    }
+
+    fn set_jobs(&mut self, jobs: Arc<Jobs>) {
+        self.jobs = Some(jobs);
     }
 
     fn persist(&self) -> Option<crate::tool_state::ToolState> {
@@ -1189,6 +1253,8 @@ impl Tool for MoveTool {
             moved_footprints,
             non_footprint_uuids,
             snapshot: snap_arc,
+            collisions: Collisions::default(),
+            index: Arc::default(),
         };
         self.phase = MovePhase::Moving(Box::new(session));
         self.sync_preview_cache();
@@ -1204,40 +1270,6 @@ fn upsert_moved_preview(list: &mut Vec<MovedFootprintPreview>, item: MovedFootpr
         *existing = item;
     } else {
         list.push(item);
-    }
-}
-
-fn push_error_hatch(ov: &mut Overlay, rect: &Rect) {
-    const HATCH_STEP_NM: f64 = 600_000.0;
-    const MAX_HATCH_LINES: usize = 64;
-    let min_x = rect.min.x as f64;
-    let min_y = rect.min.y as f64;
-    let max_x = rect.max.x as f64;
-    let max_y = rect.max.y as f64;
-    let w = max_x - min_x;
-    let h = max_y - min_y;
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    let span = w + h;
-    let step = (span / MAX_HATCH_LINES as f64).max(HATCH_STEP_NM);
-    let mut d = step;
-    let mut count = 0usize;
-    while d < span && count < MAX_HATCH_LINES {
-        let x0 = (min_x + d - h).max(min_x);
-        let y0 = min_y + d - (x0 - min_x);
-        let x1 = (min_x + d).min(max_x);
-        let y1 = min_y + d - (x1 - min_x);
-        if (x0 - x1).abs() > 1.0 || (y0 - y1).abs() > 1.0 {
-            ov.push(OverlayPrimitive::Line {
-                a: Point::new(x0.round() as Nm, y0.round() as Nm),
-                b: Point::new(x1.round() as Nm, y1.round() as Nm),
-                width_nm: 0,
-                color: ERROR_COLOR,
-            });
-            count += 1;
-        }
-        d += step;
     }
 }
 

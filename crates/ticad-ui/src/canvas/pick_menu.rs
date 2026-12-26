@@ -866,6 +866,15 @@ fn action_button(
     ui.add(btn)
 }
 
+/// Outlines the footprints `uuids` as a hovered entry is (the mapping dialog's pair).
+pub(crate) fn outline_footprints(board: &Board, uuids: &[String], out: &mut OverlayList) {
+    for uuid in uuids {
+        if let Some(id) = board.footprints.by_uuid(uuid) {
+            emit_item_outline(board, ItemId::new(ItemKind::Footprint, id.0), OverlayToken::Hover.into(), out);
+        }
+    }
+}
+
 fn find_item_by_uuid(board: &Board, uuid: &str) -> Option<ItemId> {
     board
         .tracks
@@ -952,8 +961,7 @@ fn describe_item(
         Some(Item::Pad(p)) => {
             let fp_ref = board
                 .footprints
-                .iter()
-                .find(|fp| fp.pads.iter().any(|cand| cand.uuid == p.uuid))
+                .nth(id.index as usize)
                 .map(|fp| fp.reference.as_str())
                 .unwrap_or("");
             let n = net_name(board, p.net);

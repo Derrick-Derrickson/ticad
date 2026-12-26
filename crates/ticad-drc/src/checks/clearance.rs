@@ -1,13 +1,15 @@
 //! Copper clearance, shorts, hole-to-copper clearance, and crossing tracks (REQ_RUL_040, REQ_RUL_041).
 
 use ticad_geom::par::{one_task, par_items, tile_list, Cancelled, NoCtx, TaskCtx};
-use ticad_geom::prim::{gap, P};
+use ticad_geom::prim::gap;
 use ticad_geom::{CopperIndex, ItemRef, Prim};
 use ticad_model::*;
 
+use crate::broadphase_stage;
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{
-    anchor, fan, fan_some, fan_vecs, item_uuid, rules, sort_violations_in, DrcOptions, Resolver,
+    anchor, fan_vecs, item_uuid, rules, sort_violations_in, DrcOptions, Resolver,
     Violation, DRC_EPSILON, DRC_TILE,
 };
 
@@ -29,9 +31,10 @@ impl Check for CopperClearanceCheck {
 
     fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
         let opts = DrcOptions { region: scope, ..ctx.options.clone() };
-        let mut out = match ctx.gpu {
-            Some(bp) => copper_clearance_gpu(ctx.board, ctx.index, bp, &opts),
-            None => copper_clearance_in(ctx.board, ctx.index, &opts, DRC_TILE, ctx.task)?,
+        let mut out = match (ctx.dispatch, ctx.gpu) {
+            (Some(d), _) => broadphase_stage::copper_clearance_dispatch(ctx.board, ctx.index, d, &opts, ctx.task)?,
+            (None, Some(bp)) => copper_clearance_gpu(ctx.board, ctx.index, bp, &opts),
+            (None, None) => copper_clearance_in(ctx.board, ctx.index, &opts, DRC_TILE, ctx.task)?,
         };
         // KiCad reports an item pair once, not once per shared layer. The entry kept is the first in
         // the stable key order, so it does not depend on the order the tasks finished in.
@@ -53,7 +56,7 @@ pub fn register(reg: &mut Registry) {
     reg.register(CopperClearanceCheck);
 }
 
-fn subj(it: &ticad_geom::CopperItem) -> rules::Subject<'_> {
+pub(crate) fn subj(it: &ticad_geom::CopperItem) -> rules::Subject<'_> {
     ticad_rules::resolver::copper_subject(it)
 }
 
@@ -61,7 +64,7 @@ fn subj(it: &ticad_geom::CopperItem) -> rules::Subject<'_> {
 /// every item, fills included. A region run primes the non-fill items whose box reaches the region
 /// inflated by `max_clear` (the items it processes and their candidates); fills are left to the
 /// lookup, which then computes the same membership on demand. Only speed depends on this choice.
-fn prime(res: &mut Resolver, b: &Board, idx: &CopperIndex, opt: &DrcOptions, max_clear: Nm) {
+pub(crate) fn prime(res: &mut Resolver, b: &Board, idx: &CopperIndex, opt: &DrcOptions, max_clear: Nm) {
     let subs: Vec<rules::Subject<'_>> = idx
         .items
         .iter()
@@ -182,7 +185,7 @@ fn is_pad_connectable(b: &Board, item: &ticad_geom::CopperItem, net: ticad_model
     ticad_geom::net_tie::copper_item_connectable_from(b, item, net)
 }
 
-fn pair_excluded(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
+pub(crate) fn pair_excluded(b: &Board, it: &ticad_geom::CopperItem, jt: &ticad_geom::CopperItem) -> bool {
     if (jt.net == it.net && !it.net.is_none()) || it.has_net(jt.net) || jt.has_net(it.net) {
         return true;
     }
@@ -273,6 +276,10 @@ fn emit_pair_violation(
     } else {
         "clearance"
     };
+    // Alternates do not conflict, but their copper still shorts (REQ_BRD_200).
+    if matches!(kind, "clearance" | "hole_clearance") && items_of_alternates(b, it.item, jt.item) {
+        return;
+    }
     let rule = if crossing {
         "tracks crossing".to_owned()
     } else {
@@ -341,7 +348,7 @@ fn item_active_on(
 }
 
 /// Exact check of one item pair on shared layers (CPU, f64, full rule resolution).
-fn check_pair(
+pub(crate) fn check_pair(
     b: &Board,
     idx: &CopperIndex,
     res: &Resolver,
@@ -368,218 +375,20 @@ fn check_pair(
     }
 }
 
-/// Rule check for an item pair whose exact gap is already known.
-#[allow(clippy::too_many_arguments)]
-fn judge_pair(
-    b: &Board,
-    idx: &CopperIndex,
-    res: &Resolver,
-    conn: Option<&ticad_conn::Connectivity>,
-    i: u32,
-    j: u32,
-    g: f64,
-    out: &mut Vec<Violation>,
-) {
-    let (it, jt) = (&idx.items[i as usize], &idx.items[j as usize]);
-    if pair_excluded(b, it, jt) {
-        return;
-    }
-    let hole = it.hole_only || jt.hole_only;
-    for l in it.layers.intersect(jt.layers).iter() {
-        if !item_active_on(b, it, l, conn) || !item_active_on(b, jt, l, conn) {
-            continue;
-        }
-        let (req, level, custom_rule, sev) = layer_rule(b, res, it, jt, l, hole);
-        if sev != rules::Severity::Ignore {
-            emit_pair_violation(b, res, it, jt, l, hole, req, level, custom_rule, sev, g, out);
-        }
-    }
-}
-
-/// Copper clearance with the pair search on the GPU.
+/// Copper clearance with the pair search on the GPU of `bp`.
 ///
-/// Every primitive becomes capsules for the GPU (polygon and zone-fill edges as radius-0
-/// capsules, arcs as chords padded by their sagitta), so the GPU finds *all* candidate item
-/// pairs; the CPU confirms each candidate exactly (f64, full rule resolution). A cheap CPU
-/// containment pass catches items lying wholly inside another net's polygon or fill.
+/// The candidates are those of the broad-phase stage ([`CopperPairs`](broadphase_stage::CopperPairs))
+/// and every one is confirmed by the same exact check as on the CPU. Panics when the GPU pass
+/// fails; a caller with a CPU fallback runs the stage through a `Dispatch` instead.
 pub fn copper_clearance_gpu(
     b: &Board,
     idx: &CopperIndex,
     bp: &ticad_gpu::CapsuleBroadphase,
     opt: &DrcOptions,
 ) -> Vec<Violation> {
-    let tstart = std::time::Instant::now();
-    let mut res = Resolver::new_for_mode(b, opt.mode == crate::DrcMode::Online);
-    let max_clear = res.max_clearance(b);
-    prime(&mut res, b, idx, opt, max_clear);
-    let bb = b
-        .bbox()
-        .union(&idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)));
-    let (ox, oy) = (bb.min.x as f64, bb.min.y as f64);
-    let to = |p: P| [((p.x - ox) / 1e6) as f32, ((p.y - oy) / 1e6) as f32];
-    // Exact geometry behind each GPU capsule: a segment (a, b, r) or a reference to an arc prim.
-    #[derive(Clone, Copy)]
-    enum Exact {
-        Seg(P, P, f64),
-        Arc(u32, u32),
-    }
-    let mut caps = Vec::new();
-    let mut owner = Vec::new();
-    let mut exact = Vec::new();
-    let masks: Vec<(f32, u32, u32)> = fan(&idx.items, |it| res.gpu_masks(b, subj(it)));
-    for (i, it) in idx.items.iter().enumerate() {
-        if opt.region.is_some_and(|r| !r.intersects(&it.bbox)) {
-            continue;
-        }
-        let lm = it.layers.0;
-        let (base, ma, mb) = masks[i];
-        let mut push = |a: P, e: P, r: f64, ex: Exact| {
-            caps.push(ticad_gpu::GpuCap {
-                a: to(a),
-                b: to(e),
-                r: (r / 1e6) as f32,
-                net: it.net.0,
-                layers_lo: lm as u32,
-                layers_hi: (lm >> 32) as u32,
-                reach: base,
-                mask_a: ma,
-                mask_b: mb,
-                _pad: 0,
-            });
-            owner.push(i as u32);
-            exact.push(ex);
-        };
-        if let Some(f) = &it.fill {
-            for k in 0..f.pts.len() as u32 {
-                let (a, e) = f.edge(k);
-                push(a, e, 0.0, Exact::Seg(a, e, 0.0));
-            }
-            continue;
-        }
-        for (pi, p) in it.prims.iter().enumerate() {
-            match p {
-                Prim::Cap { a, b: e, r } => push(*a, *e, *r, Exact::Seg(*a, *e, *r)),
-                Prim::Poly { pts } => {
-                    for k in 0..pts.len() {
-                        let (a, e) = (pts[k], pts[(k + 1) % pts.len()]);
-                        push(a, e, 0.0, Exact::Seg(a, e, 0.0));
-                    }
-                }
-                Prim::Arc { w, .. } => {
-                    let a = p.arc_c().unwrap();
-                    // Chords with the sagitta added to the radius: a conservative cover.
-                    let n = ((a.sweep.abs() * a.r / 50_000.0).ceil() as usize).clamp(2, 256);
-                    let sag = a.r * (1.0 - (a.sweep.abs() / n as f64 / 2.0).cos());
-                    for k in 0..n {
-                        push(
-                            a.point(k as f64 / n as f64),
-                            a.point((k + 1) as f64 / n as f64),
-                            *w + sag,
-                            Exact::Arc(i as u32, pi as u32),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    let exact_prim = |e: Exact| -> Prim {
-        match e {
-            Exact::Seg(a, b, r) => Prim::Cap { a, b, r },
-            Exact::Arc(i, p) => idx.items[i as usize].prims[p as usize].clone(),
-        }
-    };
-    let prof = std::env::var("TICAD_PROF").is_ok();
-    if prof {
-        eprintln!("  build caps: {:?}", tstart.elapsed());
-    }
-    let t0 = std::time::Instant::now();
-    let margin = 0.002; // mm; covers f32 error, confirmed exactly on the CPU
-    bp.set_rules(&res.gpu_rule_mins());
-    let pairs = bp.pairs(&caps, (max_clear as f64 / 1e6) as f32 + margin);
-    if prof {
-        eprintln!(
-            "  gpu pairs: {} caps -> {} cap pairs in {:?}",
-            caps.len(),
-            pairs.len(),
-            t0.elapsed()
-        );
-    }
-    let t1 = std::time::Instant::now();
-    // Exact f64 distance for each candidate primitive pair; min per item pair.
-    let mut gaps: Vec<((u32, u32), f64)> = fan_some(&pairs, |&(a, c)| {
-        let (ia, ic) = (owner[a as usize], owner[c as usize]);
-        if ia == ic {
-            return None;
-        }
-        let g = gap(&exact_prim(exact[a as usize]), &exact_prim(exact[c as usize]));
-        Some(((ia.min(ic), ia.max(ic)), g))
-    });
-    gaps.sort_unstable_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
-    gaps.dedup_by_key(|x| x.0);
-    // Containment: an item entirely inside another net's fill or polygon has no nearby edges.
-    let indices: Vec<u32> = (0..idx.items.len() as u32).collect();
-    let contained: Vec<(u32, u32)> = fan_vecs(&indices, |&i| {
-        let it = &idx.items[i as usize];
-        let mut v = Vec::new();
-        if it.fill.is_some()
-            || it.prims.is_empty()
-            || opt.region.is_some_and(|r| !r.intersects(&it.bbox))
-        {
-            return v;
-        }
-        let probe = it.prims[0].anchor();
-        let pt = Point::new(probe.x as i64, probe.y as i64);
-        for l in it.layers.iter() {
-            for f in idx.fills_containing(l, probe) {
-                v.push((i.min(f), i.max(f)));
-            }
-            for j in idx.query_items(l, &Rect::from_points(pt, pt)) {
-                let jt = &idx.items[j as usize];
-                if j != i
-                    && jt
-                        .prims
-                        .iter()
-                        .any(|q| matches!(q, Prim::Poly { pts } if ticad_geom::prim::pt_in_poly(probe, pts)))
-                {
-                    v.push((i.min(j), i.max(j)));
-                }
-            }
-        }
-        v
-    });
-    // Containment means overlap (gap 0).
-    let mut map: std::collections::HashMap<(u32, u32), f64> = gaps.into_iter().collect();
-    for p in contained {
-        map.insert(p, 0.0);
-    }
-    if prof {
-        eprintln!(
-            "  exact pair gaps + containment: {} item pairs in {:?}",
-            map.len(),
-            t1.elapsed()
-        );
-    }
-    // A gap at or beyond the largest clearance anywhere can never violate (unless touching/crossing):
-    // skip rule work. Sorted by item pair: the HashMap order is random, the judged list must not be.
-    let mut pairs: Vec<((u32, u32), f64)> = map
-        .into_iter()
-        .filter(|(_, g)| *g < max_clear as f64 || *g <= 0.0)
-        .collect();
-    pairs.sort_unstable_by_key(|p| p.0);
-    if prof {
-        eprintln!("  {} pairs need rule resolution, {:?}", pairs.len(), t1.elapsed());
-    }
-    let conn = ticad_conn::any_unused_pad_removal(b).then(|| ticad_conn::compute(b, idx));
-    let t2 = std::time::Instant::now();
-    let out: Vec<Violation> = fan_vecs(&pairs, |&((i, j), g)| {
-        let mut v = Vec::new();
-        judge_pair(b, idx, &res, conn.as_ref(), i, j, g, &mut v);
-        v
-    });
-    if prof {
-        eprintln!("  judge: {:?}; total {:?}", t2.elapsed(), tstart.elapsed());
-    }
-    out
+    let stage = broadphase_stage::CopperPairs::new(b, idx, opt, &NoCtx).expect("no cancellation");
+    let pairs = stage.gpu_pairs(bp).unwrap_or_else(|e| panic!("{e}"));
+    stage.confirm(pairs).expect("no cancellation")
 }
 
 /// Hybrid: capsule-vs-capsule candidates from the GPU, everything involving polygons, arcs,
@@ -641,18 +450,15 @@ pub fn copper_clearance_gpu_caps(
     out
 }
 
-/// Checks every pair an item owns against the items it is near, for one item `i`.
-#[allow(clippy::too_many_arguments)]
-fn cpu_item(
-    b: &Board,
+/// Visits every item `j` that item `i` owns a pair with: the items near it on a shared layer and
+/// the fills around it. Each pair is visited from one of its two items only, and the order
+/// `(i, j)` is the order the pair is checked in.
+pub(crate) fn sweep_item(
     idx: &CopperIndex,
-    res: &Resolver,
-    conn: Option<&ticad_conn::Connectivity>,
     max_clear: Nm,
     opt: &DrcOptions,
-    skip_capsule_pairs: bool,
     i: u32,
-    v: &mut Vec<Violation>,
+    mut visit: impl FnMut(u32),
 ) {
     let it = &idx.items[i as usize];
     // In a region check, fills (whose boxes span the board) are reached from the other
@@ -660,16 +466,19 @@ fn cpu_item(
     if opt.region.is_some_and(|r| !r.intersects(&it.bbox) || it.fill.is_some()) {
         return;
     }
-    let cap_i = is_capsule_item(it);
     let mut cand = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for l in it.layers.iter() {
         cand.clear();
         idx.query(l, &it.bbox.inflate(max_clear + 1), &mut cand);
-        // Fills are indexed by their edges: an item lying wholly inside another net's
+        // Fills are indexed by their edges: an item (or fill) lying wholly inside another net's
         // fill has no nearby fill edge, so add the fills containing it explicitly.
-        if it.fill.is_none() && !it.prims.is_empty() {
-            for f in idx.fills_containing(l, it.prims[0].anchor()) {
+        let probe = match &it.fill {
+            Some(f) => f.pts.first().copied(),
+            None => it.prims.first().map(Prim::anchor),
+        };
+        if let Some(probe) = probe {
+            for f in idx.fills_containing(l, probe) {
                 cand.push((f, 0));
             }
         }
@@ -683,20 +492,14 @@ fn cpu_item(
             if j == i || (j < i && lower_checked) || !seen.insert(j) {
                 continue;
             }
-            if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
-                continue;
-            }
-            check_pair(b, idx, res, conn, i, j, v);
+            visit(j);
         }
     }
 }
 
-/// The pairwise CPU checks as (check, tile) tasks: each item is checked in the fixed-size tile
-/// that holds its box corner, tiles run through `par_tiles`, and their outputs are merged in tile
-/// order. Items with an empty box run as one more task. Every pair is still produced by exactly
-/// one item, as before, so the set of violations is the same at any tile size.
+/// Checks every pair an item owns against the items it is near, for one item `i`.
 #[allow(clippy::too_many_arguments)]
-fn cpu_pairs(
+fn cpu_item(
     b: &Board,
     idx: &CopperIndex,
     res: &Resolver,
@@ -704,9 +507,28 @@ fn cpu_pairs(
     max_clear: Nm,
     opt: &DrcOptions,
     skip_capsule_pairs: bool,
+    i: u32,
+    v: &mut Vec<Violation>,
+) {
+    let cap_i = is_capsule_item(&idx.items[i as usize]);
+    sweep_item(idx, max_clear, opt, i, |j| {
+        if skip_capsule_pairs && cap_i && is_capsule_item(&idx.items[j as usize]) {
+            return;
+        }
+        check_pair(b, idx, res, conn, i, j, v);
+    });
+}
+
+/// Runs `f` once for every item as (check, tile) tasks: each item runs in the fixed-size tile
+/// that holds its box corner, tiles run through `par_tiles`, and their outputs are merged in tile
+/// order. Items with an empty box run as one more task.
+pub(crate) fn per_owner<R: Send>(
+    idx: &CopperIndex,
+    opt: &DrcOptions,
     tile: Nm,
     ctx: &dyn TaskCtx,
-) -> Result<Vec<Violation>, Cancelled> {
+    f: impl Fn(u32, &mut Vec<R>) + Sync,
+) -> Result<Vec<R>, Cancelled> {
     let (region, by_tile, loose) = one_task(ctx, || {
         let region = match opt.region {
             None => idx.items.iter().fold(Rect::EMPTY, |r, it| r.union(&it.bbox)),
@@ -741,16 +563,33 @@ fn cpu_pairs(
     let per_tile = par_items(&chunks, ctx, |_, chunk, _| {
         let mut v = Vec::new();
         for &i in *chunk {
-            cpu_item(b, idx, res, conn, max_clear, opt, skip_capsule_pairs, i, &mut v);
+            f(i, &mut v);
         }
         v
     })?;
     let per_loose = par_items(&loose, ctx, |_, &i, _| {
         let mut v = Vec::new();
-        cpu_item(b, idx, res, conn, max_clear, opt, skip_capsule_pairs, i, &mut v);
+        f(i, &mut v);
         v
     })?;
     one_task(ctx, move || per_tile.into_iter().chain(per_loose).flatten().collect())
+}
+
+/// The pairwise CPU checks. Every pair is produced by exactly one item, so the set of violations
+/// is the same at any tile size.
+#[allow(clippy::too_many_arguments)]
+fn cpu_pairs(
+    b: &Board,
+    idx: &CopperIndex,
+    res: &Resolver,
+    conn: Option<&ticad_conn::Connectivity>,
+    max_clear: Nm,
+    opt: &DrcOptions,
+    skip_capsule_pairs: bool,
+    tile: Nm,
+    ctx: &dyn TaskCtx,
+) -> Result<Vec<Violation>, Cancelled> {
+    per_owner(idx, opt, tile, ctx, |i, v| cpu_item(b, idx, res, conn, max_clear, opt, skip_capsule_pairs, i, v))
 }
 
 pub fn copper_clearance(b: &Board, idx: &CopperIndex, opt: &DrcOptions) -> Vec<Violation> {

@@ -515,6 +515,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::guides::changed(orig_board, b) {
         let _ = ticad_model::guides::write(b, &mut root);
     }
+    if ticad_model::bundle::changed(orig_board, b) {
+        let _ = ticad_model::bundle::write(b, &mut root);
+    }
     if ticad_model::via_structure::changed(orig_board, b) {
         let _ = ticad_model::via_structure::write(b, &mut root);
     }
@@ -1033,12 +1036,12 @@ fn layer_names(set: LayerSet, copper: LayerSet) -> Vec<Sexpr> {
 
 const ZONE_TAIL: [&str; 2] = ["polygon", "filled_polygon"];
 
-/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area or
-/// a room with no flags still needs the node, or KiCad would fill it as copper. The keep-in and
+/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area,
+/// step-stencil zone or room with no flags still needs the node, or KiCad would fill it as copper. The keep-in and
 /// height marks themselves are stored on the board (see `ticad_model::area`).
 fn zone_flags(k: Option<&Keepout>, room: bool) -> Option<Keepout> {
-    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some() || room)
-        .map(|k| Keepout { keep_in: None, height: None, ..k.clone() })
+    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some() || k.stencil.is_some() || room)
+        .map(|k| Keepout { keep_in: None, height: None, stencil: None, ..k.clone() })
 }
 
 /// The zone node for `z`. With `loaded` (the node and the zone it was read as) only what changed
@@ -1107,7 +1110,19 @@ fn zone_node(b: &Board, nf: &NetFmtHandle, z: &Zone, loaded: Option<(&Sexpr, &Zo
     }
     patch_zone_fill(&mut n, z, o, b.zone_fill_styles.get(&z.uuid));
     if ch(&|o| o.teardrop != z.teardrop) {
-        let v = if z.teardrop { vec![l(vec![a("attr"), l(vec![a("teardrop"), l(vec![a("type"), a("padvia")])])])] } else { vec![] };
+        let v = if z.teardrop {
+            let td_type = b
+                .generated
+                .iter()
+                .find(|g| g.kind == "teardrop" && g.members.iter().any(|m| m == &z.uuid))
+                .and_then(|g| g.params.iter().find(|p| p.is("type")))
+                .and_then(|p| p.arg(0))
+                .and_then(Sexpr::as_str)
+                .unwrap_or("padvia");
+            vec![l(vec![a("attr"), l(vec![a("teardrop"), l(vec![a("type"), a(td_type)])])])]
+        } else {
+            vec![]
+        };
         put(&mut n, &["attr"], v, &ZONE_TAIL);
     }
     if ch(&|o| o.outline != z.outline) {

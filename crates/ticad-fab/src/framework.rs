@@ -326,6 +326,8 @@ impl Registry {
         r.register(crate::bom::BomGenerator).expect("unique built-in id");
         r.register(crate::assembly_html::AssemblyHtmlGenerator).expect("unique built-in id");
         r.register(crate::placement::PlacementGenerator).expect("unique built-in id");
+        r.register(crate::fixture::FixtureDrillGenerator).expect("unique built-in id");
+        r.register(crate::stencil::StencilGenerator).expect("unique built-in id");
         r
     }
 

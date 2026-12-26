@@ -109,11 +109,8 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
             }
             match (p.length("x"), p.length("y"), p.length("dx"), p.length("dy")) {
                 (Some(x), Some(y), None, None) => rp(e.route_to(to_mm(x), to_mm(y))),
-                (None, None, Some(dx), Some(dy)) => match e.route.as_ref() {
-                    Some(r) => {
-                        let h = r.head;
-                        rp(e.route_to_pt(Point::new(h.x + dx, h.y + dy)))
-                    }
+                (None, None, Some(dx), Some(dy)) => match e.route_head() {
+                    Some(h) => rp(e.route_to_pt(Point::new(h.x + dx, h.y + dy))),
                     None => Reply::error("no active route"),
                 },
                 _ => Reply::error("route.to needs x and y, dx and dy, pad, or at"),
@@ -184,20 +181,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ),
         Box::new(|e, p| rp(e.route_via_with_structure(opt(p, "layer"), opt(p, "structure")))),
     )?;
-    reg.register(
-        spec(
-            "route.auto",
-            "Auto-Route to Target",
-            "Auto-route from the head of the active route to a pad (\"R12.1\") or a point (\"x,y\") with a walkaround router (A*, vias allowed); every segment is verified by the exact rule checker.",
-            ">>",
-            "route_auto",
-            &[">>"],
-            vec![ParamSpec::required("target", ParamType::Text).doc("Target pad \"R12.1\" or point \"x,y\" in mm.")],
-            "Route/Auto-route to target",
-            "route.auto R12.1",
-        ),
-        Box::new(|e, p| rp(e.route_auto(p.str("target").unwrap()))),
-    )?;
+    crate::commands::route_scope::register_auto(reg)?;
     reg.register(
         spec(
             "route.variants",

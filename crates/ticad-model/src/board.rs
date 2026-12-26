@@ -375,6 +375,9 @@ pub struct Keepout {
     /// Height limits per board side: the zone is a height area (REQ_BRD_148). Stored on the
     /// board's `ticad:height_limit` property, see [`crate::area`].
     pub height: Option<crate::area::HeightLimit>,
+    /// Stencil thickness of a step-stencil zone (REQ_OUT_090). Stored on the board's
+    /// `ticad:stencil_step` property, see [`crate::area`].
+    pub stencil: Option<Nm>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -554,6 +557,8 @@ pub struct Board {
     pub grids: crate::grid::GridList,
     /// Named guide lines and snap/reference points (REQ_UI_060, REQ_UI_061, REQ_BRD_231).
     pub guides: crate::guides::GuideSet,
+    /// Routing bundles (REQ_RTE_055): planned channels for groups of nets, never fabricated.
+    pub bundles: Vec<crate::bundle::Bundle>,
     /// Named reusable via structures (T2.543, groundwork for REQ_RTE_115).
     pub via_structures: crate::via_structure::ViaStructureSet,
     /// Drawing sheet size (KiCad `(paper ...)`).

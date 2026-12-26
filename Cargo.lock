@@ -1295,6 +1295,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "git2"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "libgit2-sys",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1694,6 +1705,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 
 [[package]]
+name = "jiff"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+ "windows-link",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.9",
+]
+
+[[package]]
 name = "jni"
 version = "0.22.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1814,6 +1861,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libgit2-sys"
+version = "0.19.0+2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
+dependencies = [
+ "cc",
+ "libc",
+ "libz-sys",
+ "pkg-config",
+]
+
+[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1839,6 +1898,18 @@ dependencies = [
  "libc",
  "plain",
  "redox_syscall 0.9.5",
+]
+
+[[package]]
+name = "libz-sys"
+version = "1.1.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fee3f59f4321dab0c78d828942e7aa09d0bd8ad6e78a501977e6bf3d02938045"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -3658,11 +3729,13 @@ dependencies = [
  "rayon",
  "serde_json",
  "ticad-agent",
+ "ticad-api",
  "ticad-core",
  "ticad-drc",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
@@ -3672,6 +3745,21 @@ dependencies = [
  "ticad-testkit",
  "ticad-ui",
  "tokio",
+]
+
+[[package]]
+name = "ticad-3d"
+version = "0.3.0"
+dependencies = [
+ "cc",
+ "flate2",
+ "quick-xml",
+ "rayon",
+ "sha2",
+ "ticad-core",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
@@ -3697,6 +3785,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ticad-api"
+version = "0.3.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "serde_json",
+ "ticad-dsl",
+ "ticad-edit",
+ "ticad-engine",
+]
+
+[[package]]
 name = "ticad-bridge"
 version = "0.3.0"
 dependencies = [
@@ -3705,6 +3805,15 @@ dependencies = [
  "ticad-drc",
  "ticad-geom",
  "ticad-model",
+]
+
+[[package]]
+name = "ticad-collab"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-model",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3732,6 +3841,16 @@ dependencies = [
  "ticad-platform",
  "ticad-sexpr",
  "uuid",
+]
+
+[[package]]
+name = "ticad-doc"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-model",
+ "ticad-project",
+ "ticad-sexpr",
 ]
 
 [[package]]
@@ -3781,12 +3900,14 @@ dependencies = [
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
+ "ticad-plot",
  "ticad-project",
  "ticad-render",
  "ticad-route",
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
  "ticad-testkit",
  "toml",
 ]
@@ -3811,6 +3932,7 @@ dependencies = [
  "ticad-lib",
  "ticad-model",
  "ticad-platform",
+ "ticad-plot",
  "ticad-project",
  "ticad-render",
  "ticad-route",
@@ -3830,6 +3952,8 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
@@ -3839,6 +3963,16 @@ dependencies = [
  "tiny-skia",
  "toml",
  "toml_edit 0.22.27",
+]
+
+[[package]]
+name = "ticad-fetch"
+version = "0.3.0"
+dependencies = [
+ "ticad-core",
+ "ticad-fetch",
+ "ticad-platform",
+ "ureq",
 ]
 
 [[package]]
@@ -3884,6 +4018,7 @@ name = "ticad-lib"
 version = "0.3.0"
 dependencies = [
  "rayon",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-model",
@@ -3941,6 +4076,22 @@ name = "ticad-platform"
 version = "0.3.0"
 dependencies = [
  "libc",
+ "trash",
+]
+
+[[package]]
+name = "ticad-plot"
+version = "0.3.0"
+dependencies = [
+ "rayon",
+ "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
+ "ticad-fab",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
+ "toml",
 ]
 
 [[package]]
@@ -3948,12 +4099,17 @@ name = "ticad-project"
 version = "0.3.0"
 dependencies = [
  "flate2",
+ "git2",
+ "serde",
  "serde_json",
  "sha2",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-model",
  "ticad-platform",
  "ticad-sexpr",
  "toml",
+ "toml_edit 0.22.27",
  "uuid",
 ]
 
@@ -4032,12 +4188,14 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde_json",
  "ticad-conn",
  "ticad-core",
  "ticad-geom",
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",
+ "toml",
 ]
 
 [[package]]
@@ -4059,6 +4217,7 @@ dependencies = [
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
 ]
 
 [[package]]
@@ -4081,6 +4240,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-geom",
+ "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
@@ -4347,6 +4507,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "trash"
+version = "5.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9e1720ba5e47e99caccf9c4ffa27fff6721ef3739be724bca9f1cff22e6a4e79"
+dependencies = [
+ "jiff",
+ "libc",
+ "log",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+ "urlencoding",
+ "windows",
+]
+
+[[package]]
 name = "tree_magic_mini"
 version = "3.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4503,6 +4678,12 @@ dependencies = [
  "serde_core",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vello_common"

@@ -11,6 +11,7 @@ use ticad_model::{Board, LayerId, LayerSet, NetId, Nm, PadKind, Point, Rect};
 use ticad_rules::resolver::copper_subject;
 use ticad_rules::{Resolver, Severity, Subject};
 
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation, DRC_EPSILON};
 
@@ -178,7 +179,7 @@ pub fn hole_to_hole_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation>, C
                 if hs[j].1.x - hs[i].1.x > 2.0 * maxr + req.max(0.0) {
                     break;
                 }
-                if via_dielectric_disjoint(b, &stack, hs[i].0, hs[j].0) {
+                if via_dielectric_disjoint(b, &stack, hs[i].0, hs[j].0) || items_of_alternates(b, hs[i].0, hs[j].0) {
                     continue;
                 }
                 let cj = P::new((hs[j].1.x + hs[j].2.x) * 0.5, (hs[j].1.y + hs[j].2.y) * 0.5);
@@ -368,7 +369,7 @@ fn hole_clearance_in(b: &Board, idx: &CopperIndex, scope: Region, ctx: &dyn Task
                     if (jt.net == h.net && !h.net.is_none()) || jt.has_net(h.net) {
                         continue;
                     }
-                    if same_logical_pad(b, h.item, h.net, jt.item, jt.net) {
+                    if same_logical_pad(b, h.item, h.net, jt.item, jt.net) || items_of_alternates(b, h.item, jt.item) {
                         continue;
                     }
                     let (req, cr) = res.hole_clearance_rule(b, h_subj, true, copper_subject(jt), false, Some(l));

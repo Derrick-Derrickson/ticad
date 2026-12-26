@@ -69,6 +69,9 @@ pub struct CommandSpec {
     pub example: Option<String>,
     /// Declared read-only: the command makes no commit and never changes the board.
     pub read_only: bool,
+    /// Declared review: every commit it makes is of the review kind (`Session::apply_review`),
+    /// so it stays enabled on a read-only board.
+    pub review: bool,
     /// A long operation: the job system runs it off the calling thread with progress and cancel.
     pub long: bool,
     /// Declared to act on the current selection (or enter a pick phase when empty, UIG-057).
@@ -88,6 +91,29 @@ struct Entry {
     palette: crate::palette::PaletteEntry,
     handler: Handler,
     enabled: Option<Enabled>,
+}
+
+/// Commands not declared read-only that leave the board alone: they answer queries, write files
+/// or editor state, or (`edit.repeat`, `macro.play`, `script.run`) run edits that are refused one by one.
+/// They stay enabled on a read-only board. `board.new` and `import.board` are not here.
+const NOT_EDITS: &[&str] = &[
+    "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
+    "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
+    "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
+    "history.list", "macro.play", "route.arc_radius", "route.auto_layers", "route.options",
+    "rules.export", "script.run", "tool.back", "zone.list",
+];
+
+/// `Err` with the reason when the board is read-only and the command would edit it. This only
+/// reports: the session's commit layer is what refuses the edit.
+pub(crate) fn read_only_block(spec: &CommandSpec, engine: &Engine) -> Result<(), String> {
+    let Some(s) = engine.session.as_ref().filter(|s| s.read_only()) else { return Ok(()) };
+    let allowed = match spec.id.as_str() {
+        "edit.undo" => s.undo_allowed(),
+        "edit.redo" => s.redo_allowed(),
+        id => spec.read_only || spec.review || NOT_EDITS.contains(&id),
+    };
+    if allowed { Ok(()) } else { Err(ticad_core::READ_ONLY_REASON.into()) }
 }
 
 static NEXT_REGISTRY_GEN: AtomicU64 = AtomicU64::new(1);
@@ -160,6 +186,7 @@ pub struct Registry {
     select_slots: SelectionSlotsHandle,
     query_filter: QueryFilterHandle,
     query_store: QueryStoreHandle,
+    user_libraries: ticad_lib::UserLibraries,
     online_drc: OnlineDrcHandle,
     tool_back: ToolBackHandle,
     place_attach: PlaceAttachHandle,
@@ -175,6 +202,7 @@ pub struct Registry {
     net_report: NetReportHandle,
     violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
+    analysis: crate::commands::analysis::AnalysisHandle,
     console_echo: ConsoleEchoHandle,
 }
 
@@ -209,6 +237,7 @@ impl Default for Registry {
             select_slots: SelectionSlotsHandle::default(),
             query_filter,
             query_store: QueryStoreHandle::default(),
+            user_libraries: ticad_lib::UserLibraries::new(),
             online_drc: OnlineDrcHandle::default(),
             tool_back: ToolBackHandle::default(),
             place_attach: PlaceAttachHandle::default(),
@@ -224,6 +253,7 @@ impl Default for Registry {
             net_report: NetReportHandle::default(),
             violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
+            analysis: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
     }
@@ -354,6 +384,11 @@ impl Registry {
         self.query_store.clone()
     }
 
+    /// The user's favourite libraries and recently used footprints; clones share one store.
+    pub fn user_libraries(&self) -> ticad_lib::UserLibraries {
+        self.user_libraries.clone()
+    }
+
     /// The selection memory slots handle; clone the handle into handlers that store or recall slots.
     pub fn select_slots(&self) -> SelectionSlotsHandle {
         self.select_slots.clone()
@@ -444,6 +479,11 @@ impl Registry {
         self.next_unrouted.clone()
     }
 
+    /// The screening analyses and their latest results.
+    pub fn analysis(&self) -> crate::commands::analysis::AnalysisHandle {
+        self.analysis.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -524,6 +564,7 @@ impl Registry {
         if e.spec.id == "edit.repeat" && self.repeat.last().is_none() {
             return Err("nothing to repeat".into());
         }
+        read_only_block(&e.spec, engine)?;
         e.enabled.as_ref().map_or(Ok(()), |f| f(engine))
     }
 
@@ -575,7 +616,7 @@ impl Registry {
                 return Reply::error(m);
             }
         };
-        if let Some(Err(why)) = e.enabled.as_ref().map(|f| f(engine)) {
+        if let Err(why) = read_only_block(&e.spec, engine).and_then(|()| e.enabled.as_ref().map_or(Ok(()), |f| f(engine))) {
             let msg = format!("{}: not available: {why}", e.spec.id);
             self.console_echo.record(ConsoleEchoRecord {
                 command_id: e.spec.id.clone(),
@@ -650,6 +691,7 @@ impl Registry {
                 self.select_connected.clear();
                 self.select_slots.clear();
                 self.selection.clear();
+                self.analysis.clear_results();
             } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
                 self.repeat.record(&e.spec.id, &bound);
             }
