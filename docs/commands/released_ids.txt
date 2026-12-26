@@ -511,6 +511,7 @@ padstack.save
 padstack.delete
 padstack.list
 padstack.apply
+reuse.replicate_placement
 sim.set_port
 sim.set_source
 sim.set_sink
