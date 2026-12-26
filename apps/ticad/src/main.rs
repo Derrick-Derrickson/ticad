@@ -1,5 +1,6 @@
 //! ticad command-line entry point.
 
+mod crash;
 mod drc_cmd;
 mod import_cmd;
 
@@ -116,6 +117,7 @@ fn open(path: &str, recover: bool) -> Engine {
 }
 
 fn main() {
+    crash::install();
     ticad_platform::init_locale_time();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(n) = take_threads(&mut args) {
@@ -168,6 +170,8 @@ fn main() {
             }
             say!("{}", r.text);
         }
+        // Test hook, not in USAGE: crash on purpose (T5.010).
+        Some("debug") if args.get(1).map(String::as_str) == Some("crash") => crash::test_hook(&args[2..]),
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
