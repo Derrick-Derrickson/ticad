@@ -1132,6 +1132,7 @@ drc-check-text-height = Text Height
 drc-check-text-thickness = Text Thickness
 drc-check-text-on-edge-cuts = Text on Edge.Cuts
 drc-check-unresolved-variable = Unresolved Variable
+drc-check-testpoint-rules = Test Point Rules
 drc-check-footprint-net = Footprint Net
 drc-check-footprint-type-mismatch = Footprint Type Mismatch
 drc-check-lib-footprint-issues = Library Footprint Issues
