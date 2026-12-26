@@ -30,6 +30,7 @@ use ticad_rules::Severity;
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::courtyard::{courtyard_shape, Trial};
+use crate::variant_filter::alternates;
 use crate::{fan_vecs, Violation, DRC_EPSILON};
 
 /// A body is elongated (has a long axis) when its larger principal second moment exceeds its
@@ -187,7 +188,8 @@ fn pair_hit(board: &Board, matrix: &AssemblyMatrix, (i, bi): (usize, &Body), (j,
         return None;
     }
     let gap = body_gap(bi, bj);
-    if gap + DRC_EPSILON >= req.min as f64 {
+    // Alternates may share a location (REQ_BRD_200).
+    if gap + DRC_EPSILON >= req.min as f64 || alternates(board, i, j) {
         return None;
     }
     let pos = Point::new(((bi.centre.x + bj.centre.x) / 2.0).round() as Nm, ((bi.centre.y + bj.centre.y) / 2.0).round() as Nm);

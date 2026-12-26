@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ticad_edit::tool::Input;
 use ticad_engine::command::{Params, Value};
@@ -106,6 +106,7 @@ impl ScreenCatalogue {
             ("constraints", "Constraints"),
             ("design_status", "Design Status"),
             ("history", "History"),
+            ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
             ("nets", "Nets"),
@@ -130,6 +131,7 @@ impl ScreenCatalogue {
                     "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
+                    "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
@@ -246,6 +248,13 @@ impl ScreenCatalogue {
             title: "Board Setup",
             activate: |s| s.shell.board_setup.open(),
             deactivate: |s| s.shell.board_setup.close(),
+        });
+        entries.push(ScreenEntry {
+            id: "import_board",
+            kind: ScreenKind::Dialog,
+            title: "Import Board",
+            activate: |s| s.shell.import_board.open(&s.shell.state, None, None),
+            deactivate: |s| s.shell.import_board.close(),
         });
         entries.push(ScreenEntry {
             id: "drc_prefill",
@@ -519,11 +528,14 @@ pub fn send_pointer_button(shell: &mut HeadlessShell, pos: egui::Pos2, pressed: 
     );
 }
 
+/// The longest [`pump_idle`] waits for background work, far above what a loaded machine needs.
+const PUMP_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run idle frames until `pred` holds or [`PUMP_LIMIT`] has passed. The limit is wall-clock time:
+/// a count of polls gives up too early when a slow machine is still working on the answer.
 pub fn pump_idle(shell: &mut HeadlessShell, mut pred: impl FnMut(&HeadlessShell) -> bool) {
-    for _ in 0..80 {
-        if pred(shell) {
-            return;
-        }
+    let start = Instant::now();
+    while !pred(shell) && start.elapsed() < PUMP_LIMIT {
         let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
         if pred(shell) {
             return;
@@ -993,6 +1005,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "shortcuts" => ui!("dialogs/shortcuts.rs", "T5.068"),
         "toolbars" => ui!("dialogs/toolbars.rs", "T5.068"),
         "board_setup" => ui!("dialogs/board_setup.rs", "T5.069"),
+        "import_board" | "import_report" => ui!("dialogs/import_board.rs", "T5.070"),
         "netlist_changes" => ui!("panels/eco_review.rs", "T5.070"),
         "context.canvas.empty" | "context.canvas.pad" | "context.canvas.track"
         | "context.canvas.via" | "context.canvas.zone" | "context.panel"
@@ -1674,7 +1687,7 @@ fn settle(shell: &mut HeadlessShell) {
     let mut quiet = 0;
     for _ in 0..400 {
         let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if drew || shell.is_canvas_rerender_pending() {
+        if drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending() {
             quiet = 0;
         } else {
             quiet += 1;
@@ -1690,7 +1703,7 @@ fn settle(shell: &mut HeadlessShell) {
         .shell
         .state
         .hover_tracker
-        .with_lock(|t| t.last_move_at = std::time::Instant::now());
+        .with_lock(|t| t.last_move_at = Instant::now());
     for time in [1_000_000, 1_001_000] {
         set_time(time);
         shell.render_frame(Duration::from_millis(time));
@@ -1740,6 +1753,7 @@ pub fn capture(
     )?;
     shell.shell.register_default_panels();
     shell.egui_ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+    shell.shell.state.hover_card_suppressed = true;
     shell.set_scale_factor(factor);
     let mut params = Params::default();
     let name = match theme {

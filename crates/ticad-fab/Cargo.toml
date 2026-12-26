@@ -23,3 +23,5 @@ png = "0.18"
 ticad-model = { path = "../ticad-model" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-script = { path = "../ticad-script", features = ["python"] }
+ticad-edit = { path = "../ticad-edit" }
+ticad-engine = { path = "../ticad-engine" }

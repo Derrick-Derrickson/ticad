@@ -1,5 +1,6 @@
 //! Editing commands: the command registry (stable IDs, specs as plain data, typed parameters).
 
+pub use ticad_route::edit::cleanup;
 pub mod angle;
 pub mod appearance;
 pub mod appearance_cmds;
@@ -52,6 +53,7 @@ pub mod query_store;
 pub mod ratsnest_view;
 pub mod registry;
 pub mod repeat;
+pub mod review;
 pub mod rotation;
 pub mod route_status;
 pub mod select_all;
