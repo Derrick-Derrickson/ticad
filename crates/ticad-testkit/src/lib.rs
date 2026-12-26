@@ -520,6 +520,55 @@ fn json_args(params: &Params) -> Option<serde_json::Map<String, serde_json::Valu
     Some(m)
 }
 
+/// Two footprints of one board that can stand for a channel and its copy, for sweeping
+/// `reuse.replicate_routing`: the same library footprint, pads and side, with a net on a pad of
+/// each.
+pub struct ChannelTwins {
+    /// Reference of the source footprint.
+    pub source: String,
+    /// Reference of the target footprint.
+    pub target: String,
+    /// `object.add track` properties for a short new track at that pad of the source.
+    pub track: String,
+}
+
+/// The first such pair on `b`, if it has one.
+pub fn channel_twins(b: &ticad_model::board::Board) -> Option<ChannelTwins> {
+    let unique = |r: &str| b.footprints.iter().filter(|f| f.reference == r).count() == 1;
+    let numbers = |f: &ticad_model::board::Footprint| {
+        let mut v: Vec<String> = f.pads.iter().map(|p| p.number.clone()).collect();
+        v.sort();
+        v
+    };
+    let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+_-/".contains(c));
+    let mm = |n: i64| format!("{:.6}mm", n as f64 / 1e6);
+    for a in b.footprints.iter().filter(|f| !f.lib_id.is_empty() && unique(&f.reference)) {
+        for p in a.pads.iter().filter(|p| plain(b.net_name(p.net))) {
+            let target = b.footprints.iter().find(|f| {
+                f.uuid != a.uuid
+                    && f.lib_id == a.lib_id
+                    && f.layer == a.layer
+                    && unique(&f.reference)
+                    && numbers(f) == numbers(a)
+                    && f.pads.iter().any(|q| q.number == p.number && !q.net.is_none())
+            });
+            if let Some(target) = target {
+                let track = format!(
+                    "Start={} {} End={} {} Width=0.2mm Layer={} Net={}",
+                    mm(p.pos.x),
+                    mm(p.pos.y),
+                    mm(p.pos.x + 370_000),
+                    mm(p.pos.y),
+                    a.layer.name(),
+                    b.net_name(p.net)
+                );
+                return Some(ChannelTwins { source: a.reference.clone(), target: target.reference.clone(), track });
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::without_timings;
