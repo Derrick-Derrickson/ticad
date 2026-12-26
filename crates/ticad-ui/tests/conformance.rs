@@ -2672,6 +2672,7 @@ fn no_control_outside_its_container_in_qps() {
                     | "nets"
                     | "search"
                     | "unplaced"
+                    | "library_browser"
             );
 
             if let Some((cname, crect)) =

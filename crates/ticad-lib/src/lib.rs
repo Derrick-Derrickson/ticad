@@ -7,6 +7,7 @@ pub mod library;
 pub mod managed;
 pub mod ops;
 pub mod padstack_lib;
+pub mod param_filter;
 pub mod pretty;
 pub mod provider;
 pub mod recent;

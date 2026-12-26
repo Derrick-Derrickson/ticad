@@ -43,6 +43,7 @@ pub mod import;
 pub mod job;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_filter;
 pub mod lib_ops;
 pub mod lib_recent;
 pub mod lib_search;
@@ -168,6 +169,7 @@ pub(crate) fn build_registry_with_macro(
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
+    lib_filter::register(&mut reg).expect("library filter command");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
