@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod align;
+pub mod analysis;
 pub mod area;
 pub mod array;
 pub mod array_polar;
@@ -164,6 +165,7 @@ pub(crate) fn build_registry_with_macro(
     if let Some(handle) = tour {
         reg.set_tour(handle);
     }
+    analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
     crate::tour::register(&mut reg).expect("tour command family");
     file_history::register(&mut reg).expect("file history command family");
