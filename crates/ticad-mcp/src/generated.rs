@@ -140,14 +140,15 @@ pub fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params
 
 /// Whether the command can be answered from a snapshot: it is declared read-only and uses no
 /// state of the live engine beyond the board. `view.render` draws with the engine's GPU, scene and
-/// active route, `plugin.reload` replaces the engine's registry, and `netlist.plan` stores the
-/// planned ECO on the live engine for `netlist.apply`, so those stay on the commit thread.
-/// `project.files` reports unsaved changes, which a snapshot does not record.
+/// active route, `plugin.reload` replaces the engine's registry, `netlist.plan` stores the planned
+/// ECO on the live engine for `netlist.apply`, `project.files` reports unsaved changes and
+/// `git.status` warns about unsaved edits, neither of which a snapshot records, so those stay on the
+/// commit thread.
 fn answers_from_snapshot(spec: &CommandSpec) -> bool {
     spec.read_only
         && !matches!(
             spec.id.as_str(),
-            "view.render" | "plugin.reload" | "netlist.plan" | "project.files"
+            "view.render" | "plugin.reload" | "netlist.plan" | "project.files" | "git.status"
         )
 }
 
@@ -183,6 +184,10 @@ mod tests {
 
     #[test]
     fn netlist_plan_stays_on_commit_thread_despite_read_only() {
+        let mut status = CommandSpec::new("git.status", "Git Status");
+        status.read_only = true;
+        assert!(!answers_from_snapshot(&status));
+
         let mut plan = CommandSpec::new("netlist.plan", "Plan netlist ECO");
         plan.read_only = true;
         assert!(!answers_from_snapshot(&plan));
