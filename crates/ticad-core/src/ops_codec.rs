@@ -32,7 +32,7 @@ use ticad_model::numeric::LengthUnit;
 use ticad_model::pad::{FabProperty, MaskPaste, Pad, SideSetting};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::{
-    BackDrill, BackDrillCut, BackDrillStop, Face, IpcType, LayerExtra, LayerShape, Padstack,
+    BackDrill, BackDrillCut, BackDrillStop, Face, HoleSlot, IpcType, LayerExtra, LayerShape, Padstack, SlotShape,
     PadstackMode, PostMachining, PostMachiningMode, Protection, SideProtection, TestPoint,
     TestPointKind,
 };
@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 6;
+pub const CODEC_VERSION: u16 = 9;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -1412,6 +1412,7 @@ impl Codec for Keepout {
         self.footprints.encode(enc);
         self.keep_in.encode(enc);
         self.height.encode(enc);
+        self.stencil.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Keepout {
@@ -1422,6 +1423,7 @@ impl Codec for Keepout {
             footprints: bool::decode(dec)?,
             keep_in: Option::decode(dec)?,
             height: Option::decode(dec)?,
+            stencil: Option::decode(dec)?,
         })
     }
 }
@@ -1929,6 +1931,8 @@ impl Codec for Padstack {
         self.post_machining.encode(enc);
         self.protection.encode(enc);
         self.test_point.encode(enc);
+        self.library.encode(enc);
+        self.slot.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Padstack {
@@ -1940,6 +1944,32 @@ impl Codec for Padstack {
             post_machining: Vec::decode(dec)?,
             protection: Protection::decode(dec)?,
             test_point: Option::decode(dec)?,
+            library: String::decode(dec)?,
+            slot: Option::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for HoleSlot {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self.shape {
+            SlotShape::Oval => 0,
+            SlotShape::Rect => 1,
+        });
+        self.length.encode(enc);
+        self.width.encode(enc);
+        self.rotation.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(HoleSlot {
+            shape: match u8::decode(dec)? {
+                0 => SlotShape::Oval,
+                1 => SlotShape::Rect,
+                v => return Err(err(format!("invalid SlotShape {v}"))),
+            },
+            length: Nm::decode(dec)?,
+            width: Nm::decode(dec)?,
+            rotation: f64::decode(dec)?,
         })
     }
 }
@@ -3641,6 +3671,10 @@ mod tests {
         bytes[4] = 99;
         assert!(decode_ops(&bytes).is_err());
 
+        // Bytes of the layout before padstacks named their library and slot are not misread.
+        bytes[4] = 7;
+        assert_eq!(decode_ops(&bytes).unwrap_err().0, "unsupported ops_codec version 7");
+
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());
     }
@@ -3687,5 +3721,13 @@ mod tests {
         let encoded = encode_ops(&ops).unwrap();
         let decoded = decode_ops(&encoded).unwrap();
         assert_eq!(decoded, ops);
+    }
+
+    #[test]
+    fn ops_codec_round_trip_keeps_stencil_thickness() {
+        let keepout = Keepout { tracks: true, stencil: Some(80_000), ..Keepout::default() };
+        let mut enc = Encoder::new();
+        keepout.encode(&mut enc);
+        assert_eq!(Keepout::decode(&mut Decoder::new(&enc.buf)).unwrap(), keepout);
     }
 }

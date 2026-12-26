@@ -33,6 +33,7 @@ use ticad_model::{
 use crate::compose::LayerComposition;
 use crate::drill::spans::{group_by_span, SpanKind};
 use crate::drill::{BackDrillInfo, DrillSpan, DrillTable, HoleOrigin, HoleShape};
+use crate::drill_cbore::PostMachiningInfo;
 use crate::framework::{Settings, Snapshot};
 use crate::gerber::writer::{
     fab_conn, work_items, work_ops, MacroDef, MacroPrim, Op, Work,
@@ -171,10 +172,13 @@ pub struct FabDrillTool {
     pub plated: bool,
     pub shape: HoleShape,
     pub back_drill: Option<BackDrillInfo>,
+    /// Present for a counterbore or countersink. `finished_size` is then its diameter.
+    pub post_machining: Option<PostMachiningInfo>,
     pub hits: Vec<FabHole>,
 }
 
-/// Groups the tools that drill between one pair of copper layers.
+/// Groups the tools that drill between one pair of copper layers, or that machine one side of the
+/// board. A [`SpanKind::PostMachining`] span has the outer copper layer of its side at both ends.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FabDrillSpan {
     pub span: DrillSpan,
@@ -637,13 +641,13 @@ fn hole_attrs(b: &Board, map: &NetMap) -> Vec<(Point, HoleOrigin, FeatureAttrs)>
 fn drills(b: &Board, allowance: Nm, map: &NetMap) -> Vec<FabDrillSpan> {
     let table = DrillTable::from_board(b, allowance);
     let attrs = hole_attrs(b, map);
-    // A back-drill hit carries no order number, so it matches the parent hole by position.
+    // Back-drill and post-machining hits carry no order number, so each matches its hole by position.
     let mut by_place: BTreeMap<(Point, HoleOrigin), usize> = BTreeMap::new();
     for (i, (at, origin, _)) in attrs.iter().enumerate() {
         by_place.entry((*at, *origin)).or_insert(i);
     }
     let mut spans: Vec<FabDrillSpan> = Vec::new();
-    // Groups arrive in (span, back-drill) order, which keeps the output deterministic.
+    // Groups arrive in (post-machining, span, back-drill) order, which keeps the output deterministic.
     for group in group_by_span(b, &table) {
         let tools = group.tools.iter().map(|t| FabDrillTool {
             number: t.number,
@@ -653,6 +657,7 @@ fn drills(b: &Board, allowance: Nm, map: &NetMap) -> Vec<FabDrillSpan> {
             plated: t.plated,
             shape: t.shape,
             back_drill: t.back_drill.clone(),
+            post_machining: t.post_machining,
             hits: t
                 .hits
                 .iter()

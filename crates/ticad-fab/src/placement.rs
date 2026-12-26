@@ -117,6 +117,7 @@ pub enum PlacementColumn {
     Rot,
     Side,
     Fitted,
+    Type,
 }
 
 impl PlacementColumn {
@@ -131,8 +132,9 @@ impl PlacementColumn {
             "rot" | "rotation" => Ok(Self::Rot),
             "side" | "layer" => Ok(Self::Side),
             "fitted" => Ok(Self::Fitted),
+            "type" => Ok(Self::Type),
             other => Err(format!(
-                "unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, or fitted)"
+                "unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, fitted, or type)"
             )),
         }
     }
@@ -148,6 +150,7 @@ impl PlacementColumn {
             Self::Rot => "Rot",
             Self::Side => "Side",
             Self::Fitted => "Fitted",
+            Self::Type => "Type",
         }
     }
 
@@ -415,6 +418,7 @@ fn cell_value(
                 "no".to_owned()
             }
         }
+        PlacementColumn::Type => crate::outputs::footprint_type_label(f, None),
     }
 }
 

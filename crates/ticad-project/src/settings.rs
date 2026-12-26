@@ -95,6 +95,9 @@ pub struct Settings {
     pub dim_defaults: ProDimDefaults,
     /// Automatic refill of affected zones on commit (`board.design_settings.auto_refill`, REQ_RTE_143).
     pub auto_refill: bool,
+    /// Teardrops are not updated when routing changes: `board.design_settings.teardrop_auto_update`
+    /// is false (REQ_RTE_100).
+    pub teardrop_update_off: bool,
 }
 
 /// Optional per-layer-class defaults read from `.kicad_pro`.
@@ -163,6 +166,10 @@ pub fn settings_from_json(v: &Value) -> Settings {
             .pointer("/board/design_settings/auto_refill")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        teardrop_update_off: v
+            .pointer("/board/design_settings/teardrop_auto_update")
+            .and_then(Value::as_bool)
+            == Some(false),
         ..Settings::default()
     };
     if let Some(sev) = v.pointer("/board/design_settings/rule_severities").and_then(Value::as_object) {

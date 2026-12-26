@@ -106,6 +106,7 @@ impl ScreenCatalogue {
             ("constraints", "Constraints"),
             ("design_status", "Design Status"),
             ("history", "History"),
+            ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
             ("nets", "Nets"),
@@ -130,6 +131,7 @@ impl ScreenCatalogue {
                     "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
+                    "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
@@ -246,6 +248,13 @@ impl ScreenCatalogue {
             title: "Board Setup",
             activate: |s| s.shell.board_setup.open(),
             deactivate: |s| s.shell.board_setup.close(),
+        });
+        entries.push(ScreenEntry {
+            id: "import_board",
+            kind: ScreenKind::Dialog,
+            title: "Import Board",
+            activate: |s| s.shell.import_board.open(&s.shell.state, None, None),
+            deactivate: |s| s.shell.import_board.close(),
         });
         entries.push(ScreenEntry {
             id: "drc_prefill",
@@ -996,6 +1005,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "shortcuts" => ui!("dialogs/shortcuts.rs", "T5.068"),
         "toolbars" => ui!("dialogs/toolbars.rs", "T5.068"),
         "board_setup" => ui!("dialogs/board_setup.rs", "T5.069"),
+        "import_board" | "import_report" => ui!("dialogs/import_board.rs", "T5.070"),
         "netlist_changes" => ui!("panels/eco_review.rs", "T5.070"),
         "context.canvas.empty" | "context.canvas.pad" | "context.canvas.track"
         | "context.canvas.via" | "context.canvas.zone" | "context.panel"
@@ -1672,33 +1682,58 @@ fn open_pick_menu(shell: &mut HeadlessShell) {
 // ---------------------------------------------------------------------------
 
 /// Run idle frames until background work has finished, then draw the last frame at a fixed time
-/// so that animations and timers look the same in every run.
-fn settle(shell: &mut HeadlessShell) {
-    let mut quiet = 0;
-    for _ in 0..400 {
-        let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if drew || shell.is_canvas_rerender_pending() {
-            quiet = 0;
-        } else {
-            quiet += 1;
-            if quiet >= 10 {
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
+/// so that animations and timers look the same in every run. `frame_pause` stalls each of those
+/// last frames, as a slow machine does.
+fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
+    wait_until_quiet(shell);
     // The hover card appears once the pointer has rested for its delay of wall-clock time, so
-    // whether a slow run shows it is chance. Restart that wait: no screen shows the card.
+    // whether a slow run shows it is chance. No screen shows the card: date the last move ahead,
+    // so that the wait cannot run out however long the frames below take.
+    let never = Instant::now() + Duration::from_secs(3600);
     shell
         .shell
         .state
         .hover_tracker
-        .with_lock(|t| t.last_move_at = Instant::now());
+        .with_lock(|t| t.last_move_at = never);
     for time in [1_000_000, 1_001_000] {
         set_time(time);
+        std::thread::sleep(frame_pause);
         shell.render_frame(Duration::from_millis(time));
     }
     shell.wait_gpu();
+}
+
+/// Whether an answer the screen depends on is still being worked out off the UI thread.
+fn has_background_work(shell: &HeadlessShell) -> bool {
+    shell.is_async_render_pending()
+        || shell.shell.state.has_pending_replies()
+        || shell
+            .shell
+            .state
+            .editor
+            .active_tool()
+            .is_some_and(|t| t.has_pending_work())
+}
+
+/// Run idle frames until there is no background work and nothing has redrawn for a while. A
+/// slow machine can leave an answer outstanding for longer than any quiet spell, so background
+/// work is waited for up to [`PUMP_LIMIT`]. Redraws are only followed for a fixed number of
+/// frames, and so is a panel's load: a panel hidden while loading never takes its answer.
+fn wait_until_quiet(shell: &mut HeadlessShell) {
+    let start = Instant::now();
+    let (mut frames, mut quiet) = (0, 0);
+    while quiet < 10 && start.elapsed() < PUMP_LIMIT {
+        let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
+        let working = has_background_work(shell);
+        frames += 1;
+        if frames >= 400 && !working {
+            break;
+        }
+        let redrawing =
+            drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending();
+        quiet = if working || redrawing { 0 } else { quiet + 1 };
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn open_board(shell: &mut HeadlessShell, board: &Path) {
@@ -1708,12 +1743,10 @@ fn open_board(shell: &mut HeadlessShell, board: &Path) {
         assert!(!result.reply.is_error, "{line}: {}", result.reply.text);
     };
     run(shell, &format!("board.open path=\"{}\"", board.display()));
-    for _ in 0..200 {
+    let start = Instant::now();
+    while shell.shell.state.snapshot.is_none() && start.elapsed() < PUMP_LIMIT {
         shell.shell.state.poll_changes();
         shell.shell.poll_documents();
-        if shell.shell.state.snapshot.is_some() {
-            break;
-        }
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(shell.shell.state.snapshot.is_some(), "no snapshot");
@@ -1733,6 +1766,18 @@ pub fn capture(
     theme: ThemeMode,
     scale: u32,
 ) -> Result<Screenshot, Box<dyn std::error::Error>> {
+    capture_paced(screen, board, theme, scale, Duration::ZERO)
+}
+
+/// [`capture`] with a stall of `frame_pause` before each of the last frames, to check that a slow
+/// machine takes the same picture.
+pub fn capture_paced(
+    screen: &Screen,
+    board: &Path,
+    theme: ThemeMode,
+    scale: u32,
+    frame_pause: Duration,
+) -> Result<Screenshot, Box<dyn std::error::Error>> {
     set_time(100);
     let factor = scale as f32 / 100.0;
     let mut shell = HeadlessShell::new_with_adapter_and_jobs(
@@ -1743,6 +1788,7 @@ pub fn capture(
     )?;
     shell.shell.register_default_panels();
     shell.egui_ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+    shell.shell.state.hover_card_suppressed = true;
     shell.set_scale_factor(factor);
     let mut params = Params::default();
     let name = match theme {
@@ -1765,7 +1811,7 @@ pub fn capture(
     shell.render_initial();
     (screen.activate)(&mut shell);
     frame(&mut shell);
-    settle(&mut shell);
+    settle(&mut shell, frame_pause);
 
     let shot = Screenshot::from_png(&shell.screenshot_png())?;
     let region = match screen.id.as_str() {

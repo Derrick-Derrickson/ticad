@@ -47,6 +47,50 @@ impl Default for TeardropParams {
     }
 }
 
+impl TeardropParams {
+    /// The parameter nodes stored in a teardrop's generated object, so that it can be
+    /// regenerated as it was made.
+    fn to_nodes(&self) -> Vec<Sexpr> {
+        [
+            ("length_ratio", self.best_length_ratio.to_string()),
+            ("max_length", self.max_length.to_string()),
+            ("width_ratio", self.best_width_ratio.to_string()),
+            ("max_width", self.max_width.to_string()),
+            ("curved", u8::from(self.curved_edges).to_string()),
+            ("min_ratio", self.size_ratio_threshold.to_string()),
+        ]
+        .into_iter()
+        .map(|(name, v)| Sexpr::List(vec![Sexpr::atom(name), Sexpr::atom(v)]))
+        .collect()
+    }
+
+    /// The parameters stored in `nodes`; a value that is not there keeps its default.
+    pub(super) fn from_nodes(nodes: &[Sexpr]) -> Self {
+        let mut p = Self::default();
+        for n in nodes {
+            let Some(v) = n.args().first().and_then(Sexpr::as_str) else {
+                continue;
+            };
+            let num = v.parse::<f64>().ok();
+            let len = v.parse::<Nm>().ok();
+            if n.is("length_ratio") {
+                p.best_length_ratio = num.unwrap_or(p.best_length_ratio);
+            } else if n.is("max_length") {
+                p.max_length = len.unwrap_or(p.max_length);
+            } else if n.is("width_ratio") {
+                p.best_width_ratio = num.unwrap_or(p.best_width_ratio);
+            } else if n.is("max_width") {
+                p.max_width = len.unwrap_or(p.max_width);
+            } else if n.is("curved") {
+                p.curved_edges = v == "1";
+            } else if n.is("min_ratio") {
+                p.size_ratio_threshold = num.unwrap_or(p.size_ratio_threshold);
+            }
+        }
+        p
+    }
+}
+
 /// Scope for teardrop generation or removal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TeardropScope {
@@ -105,7 +149,7 @@ pub fn teardrops_with_report(
 
     let existing = existing_teardrop_keys(board);
     let ownerless = ownerless_teardrop_zones(board);
-    let candidates = collect_candidates(board);
+    let candidates = collect_candidates(board, None);
     let idx = CopperIndex::build(board);
     let mut res = Resolver::new(board);
 
@@ -149,6 +193,7 @@ pub fn teardrops_with_report(
             cand.junction,
             &poly_prim,
             &accepted_prims,
+            &|_| false,
         ) {
             report.skipped.push(TeardropSkip {
                 at: cand.junction,
@@ -183,7 +228,7 @@ pub fn teardrops_with_report(
             uuid: zone_uuid.clone(),
         };
 
-        let generated = Generated {
+        let mut generated = Generated {
             uuid: gen_uuid,
             kind: "teardrop".to_owned(),
             name: format!("teardrop_{next_name_idx}"),
@@ -211,6 +256,7 @@ pub fn teardrops_with_report(
             ],
             members: vec![zone_uuid],
         };
+        generated.params.extend(params.to_nodes());
 
         ops.push(Op::Add(Item::Zone(zone)));
         ops.push(Op::Add(Item::Generated(generated)));
@@ -322,18 +368,18 @@ pub fn teardrops_remove_with_report(
 }
 
 #[derive(Clone, Debug)]
-struct Candidate {
-    layer: LayerId,
-    net: NetId,
-    junction: Point,
+pub(super) struct Candidate {
+    pub(super) layer: LayerId,
+    pub(super) net: NetId,
+    pub(super) junction: Point,
     dir_u: (f64, f64),
     track_len: f64,
     track_width: Nm,
     target_size: Nm,
     base_offset: f64,
-    is_pad_or_via: bool,
-    track_uuid: String,
-    target_uuid: String,
+    pub(super) is_pad_or_via: bool,
+    pub(super) track_uuid: String,
+    pub(super) target_uuid: String,
     footprint_uuid: Option<String>,
 }
 
@@ -516,7 +562,9 @@ fn track_endpoint_info(t: &Track, at_start: bool) -> Option<(Point, (f64, f64), 
     }
 }
 
-fn collect_candidates(board: &Board) -> Vec<Candidate> {
+/// The junctions of `board`, in a fixed order; only those of the tracks at the positions in
+/// `only`, when it is given.
+pub(super) fn collect_candidates(board: &Board, only: Option<&HashSet<usize>>) -> Vec<Candidate> {
     let stack = board.copper_stack();
 
     // Index tracks by (layer, net, endpoint) for width-change detection.
@@ -534,7 +582,7 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
 
     let mut cands = Vec::new();
     for (ti, t) in board.tracks.iter().enumerate() {
-        if t.net.is_none() {
+        if t.net.is_none() || only.is_some_and(|o| !o.contains(&ti)) {
             continue;
         }
         for at_start in [true, false] {
@@ -654,7 +702,7 @@ fn collect_candidates(board: &Board) -> Vec<Candidate> {
     cands
 }
 
-fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<(Vec<Point>, f64)> {
+pub(super) fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<(Vec<Point>, f64)> {
     if cand.track_width <= 0 || cand.target_size <= cand.track_width {
         return None;
     }
@@ -731,8 +779,10 @@ fn build_teardrop_polygon(cand: &Candidate, params: &TeardropParams) -> Option<(
     Some((pts, tip_dist))
 }
 
+/// Why the teardrop `prim` may not be placed, if it may not. Copper for which `ignore` holds
+/// is left out of the clearance check.
 #[allow(clippy::too_many_arguments)]
-fn check_teardrop_region(
+pub(super) fn check_teardrop_region(
     board: &Board,
     idx: &CopperIndex,
     res: &mut Resolver,
@@ -741,6 +791,7 @@ fn check_teardrop_region(
     at: Point,
     prim: &Prim,
     accepted_prims: &[(LayerId, NetId, Prim)],
+    ignore: &dyn Fn(ItemRef) -> bool,
 ) -> Option<String> {
     if let Some(blocker) = check_permitted_layer(board, res, net, layer, at, prim) {
         return Some(blocker.what);
@@ -775,7 +826,7 @@ fn check_teardrop_region(
 
     for j in cands {
         let it = &idx.items[j as usize];
-        if crate::net_tie::copper_item_connectable_from(board, it, net) {
+        if ignore(it.item) || crate::net_tie::copper_item_connectable_from(board, it, net) {
             continue;
         }
         let them = Subject {
