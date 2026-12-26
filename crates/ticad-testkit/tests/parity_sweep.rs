@@ -59,6 +59,8 @@ const CASES: &[Case] = &[
     Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
+    Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
+    Case { id: "padstack.apply", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.apply V04 items={V0}") },
     Case { id: "job.add_step", pre: &["job.new release"], line: None },
     Case { id: "job.remove_step", pre: &["job.new release", "job.add_step release gerber"], line: None },
     Case { id: "job.move_step", pre: &["job.new release", "job.add_step release gerber", "job.add_step release excellon"], line: None },
