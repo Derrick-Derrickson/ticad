@@ -528,7 +528,8 @@ pub fn send_pointer_button(shell: &mut HeadlessShell, pos: egui::Pos2, pressed: 
     );
 }
 
-/// The longest [`pump_idle`] waits for background work, far above what a loaded machine needs.
+/// The longest the harness waits for an expected state or for work off the UI thread, far above
+/// what a loaded machine needs.
 const PUMP_LIMIT: Duration = Duration::from_secs(60);
 
 /// Run idle frames until `pred` holds or [`PUMP_LIMIT`] has passed. The limit is wall-clock time:
@@ -542,6 +543,36 @@ pub fn pump_idle(shell: &mut HeadlessShell, mut pred: impl FnMut(&HeadlessShell)
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Whether the engine's pipeline or a UI worker still owes a result for the current board.
+fn background_pending(shell: &HeadlessShell) -> bool {
+    use ticad_engine::pipeline::{conn, zones};
+    shell.is_async_render_pending()
+        || shell.shell.state.handle.latest().is_some_and(|snap| {
+            // "drc" is the online check's stage, whose key the engine does not export.
+            [conn::KEY, zones::KEY, "drc"]
+                .iter()
+                .any(|key| snap.stage(key).is_none())
+        })
+}
+
+/// Draw until the board's derived data is on screen. A result that arrives later changes what is
+/// shown, and can move the canvas under a pointer position already worked out (the stale zone
+/// message bar does), so a screen must not depend on how fast the workers are.
+fn await_background(shell: &mut HeadlessShell) {
+    let deadline = Instant::now() + PUMP_LIMIT;
+    loop {
+        // Sampled before the frame: what had finished by now is drawn by it.
+        let was_pending = background_pending(shell);
+        frame(shell);
+        if (!was_pending && !background_pending(shell)) || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // A message bar that has just appeared takes another frame to lay out.
+    frame(shell);
 }
 
 pub fn overlay_contains_near(
@@ -1528,8 +1559,8 @@ fn reject_vertex(shell: &mut HeadlessShell) {
     shell.shell.state.status.transient = None;
     select_uuids(shell, vec![zone]);
     shell.shell.workspace.show_panel("console");
-    frame(shell);
     activate_tool(shell, "vertex");
+    await_background(shell);
     let corner = board_to_egui_pos(shell, 5.0, 5.0);
     send_pointer_move(shell, corner);
     // The Delete key, given to the tool directly: the keymap binds it on the canvas to `edit.delete_at`.
@@ -1697,16 +1728,26 @@ fn settle(shell: &mut HeadlessShell) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    // The hover card appears once the pointer has rested for its delay of wall-clock time, so
-    // whether a slow run shows it is chance. Restart that wait: no screen shows the card.
-    shell
-        .shell
-        .state
-        .hover_tracker
-        .with_lock(|t| t.last_move_at = Instant::now());
-    for time in [1_000_000, 1_001_000] {
-        set_time(time);
-        shell.render_frame(Duration::from_millis(time));
+    let deadline = Instant::now() + PUMP_LIMIT;
+    loop {
+        // A quiet spell alone is not enough: a slow runner's workers take longer than it.
+        await_background(shell);
+        let was_pending = background_pending(shell);
+        // The hover card appears once the pointer has rested for its delay of wall-clock time, so
+        // whether a slow run shows it is chance. Restart that wait: no screen shows the card.
+        for time in [1_000_000, 1_001_000] {
+            shell
+                .shell
+                .state
+                .hover_tracker
+                .with_lock(|t| t.last_move_at = Instant::now());
+            set_time(time);
+            shell.render_frame(Duration::from_millis(time));
+        }
+        // These frames can start a new build off the UI thread; if so, draw its result too.
+        if (!was_pending && !background_pending(shell)) || Instant::now() >= deadline {
+            break;
+        }
     }
     shell.wait_gpu();
 }
@@ -1774,6 +1815,7 @@ pub fn capture(
         open_board(&mut shell, board);
     }
     shell.render_initial();
+    await_background(&mut shell);
     (screen.activate)(&mut shell);
     frame(&mut shell);
     settle(&mut shell);

@@ -1,0 +1,74 @@
+# Insulation coordination for low-voltage equipment, IEC 60664-1 (REQ_RUL_213, ARCH_SIG_004).
+#
+# Check the figures against the edition of the standard your product is certified to before
+# signing off a design that depends on them. The built-in copy is compiled into ticad; a copy of
+# this file can be given to calc.creepage_iec60664 with table=. In every table a voltage between
+# two rows takes the higher row.
+
+# Table F.1: rated impulse voltage of equipment fed from the mains.
+# Each row: highest line-to-neutral voltage (V rms or DC), then the impulse voltage (V) for
+# overvoltage categories I, II, III and IV.
+[impulse]
+rows = [
+    [50, 330, 500, 800, 1500],
+    [100, 500, 800, 1500, 2500],
+    [150, 800, 1500, 2500, 4000],
+    [300, 1500, 2500, 4000, 6000],
+    [600, 2500, 4000, 6000, 8000],
+    [1000, 4000, 6000, 8000, 12000],
+]
+
+# Table F.2, case A (inhomogeneous field), altitude up to 2000 m.
+# Each row: impulse withstand voltage (V), then the clearance in millimetres for pollution
+# degrees 1, 2 and 3.
+[clearance]
+rows = [
+    [330, 0.01, 0.2, 0.8],
+    [400, 0.02, 0.2, 0.8],
+    [500, 0.04, 0.2, 0.8],
+    [600, 0.06, 0.2, 0.8],
+    [800, 0.1, 0.2, 0.8],
+    [1000, 0.15, 0.2, 0.8],
+    [1200, 0.25, 0.25, 0.8],
+    [1500, 0.5, 0.5, 0.8],
+    [2000, 1.0, 1.0, 1.0],
+    [2500, 1.5, 1.5, 1.5],
+    [3000, 2.0, 2.0, 2.0],
+    [4000, 3.0, 3.0, 3.0],
+    [5000, 4.0, 4.0, 4.0],
+    [6000, 5.5, 5.5, 5.5],
+    [8000, 8.0, 8.0, 8.0],
+    [10000, 11.0, 11.0, 11.0],
+    [12000, 14.0, 14.0, 14.0],
+]
+
+# Table F.4: creepage distances against tracking, millimetres.
+# Each row: working voltage (V rms or DC), then
+#   printed wiring material: pollution degree 1 (all groups), pollution degree 2 (not IIIb)
+#   other material: pollution degree 1 (all groups),
+#                   pollution degree 2 for material groups I, II, III,
+#                   pollution degree 3 for material groups I, II, III
+[creepage]
+rows = [
+    [10, 0.025, 0.04, 0.08, 0.4, 0.4, 0.4, 1.0, 1.0, 1.0],
+    [12.5, 0.025, 0.04, 0.09, 0.42, 0.42, 0.42, 1.05, 1.05, 1.05],
+    [16, 0.025, 0.04, 0.1, 0.45, 0.45, 0.45, 1.1, 1.1, 1.1],
+    [20, 0.025, 0.04, 0.11, 0.48, 0.48, 0.48, 1.2, 1.2, 1.2],
+    [25, 0.025, 0.04, 0.125, 0.5, 0.5, 0.5, 1.25, 1.25, 1.25],
+    [32, 0.025, 0.04, 0.14, 0.53, 0.53, 0.53, 1.3, 1.3, 1.3],
+    [40, 0.025, 0.04, 0.16, 0.56, 0.8, 1.1, 1.4, 1.6, 1.8],
+    [50, 0.025, 0.04, 0.18, 0.6, 0.85, 1.2, 1.5, 1.7, 1.9],
+    [63, 0.04, 0.063, 0.2, 0.63, 0.9, 1.25, 1.6, 1.8, 2.0],
+    [80, 0.063, 0.1, 0.22, 0.67, 0.95, 1.3, 1.7, 1.9, 2.1],
+    [100, 0.1, 0.16, 0.25, 0.71, 1.0, 1.4, 1.8, 2.0, 2.2],
+    [125, 0.16, 0.25, 0.28, 0.75, 1.05, 1.5, 1.9, 2.1, 2.4],
+    [160, 0.25, 0.4, 0.32, 0.8, 1.1, 1.6, 2.0, 2.2, 2.5],
+    [200, 0.4, 0.63, 0.42, 1.0, 1.4, 2.0, 2.5, 2.8, 3.2],
+    [250, 0.56, 1.0, 0.56, 1.25, 1.8, 2.5, 3.2, 3.6, 4.0],
+    [320, 0.75, 1.6, 0.75, 1.6, 2.2, 3.2, 4.0, 4.5, 5.0],
+    [400, 1.0, 2.0, 1.0, 2.0, 2.8, 4.0, 5.0, 5.6, 6.3],
+    [500, 1.3, 2.5, 1.3, 2.5, 3.6, 5.0, 6.3, 7.1, 8.0],
+    [630, 1.8, 3.2, 1.8, 3.2, 4.5, 6.3, 8.0, 9.0, 10.0],
+    [800, 2.4, 4.0, 2.4, 4.0, 5.6, 8.0, 10.0, 11.0, 12.5],
+    [1000, 3.2, 5.0, 3.2, 5.0, 7.1, 10.0, 12.5, 14.0, 16.0],
+]

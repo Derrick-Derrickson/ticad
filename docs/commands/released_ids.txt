@@ -504,3 +504,5 @@ git.unstage
 git.commit
 git.log
 route.selected
+calc.spacing_ipc2221
+calc.creepage_iec60664

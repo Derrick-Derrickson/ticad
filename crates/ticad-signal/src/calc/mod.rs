@@ -6,6 +6,7 @@
 //! read; none of them decides geometry.
 
 pub mod current;
+pub mod spacing;
 pub mod via;
 
 use std::fmt;
