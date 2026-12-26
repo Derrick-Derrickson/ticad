@@ -182,6 +182,7 @@ struct FixtureCase {
 const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     FixtureCase { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
+    FixtureCase { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
     FixtureCase { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
     FixtureCase { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     FixtureCase { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
@@ -350,6 +351,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
     std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
+    let stack_xml = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
+    std::fs::write(dir.join("stack.xml"), stack_xml).expect("write IPC-2581 stack");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
 
     let mut e = Engine::new();

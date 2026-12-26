@@ -6,6 +6,7 @@
 pub mod allegro;
 pub mod altium;
 pub mod eagle;
+pub mod ipc2581;
 pub mod layermap;
 pub mod netlist;
 pub mod pads;
