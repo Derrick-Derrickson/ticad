@@ -3,6 +3,7 @@
 use ticad_model::store::ItemId;
 use ticad_model::*;
 use ticad_model::layerdefs::LayerPairs;
+use ticad_model::padstack::Face;
 use ticad_model::padshape::{CORNER_BL, CORNER_BR, CORNER_TL, CORNER_TR};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1239,6 +1240,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
             Value::Bool(std::mem::replace(&mut b.auto_refill, v))
         }
+        "teardrops.auto_update" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(!std::mem::replace(&mut b.teardrop_update_off, !v))
+        }
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1279,6 +1284,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
             | "rules.tent_vias_front"
             | "rules.tent_vias_back"
             | "zones.auto_refill"
+            | "teardrops.auto_update"
     )
 }
 
@@ -1471,6 +1477,13 @@ pub fn flip_footprint_in_place(f: &mut Footprint, axis: FlipAxis, pairs: &LayerP
             }
         }
         p.unused.zone_connections = xf.layers(p.unused.zone_connections);
+        // A counterbore or countersink moves to the other face with its pad, as in KiCad.
+        for m in &mut p.padstack.post_machining {
+            m.face = match m.face {
+                Face::Top => Face::Bottom,
+                Face::Bottom => Face::Top,
+            };
+        }
     }
     for g in &mut f.graphics {
         xf.graphic(g);
