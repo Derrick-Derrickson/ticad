@@ -491,6 +491,7 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
 # Usage data (T5.011).
 usage.show
 usage.reset_id
