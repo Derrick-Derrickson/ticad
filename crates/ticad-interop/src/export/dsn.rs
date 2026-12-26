@@ -241,6 +241,12 @@ impl Writer<'_> {
                 [um_atom(p.x), um_atom(p.y)]
             }).collect()
         };
+        // A mirrored outline runs the other way round. One vertex order per outline lets equal
+        // shapes share a padstack.
+        let ring = |v: &[Point]| -> Vec<Sexpr> {
+            let placed: Vec<Point> = v.iter().map(|&p| flip(p)).collect();
+            canonical_ring(placed).iter().flat_map(|p| [um_atom(p.x), um_atom(p.y)]).collect()
+        };
         match &pad.shape {
             PadShape::Circle => {
                 let c = flip(Point::ZERO);
@@ -272,7 +278,7 @@ impl Writer<'_> {
             PadShape::Custom { .. } => {
                 let hull = custom_hull(pad);
                 let mut args = vec![layer, atom("0")];
-                args.extend(pts(&hull));
+                args.extend(ring(&hull));
                 (list("polygon", args), format!("Custom_{}x{}", um(w), um(h)))
             }
             shape => {
@@ -283,7 +289,7 @@ impl Writer<'_> {
                 };
                 let local = Pad { pos: Point::ZERO, angle: 0.0, ..pad.clone() };
                 let mut args = vec![layer, atom("0")];
-                args.extend(pts(&pad_polygon(&local, ARC_ERR)));
+                args.extend(ring(&pad_polygon(&local, ARC_ERR)));
                 (list("polygon", args), format!("{kind}_{}x{}", um(w), um(h)))
             }
         }
@@ -437,6 +443,26 @@ fn convex_hull(mut pts: Vec<Point>) -> Vec<Point> {
 }
 
 /// A closed `(path pcb 0 ...)` or `(polygon layer 0 ...)` point list.
+/// The closed outline `v`, counter-clockwise from its lowest (x, y) vertex.
+fn canonical_ring(mut v: Vec<Point>) -> Vec<Point> {
+    if v.len() > 1 && v.first() == v.last() {
+        v.pop();
+    }
+    let twice_area: i128 = (0..v.len())
+        .map(|i| {
+            let (a, b) = (v[i], v[(i + 1) % v.len()]);
+            i128::from(a.x) * i128::from(b.y) - i128::from(b.x) * i128::from(a.y)
+        })
+        .sum();
+    if twice_area < 0 {
+        v.reverse();
+    }
+    if let Some(start) = (0..v.len()).min_by_key(|&i| (v[i].x, v[i].y)) {
+        v.rotate_left(start);
+    }
+    v
+}
+
 fn closed(points: &[Point]) -> Vec<Sexpr> {
     points.iter().chain(points.first()).flat_map(|&p| xy(p)).collect()
 }
@@ -800,6 +826,14 @@ mod tests {
         assert_eq!(n.token(""), "\"\"");
         assert_eq!(n.token("5\" x"), "\"5' x\"");
         assert_eq!(n.changed.len(), 1);
+    }
+
+    #[test]
+    fn mirrored_outlines_get_one_vertex_order() {
+        let ring = |v: &[(Nm, Nm)]| canonical_ring(v.iter().map(|&(x, y)| Point::new(x, y)).collect());
+        let square = ring(&[(0, 0), (10, 0), (10, 10), (0, 10)]);
+        assert_eq!(ring(&[(10, 10), (10, 0), (0, 0), (0, 10)]), square);
+        assert_eq!(ring(&[(0, 10), (10, 10), (10, 0), (0, 0), (0, 10)]), square);
     }
 
     #[test]
