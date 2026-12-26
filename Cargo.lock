@@ -4179,6 +4179,8 @@ name = "ticad-script"
 version = "0.3.0"
 dependencies = [
  "pyo3",
+ "semver",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-dsl",
@@ -4186,6 +4188,7 @@ dependencies = [
  "ticad-engine",
  "ticad-mcp",
  "ticad-model",
+ "toml",
 ]
 
 [[package]]
@@ -4196,6 +4199,7 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde",
  "serde_json",
  "ticad-conn",
  "ticad-core",
