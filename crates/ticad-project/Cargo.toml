@@ -21,3 +21,5 @@ uuid = { version = "1", features = ["v4"] }
 ticad-edit = { path = "../ticad-edit" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-model = { path = "../ticad-model" }
+ticad-core = { path = "../ticad-core" }
+ticad-dsl = { path = "../ticad-dsl" }

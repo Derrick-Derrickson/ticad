@@ -520,3 +520,6 @@ sim.set_power
 sim.set_current
 reuse.replicate_routing
 reuse.copy_pattern
+# Stage 5 sample designs (T5.007).
+samples.list
+samples.open
