@@ -7,6 +7,7 @@ pub mod journal;
 pub mod materials;
 mod pathvars;
 mod project;
+pub mod review_file;
 mod settings;
 mod template;
 mod vcs;
