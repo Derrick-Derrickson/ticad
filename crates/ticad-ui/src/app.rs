@@ -1839,6 +1839,11 @@ impl ShellState {
             .push((id.to_owned(), params, from_hotkey, from_cmdline, rx));
     }
 
+    /// `true` while a board is being opened, or a command sent to the engine has not been answered.
+    pub(crate) fn has_pending_replies(&self) -> bool {
+        self.pending_open.is_some() || !self.pending_replies.is_empty()
+    }
+
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
     /// Returns `true` if any state changed and a redraw is needed.
     pub fn poll_changes(&mut self) -> bool {
