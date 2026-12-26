@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 6;
+pub const CODEC_VERSION: u16 = 7;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -1417,6 +1417,7 @@ impl Codec for Keepout {
         self.footprints.encode(enc);
         self.keep_in.encode(enc);
         self.height.encode(enc);
+        self.stencil.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Keepout {
@@ -1427,6 +1428,7 @@ impl Codec for Keepout {
             footprints: bool::decode(dec)?,
             keep_in: Option::decode(dec)?,
             height: Option::decode(dec)?,
+            stencil: Option::decode(dec)?,
         })
     }
 }
@@ -3692,5 +3694,13 @@ mod tests {
         let encoded = encode_ops(&ops).unwrap();
         let decoded = decode_ops(&encoded).unwrap();
         assert_eq!(decoded, ops);
+    }
+
+    #[test]
+    fn ops_codec_round_trip_keeps_stencil_thickness() {
+        let keepout = Keepout { tracks: true, stencil: Some(80_000), ..Keepout::default() };
+        let mut enc = Encoder::new();
+        keepout.encode(&mut enc);
+        assert_eq!(Keepout::decode(&mut Decoder::new(&enc.buf)).unwrap(), keepout);
     }
 }
