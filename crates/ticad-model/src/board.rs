@@ -588,6 +588,9 @@ pub struct Board {
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     pub never_moved: std::collections::BTreeSet<String>,
+    /// The 3D model paths of the footprints read from a file, keyed by footprint uuid, one per
+    /// `(model ...)` node in order (REQ_BRD_192). The rest of each node is not modelled.
+    pub model_paths: std::collections::BTreeMap<String, Vec<String>>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,

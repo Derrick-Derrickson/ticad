@@ -109,6 +109,7 @@ impl ScreenCatalogue {
             ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
+            ("model_paths", "Model Paths"),
             ("nets", "Nets"),
             ("object_list", "Object List"),
             ("overview", "Overview"),
@@ -134,6 +135,7 @@ impl ScreenCatalogue {
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
+                    "model_paths" => |s| { s.shell.workspace.show_panel("model_paths"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
                     "object_list" => |s| { s.shell.workspace.show_panel("object_list"); },
                     "overview" => |s| {
@@ -988,6 +990,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "layers" => ui!("panels/layers.rs", "T5.061"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
+        "model_paths" => ui!("panels/model_paths.rs", "T5.062"),
         "nets" => ui!("panels/nets.rs", "T5.062"),
         "object_list" => ui!("panels/object_list.rs", "T5.062"),
         "overview" => ui!("panels/overview.rs", "T5.062"),

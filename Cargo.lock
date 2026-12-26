@@ -4253,6 +4253,7 @@ dependencies = [
  "ticad-engine",
  "ticad-geom",
  "ticad-interop",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",

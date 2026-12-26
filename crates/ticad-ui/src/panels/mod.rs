@@ -14,6 +14,7 @@ use crate::app::ShellState;
 pub mod history;
 pub mod history_versions;
 pub mod layers;
+pub mod model_paths;
 pub mod nets;
 pub mod nets_actions;
 pub mod object_list;

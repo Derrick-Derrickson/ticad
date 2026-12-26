@@ -1495,6 +1495,19 @@ constraints-commit-set = [Şēŧ čøñşŧřåīñŧ ··]
 constraints-commit-clear = [Čŀēåř čøñşŧřåīñŧ ···]
 constraints-batch-disconnected = [Fåīŀēđ ŧø åppŀŷ čøñşŧřåīñŧ ŭpđåŧē. ·······]
 
+# Model Paths panel (T4.034)
+panel-model-paths-title = [Møđēŀ Påŧĥş ···]
+panel-model-paths-no-board = [Øpēñ å þøåřđ ŧø vīēŵ īŧş 3D møđēŀ påŧĥş. ·············]
+model-paths-loading = [Čĥēčkīñg møđēŀ fīŀēş… ·······]
+model-paths-empty = [Ñø føøŧpřīñŧ øñ ŧĥīş þøåřđ ĥåş å 3D møđēŀ. ··············]
+model-paths-col-reference = [Řēfēřēñčē ···]
+model-paths-col-status = [Şŧåŧŭş ··]
+model-paths-col-path = [Møđēŀ påŧĥ ···]
+model-paths-found = [Føŭñđ ·]
+model-paths-embedded = [Ēmþēđđēđ ··]
+model-paths-missing = [Mīşşīñg ··]
+model-paths-unresolved = [Ŭñđēfīñēđ våřīåþŀē ······]
+
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = [Ŭñpŀåčēđ Čømpøñēñŧş ···]
 panel-unplaced-no-board = [Øpēñ å þøåřđ ŧø vīēŵ ŭñpŀåčēđ čømpøñēñŧş. ········]

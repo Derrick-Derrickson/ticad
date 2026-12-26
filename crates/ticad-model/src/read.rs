@@ -499,6 +499,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::area::read(&mut b, root);
     crate::footprint::read_lib_texts(&mut b, root);
     crate::footprint::read_never_moved(&mut b, root);
+    crate::footprint::read_model_paths(&mut b, root);
     crate::defaults::read_zone_defaults(&mut b, root);
     crate::padstack::read_board(&mut b, root);
     crate::padstack::read_drills(&mut b, root);
