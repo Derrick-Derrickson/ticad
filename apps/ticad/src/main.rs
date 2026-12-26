@@ -38,6 +38,11 @@ USAGE:
                                     own physical core; --max-serial F (timed runs only) fails any
                                     operation whose fitted serial fraction exceeds F or any result
                                     that differs from the one-thread result
+  ticad bench identity BOARD... [--corpus DIR] [--gpu ADAPTER]... [--together]
+                                    run DRC, zone fill, connectivity, an autoroute and the
+                                    fabrication outputs with GPU compute off and forced on and
+                                    compare them byte for byte (exit 1 = a difference, or a stage
+                                    did not run on the GPU); --list-adapters names the adapters
   ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
                                     DRC and zone fill saturate the pool; with --gui, injects all
@@ -82,6 +87,9 @@ macro_rules! sayln {
         let _ = writeln!(std::io::stdout(), $($t)*);
     }};
 }
+
+// Declared after the output macros, which it uses.
+mod bench_identity;
 
 fn say(s: &str) {
     say!("{s}");
@@ -971,6 +979,10 @@ fn bench(args: &[String]) {
     }
     if args.get(1).map(String::as_str) == Some("fps") {
         return bench_fps(&args[2..]);
+    }
+    // Identity runs time nothing, so they never wait for a quiet machine.
+    if args.get(1).map(String::as_str) == Some("identity") {
+        std::process::exit(bench_identity::run(&args[2..]));
     }
     with_quiet(args, || bench_run(args));
 }

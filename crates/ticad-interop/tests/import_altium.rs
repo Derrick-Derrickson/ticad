@@ -864,3 +864,52 @@ fn altium_import_reads_what_altium_loads() {
         report.losses
     );
 }
+
+// Infrastructure test, no requirement (T4.084: the layer table the Import Board dialog shows).
+#[test]
+fn layer_table_lists_altium_layers_with_match_and_object_count() {
+    let path = std::env::temp_dir().join(format!("ticad_altium_layers_{}.PcbDoc", std::process::id()));
+    std::fs::write(
+        &path,
+        "|RECORD=Board|KIND=Protel_Advanced_PCB|\n\
+         |RECORD=Track|LAYER=TOP|X1=0mil|Y1=0mil|X2=10mil|Y2=0mil|WIDTH=10mil|\n\
+         |RECORD=Track|LAYER=MECHANICAL1|X1=0mil|Y1=0mil|X2=10mil|Y2=0mil|WIDTH=10mil|\n\
+         |RECORD=Track|LAYER=MECHANICAL1|X1=0mil|Y1=5mil|X2=10mil|Y2=5mil|WIDTH=10mil|\n",
+    )
+    .expect("write board");
+    let reg = ImporterRegistry::with_builtins();
+    let importer = reg.select(&path, Some("altium")).expect("altium importer");
+    let layers = importer.layers(&path);
+    let _ = std::fs::remove_file(&path);
+    let layers = layers.expect("layer table");
+
+    let row = |name: &str| layers.iter().find(|l| l.name == name).unwrap_or_else(|| panic!("no {name}"));
+    assert_eq!((row("TOP").objects, row("TOP").matched.map(|l| l.name())), (1, Some("F.Cu".to_owned())));
+    assert_eq!(row("MECHANICAL1").objects, 2);
+    assert!(row("MECHANICAL1").matched.is_some());
+    assert_eq!(row("BOTTOM").objects, 0);
+}
+
+// Infrastructure test, no requirement (T4.084: "Drop layer" must not move pads to another layer).
+#[test]
+fn dropped_layer_takes_its_surface_pads_with_it() {
+    let path = std::env::temp_dir().join(format!("ticad_altium_drop_pads_{}.PcbDoc", std::process::id()));
+    std::fs::write(
+        &path,
+        "|RECORD=Board|KIND=Protel_Advanced_PCB|\n\
+         |RECORD=Pad|LAYER=TOP|NAME=1|X=0mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|\n\
+         |RECORD=Pad|LAYER=BOTTOM|NAME=2|X=100mil|Y=0mil|XSIZE=40mil|YSIZE=40mil|SHAPE=RECTANGLE|HOLESIZE=0mil|\n",
+    )
+    .expect("write board");
+    let options = ImportOptions {
+        layer_map: ticad_interop::import::LayerMap::parse_spec("BOTTOM=-").expect("map"),
+        ..ImportOptions::default()
+    };
+    let out = ImporterRegistry::with_builtins().import_file(&path, Some("altium"), &options);
+    let _ = std::fs::remove_file(&path);
+    let (board, report) = out.expect("import");
+
+    let pads: Vec<_> = board.footprints.iter().flat_map(|f| &f.pads).map(|p| p.number.as_str()).collect();
+    assert_eq!(pads, ["1"]);
+    assert!(report.entries().iter().any(|e| e.item == "pad:BOTTOM"), "{:?}", report.entries());
+}

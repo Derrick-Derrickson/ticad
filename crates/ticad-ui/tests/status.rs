@@ -598,6 +598,88 @@ fn status_bar_grid_updates_in_same_frame() {
     );
 }
 
+// Infrastructure test, no requirement (UIG-015: background job progress gives way before a field).
+// On a slow runner a superseded pipeline job from opening the board is still winding down
+// beside the one that replaced it.
+#[test]
+fn status_bar_fields_stay_while_a_job_is_listed_at_large_font() {
+    let _locale_guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("ticad_status_job_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let board_path = dir.join("board.kicad_pcb");
+    std::fs::write(
+        &board_path,
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\") (general (thickness 1.6)) (layers (0 \"F.Cu\" signal) (44 \"Edge.Cuts\" user)) (setup (pad_to_mask_clearance 0)) (net 0 \"\") (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1)) (layer \"Edge.Cuts\") (uuid \"edge-1\")))",
+    )
+    .unwrap();
+
+    let mut shell = HeadlessShell::new_with_private_jobs(Some(board_path), [1280, 720])
+        .expect("headless shell starts");
+    shell.render_initial();
+
+    // Hold both jobs across the frames instead of relying on the machine being slow.
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let superseded = shell.shell.state.jobs().spawn_titled(
+        JobClass::Pipeline,
+        "test.held",
+        "zones.stale",
+        move |_| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(20));
+        },
+    );
+    started_rx.recv_timeout(Duration::from_secs(10)).expect("job starts");
+    let (finish_tx, finish_rx) = std::sync::mpsc::channel::<()>();
+    let replacement = shell.shell.state.jobs().spawn_titled(
+        JobClass::Pipeline,
+        "test.held",
+        "zones.stale",
+        move |_| {
+            let _ = finish_rx.recv_timeout(Duration::from_secs(20));
+        },
+    );
+
+    let mode = shell.shell.state.ui_tokens.mode;
+    shell.shell.state.ui_tokens = ticad_ui::tokens::Tokens::for_theme(mode).with_font_scale(1.5);
+    shell
+        .shell
+        .state
+        .send_command("view.zoom", ticad_engine::command::Params::new().text("level", "3200%"));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(20.0, 20.0)),
+        Duration::from_millis(50),
+    );
+    // Hiding the grid gives the grid field its longest label.
+    shell
+        .shell
+        .state
+        .send_command("view.grid", ticad_engine::command::Params::new().text("state", "off"));
+    shell.step_input(
+        egui::Event::PointerMoved(egui::pos2(22.0, 22.0)),
+        Duration::from_millis(70),
+    );
+
+    let texts: Vec<String> = shell.visible_strings().iter().map(ToString::to_string).collect();
+    let cancel = shell.find_text_rect("Cancel");
+    let _ = release_tx.send(());
+    let _ = finish_tx.send(());
+    // A superseded job delivers nothing: its handle closes once it has ended.
+    let _ = superseded.recv_timeout(Duration::from_secs(10));
+    let _ = replacement.recv_timeout(Duration::from_secs(10));
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(cancel.is_some(), "job progress lost its Cancel button: {texts:?}");
+    for field in ["X:", "Grid: 1.0000 mm (hidden)", "3200 %", "F.Cu", "mm", "Select"] {
+        assert!(
+            texts.iter().any(|s| s.contains(field)),
+            "expected {field:?} in status bar: {texts:?}"
+        );
+    }
+}
+
 // Infrastructure test, no requirement (T2.588: grid and zoom cells are sized from their longest formatted value at the current scale and never truncate).
 #[test]
 fn status_bar_fields_not_truncated() {

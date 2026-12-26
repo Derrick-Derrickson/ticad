@@ -148,6 +148,7 @@ impl DrillReportRow {
             shape: match tool.shape {
                 HoleShape::Round => "Round",
                 HoleShape::Slot => "Slot",
+                HoleShape::RectSlot => "Rect slot",
             },
             quantity: tool.quantity.to_string(),
             span: format!("{} - {}", tool.span.start.name(), tool.span.end.name()),

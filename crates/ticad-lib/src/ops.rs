@@ -109,7 +109,7 @@ fn check_removable(dir: &Path) -> Result<(), LibError> {
 }
 
 /// The library must exist and accept changes.
-fn check_editable(lib: &PrettyLibrary) -> Result<(), LibError> {
+pub(crate) fn check_editable(lib: &PrettyLibrary) -> Result<(), LibError> {
     check_is_library(lib.dir())?;
     if lib.is_read_only() {
         return Err(LibError::ReadOnly(format!("{} holds a format ticad does not write", lib.dir().display())));
@@ -119,7 +119,7 @@ fn check_editable(lib: &PrettyLibrary) -> Result<(), LibError> {
 
 /// Write files, each through a temporary file: all the temporary files first, so that a failure
 /// to write any of them changes nothing, then the renames.
-fn write_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), LibError> {
+pub(crate) fn write_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), LibError> {
     let mut temps: Vec<PathBuf> = Vec::new();
     let result = (|| {
         for (dest, bytes) in files {
@@ -480,7 +480,7 @@ fn clipboard_footprints(text: &str) -> Result<Vec<Sexpr>, LibError> {
 }
 
 /// Remove what belongs to a footprint on a board and not to a library item.
-fn strip_instance_data(fp: &mut Sexpr) {
+pub(crate) fn strip_instance_data(fp: &mut Sexpr) {
     let Some(list) = fp.as_list_mut() else { return };
     list.retain(|c| !["at", "path", "sheetname", "sheetfile"].iter().any(|k| c.is(k)));
     for node in list.iter_mut() {

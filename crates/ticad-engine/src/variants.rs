@@ -3,7 +3,8 @@
 //! changed variant (or, for a selection, of the whole table) and moves no geometry.
 
 use crate::{Engine, EngineError, R};
-use ticad_core::ops::ItemRef;
+use ticad_core::ops::{flip_footprint_in_place, place_footprint_in_place, FlipAxis, ItemRef};
+use ticad_core::lock::{describe_item, is_locked};
 use ticad_core::Op;
 use ticad_model::variant::Variant;
 use ticad_model::{Item, ItemKind};
@@ -104,6 +105,81 @@ impl Engine {
         self.apply(ops)?;
         self.variant_touched();
         Ok(format!("active variant: {}. One undo step.", if id.is_some() { name } else { BASE }))
+    }
+
+    /// Make `reference` an alternate of `of` (REQ_BRD_200): move it to `of`'s position, rotation
+    /// and side, and set the fitted states so that exactly one of the two is fitted on the base
+    /// board and in every variant. `of` is the one fitted, except where it is already not fitted
+    /// or `reference` is already set to fitted. When that would leave one of the two fitted
+    /// nowhere, a variant `Alternate_REF` that fits it is added, so that both have a use (a part
+    /// fitted nowhere is no alternate, see `ticad_drc::variant_filter`). One commit. A locked
+    /// `reference` is not moved: the command is refused unless it is already in place.
+    pub fn place_alternate(&mut self, reference: &str, of: &str) -> R<String> {
+        let b = self.board()?;
+        let find = |r: &str| b.footprint(r).ok_or_else(|| EngineError(format!("no component '{r}' on the board")));
+        let (alt, main) = (find(reference)?, find(of)?);
+        if alt.uuid == main.uuid {
+            return Err(EngineError(format!("{reference} cannot be an alternate of itself")));
+        }
+        let main_base = !main.has_attr("dnp");
+        let alt_base = !main_base;
+        let mut ops = Vec::new();
+        let mut alt_variants = 0;
+        let mut variants = b.variants.len();
+        for v in &b.variants {
+            let choice = |uuid: &str| v.overlay.get(uuid).and_then(|o| o.fitted);
+            let main_fitted = choice(&main.uuid).unwrap_or(main_base) && choice(&alt.uuid) != Some(true);
+            if !main_fitted {
+                alt_variants += 1;
+            }
+            let mut nv = v.clone();
+            nv.set_fitted(&main.uuid, (main_fitted != main_base).then_some(main_fitted));
+            nv.set_fitted(&alt.uuid, (main_fitted == alt_base).then_some(!main_fitted));
+            if nv != *v {
+                ops.push(Op::Replace(Item::Variant(nv)));
+            }
+        }
+        // The part that no configuration fits yet gets a variant of its own.
+        let unused = if !alt_base && alt_variants == 0 {
+            Some((alt, main, reference))
+        } else if !main_base && alt_variants == variants {
+            Some((main, alt, of))
+        } else {
+            None
+        };
+        if let Some((used, other, used_ref)) = unused {
+            let taken = |n: &str| b.variants.iter().any(|v| v.name == n);
+            let mut name = format!("Alternate_{used_ref}");
+            let mut k = 2;
+            while taken(&name) {
+                name = format!("Alternate_{used_ref}_{k}");
+                k += 1;
+            }
+            let mut v = Variant { uuid: ticad_core::new_uuid(), name, active: false, overlay: Default::default() };
+            // `used` is not fitted on the base board here and `other` is.
+            v.set_fitted(&used.uuid, Some(true));
+            v.set_fitted(&other.uuid, Some(false));
+            ops.push(Op::Add(Item::Variant(v)));
+            alt_variants += usize::from(used.uuid == alt.uuid);
+            variants += 1;
+        }
+        let mut moved = alt.clone();
+        if moved.layer != main.layer {
+            flip_footprint_in_place(&mut moved, FlipAxis::TopBottom, &b.layer_pairs);
+        }
+        place_footprint_in_place(&mut moved, main.pos, main.angle);
+        let displaced = (moved.pos, moved.angle, moved.layer) != (alt.pos, alt.angle, alt.layer);
+        if displaced && is_locked(b, &alt.uuid) {
+            return Err(EngineError(format!("{} is locked", describe_item(b, Some(ItemKind::Footprint), &alt.uuid))));
+        }
+        moved.attrs.dnp = !alt_base;
+        ops.push(Op::Replace(Item::Footprint(moved)));
+        self.apply(ops)?;
+        self.variant_touched();
+        Ok(format!(
+            "placed {reference} as an alternate of {of}: {reference} is fitted {} the base board and in {alt_variants} of {variants} variant(s), {of} elsewhere. One undo step.",
+            if alt_base { "on" } else { "not on" }
+        ))
     }
 
     fn variant_by_name(&self, name: &str) -> R<&Variant> {
