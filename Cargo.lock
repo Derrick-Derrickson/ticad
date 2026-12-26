@@ -3719,8 +3719,12 @@ dependencies = [
  "cc",
  "flate2",
  "quick-xml",
+ "rayon",
  "sha2",
  "ticad-core",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
@@ -3913,6 +3917,8 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
@@ -4141,6 +4147,7 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde_json",
  "ticad-conn",
  "ticad-core",
  "ticad-geom",
@@ -4169,6 +4176,7 @@ dependencies = [
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
 ]
 
 [[package]]
@@ -4191,6 +4199,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-geom",
+ "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",

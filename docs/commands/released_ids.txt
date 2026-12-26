@@ -38,6 +38,7 @@ edit.repeat
 edit.rip_net
 edit.undo
 export.altium
+export.pcad
 fab.export
 fab.exporters
 fab.preset_list
@@ -102,6 +103,7 @@ route.auto
 route.auto_layers
 route.begin
 route.bus
+route.cleanup
 route.commit
 route.finish
 route.fillet
@@ -486,3 +488,6 @@ lib.unpin
 place.rooms_generate
 place.test_point
 edit.test_point
+lib.from_board
+analysis.export
+analysis.run

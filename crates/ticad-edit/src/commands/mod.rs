@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod align;
+pub mod analysis;
 pub mod area;
 pub mod array;
 pub mod array_polar;
@@ -66,6 +67,7 @@ pub mod rules;
 pub mod route;
 pub mod route_bundle;
 pub mod route_bus;
+pub mod route_cleanup;
 pub mod route_pair;
 pub mod route_drag;
 pub mod route_fillet;
@@ -155,6 +157,7 @@ pub(crate) fn build_registry_with_macro(
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
+    analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
@@ -221,6 +224,7 @@ pub(crate) fn build_registry_with_macro(
     route_bus::register(&mut reg).expect("route bus command");
     route_pair::register(&mut reg).expect("route pair command");
     route_drag::register(&mut reg).expect("route drag command");
+    route_cleanup::register(&mut reg).expect("route cleanup command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_fillet::register(&mut reg).expect("route fillet commands");
     route_teardrop::register(&mut reg).expect("route teardrop commands");

@@ -38,6 +38,8 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
+    Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
@@ -54,6 +56,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.repeat", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
+    Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
@@ -136,6 +139,7 @@ const CASES: &[Case] = &[
     Case { id: "via.structure_define", pre: &["select.set {V0}"], line: Some("via.structure_define HS_VIA") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
+    Case { id: "route.cleanup", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net=GND\""], line: Some("route.cleanup") },
     Case { id: "route.bus", pre: &[], line: Some("route.bus from=R15.1,R16.1 to=RV1.1,RV1.3") },
     Case { id: "route.pair", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)"], line: Some("route.pair R15.1") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
@@ -308,10 +312,33 @@ const EXEMPT: &[(&str, &str)] = &[
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
 ];
 
+/// A stub analysis: `analysis.run` and `analysis.export` need one, and none ships yet.
+struct StubAnalysis;
+
+impl ticad_signal::analysis::Analysis for StubAnalysis {
+    fn id(&self) -> &'static str {
+        "stub"
+    }
+    fn params(&self) -> ticad_signal::analysis::Schema {
+        Vec::new()
+    }
+    fn run(
+        &self,
+        s: &ticad_core::Snapshot,
+        _: &ticad_signal::analysis::Params,
+        _: &ticad_core::jobs::JobCtx,
+    ) -> ticad_signal::analysis::AnalysisResult {
+        use ticad_signal::analysis::{AnalysisResult, Cell, Column, Row};
+        let rows = s.board.nets.iter().skip(1).map(|n| Row { cells: vec![Cell::Text(n.clone())], items: Vec::new() });
+        AnalysisResult { columns: vec![Column::new("net")], rows: rows.collect(), ..AnalysisResult::default() }
+    }
+}
+
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
     r.cursor_click().set_handler(|_| true);
+    r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
     r.prefs()
         .register_schema(|schema| {
             schema
