@@ -179,6 +179,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "panel.new" => Params::new().text("file", "one.ticad_panel"),
+        "panel.array" | "panel.add_instance" => {
+            let r = e.invoke("panel.new", Params::new().text("file", "one.ticad_panel"));
+            assert!(!r.is_error, "setup panel.new: {}", r.text);
+            let board = e.board_path().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+            let p = Params::new().text("file", "one.ticad_panel").text("board", &board);
+            if id == "panel.array" { p.with("rows", EValue::Int(1)).with("columns", EValue::Int(2)) } else { p }
+        }
         "lib.pin" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
             assert!(!r.is_error, "setup lib.table_add: {}", r.text);

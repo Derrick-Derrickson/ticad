@@ -3854,6 +3854,8 @@ name = "ticad-doc"
 version = "0.3.0"
 dependencies = [
  "ticad-core",
+ "ticad-drc",
+ "ticad-fab",
  "ticad-model",
  "ticad-project",
  "ticad-sexpr",
@@ -3897,6 +3899,7 @@ dependencies = [
  "serde_json",
  "ticad-conn",
  "ticad-core",
+ "ticad-doc",
  "ticad-drc",
  "ticad-dsl",
  "ticad-engine",

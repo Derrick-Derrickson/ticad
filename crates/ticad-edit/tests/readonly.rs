@@ -35,7 +35,7 @@ fn disabled_command_reports_reason() {
     assert_eq!(reply.text, format!("place.move: not available: {REASON}"));
 
     // Queries, navigation, search and leaving for another board stay enabled.
-    for id in ["check.drc", "check.integrity", "find.text", "history.list", "checkpoint.save", "checkpoint.diff", "route.options", "route.arc_radius", "route.auto_layers", "zone.list", "edit.copy", "fab.export", "board.open", "board.save"] {
+    for id in ["check.drc", "check.integrity", "find.text", "history.list", "checkpoint.save", "checkpoint.diff", "route.options", "route.arc_radius", "route.auto_layers", "zone.list", "edit.copy", "fab.export", "panel.new", "panel.array", "panel.add_instance", "board.open", "board.save"] {
         assert_eq!(r.enabled(id, &e), Ok(()), "{id}");
     }
     let found = r.invoke(&mut e, "find.text", Params::new().text("pattern", "U3"));

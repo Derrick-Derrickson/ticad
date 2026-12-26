@@ -68,6 +68,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.delete", "edits padstack library files: they are not part of the board or its history"),
     ("git.", "acts on the Git repository of the project, not on the board or its history"),
+    ("panel.", "writes a panel file beside the board: the panel is not part of the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
     ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),

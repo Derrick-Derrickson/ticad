@@ -520,3 +520,6 @@ sim.set_power
 sim.set_current
 reuse.replicate_routing
 reuse.copy_pattern
+panel.add_instance
+panel.array
+panel.new
