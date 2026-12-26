@@ -160,6 +160,19 @@ pub fn match_circuits<S: AsRef<str>, T: AsRef<str>>(
     source: &[S],
     candidates: &[T],
 ) -> Result<Mapping, MappingError> {
+    let mut m = empty_mapping(board, source, candidates)?;
+    m.match_hierarchy();
+    m.match_connectivity();
+    Ok(m)
+}
+
+/// The two sets of [`match_circuits`] with no component paired: for completing a mapping that a
+/// command has already made, without matching again.
+pub fn empty_mapping<S: AsRef<str>, T: AsRef<str>>(
+    board: &Board,
+    source: &[S],
+    candidates: &[T],
+) -> Result<Mapping, MappingError> {
     let source = parts(board, source)?;
     let in_source: BTreeSet<&str> = source.iter().map(|p| p.uuid.as_str()).collect();
     let mut candidates = parts(board, candidates)?;
@@ -182,10 +195,13 @@ pub fn match_circuits<S: AsRef<str>, T: AsRef<str>>(
     }
 
     let targets = vec![None; source.len()];
-    let mut m = Mapping { source, candidates, targets, nets };
-    m.match_hierarchy();
-    m.match_connectivity();
-    Ok(m)
+    Ok(Mapping { source, candidates, targets, nets })
+}
+
+/// The name of `p` in mapping text: its reference, or its UUID when `list` shares the reference.
+fn name_in<'a>(list: &[Part], p: &'a Part) -> &'a str {
+    let shared = list.iter().filter(|o| o.reference == p.reference).count() > 1;
+    if shared { &p.uuid } else { &p.reference }
 }
 
 /// How many leading sheet instances all the source paths share.
@@ -481,12 +497,43 @@ impl Mapping {
     /// The pairs in the form [`apply_text`](Mapping::apply_text) reads. A reference that several
     /// components share is written as the UUID.
     pub fn to_text(&self) -> String {
-        let name = |list: &[Part], p: &Part| {
-            let shared = list.iter().filter(|o| o.reference == p.reference).count() > 1;
-            if shared { p.uuid.clone() } else { p.reference.clone() }
-        };
-        let pairs: Vec<String> =
-            self.matched().map(|(a, b)| format!("{}:{}", name(&self.source, a), name(&self.candidates, b))).collect();
+        let pairs: Vec<String> = self
+            .matched()
+            .map(|(a, b)| format!("{}:{}", name_in(&self.source, a), name_in(&self.candidates, b)))
+            .collect();
         pairs.join(",")
+    }
+
+    /// The source components as [`to_text`](Mapping::to_text) names them, in reference order.
+    pub fn source_names(&self) -> Vec<&str> {
+        self.source.iter().map(|p| name_in(&self.source, p)).collect()
+    }
+
+    /// The target candidates as [`to_text`](Mapping::to_text) names them, in reference order.
+    pub fn candidate_names(&self) -> Vec<&str> {
+        self.candidates.iter().map(|p| name_in(&self.candidates, p)).collect()
+    }
+
+    /// The UUID of the source component `name` (a reference or UUID).
+    pub fn source_uuid(&self, name: &str) -> Result<&str, MappingError> {
+        Ok(&self.source[self.source_index(name)?].uuid)
+    }
+
+    /// The UUID of the target candidate `name` (a reference or UUID).
+    pub fn candidate_uuid(&self, name: &str) -> Result<&str, MappingError> {
+        Ok(&self.candidates[self.candidate_index(name)?].uuid)
+    }
+
+    /// The target of the source component `name`, as [`to_text`](Mapping::to_text) names it.
+    pub fn target_of(&self, name: &str) -> Result<Option<&str>, MappingError> {
+        let s = self.source_index(name)?;
+        Ok(self.targets[s].map(|t| name_in(&self.candidates, &self.candidates[t])))
+    }
+
+    /// The candidates with the footprint of the source component `name` (library ID and pad
+    /// numbers), taken or not.
+    pub fn compatible_targets(&self, name: &str) -> Result<Vec<&str>, MappingError> {
+        let part = &self.source[self.source_index(name)?];
+        Ok(self.candidates.iter().filter(|c| part.compatible(c)).map(|c| name_in(&self.candidates, c)).collect())
     }
 }
