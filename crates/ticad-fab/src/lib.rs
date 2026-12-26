@@ -25,6 +25,7 @@ pub mod placement_options;
 pub mod plugin_export;
 pub mod presets;
 pub mod raster_stage;
+pub mod stencil;
 pub mod testdata;
 pub mod variant;
 

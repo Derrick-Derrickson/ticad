@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod align;
+pub mod analysis;
 pub mod area;
 pub mod array;
 pub mod array_polar;
@@ -156,6 +157,7 @@ pub(crate) fn build_registry_with_macro(
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
+    analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");

@@ -237,6 +237,7 @@ pub struct Engine {
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
+    last_import_report: Option<ticad_interop::import::ImportReport>,
     /// Severities present in the board files when opened, so `drc` only tags `[warning]` on overrides.
     initial_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
     initial_custom_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
@@ -330,7 +331,7 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
     }
 
@@ -393,7 +394,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -753,9 +754,26 @@ impl Engine {
                 .map_err(EngineError)?;
         }
         let reg = ticad_interop::import::ImporterRegistry::with_builtins();
-        let (board, report) = reg
-            .import_file(path, format, &options)
-            .map_err(|e| EngineError(e.0))?;
+        // A scheduler job, so the import is listed with its title and can be cancelled.
+        let job = {
+            let path = path.to_path_buf();
+            let format = format.map(str::to_owned);
+            self.jobs().spawn_titled(
+                ticad_core::jobs::JobClass::Foreground,
+                "import.board",
+                "Importing board",
+                move |ctx| {
+                    let out = reg.import_file(&path, format.as_deref(), &options);
+                    (ctx.cancelled(), out)
+                },
+            )
+        };
+        let (board, report) = match job.recv() {
+            Some(Ok((true, _))) => return Err(EngineError("import cancelled".to_owned())),
+            Some(Ok((false, out))) => out.map_err(|e| EngineError(e.0))?,
+            Some(Err(_)) => return Err(EngineError("import.board panicked".to_owned())),
+            None => return Err(EngineError("import cancelled".to_owned())),
+        };
         let findings = ticad_model::integrity::check_integrity(&board);
         if !findings.is_empty() {
             return Err(EngineError(format!(
@@ -778,7 +796,13 @@ impl Engine {
         self.install(s)?;
         let info = self.info()?;
         let report_text = report.to_text();
+        self.last_import_report = Some(report);
         Ok(format!("{report_text}{info}"))
+    }
+
+    /// The translation report of the latest successful [`Engine::import_board`].
+    pub fn last_import_report(&self) -> Option<&ticad_interop::import::ImportReport> {
+        self.last_import_report.as_ref()
     }
 
     /// Export the open board as an Altium Designer ASCII `.PcbDoc` (`REQ_LIB_190`, `ARCH_IO_008`).
@@ -791,6 +815,20 @@ impl Engine {
         let reg = ticad_interop::export::ExporterRegistry::with_builtins();
         let report = reg
             .export_file(board, path, Some("altium"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
+    /// Export the open board as a P-CAD ASCII PCB file (`REQ_LIB_174`, `ARCH_IO_008`).
+    pub fn export_pcad(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("pcad"), &options)
             .map_err(|e| EngineError(e.0))?;
         Ok(report.to_text())
     }
