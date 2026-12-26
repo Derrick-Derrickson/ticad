@@ -4,6 +4,7 @@
 //! an [`ImportReport`] listing every dropped or approximated object and design rule.
 
 pub mod altium;
+pub mod eagle;
 pub mod ipc2581;
 pub mod layermap;
 pub mod netlist;
@@ -104,6 +105,7 @@ impl ImporterRegistry {
         let mut reg = Self::new();
         reg.register(Box::new(tiny::TinyImporter));
         reg.register(Box::new(altium::AltiumImporter));
+        reg.register(Box::new(eagle::EagleImporter));
         reg.register(Box::new(pads::PadsImporter));
         reg
     }
