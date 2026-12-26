@@ -2,10 +2,11 @@
 //! pad size and drill.
 
 use ticad_lib::padstack_expr::{resolve, PropertyChange, SizingError};
+use ticad_lib::PadstackDef;
 use ticad_model::board::{Drill, DrillInfo, NetId, PadKind, PadShape, UnusedLayers};
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::pad::{FabProperty, MaskPaste, Pad};
-use ticad_model::padstack::{Padstack, PadstackMode};
+use ticad_model::padstack::{Dependent, Padstack, PadstackMode};
 use ticad_model::reflect::{Reflect, Value};
 use ticad_model::units::{parse_mm, Nm, Point};
 
@@ -183,4 +184,36 @@ fn req_lib_035_cyclic_reference_refused() {
     set(&mut p, "Paste_Margin", "size/10");
     let p = resolved(&p);
     assert_eq!((p.mask_margin, p.mask_paste.paste_margin), (Some(mm("0.2")), Some(mm("0.1"))));
+}
+
+// req: REQ_LIB_035
+#[test]
+fn req_lib_035_library_padstack_replaces_and_recomputes_expressions() {
+    let size = |w: &str, h: &str| (mm(w), mm(h));
+    let mut def = PadstackDef::pad("P", PadKind::Smd, PadShape::Rect, size("2", "2"), None);
+    let mut source = pad();
+    set(&mut source, "Mask_Margin", "size * 0.05");
+    set(&mut source, "Anti_Pad", "F.Cu:rect:size+0.4");
+    def.padstack = source.padstack.clone();
+    def.resolve_sizing().unwrap();
+    assert_eq!(def.mask_margin, Some(mm("0.1")));
+    assert_eq!(def.padstack.anti_pad_on(LayerId::F_CU).unwrap().size, size("2.4", "2.4"));
+    // The expressions are part of the definition's file.
+    assert_eq!(PadstackDef::from_text(&def.to_text()).unwrap(), def, "{}", def.to_text());
+
+    // Applying replaces the pad's own expressions with the definition's, for the new base size.
+    let mut p = pad();
+    set(&mut p, "Thermal_Gap", "size/4");
+    def.apply_to_pad(&mut p, &Default::default()).unwrap();
+    assert_eq!(p.padstack.sizing, def.padstack.sizing);
+    assert_eq!(p.mask_margin, Some(mm("0.1")));
+    assert_eq!(p.thermal_gap, None);
+    assert_eq!(anti_pad(&p, LayerId::F_CU), size("2.4", "2.4"));
+
+    // An expression the definition cannot satisfy is refused and leaves the pad alone.
+    def.padstack.sizing.insert(Dependent::ThermalGap, "drill/2".to_owned());
+    let before = p.clone();
+    let error = def.apply_to_pad(&mut p, &Default::default()).unwrap_err().to_string();
+    assert!(error.contains("`P`") && error.contains("Thermal_Gap: drill"), "{error}");
+    assert_eq!(p, before);
 }

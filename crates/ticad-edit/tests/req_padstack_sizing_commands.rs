@@ -166,3 +166,48 @@ fn req_lib_035_edit_set_and_flip_keep_expressions() {
     assert_eq!(p.padstack.sizing.keys().copied().collect::<Vec<_>>(), [Dependent::AntiPad(LayerId::B_CU)]);
     assert_eq!(p.padstack.anti_pad_on(LayerId::B_CU).unwrap().size, (mm_f64(1.4), mm_f64(1.4)));
 }
+
+// req: REQ_LIB_035
+#[test]
+fn req_lib_035_padstack_commands_keep_and_recompute_expressions() {
+    let (_tmp, mut e, r) = start();
+    let run = |e: &mut Engine, id: &str, pairs: &[(&str, &str)]| {
+        ok(r.invoke(e, id, pairs.iter().fold(Params::new(), |p, (k, v)| p.text(k, v))));
+    };
+    let via = first_via(&e).uuid.clone();
+    ok(set(&mut e, &r, PAD, "Size=1mm 1mm Mask_Margin=size*0.05 Anti_Pad=F.Cu:rect:size+0.4"));
+    ok(set(&mut e, &r, &via, "Anti_Pad=F.Cu:circle:size+0.5"));
+
+    // A new size for the definition recomputes it; the pad that takes it follows.
+    run(&mut e, "padstack.new", &[("name", "P"), ("from", PAD)]);
+    run(&mut e, "padstack.save", &[("name", "P"), ("size", "2")]);
+    ok(set(&mut e, &r, PAD, "Size=3mm 3mm Thermal_Gap=size/4"));
+    run(&mut e, "padstack.apply", &[("name", "P"), ("items", PAD)]);
+    let p = pad(&e);
+    assert_eq!(p.size, (mm_f64(2.0), mm_f64(2.0)));
+    assert_eq!(p.mask_margin, Some(mm_f64(0.1)));
+    assert_eq!(p.padstack.anti_pad_on(LayerId::F_CU).unwrap().size, (mm_f64(2.4), mm_f64(2.4)));
+    assert_eq!(p.padstack.sizing.keys().copied().collect::<Vec<_>>(), [Dependent::Mask, Dependent::AntiPad(LayerId::F_CU)]);
+
+    // A number given to the definition is fixed.
+    run(&mut e, "padstack.save", &[("name", "P"), ("mask_margin", "0.07")]);
+    run(&mut e, "padstack.save", &[("name", "P"), ("size", "4")]);
+    run(&mut e, "padstack.apply", &[("name", "P"), ("items", PAD)]);
+    assert_eq!(pad(&e).mask_margin, Some(mm_f64(0.07)));
+    assert_eq!(pad(&e).padstack.anti_pad_on(LayerId::F_CU).unwrap().size, (mm_f64(4.4), mm_f64(4.4)));
+
+    // A pad on the back takes the expression to the back with its shape.
+    run(&mut e, "edit.flip", &[("items", "U3")]);
+    run(&mut e, "padstack.apply", &[("name", "P"), ("items", PAD)]);
+    let p = pad(&e);
+    assert_eq!(p.padstack.sizing.keys().copied().collect::<Vec<_>>(), [Dependent::AntiPad(LayerId::B_CU)]);
+    assert_eq!(p.padstack.anti_pad_on(LayerId::B_CU).unwrap().size, (mm_f64(4.4), mm_f64(4.4)));
+
+    // A via likewise.
+    run(&mut e, "padstack.new", &[("name", "V"), ("from", &via)]);
+    run(&mut e, "padstack.save", &[("name", "V"), ("size", "1.5")]);
+    run(&mut e, "padstack.apply", &[("name", "V"), ("items", &via)]);
+    let v = e.board().unwrap().vias.iter().find(|v| v.uuid == via).unwrap().clone();
+    assert_eq!(v.size, mm_f64(1.5));
+    assert_eq!(v.padstack.anti_pad_on(LayerId::F_CU).unwrap().size, (mm_f64(2.0), mm_f64(2.0)));
+}
