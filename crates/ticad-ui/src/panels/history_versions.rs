@@ -100,6 +100,8 @@ pub struct VersionsPanel {
     has_loaded_once: bool,
     model_version: Arc<AtomicU64>,
     active_load_gen: Arc<AtomicU64>,
+    /// The newest load generation whose rows and table model are in place.
+    delivered_load_gen: Arc<AtomicU64>,
     worker_state: Arc<(Mutex<WorkerQueue>, Condvar)>,
     worker_started: bool,
 }
@@ -140,6 +142,7 @@ impl VersionsPanel {
             has_loaded_once: false,
             model_version: Arc::new(AtomicU64::new(0)),
             active_load_gen: Arc::new(AtomicU64::new(0)),
+            delivered_load_gen: Arc::new(AtomicU64::new(0)),
             worker_state: Arc::new((Mutex::new(WorkerQueue::default()), Condvar::new())),
             worker_started: false,
         }
@@ -170,6 +173,12 @@ impl VersionsPanel {
         Arc::clone(&self.visible_rows)
     }
 
+    /// Whether a background load of the history entries is still in flight.
+    pub(crate) fn is_pending_fetch(&self) -> bool {
+        self.delivered_load_gen.load(Ordering::Acquire)
+            != self.active_load_gen.load(Ordering::Relaxed)
+    }
+
     fn ensure_worker_started(&mut self) {
         if self.worker_started {
             return;
@@ -178,6 +187,7 @@ impl VersionsPanel {
         let worker_state = Arc::clone(&self.worker_state);
         let active_gen = Arc::clone(&self.active_load_gen);
         let model_ver = Arc::clone(&self.model_version);
+        let delivered_gen = Arc::clone(&self.delivered_load_gen);
         let slot = self.slot.clone();
         let rows_out = Arc::clone(&self.rows);
 
@@ -226,9 +236,11 @@ impl VersionsPanel {
 
                 let ver = model_ver.fetch_add(1, Ordering::Relaxed) + 1;
                 let model = build_table_model(&loaded_rows, has_board, ver);
-                slot.swap(model);
-                req.ctx.request_repaint();
                 *rows_out.lock().unwrap() = loaded_rows;
+                slot.swap(model);
+                delivered_gen.store(req.load_gen, Ordering::Release);
+                // Last, so the frame it wakes sees the delivered rows.
+                req.ctx.request_repaint();
             }
         });
     }
@@ -262,6 +274,14 @@ impl Panel for VersionsPanel {
             "panel-versions-title",
             context: "Dockable panel title for local version history"
         )
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
@@ -857,5 +877,37 @@ fn diff_store<'a, T: PartialEq + 'a>(
                 description: label_of(old_item),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Infrastructure test, no requirement (screenshots wait for the panel's background load).
+    #[test]
+    fn fetch_is_pending_until_rows_and_model_are_delivered() {
+        let dir = std::env::temp_dir().join(format!("ticad-versions-{}", std::process::id()));
+        let mut panel = VersionsPanel::new();
+        assert!(!panel.is_pending_fetch());
+
+        // Holding the rows stops the worker just before it delivers.
+        let rows = panel.rows_handle();
+        let held = rows.lock().unwrap();
+        panel.trigger_reload(Some(dir.join("board.kicad_pcb")), &egui::Context::default());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(panel.is_pending_fetch());
+        drop(held);
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while panel.is_pending_fetch() {
+            assert!(Instant::now() < deadline, "the load never finished");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            panel.slot_handle().snapshot().empty_message,
+            build_table_model(&[], true, 0).empty_message
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

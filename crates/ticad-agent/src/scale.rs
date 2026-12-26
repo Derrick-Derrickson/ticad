@@ -111,7 +111,7 @@ pub fn fit_serial(points: &[(usize, f64)]) -> Option<f64> {
         sxy += x * y;
         sxx += x * x;
     }
-    (sxx > 0.0).then(|| sxy / sxx)
+    (sxx > 0.0).then_some(sxy / sxx)
 }
 
 /// Parses `--threads`: a comma list (`1,2,4,8`) or an inclusive range (`1..6`). Every count
