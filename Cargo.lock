@@ -4101,6 +4101,8 @@ dependencies = [
  "git2",
  "serde_json",
  "sha2",
+ "ticad-core",
+ "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
  "ticad-model",
