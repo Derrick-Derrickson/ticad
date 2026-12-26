@@ -803,6 +803,20 @@ impl Engine {
         Ok(report.to_text())
     }
 
+    /// Export the open board as a P-CAD ASCII PCB file (`REQ_LIB_174`, `ARCH_IO_008`).
+    pub fn export_pcad(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("pcad"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
     /// SHA-256 hash of the board bytes last opened, written by [`Engine::save`], or reverted to.
     pub fn last_saved_hash(&self) -> Option<[u8; 32]> {
         self.last_saved_hash
