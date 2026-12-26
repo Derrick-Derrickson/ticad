@@ -1,6 +1,7 @@
 //! Multi-track (and multi-item) drag with spacing preservation and push-and-shove
 //! (ARCH_ROUTE_002, REQ_RTE_081).
 
+use ticad_core::mech_owner::is_owned;
 use std::collections::HashSet;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::CopperIndex;
@@ -109,6 +110,9 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
                 if t.locked {
                     return Err(format!("cannot drag locked track '{uuid}'"));
                 }
+                if is_owned(b, uuid) {
+                    return Err(format!("cannot drag mechanically owned track '{uuid}'"));
+                }
                 if !matches!(t.geom, TrackGeom::Segment { .. }) {
                     return Err(format!(
                         "cannot drag arc track '{uuid}' directly; drag a straight segment"
@@ -128,6 +132,9 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
                 let v = &b.vias[idx];
                 if v.locked {
                     return Err(format!("cannot drag locked via '{uuid}'"));
+                }
+                if is_owned(b, uuid) {
+                    return Err(format!("cannot drag mechanically owned via '{uuid}'"));
                 }
                 if selected_via_uuids.insert(v.uuid.clone()) {
                     via_indices.push(idx);
@@ -168,7 +175,9 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
             }
             if at.len() != 2
                 || at.iter().any(|&i| {
-                    b.tracks[i].locked || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
+                    b.tracks[i].locked
+                        || is_owned(b, &b.tracks[i].uuid)
+                        || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
                 })
             {
                 return (None, at.len() > 1, false);
@@ -207,6 +216,12 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
             .map(|(i, _)| i)
             .collect();
         for &i in &attached_tracks {
+            if is_owned(b, &b.tracks[i].uuid) {
+                return Err(format!(
+                    "cannot drag via '{}': attached track '{}' is mechanically owned",
+                    via.uuid, b.tracks[i].uuid
+                ));
+            }
             if b.tracks[i].locked {
                 return Err(format!(
                     "cannot drag via '{}': attached track '{}' is locked",
