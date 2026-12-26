@@ -13,6 +13,7 @@ pub mod bom;
 pub mod bom_formats;
 pub mod compose;
 pub mod drill;
+pub mod drill_cbore;
 pub mod excellon_read;
 pub mod fabmodel;
 pub mod fixture;
