@@ -46,6 +46,8 @@ pub struct Session {
     latest: Arc<Latest>,
     /// The derived-data stages run after every commit, if any (see `set_pipeline`).
     pipeline: Option<Arc<Pipeline>>,
+    /// Generators that follow each commit, if any (see `set_follow_up`).
+    follow_up: Option<FollowUp>,
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
@@ -59,6 +61,7 @@ pub struct Session {
     saved_rule_severities: std::collections::BTreeMap<String, String>,
     saved_waivers: String,
     saved_auto_refill: bool,
+    saved_teardrop_off: bool,
     /// The Default class values and rule minimums last written to the project file; `None`
     /// for a board from an importer, whose first save writes them whatever they are.
     saved_board_rules: Option<netfile::BoardRuleState>,
@@ -293,6 +296,11 @@ impl From<OpError> for SessionError {
     }
 }
 
+/// A generator that keeps derived objects in step with a commit (ARCH_CORE_003): given the board
+/// before and after the commit's operations and what they changed, the operations that bring the
+/// objects it owns up to date. It must give none for a board that is already up to date.
+pub type FollowUp = Arc<dyn Fn(&Board, &Board, &ChangeSet) -> Vec<Op> + Send + Sync>;
+
 impl Session {
     pub fn open(path: impl AsRef<Path>) -> Result<Session, SessionError> {
         let path = path.as_ref();
@@ -312,6 +320,7 @@ impl Session {
         let saved_rule_severities = board.rules.rule_severities.clone();
         let saved_waivers = board.waivers.clone();
         let saved_auto_refill = board.auto_refill;
+        let saved_teardrop_off = board.teardrop_update_off;
         let saved_board_rules = Some(netfile::BoardRuleState::of(&board.rules));
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
@@ -325,6 +334,7 @@ impl Session {
             saved_rule_severities,
             saved_waivers,
             saved_auto_refill,
+            saved_teardrop_off,
             saved_board_rules,
             saved_rules,
             board,
@@ -342,6 +352,7 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             pipeline: None,
+            follow_up: None,
             net_mark,
             scope_depth: 0,
             scope: Vec::new(),
@@ -377,6 +388,7 @@ impl Session {
         let saved_rule_severities = orig_board.rules.rule_severities.clone();
         let saved_waivers = orig_board.waivers.clone();
         let saved_auto_refill = orig_board.auto_refill;
+        let saved_teardrop_off = orig_board.teardrop_update_off;
         let saved_board_rules = None;
         let saved_rules = orig_board.custom_rules.clone();
         Session {
@@ -390,6 +402,7 @@ impl Session {
             saved_rule_severities,
             saved_waivers,
             saved_auto_refill,
+            saved_teardrop_off,
             saved_board_rules,
             saved_rules,
             board,
@@ -407,6 +420,7 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             pipeline: None,
+            follow_up: None,
             net_mark,
             scope_depth: 0,
             scope: Vec::new(),
@@ -446,6 +460,7 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             pipeline: None,
+            follow_up: self.follow_up.clone(),
             saved_netclasses: self.saved_netclasses.clone(),
             saved_pairs: self.saved_pairs.clone(),
             saved_sizes: self.saved_sizes.clone(),
@@ -455,6 +470,7 @@ impl Session {
             saved_rule_severities: self.saved_rule_severities.clone(),
             saved_waivers: self.saved_waivers.clone(),
             saved_auto_refill: self.saved_auto_refill,
+            saved_teardrop_off: self.saved_teardrop_off,
             saved_board_rules: self.saved_board_rules.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
@@ -499,6 +515,7 @@ impl Session {
             saved_rule_severities: board.rules.rule_severities.clone(),
             saved_waivers: board.waivers.clone(),
             saved_auto_refill: board.auto_refill,
+            saved_teardrop_off: board.teardrop_update_off,
             saved_board_rules: Some(netfile::BoardRuleState::of(&board.rules)),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
@@ -517,6 +534,7 @@ impl Session {
             subscribers: Vec::new(),
             latest: Arc::new(Latest::new(snap.clone())),
             pipeline: None,
+            follow_up: None,
             scope_depth: 0,
             scope: Vec::new(),
             log: None,
@@ -751,8 +769,11 @@ impl Session {
         }
         let prev_user = self.user;
         self.user = author;
-        // The journalled commit was checked when it was made.
+        // The journalled commit was checked when it was made, and the recorded operations already
+        // hold what the follow-up did.
+        let follow_up = self.follow_up.take();
         let res = self.commit(Some(title), ops, Gate::Replay, false);
+        self.follow_up = follow_up;
         self.user = prev_user;
         res?;
         if removed_nets > 0 {
@@ -802,9 +823,15 @@ impl Session {
             self.board.truncate_nets(self.net_mark);
             return Err(e);
         }
-        let (inv, mut changes) = self.apply_group(group, gate)?;
+        // The latest snapshot holds the board as it is before these operations.
+        let before = self.follow_up.clone().filter(|_| !review).map(|f| (f, self.latest.load()));
+        let (mut inv, mut changes) = self.apply_group(group, gate)?;
         let nets = self.new_net_names();
         let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
+        if let Some((follow_up, before)) = before {
+            let ops = follow_up(&before.board, &self.board, &changes);
+            self.apply_follow_up(ops, &mut inv, &mut changes);
+        }
         changes.title = resolved_title.clone();
         changes.author = self.user;
         changes.added_nets = nets.clone();
@@ -818,6 +845,50 @@ impl Session {
         }
         self.touch(changes);
         Ok(())
+    }
+
+    /// Apply the follow-up operations of a commit, all or nothing, as part of that commit: they
+    /// are published in its change set and `inv` undoes them before the commit's own operations.
+    fn apply_follow_up(&mut self, group: Vec<Op>, inv: &mut Vec<Op>, changes: &mut ChangeSet) {
+        if group.is_empty() {
+            return;
+        }
+        let mut next = changes.clone();
+        let mut back = Vec::with_capacity(group.len());
+        for op in group {
+            let before = op_bounds(&self.board, &op);
+            let applied = op.clone();
+            match ops::apply(&mut self.board, op) {
+                Ok(i) => {
+                    let after = op_bounds(&self.board, &i);
+                    next.record(&self.board, &applied, &i, union_bounds(before, after));
+                    next.ops.push(applied);
+                    back.push(i);
+                }
+                Err(e) => {
+                    // A generator fault must not lose the user's edit: leave the objects as they were.
+                    debug_assert!(false, "follow-up operation failed: {e}", e = e.0);
+                    for i in back.into_iter().rev() {
+                        let r = ops::apply(&mut self.board, i);
+                        debug_assert!(r.is_ok(), "rollback failed: {r:?}");
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some(log) = self.log.as_mut() {
+            log.extend(next.ops[changes.ops.len()..].iter().cloned());
+        }
+        *changes = next;
+        back.reverse();
+        back.append(inv);
+        *inv = back;
+    }
+
+    /// Run `f` in every commit made from now on (not on undo, redo or journal replay, which
+    /// restore what was recorded).
+    pub fn set_follow_up(&mut self, f: FollowUp) {
+        self.follow_up = Some(f);
     }
 
     /// Apply a group of ops all or nothing: a failing op rolls back the ones before it and
@@ -1437,11 +1508,12 @@ impl Session {
         let sev_now = self.board.rules.rule_severities.clone();
         let waivers_now = self.board.waivers.clone();
         let auto_refill_now = self.board.auto_refill;
+        let teardrop_off_now = self.board.teardrop_update_off;
         let board_rules_now = netfile::BoardRuleState::of(&self.board.rules);
         let saved_br = self.saved_board_rules.as_ref();
         let defaults_changed = saved_br.is_none_or(|s| board_rules_now.defaults != s.defaults);
         let minimums_changed = saved_br.is_none_or(|s| board_rules_now.minimums != s.minimums || board_rules_now.resolved_spokes != s.resolved_spokes);
-        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed, auto_refill_changed) = (
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed, auto_refill_changed, teardrop_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
             sizes_now != self.saved_sizes,
@@ -1451,9 +1523,10 @@ impl Session {
             sev_now != self.saved_rule_severities,
             waivers_now != self.saved_waivers,
             auto_refill_now != self.saved_auto_refill,
+            teardrop_off_now != self.saved_teardrop_off,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || defaults_changed || minimums_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || teardrop_changed || defaults_changed || minimums_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1504,6 +1577,9 @@ impl Session {
             if auto_refill_changed {
                 doc = netfile::with_auto_refill(doc, auto_refill_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if teardrop_changed {
+                doc = netfile::with_teardrop_update_off(doc, teardrop_off_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1534,6 +1610,9 @@ impl Session {
                 }
                 if auto_refill_changed {
                     self.saved_auto_refill = auto_refill_now;
+                }
+                if teardrop_changed {
+                    self.saved_teardrop_off = teardrop_off_now;
                 }
                 self.saved_board_rules = Some(board_rules_now);
             }
