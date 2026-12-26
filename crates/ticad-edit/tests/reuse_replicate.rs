@@ -1,0 +1,114 @@
+//! `reuse.replicate_placement` as a command (T3.081, REQ_BRD_167): registry, tl and MCP parity,
+//! a selected reference channel, one undo step and the unchanged board on a partial mapping.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use ticad_dsl::generated::format_line;
+use ticad_edit::commands::registry;
+use ticad_engine::command::Params;
+use ticad_engine::reuse::PartialMapping;
+use ticad_engine::Engine;
+use ticad_model::units::{mm_f64, Point};
+use ticad_testkit::parity_run;
+
+const ID: &str = "reuse.replicate_placement";
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("ticad_reuse_replicate_{}_{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Two instances, /A/ and /B/, of a sheet with a U and an R.
+fn board(tag: &str) -> (Scratch, PathBuf) {
+    let parts = [
+        ("U1", "U", "A", "20 20"),
+        ("R1", "R", "A", "25 20"),
+        ("U11", "U", "B", "60 50"),
+        ("R11", "R", "B", "80 80"),
+    ];
+    let mut body = String::new();
+    for (i, (reference, lib, sheet, at)) in parts.iter().enumerate() {
+        body += &format!(
+            "(footprint \"l:{lib}\" (layer \"F.Cu\") (uuid \"00000000-0000-0000-0000-{i:012}\") (at {at})\n\
+             (property \"Reference\" \"{reference}\" (at 0 -2) (layer \"F.SilkS\"))\n\
+             (path \"/sheet-{sheet}/sym-{lib}\") (sheetname \"/{sheet}/\")\n\
+             (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\") (uuid \"10000000-0000-0000-0000-{i:012}\")))\n"
+        );
+    }
+    let pcb = format!(
+        "(kicad_pcb (version 20241229) (generator \"ticad\")\n\
+         (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal) (37 \"F.SilkS\" user))\n(net 0 \"\")\n{body})\n"
+    );
+    let dir = Scratch::new(tag);
+    let path = dir.0.join("board.kicad_pcb");
+    std::fs::write(&path, pcb).expect("write board");
+    (dir, path)
+}
+
+fn position(e: &Engine, reference: &str) -> Point {
+    e.board().expect("board").footprint(reference).expect("footprint").pos
+}
+
+// req: REQ_BRD_167
+#[test]
+fn req_brd_167_replicate_placement_command_parity_and_one_undo_step() {
+    let (_dir, path) = board("parity");
+    let params = Params::new().text("source", "/A/").text("anchor", "U1");
+    let outcome = parity_run(&registry, &path, &[], ID, params.clone(), |reg, p| {
+        format_line(reg, ID, p).expect("format_line")
+    });
+    assert_eq!(outcome.steps, 1);
+
+    // The selected components as the reference channel, the target named by its sheet.
+    let selected = Params::new().text("source", "selection").text("anchor", "U1").text("targets", "/B/");
+    let by_selection = parity_run(&registry, &path, &["select.set U1 R1"], ID, selected.clone(), |reg, p| {
+        format_line(reg, ID, p).expect("format_line")
+    });
+    assert_eq!(by_selection.steps, 1);
+    assert!(by_selection.bytes == outcome.bytes, "a sheet and its selected components give one board");
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    let before = e.s().expect("session").to_kicad_string();
+    let nothing = e.invoke(ID, selected);
+    assert!(nothing.is_error && nothing.text.contains("selected"), "{}", nothing.text);
+    let done = e.invoke(ID, params);
+    assert!(!done.is_error, "{}", done.text);
+    assert_eq!(position(&e, "R11"), Point::new(mm_f64(65.0), mm_f64(50.0)));
+    e.undo().expect("undo");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
+}
+
+// req: REQ_BRD_167
+#[test]
+fn req_brd_167_replicate_placement_command_returns_partial_mapping() {
+    let (_dir, path) = board("partial");
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    let before = e.s().expect("session").to_kicad_string();
+    let history = e.s().expect("session").history().len();
+    // The target list has no resistor, so R1 stays unmatched.
+    let params = Params::new().text("source", "/A/").text("anchor", "U1").text("targets", "U11");
+    let reply = e.invoke(ID, params);
+    assert!(!reply.is_error, "{}", reply.text);
+    let sets = PartialMapping::from_reply(&reply.text);
+    assert_eq!(sets.len(), 1, "{}", reply.text);
+    assert_eq!(sets[0].source, ["R1", "U1"]);
+    assert_eq!(sets[0].map, "U1:U11");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
+    assert_eq!(e.s().expect("session").history().len(), history);
+}
