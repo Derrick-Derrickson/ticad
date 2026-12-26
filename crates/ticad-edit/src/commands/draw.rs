@@ -16,7 +16,7 @@ fn parse_xy(s: &str) -> Option<(f64, f64)> {
     Some((x, y))
 }
 
-fn parse_xy_for(e: &Engine, s: &str, label: &str) -> Result<(f64, f64), String> {
+pub(crate) fn parse_xy_for(e: &Engine, s: &str, label: &str) -> Result<(f64, f64), String> {
     if let Ok(board) = e.board()
         && let Some(pt) = crate::guides::resolve_ref_point(board, s)?
     {

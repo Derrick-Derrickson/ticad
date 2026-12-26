@@ -520,3 +520,10 @@ sim.set_power
 sim.set_current
 reuse.replicate_routing
 reuse.copy_pattern
+markup.arrow
+markup.line
+markup.rect
+markup.circle
+markup.polygon
+markup.text
+markup.toggle
