@@ -225,6 +225,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("reference", "UP1").text("x", "140").text("y", "60")
         }
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
+        "sim.set_port" | "sim.set_source" | "sim.set_sink" => {
+            let pads = pads_on(e, &t.net);
+            let p = Params::new().text("name", "wf_sim").text("pad", &format!("{}.{}", pads[0].0, pads[0].1));
+            match id {
+                "sim.set_source" => p.with("voltage", ticad_engine::command::Value::Num(5.0)),
+                "sim.set_sink" => p.with("current", ticad_engine::command::Value::Num(0.1)),
+                _ => p,
+            }
+        }
+        "sim.set_model" => Params::new().text("ref", &pads_on(e, &t.net)[0].0).text("file", "models/fake.ibs"),
+        "sim.set_power" => Params::new().text("ref", &pads_on(e, &t.net)[0].0).with("watts", ticad_engine::command::Value::Num(0.5)),
+        "sim.set_current" => Params::new().text("net", &nets_of(e)[0]).with("amps", ticad_engine::command::Value::Num(1.5)),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
         "check.waive" => {
             let nets = nets_of(e);
