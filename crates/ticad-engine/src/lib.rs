@@ -3299,6 +3299,15 @@ impl Engine {
         Ok(reg)
     }
 
+    /// The output generators available to the open board: the built-in ones, the exporters of its
+    /// `ticad.toml` and `extra_generators` (ARCH_OUT_001).
+    pub fn output_registry(
+        &self,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<ticad_fab::framework::Registry> {
+        self.fab_registry(self.active_fab_config_path().as_deref(), extra_generators)
+    }
+
     fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
         let proj = self
             .s()
