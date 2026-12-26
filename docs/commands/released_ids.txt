@@ -491,6 +491,7 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
