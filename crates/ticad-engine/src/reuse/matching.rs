@@ -123,7 +123,7 @@ pub struct Mapping {
 }
 
 /// `R2` before `R10`.
-fn natural(s: &str) -> Vec<(String, u64, usize)> {
+pub(super) fn natural(s: &str) -> Vec<(String, u64, usize)> {
     let mut out = Vec::new();
     let mut rest = s;
     while !rest.is_empty() {

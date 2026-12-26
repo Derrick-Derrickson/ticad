@@ -3,7 +3,9 @@
 //! Importers read local files only, never a network, and return both a native [`Board`] and
 //! an [`ImportReport`] listing every dropped or approximated object and design rule.
 
+pub mod allegro;
 pub mod altium;
+pub mod eagle;
 pub mod layermap;
 pub mod netlist;
 pub mod pads;
@@ -103,6 +105,7 @@ impl ImporterRegistry {
         let mut reg = Self::new();
         reg.register(Box::new(tiny::TinyImporter));
         reg.register(Box::new(altium::AltiumImporter));
+        reg.register(Box::new(eagle::EagleImporter));
         reg.register(Box::new(pads::PadsImporter));
         reg
     }
