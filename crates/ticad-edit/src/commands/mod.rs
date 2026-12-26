@@ -65,6 +65,7 @@ pub mod history;
 pub mod netlist;
 pub mod object;
 pub mod outline;
+pub mod padstack;
 pub mod room;
 pub mod rules;
 pub mod samples;
@@ -169,6 +170,7 @@ pub(crate) fn build_registry_with_macro(
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
+    padstack::register(&mut reg).expect("padstack library command family");
     git::register(&mut reg).expect("git command family");
     samples::register(&mut reg).expect("sample design command family");
     corner::register(&mut reg).expect("outline corner command family");
