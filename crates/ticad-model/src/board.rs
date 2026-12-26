@@ -624,6 +624,8 @@ pub struct Board {
     pub barcodes: Store<crate::annot::Barcode>,
     /// Title, revision, date and user project variables for text (REQ_BRD_080).
     pub vars: crate::annot::vars::BoardVars,
+    /// Project revision identifier and history, from `.kicad_pro` (REQ_OUT_175).
+    pub project_revision: ticad_project::RevisionInfo,
     /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
     pub stack: crate::stack::LayerStack,
     pub rules: std::sync::Arc<Rules>,

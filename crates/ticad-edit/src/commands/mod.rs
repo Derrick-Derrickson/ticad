@@ -61,6 +61,7 @@ pub mod place_rooms;
 pub mod place_testpoint;
 pub mod plane;
 pub mod plot;
+pub mod project;
 pub mod reuse;
 pub mod history;
 pub mod netlist;
@@ -174,6 +175,7 @@ pub(crate) fn build_registry_with_macro(
     padstack::register(&mut reg).expect("padstack library command family");
     git::register(&mut reg).expect("git command family");
     corner::register(&mut reg).expect("outline corner command family");
+    project::register(&mut reg).expect("project command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
     draw::register(&mut reg).expect("draw command family");

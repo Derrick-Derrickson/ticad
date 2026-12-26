@@ -56,4 +56,5 @@ pub use item::{Item, ItemId, ItemKind};
 pub use reflect::{Property, Reflect, Unit, Value, ValueError, ValueType};
 pub use layer::{LayerId, LayerSet};
 pub use read::{load, ReadError};
+pub use ticad_project::{RevisionEntry, RevisionInfo};
 pub use units::{fmt_mm, mm_f64, parse_mm, to_mm, Nm, Point, Rect};

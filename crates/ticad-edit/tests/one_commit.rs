@@ -821,6 +821,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
+        "project.set_revision" => Params::new().text("revision", "B2"),
+        "project.add_revision_entry" => Params::new().text("revision", "B2").text("date", "2026-03-09").text("author", "designer"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
         "setup.import" => {
             let src = dir.join("import_src.kicad_pcb");

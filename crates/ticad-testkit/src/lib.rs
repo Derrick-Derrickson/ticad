@@ -79,20 +79,21 @@ fn saved_bytes_with(save: impl FnOnce(&Path) -> Result<(), String>) -> Vec<u8> {
 }
 
 /// What a registry run left in the open board, besides its saved bytes: the rule file text, the
-/// net classes, the pair and group lists and the clearance pair table. These are saved in the
-/// project files (`.kicad_dru`, `.kicad_pro`), not in the board bytes, so [`parity`] compares
-/// them across the front-ends too.
+/// net classes, the pair and group lists, the clearance pair table and the project revision. These
+/// are saved in the project files (`.kicad_dru`, `.kicad_pro`), not in the board bytes, so
+/// [`parity`] compares them across the front-ends too.
 pub fn rules_state(e: &Engine) -> String {
     let b = e.board().expect("board");
     format!(
-        "rules:\n{}\nnetclasses: {:?}\ndiff pairs: {:?}\npin pairs: {:?}\nrule sets: {}\nnet groups: {:?}\nclearance pairs: {:?}",
+        "rules:\n{}\nnetclasses: {:?}\ndiff pairs: {:?}\npin pairs: {:?}\nrule sets: {}\nnet groups: {:?}\nclearance pairs: {:?}\nproject revision: {:?}",
         b.custom_rules,
         b.rules.netclasses(),
         b.diff_pairs,
         b.pin_pairs,
         b.rule_sets,
         b.net_groups,
-        b.rules.clearance_pairs
+        b.rules.clearance_pairs,
+        b.project_revision
     )
 }
 
