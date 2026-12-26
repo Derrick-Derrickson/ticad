@@ -94,6 +94,8 @@ pub struct ShellState {
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
+    /// The `help.*` handle and the UI scale last reported to it (0 before the first frame).
+    help: Option<(ticad_edit::bug_report::HelpHandle, f32)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -270,6 +272,9 @@ impl ShellState {
             remote.push(Remote::watch(board_path.clone(), wake.clone()));
             status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
+        let help_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.help()));
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
@@ -436,6 +441,7 @@ impl ShellState {
             scene_cache: None,
             scene_worker: None,
             gpu: None,
+            help: help_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
                 let reg = crate::overlays::OverlayRegistry::with_shell_settings(
@@ -4482,6 +4488,19 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        // What `help.version_info` reports about this window: the adapter once, the scale when it
+        // changes.
+        let scale = self.egui_ctx.pixels_per_point();
+        if let Some((help, reported)) = &mut shell.state.help
+            && *reported != scale
+        {
+            if *reported == 0.0 {
+                help.set_gpu(&self.gpu.startup_summary());
+                help.attach_window();
+            }
+            help.set_ui_scale(scale);
+            *reported = scale;
+        }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
         let t_input = Instant::now();
         if !shell.palette.is_open()
@@ -4587,6 +4606,10 @@ impl Core {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
+            // `help.report_bug` offers its version block to the clipboard.
+            if let Some(text) = shell.state.help.as_ref().and_then(|(h, _)| h.take_clipboard()) {
+                root.ctx().copy_text(text);
             }
         });
         drop(_host_guard);

@@ -1146,17 +1146,11 @@ fn parse_version_args(args: &[String]) -> Option<bool> {
 }
 
 fn format_version(verbose: bool) -> String {
-    let mut out = format!("ticad {}", env!("CARGO_PKG_VERSION"));
     if verbose {
-        let prefer = std::env::var("TICAD_GPU").ok();
-        let line = match ticad_render::Gpu::new(prefer.as_deref()) {
-            Ok(gpu) => gpu.startup_summary(),
-            Err(err) => format!("gpu: unavailable ({err})"),
-        };
-        out.push('\n');
-        out.push_str(&line);
+        // The block the bug report carries; it starts with "ticad <version>".
+        return ticad_dsl::front_end_engine().invoke("help.version_info", Params::new()).text;
     }
-    out
+    format!("ticad {}", env!("CARGO_PKG_VERSION"))
 }
 
 fn print_version(verbose: bool) {

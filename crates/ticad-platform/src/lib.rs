@@ -282,6 +282,70 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
     }
 }
 
+/// Opens `url` in the user's desktop browser and returns without waiting for it.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    let mut child = cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    // Reaped off the calling thread, so no zombie is left behind.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The operating system's product name and kernel release, `unknown` where not readable.
+pub struct OsInfo {
+    pub name: String,
+    pub kernel: String,
+}
+
+fn output_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// The operating system ticad runs on.
+pub fn os_info() -> OsInfo {
+    let (name, kernel) = if cfg!(windows) {
+        (Some("Windows".to_string()), output_line("cmd", &["/C", "ver"]))
+    } else if cfg!(target_os = "macos") {
+        (output_line("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")), output_line("uname", &["-r"]))
+    } else {
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string());
+        (name, std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string()))
+    };
+    let unknown = || "unknown".to_string();
+    OsInfo { name: name.unwrap_or_else(unknown), kernel: kernel.unwrap_or_else(unknown) }
+}
+
+/// The names of this user and this host, so that text leaving the machine can be cleared of them.
+pub fn private_names() -> Vec<String> {
+    let mut names: Vec<String> = ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"].iter().filter_map(|v| std::env::var(v).ok()).collect();
+    names.extend(home().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())));
+    // macOS has no `/proc` and does not export `HOSTNAME`, so ask `hostname` there.
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).or_else(|| output_line("hostname", &[]));
+    if let Some(host) = host {
+        // Also the short form of `name.domain`.
+        names.extend(host.split_once('.').map(|(short, _)| short.to_string()));
+        names.push(host);
+    }
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Makes `link` a symbolic link to the directory `target`, for tests of what follows links.
 /// Returns `Ok(false)` where that needs a privilege (Windows), so the caller can skip the check.
 pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<bool> {

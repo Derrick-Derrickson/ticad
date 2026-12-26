@@ -2,6 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::bug_report::HelpHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
 use crate::console_echo::{ConsoleEchoHandle, ConsoleEchoRecord};
@@ -204,6 +205,7 @@ pub struct Registry {
     next_unrouted: NextUnroutedHandle,
     analysis: crate::commands::analysis::AnalysisHandle,
     console_echo: ConsoleEchoHandle,
+    help: HelpHandle,
 }
 
 impl Default for Registry {
@@ -255,6 +257,7 @@ impl Default for Registry {
             next_unrouted: NextUnroutedHandle::default(),
             analysis: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            help: HelpHandle::default(),
         }
     }
 }
@@ -327,6 +330,16 @@ impl Registry {
     pub fn set_prefs(&mut self, prefs: PrefsHandle) {
         self.select_filter.attach_prefs(prefs.clone());
         self.prefs = prefs;
+    }
+
+    /// The `help.*` commands' handle: the front end reports its adapter, UI scale and clipboard.
+    pub fn help(&self) -> HelpHandle {
+        self.help.clone()
+    }
+
+    /// Keep the front end's `help.*` handle across a rebuilt registry. Call before registering.
+    pub(crate) fn set_help(&mut self, help: HelpHandle) {
+        self.help = help;
     }
 
     /// The application theme preference; clone the handle into handlers that change the UI theme.
