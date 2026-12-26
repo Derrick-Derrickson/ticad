@@ -17,6 +17,7 @@ use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::{Board, LayerId, NetId, Nm, Point, Rect};
 use ticad_rules::{Resolver, Side};
 
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation, DRC_EPSILON};
 
@@ -331,6 +332,9 @@ fn mask_web_in(b: &Board, scope: Region, ctx: &dyn TaskCtx) -> Result<Vec<Violat
                         continue;
                     }
                     let op_b = &openings[j];
+                    if items_of_alternates(b, a.item, op_b.item) {
+                        continue;
+                    }
                     if scope.is_some_and(|r| !r.intersects(&a.bbox) && !r.intersects(&op_b.bbox)) {
                         continue;
                     }
@@ -387,7 +391,7 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                     }
                     let op_b = &openings[j];
                     let Some(net_b) = op_b.net else { continue };
-                    if same_net(net_a, net_b) || op_b.allow_bridge {
+                    if same_net(net_a, net_b) || op_b.allow_bridge || items_of_alternates(b, a.item, op_b.item) {
                         continue;
                     }
                     if scope.is_some_and(|r| !r.intersects(&a.bbox) && !r.intersects(&op_b.bbox)) {
@@ -431,7 +435,7 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                 if let Some(net_a) = a.net {
                     for &cu_idx in &cu_items {
                         let ci = &ctx.index.items[cu_idx as usize];
-                        if ci.item == a.item || same_net(net_a, ci.net) {
+                        if ci.item == a.item || same_net(net_a, ci.net) || items_of_alternates(b, a.item, ci.item) {
                             continue;
                         }
                         if ctx.index.gap_prims_item(&a.prims, cu_layer, cu_idx, 1.0) <= 0.0 {
@@ -442,12 +446,14 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                     let mut exposed: Vec<(ItemRef, NetId)> = Vec::new();
                     for &cu_idx in &cu_items {
                         let ci = &ctx.index.items[cu_idx as usize];
-                        if ctx.index.gap_prims_item(&a.prims, cu_layer, cu_idx, 1.0) <= 0.0 {
+                        if !items_of_alternates(b, a.item, ci.item)
+                            && ctx.index.gap_prims_item(&a.prims, cu_layer, cu_idx, 1.0) <= 0.0
+                        {
                             exposed.push((ci.item, ci.net));
                         }
                     }
                     if let Some(&(first_item, _)) = exposed.iter().find(|(i1, n1)| {
-                        exposed.iter().any(|(i2, n2)| i1 != i2 && !same_net(*n1, *n2))
+                        exposed.iter().any(|(i2, n2)| i1 != i2 && !same_net(*n1, *n2) && !items_of_alternates(b, *i1, *i2))
                     }) {
                         v.push((a.item, first_item, a.center));
                     }
