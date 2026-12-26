@@ -511,6 +511,13 @@ padstack.save
 padstack.delete
 padstack.list
 padstack.apply
+reuse.replicate_placement
+sim.set_port
+sim.set_source
+sim.set_sink
+sim.set_model
+sim.set_power
+sim.set_current
 markup.arrow
 markup.line
 markup.rect
