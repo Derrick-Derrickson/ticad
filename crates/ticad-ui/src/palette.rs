@@ -16,7 +16,7 @@ const PALETTE_GRID_WIDTH: f32 = 36.0;
 const MAX_RECENT: usize = 32;
 const MAX_LIST_HEIGHT: f32 = 340.0;
 /// Characters preloaded besides printable ASCII and those of the command catalog.
-const PRELOAD_SYMBOLS: &str = "·…—–→←↑↓×°µΩ±";
+const PRELOAD_SYMBOLS: &str = "·…—–×°µΩ±";
 /// egui rasterises a glyph once for each quarter of a pixel it can start at.
 const SUBPIXEL_BINS: u8 = 4;
 
