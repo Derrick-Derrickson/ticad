@@ -3,14 +3,18 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use ticad_core::ops::BoardPart;
 use ticad_core::{new_uuid, Op};
+use ticad_model::annot::Anchor;
 use ticad_model::board::{Board, Footprint, NetId, PadShape, TrackGeom};
+use ticad_model::group::Group;
 use ticad_model::units::{Point, Rect};
 use ticad_model::item::ItemKind;
 use ticad_model::read::{from_sexpr, translate_graphic};
 use ticad_model::Item;
 
 use crate::duplicate::{board_has_uuid, split_reference};
+use crate::reuse::append::{map_layers, remap_nets, NetOption, NetRemap, NetTarget};
 use crate::transform::item_bbox;
 use crate::{Engine, EngineError};
 
@@ -120,31 +124,57 @@ fn next_reset_reference(taken: &mut HashSet<String>, original: &str) -> String {
     }
 }
 
-fn resolve_net_id(
-    src: &Board,
-    dst: &Board,
-    src_net: NetId,
-    mode: NetMode,
-    extra_nets: &mut HashMap<String, NetId>,
-    pending_new_nets: &mut Vec<String>,
-) -> NetId {
-    if mode == NetMode::Reset {
-        return NetId::NONE;
+/// Gives each source net its destination id, numbering the nets that the board is to gain in the
+/// order they are first asked for.
+struct Nets<'a> {
+    remap: NetRemap,
+    dst: &'a Board,
+    ids: HashMap<String, NetId>,
+    new: Vec<String>,
+}
+
+impl Nets<'_> {
+    fn id(&mut self, source: NetId) -> NetId {
+        match self.remap.target(source) {
+            NetTarget::NoNet => NetId::NONE,
+            NetTarget::Existing(id) => *id,
+            NetTarget::New(name) => {
+                if let Some(id) = self.dst.net(name).or_else(|| self.ids.get(name).copied()) {
+                    return id;
+                }
+                let id = NetId((self.dst.nets.len() + self.new.len()) as u32);
+                self.new.push(name.clone());
+                self.ids.insert(name.clone(), id);
+                id
+            }
+        }
     }
-    let name = src.net_name(src_net);
-    if name.is_empty() {
-        return NetId::NONE;
+}
+
+/// Points an anchor at the copy of its item. An anchor to an item that is not copied is removed,
+/// so the annotation stays where it was put.
+fn reanchor(anchor: &mut Option<Anchor>, copies: &HashMap<String, String>) {
+    *anchor = anchor.take().and_then(|mut a| {
+        match &mut a {
+            Anchor::Pad { uuid }
+            | Anchor::TrackEnd { uuid, .. }
+            | Anchor::Vertex { uuid, .. }
+            | Anchor::ArcCentre { uuid } => *uuid = copies.get(uuid)?.clone(),
+            Anchor::RefPoint { .. } => return None,
+        }
+        Some(a)
+    });
+}
+
+/// `wanted`, or `wanted 2`, ... when the board has a group of that name.
+fn free_group_name(dst: &Board, wanted: String) -> String {
+    let mut name = wanted.clone();
+    let mut n = 2usize;
+    while dst.groups.iter().any(|g| g.name == name) {
+        name = format!("{wanted} {n}");
+        n += 1;
     }
-    if let Some(id) = dst.net(name) {
-        return id;
-    }
-    if let Some(&id) = extra_nets.get(name) {
-        return id;
-    }
-    let id = NetId((dst.nets.len() + pending_new_nets.len()) as u32);
-    pending_new_nets.push(name.to_owned());
-    extra_nets.insert(name.to_owned(), id);
-    id
+    name
 }
 
 fn paste_footprint(
@@ -204,11 +234,63 @@ fn paste_footprint(
     fc
 }
 
+/// What a paste or an append did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pasted {
+    /// Objects added, not counting a group made to hold them.
+    pub count: usize,
+    /// Content left out for want of a layer, as `layer: count, ...`; empty when none.
+    pub unmapped: String,
+    /// Nets renamed to the net a matching component has, as `source->destination, ...`.
+    pub renamed: String,
+    /// The group made to hold the objects.
+    pub group: Option<String>,
+}
+
+impl Pasted {
+    /// What a reply adds about nets and layers; empty when there is nothing to say.
+    pub fn notes(&self) -> String {
+        let mut text = String::new();
+        if !self.renamed.is_empty() {
+            text.push_str(&format!("; nets taken from matching components: {}", self.renamed));
+        }
+        if !self.unmapped.is_empty() {
+            text.push_str(&format!("; left out, the board has no such layer: {}", self.unmapped));
+        }
+        text
+    }
+}
+
+/// How [`insert_board`] adds a board.
+pub(crate) struct Insert<'a> {
+    /// Where the bounding-box centre goes; the source's own coordinates without one.
+    pub at: Option<Point>,
+    pub refs: RefMode,
+    pub nets: &'a NetOption,
+    /// Hold everything added in one group of this name.
+    pub group: Option<String>,
+}
+
 /// Parse `.kicad_pcb` clipboard text and paste its items into `engine` as one commit.
 ///
 /// Malformed or empty clipboard text is rejected whole before any state changes. Returns the
 /// number of pasted top-level items.
 pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<usize, EngineError> {
+    let nets = match options.nets {
+        NetMode::Keep => NetOption::Keep,
+        NetMode::Reset => NetOption::Reset,
+    };
+    paste_with(engine, text, options, &nets).map(|done| done.count)
+}
+
+/// [`paste`] with the net option of paste between boards (REQ_BRD_176), which replaces
+/// `options.nets`.
+pub fn paste_with(
+    engine: &mut Engine,
+    text: &str,
+    options: PasteOptions,
+    nets: &NetOption,
+) -> Result<Pasted, EngineError> {
     if options.original_location && options.at.is_some() {
         return Err(EngineError(
             "cannot specify both 'at' and 'original_location'".into(),
@@ -227,9 +309,20 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         return Err(EngineError("clipboard contains no pasteable items".into()));
     }
 
-    let delta = if options.original_location {
-        Point::ZERO
-    } else if let Some(target) = options.at {
+    insert_board(engine, src, Insert { at: options.at, refs: options.refs, nets, group: None })
+}
+
+/// Adds the content of `src` to the open board as one commit: on its layers, with its nets
+/// remapped and fresh uuids. Paste and `reuse.append` both do this.
+pub(crate) fn insert_board(engine: &mut Engine, mut src: Board, insert: Insert) -> Result<Pasted, EngineError> {
+    let snap = engine.snapshot()?;
+    let dst = &snap.board;
+    let unmapped = map_layers(&mut src, dst);
+    if !has_pasteable_items(&src) {
+        return Err(EngineError(format!("nothing to add: the board has no layer for {unmapped}")));
+    }
+
+    let delta = if let Some(target) = insert.at {
         let bbox = selection_bbox(&src);
         let anchor = if bbox.is_empty() {
             Point::ZERO
@@ -241,15 +334,16 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         Point::ZERO
     };
 
-    let snap = engine.snapshot()?;
-    let dst = &snap.board;
-
+    let mut nets = Nets {
+        remap: remap_nets(&src, dst, insert.nets)?,
+        dst,
+        ids: HashMap::new(),
+        new: Vec::new(),
+    };
     let mut taken_refs: HashSet<String> =
         dst.footprints.iter().map(|f| f.reference.clone()).collect();
     let mut used_uuids = HashSet::new();
     let mut uuid_map: HashMap<String, String> = HashMap::new();
-    let mut extra_nets: HashMap<String, NetId> = HashMap::new();
-    let mut pending_new_nets: Vec<String> = Vec::new();
     let mut ops: Vec<Op> = Vec::new();
 
     let mut fps: Vec<&Footprint> = src.footprints.iter().collect();
@@ -260,15 +354,20 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
             .cmp(&(pc, nc, c.reference.as_str(), c.uuid.as_str()))
     });
 
+    let mut lib_texts = dst.lib_texts.clone();
     for f in fps {
-        let new_ref = match options.refs {
+        let new_ref = match insert.refs {
             RefMode::Keep => f.reference.clone(),
             RefMode::Reset => next_reset_reference(&mut taken_refs, &f.reference),
         };
         let u = fresh_uuid(dst, &mut used_uuids);
-        let fc = paste_footprint(f, u.clone(), new_ref, delta, dst, &mut used_uuids, |id| {
-            resolve_net_id(&src, dst, id, options.nets, &mut extra_nets, &mut pending_new_nets)
-        });
+        let fc = paste_footprint(f, u.clone(), new_ref, delta, dst, &mut used_uuids, |id| nets.id(id));
+        let pads = f.pads.iter().zip(&fc.pads).map(|(old, new)| (&old.uuid, &new.uuid));
+        let graphics = f.graphics.iter().zip(&fc.graphics).map(|(old, new)| (&old.uuid, &new.uuid));
+        uuid_map.extend(pads.chain(graphics).map(|(old, new)| (old.clone(), new.clone())));
+        if let Some(texts) = src.lib_texts.get(&f.uuid) {
+            lib_texts.insert(u.clone(), texts.clone());
+        }
         uuid_map.insert(f.uuid.clone(), u);
         ops.push(Op::Add(Item::Footprint(fc)));
     }
@@ -278,14 +377,7 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         let u = fresh_uuid(dst, &mut used_uuids);
         tc.uuid = u.clone();
         tc.locked = false;
-        tc.net = resolve_net_id(
-            &src,
-            dst,
-            t.net,
-            options.nets,
-            &mut extra_nets,
-            &mut pending_new_nets,
-        );
+        tc.net = nets.id(t.net);
         match &mut tc.geom {
             TrackGeom::Segment { a, b } => {
                 *a = *a + delta;
@@ -306,31 +398,20 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         let u = fresh_uuid(dst, &mut used_uuids);
         vc.uuid = u.clone();
         vc.locked = false;
-        vc.net = resolve_net_id(
-            &src,
-            dst,
-            v.net,
-            options.nets,
-            &mut extra_nets,
-            &mut pending_new_nets,
-        );
+        vc.net = nets.id(v.net);
         vc.pos = vc.pos + delta;
         uuid_map.insert(v.uuid.clone(), u);
         ops.push(Op::Add(Item::Via(vc)));
     }
 
+    let mut cutouts = dst.zone_cutouts.clone();
+    let mut fill_styles = dst.zone_fill_styles.clone();
+    let mut degassing = dst.zone_degassing.clone();
     for z in &src.zones {
         let mut zc = z.clone();
         let u = fresh_uuid(dst, &mut used_uuids);
         zc.uuid = u.clone();
-        zc.net = resolve_net_id(
-            &src,
-            dst,
-            z.net,
-            options.nets,
-            &mut extra_nets,
-            &mut pending_new_nets,
-        );
+        zc.net = nets.id(z.net);
         for ring in &mut zc.outline {
             for p in ring.iter_mut() {
                 *p = *p + delta;
@@ -344,6 +425,16 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
                     .collect(),
             );
         }
+        if let Some(rings) = src.zone_cutouts.get(&z.uuid) {
+            let moved = rings.iter().map(|(l, ring)| (*l, ring.iter().map(|&p| p + delta).collect()));
+            cutouts.insert(u.clone(), moved.collect());
+        }
+        if let Some(style) = src.zone_fill_styles.get(&z.uuid) {
+            fill_styles.insert(u.clone(), *style);
+        }
+        if let Some(d) = src.zone_degassing.get(&z.uuid) {
+            degassing.insert(u.clone(), *d);
+        }
         uuid_map.insert(z.uuid.clone(), u);
         ops.push(Op::Add(Item::Zone(zc)));
     }
@@ -352,14 +443,7 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         let mut gc = g.clone();
         let u = fresh_uuid(dst, &mut used_uuids);
         gc.uuid = u.clone();
-        gc.net = resolve_net_id(
-            &src,
-            dst,
-            g.net,
-            options.nets,
-            &mut extra_nets,
-            &mut pending_new_nets,
-        );
+        gc.net = nets.id(g.net);
         translate_graphic(&mut gc, delta);
         uuid_map.insert(g.uuid.clone(), u);
         ops.push(Op::Add(Item::Graphic(gc)));
@@ -372,27 +456,6 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         tc.at = tc.at + delta;
         uuid_map.insert(t.uuid.clone(), u);
         ops.push(Op::Add(Item::Text(tc)));
-    }
-
-    for d in &src.dimensions {
-        let mut dc = d.clone();
-        let u = fresh_uuid(dst, &mut used_uuids);
-        dc.uuid = u.clone();
-        dc.last[0] = dc.last[0] + delta;
-        dc.last[1] = dc.last[1] + delta;
-        dc.last_c = dc.last_c + delta;
-        uuid_map.insert(d.uuid.clone(), u);
-        ops.push(Op::Add(Item::Dimension(dc)));
-    }
-
-    for l in &src.leaders {
-        let mut lc = l.clone();
-        let u = fresh_uuid(dst, &mut used_uuids);
-        lc.uuid = u.clone();
-        lc.callout.at = lc.callout.at + delta;
-        lc.last = lc.last + delta;
-        uuid_map.insert(l.uuid.clone(), u);
-        ops.push(Op::Add(Item::Leader(lc)));
     }
 
     for t in &src.tables {
@@ -440,9 +503,39 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         ops.push(Op::Add(Item::Region(rc)));
     }
 
+    for d in &src.dimensions {
+        let mut dc = d.clone();
+        let u = fresh_uuid(dst, &mut used_uuids);
+        dc.uuid = u.clone();
+        dc.last[0] = dc.last[0] + delta;
+        dc.last[1] = dc.last[1] + delta;
+        dc.last_c = dc.last_c + delta;
+        for anchor in [&mut dc.a, &mut dc.b, &mut dc.c] {
+            reanchor(anchor, &uuid_map);
+        }
+        uuid_map.insert(d.uuid.clone(), u);
+        ops.push(Op::Add(Item::Dimension(dc)));
+    }
+
+    for l in &src.leaders {
+        let mut lc = l.clone();
+        let u = fresh_uuid(dst, &mut used_uuids);
+        lc.uuid = u.clone();
+        lc.callout.at = lc.callout.at + delta;
+        lc.last = lc.last + delta;
+        reanchor(&mut lc.target, &uuid_map);
+        uuid_map.insert(l.uuid.clone(), u);
+        ops.push(Op::Add(Item::Leader(lc)));
+    }
+
+    // Every group has its new uuid before any lists its members, so nested groups stay nested.
+    for g in &src.groups {
+        let u = fresh_uuid(dst, &mut used_uuids);
+        uuid_map.insert(g.uuid.clone(), u);
+    }
     for g in &src.groups {
         let mut gc = g.clone();
-        gc.uuid = fresh_uuid(dst, &mut used_uuids);
+        gc.uuid = uuid_map[&g.uuid].clone();
         gc.members = g
             .members
             .iter()
@@ -452,7 +545,54 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
     }
 
     let count = ops.len();
-    for name in &pending_new_nets {
+    let group = insert.group.map(|wanted| {
+        let held: HashSet<&String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Add(Item::Group(g)) => Some(&g.members),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let members = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Add(item) => Some(item.uuid().to_owned()),
+                _ => None,
+            })
+            .filter(|u| !held.contains(u))
+            .collect();
+        let name = free_group_name(dst, wanted);
+        let uuid = fresh_uuid(dst, &mut used_uuids);
+        ops.push(Op::Add(Item::Group(Group { name: name.clone(), uuid, members })));
+        name
+    });
+
+    // Wire bonds join pads, so they follow the footprints and are not group members.
+    let mut bonds = 0;
+    for w in &src.wire_bonds {
+        let (Some(die), Some(finger)) = (uuid_map.get(&w.die_pad), uuid_map.get(&w.finger_pad)) else { continue };
+        let mut wc = w.clone();
+        wc.uuid = fresh_uuid(dst, &mut used_uuids);
+        wc.die_pad = die.clone();
+        wc.finger_pad = finger.clone();
+        wc.net = nets.id(w.net);
+        ops.push(Op::Add(Item::WireBond(wc)));
+        bonds += 1;
+    }
+
+    // The tables kept beside the items, keyed by their uuids.
+    let parts = [
+        (cutouts != dst.zone_cutouts).then_some(BoardPart::ZoneCutouts(cutouts)),
+        (fill_styles != dst.zone_fill_styles).then_some(BoardPart::ZoneFillStyles(fill_styles)),
+        (degassing != dst.zone_degassing).then_some(BoardPart::ZoneDegassing(degassing)),
+        (lib_texts != dst.lib_texts).then_some(BoardPart::LibTexts(lib_texts)),
+    ];
+    ops.extend(parts.into_iter().flatten().map(Op::SetBoardPart));
+
+    let renamed: Vec<String> =
+        nets.remap.through_components().iter().map(|(from, to)| format!("{from}->{to}")).collect();
+    for name in &nets.new {
         engine.s_mut()?.board.intern_net(name);
     }
     if let Err(e) = engine.apply(ops) {
@@ -460,5 +600,5 @@ pub fn paste(engine: &mut Engine, text: &str, options: PasteOptions) -> Result<u
         return Err(e);
     }
 
-    Ok(count)
+    Ok(Pasted { count: count + bonds, unmapped, renamed: renamed.join(", "), group })
 }
