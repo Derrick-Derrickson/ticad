@@ -27,16 +27,31 @@ pub struct PerformancePage {
     load: Load,
 }
 
-/// The role text of an adapter, translated.
-pub fn role_text(role: Role) -> String {
+/// An adapter's line, translated: its name as the driver reports it, then its role. One message
+/// per role, so a translation can order the sentence as it needs.
+pub fn adapter_text(name: &str, role: Role) -> String {
+    let name = name.to_owned();
     match role {
-        Role::Render => crate::tr!("prefs-gpu-role-render", context: "Adapter role: draws the window only"),
-        Role::Compute => crate::tr!("prefs-gpu-role-compute", context: "Adapter role: takes compute work only"),
-        Role::RenderAndCompute => crate::tr!(
-            "prefs-gpu-role-render-compute",
-            context: "Adapter role: the only adapter, draws the window and computes between frames"
+        Role::Render => crate::tr!(
+            "prefs-gpu-adapter-render",
+            context: "Adapter line: this adapter draws the window only",
+            name = name
         ),
-        Role::Unused => crate::tr!("prefs-gpu-role-unused", context: "Adapter role: present but not used"),
+        Role::Compute => crate::tr!(
+            "prefs-gpu-adapter-compute",
+            context: "Adapter line: this adapter takes compute work only",
+            name = name
+        ),
+        Role::RenderAndCompute => crate::tr!(
+            "prefs-gpu-adapter-render-compute",
+            context: "Adapter line: the only adapter, draws the window and computes between frames",
+            name = name
+        ),
+        Role::Unused => crate::tr!(
+            "prefs-gpu-adapter-unused",
+            context: "Adapter line: this adapter is present but not used",
+            name = name
+        ),
     }
 }
 
@@ -48,6 +63,12 @@ impl PerformancePage {
     /// Forget the adapter list; it is read again the next time the page is shown.
     pub fn refresh(&mut self) {
         self.load = Load::Idle;
+    }
+
+    /// `true` while the adapter list is being read off the UI thread, so the page does not show
+    /// it yet.
+    pub fn is_loading(&self) -> bool {
+        matches!(self.load, Load::Loading(_))
     }
 
     /// The adapters once enumerated; `None` while the background read runs.
@@ -96,10 +117,8 @@ impl PerformancePage {
         }
         let display = display_key.and_then(|k| adapters.iter().position(|a| a.key == k));
         for line in describe_adapters(adapters, display, render_pref, compute_prefs) {
-            ui.horizontal(|ui| {
-                named_label(ui, line.name, tokens.text_body.clone(), tokens.fg_text);
-                named_label(ui, role_text(line.role), tokens.text_body.clone(), tokens.fg_inactive);
-            });
+            let text = adapter_text(&line.name, line.role);
+            named_label(ui, text, tokens.text_body.clone(), tokens.fg_text);
         }
         ui.add_space(tokens.space_s);
         let note = crate::tr!(

@@ -63,6 +63,11 @@ impl PreferencesDialog {
         self.last_error = None;
     }
 
+    /// `true` while the open Performance page is still waiting for its adapter list.
+    pub fn is_page_loading(&self) -> bool {
+        self.open && self.selected_page == "Performance" && self.performance.is_loading()
+    }
+
     pub fn open_page(&mut self, page: &str) {
         self.open = true;
         self.selected_page = page.to_owned();

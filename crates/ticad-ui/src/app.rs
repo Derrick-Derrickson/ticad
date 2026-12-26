@@ -5824,10 +5824,13 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
-    /// so the panel does not show them yet.
+    /// `true` while the History or Versions panel is still loading its rows, or the Preferences
+    /// Performance page its adapter list, off the UI thread, so they are not shown yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
         use crate::panels::{history, history_versions};
+        if self.shell.preferences.is_page_loading() {
+            return true;
+        }
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
