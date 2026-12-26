@@ -518,6 +518,7 @@ sim.set_sink
 sim.set_model
 sim.set_power
 sim.set_current
+reuse.replicate_routing
 # Usage data (T5.011).
 usage.show
 usage.reset_id
