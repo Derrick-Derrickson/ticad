@@ -4553,6 +4553,7 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
+            shell.palette.preload_glyphs(root.ctx(), &shell.state.ui_tokens);
             let res = shell.draw_ui(root, canvas_tex, &extra_textures);
             want_canvas = res.want_canvas;
             view_for_draw = res.view_for_draw;
@@ -4562,6 +4563,7 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.palette.prepare(&shell.state);
             shell.state.dialog_bounds = shell.regions.dock_area;
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
@@ -4769,6 +4771,10 @@ fn render_egui_to_view(
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
+        // egui's font texture is its first managed texture.
+        if *id == egui::TextureId::default() {
+            crate::latency::record_font_texture_upload();
+        }
         for delta in deltas {
             egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
         }

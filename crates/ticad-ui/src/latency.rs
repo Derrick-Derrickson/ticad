@@ -1121,6 +1121,26 @@ pub fn ui_item_visits() -> usize {
     UI_ITEMS_VISITED.with(std::cell::Cell::get)
 }
 
+thread_local! {
+    static FONT_TEXTURE_UPLOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Record one upload to egui's font texture (glyphs rasterised since the last frame).
+#[inline]
+pub(crate) fn record_font_texture_upload() {
+    FONT_TEXTURE_UPLOADS.with(|c| c.set(c.get().saturating_add(1)));
+}
+
+/// Reset the count of font texture uploads made on this thread.
+pub fn reset_font_texture_uploads() {
+    FONT_TEXTURE_UPLOADS.with(|c| c.set(0));
+}
+
+/// Font texture uploads made on this thread since the last reset (T3.200).
+pub fn font_texture_uploads() -> usize {
+    FONT_TEXTURE_UPLOADS.with(std::cell::Cell::get)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
