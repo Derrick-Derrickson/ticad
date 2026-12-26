@@ -491,6 +491,14 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
+git.init
+git.status
+git.stage
+git.unstage
+git.commit
+git.log
+route.selected
 padstack.new
 padstack.save
 padstack.delete
