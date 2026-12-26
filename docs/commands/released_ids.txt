@@ -519,4 +519,5 @@ sim.set_model
 sim.set_power
 sim.set_current
 reuse.replicate_routing
+reuse.copy_pattern
 model.remap_paths
