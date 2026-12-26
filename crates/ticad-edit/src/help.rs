@@ -47,7 +47,7 @@ pub const PANEL_IDS: &[&str] = &[
 ];
 
 /// The IDs of the dialogs.
-pub const DIALOG_IDS: &[&str] = &["preferences", "shortcuts", "toolbars", "board_setup", "drc_prefill", "close_confirmation"];
+pub const DIALOG_IDS: &[&str] = &["preferences", "shortcuts", "toolbars", "board_setup", "import_board", "drc_prefill", "close_confirmation"];
 
 /// What a help page describes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
