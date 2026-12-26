@@ -504,3 +504,4 @@ git.unstage
 git.commit
 git.log
 route.selected
+place.fiducial
