@@ -489,6 +489,8 @@ place.rooms_generate
 place.test_point
 edit.test_point
 lib.from_board
+analysis.export
+analysis.run
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open

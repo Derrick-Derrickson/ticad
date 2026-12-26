@@ -202,6 +202,7 @@ pub struct Registry {
     net_report: NetReportHandle,
     violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
+    analysis: crate::commands::analysis::AnalysisHandle,
     console_echo: ConsoleEchoHandle,
 }
 
@@ -252,6 +253,7 @@ impl Default for Registry {
             net_report: NetReportHandle::default(),
             violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
+            analysis: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
         }
     }
@@ -477,6 +479,11 @@ impl Registry {
         self.next_unrouted.clone()
     }
 
+    /// The screening analyses and their latest results.
+    pub fn analysis(&self) -> crate::commands::analysis::AnalysisHandle {
+        self.analysis.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -687,6 +694,7 @@ impl Registry {
                 self.select_connected.clear();
                 self.select_slots.clear();
                 self.selection.clear();
+                self.analysis.clear_results();
             } else if !e.spec.read_only && crate::repeat::is_repeatable(&e.spec.id) {
                 self.repeat.record(&e.spec.id, &bound);
             }
