@@ -55,6 +55,11 @@ history.depth
 history.jump
 history.list
 import.board
+job.add_step
+job.move_step
+job.new
+job.remove_step
+job.set
 layer.add_user
 layer.pair
 layer.rename
@@ -499,6 +504,7 @@ git.unstage
 git.commit
 git.log
 route.selected
+place.fiducial
 panel.add_instance
 panel.array
 panel.new
