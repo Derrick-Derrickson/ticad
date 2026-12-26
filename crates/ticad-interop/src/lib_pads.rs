@@ -650,7 +650,7 @@ pub fn parse_decals(src: &str) -> Result<Vec<PadsDecal>, LibError> {
 // ---------------------------------------------------------------------------------------------
 
 /// The footprint layer of a drawing level of a piece or free text.
-fn kicad_layer(kind: &str, level: i32) -> Option<&'static str> {
+pub(crate) fn kicad_layer(kind: &str, level: i32) -> Option<&'static str> {
     if kind.starts_with("COP") && level == 1 {
         return Some("F.Cu");
     }

@@ -1586,3 +1586,27 @@ import-kind-dropped-object = Dropped object
 import-kind-approximated-object = Approximated object
 import-kind-dropped-rule = Dropped rule
 import-kind-approximated-rule = Approximated rule
+
+## Manual mapping for layout reuse (T3.083)
+reuse-mapping-reading = Reading components…
+reuse-mapping-failed = The components could not be read: { $reason }
+reuse-mapping-unmatched = Components without a target: { $count }
+reuse-mapping-filter = Filter components
+reuse-mapping-column-source = Source
+reuse-mapping-column-value = Value
+reuse-mapping-column-footprint = Footprint
+reuse-mapping-column-target = Target
+reuse-mapping-column-target-value = Target Value
+reuse-mapping-column-target-footprint = Target Footprint
+reuse-mapping-column-set = Target Set
+reuse-mapping-unmapped = Not mapped
+reuse-mapping-choice = { $reference }, { $value }
+reuse-mapping-target-for = Target for { $source }: { $target }
+reuse-mapping-empty = There are no components to map.
+reuse-mapping-no-match = No components match the filter.
+reuse-mapping-refused-shared = { $target } is already mapped to { $source }.
+reuse-mapping-refused-footprint = { $source } and { $target } have different footprints.
+reuse-mapping-refused-split = Net { $net } would be split over { $nets }.
+reuse-mapping-refused-merged = Nets { $nets } would be merged into { $net }.
+reuse-mapping-incomplete = Choose a target for every component.
+reuse-mapping-cancel = Cancel
