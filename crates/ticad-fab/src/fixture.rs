@@ -255,6 +255,7 @@ impl Generator for FixtureDrillGenerator {
                         },
                         quantity: hits.len(),
                         back_drill: None,
+                        post_machining: None,
                         hits,
                     })
                 })
