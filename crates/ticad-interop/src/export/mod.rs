@@ -2,6 +2,7 @@
 
 pub mod altium;
 pub mod dsn;
+pub mod pcad;
 
 use crate::loss::{LossEntry, LossKind, SourceLocation};
 use std::fmt;
@@ -197,8 +198,12 @@ pub fn register_generators(registry: &mut Registry) -> Result<(), String> {
     Ok(())
 }
 
-fn builtins() -> [Arc<dyn Exporter>; 2] {
-    [Arc::new(altium::AltiumExporter), Arc::new(dsn::DsnExporter)]
+fn builtins() -> [Arc<dyn Exporter>; 3] {
+    [
+        Arc::new(altium::AltiumExporter),
+        Arc::new(pcad::PcadExporter),
+        Arc::new(dsn::DsnExporter),
+    ]
 }
 
 /// Registry of board exporters.

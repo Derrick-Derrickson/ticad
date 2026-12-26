@@ -197,6 +197,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     FixtureCase { id: "edit.wire_bond", pre: &["object.set J1.1 Net=GND", "place.wire_bond U1:1 J1:1"], line: Some("edit.wire_bond 0 diameter=0.03mm material=copper") },
     FixtureCase { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
+    FixtureCase { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     FixtureCase { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
     FixtureCase { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     FixtureCase { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },

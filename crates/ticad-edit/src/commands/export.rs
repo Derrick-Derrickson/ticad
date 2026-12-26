@@ -1,5 +1,6 @@
-//! Board export commands (T4.220, REQ_LIB_190, ARCH_IO_008): `export.altium`, and SPECCTRA
-//! DSN export (T4.017, REQ_RTE_151): `export.dsn`.
+//! Board export commands (T4.220, REQ_LIB_190, ARCH_IO_008): `export.altium`,
+//! P-CAD ASCII PCB export (T4.018, REQ_LIB_174): `export.pcad`, and SPECCTRA DSN export
+//! (T4.017, REQ_RTE_151): `export.dsn`.
 
 use crate::commands::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -26,6 +27,27 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             reply(e.export_altium(Path::new(p.str("file").unwrap_or_default().trim())))
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("export.pcad", "Export P-CAD ASCII PCB");
+    s.description = "Export the open board as a P-CAD ASCII PCB file.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "pcad", "p-cad", "accel", "ascii", "board"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text)
+            .doc("Destination path for the P-CAD ASCII .pcb file."),
+    ];
+    s.example = Some("export.pcad board.pcb".into());
+
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            reply(e.export_pcad(Path::new(p.str("file").unwrap_or_default().trim())))
         }),
     )?;
 
