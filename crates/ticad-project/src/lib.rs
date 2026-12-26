@@ -12,6 +12,7 @@ mod project;
 pub mod review_file;
 mod settings;
 mod template;
+pub mod update_feed;
 mod vcs;
 mod vcs_git2;
 pub mod watch;

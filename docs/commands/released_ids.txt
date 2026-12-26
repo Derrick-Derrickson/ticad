@@ -511,5 +511,6 @@ padstack.save
 padstack.delete
 padstack.list
 padstack.apply
+reuse.replicate_placement
 project.files
 project.open_file
