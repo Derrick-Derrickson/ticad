@@ -1,0 +1,43 @@
+T3.200 input latency on the reference board: before and after (2026-12-26)
+
+The machine was NOT quiet (load average 31-51 on 12 threads from other build and test jobs; the
+GPUs were idle). `scripts/gpu_bench.sh` (GPU_WAIT_S=60) reported NOT MEASURED, and
+`refboard_input_latency_within_bound` ran with its timing check skipped ("machine busy"; max
+18.34 ms on the RTX 4070 Ti, 32 events). The 5 ms bound and the quiet guard are unchanged, and
+nothing below shows the bound is met. The script runs still to be done on a quiet machine.
+
+Command for the numbers below (quiet limits off, as for T3.195), reference board from
+`ticad bench refboard`:
+
+  ticad bench latency refboard.kicad_pcb --gui --gpu <card> --wait-quiet 60 --quiet-cpu 100 \
+      --quiet-gpu 101 --quiet-run-queue 1000 --settle 1 --quiet-attempts 1
+
+before = main at df78150f, after = this task; alternated run by run. 96 inputs per run.
+
+| run | card        | build  | idle max | loaded max | ev   | snap | ovl  | scn  | egui  | pres |
+|-----|-------------|--------|---------:|-----------:|-----:|-----:|-----:|-----:|------:|-----:|
+| 1   | RTX 4070    | before |    10.87 |      17.31 | 2.82 | 1.25 | 3.91 | 3.28 | 10.86 | 4.01 |
+| 1   | RTX 4070    | after  |     7.03 |      16.41 | 0.75 | 1.19 | 2.88 | 3.31 | 13.17 | 3.64 |
+| 2   | RTX 4070    | before |     9.90 |      11.45 | 1.48 | 1.24 | 4.53 | 3.13 |  7.95 | 2.45 |
+| 2   | RTX 4070    | after  |     7.75 |       5.77 | 3.98 | 1.15 | 2.68 | 1.77 |  6.15 | 1.98 |
+| 1   | RTX 4070 Ti | before |     9.83 |       6.52 | 0.87 | 1.35 | 2.02 | 2.56 |  8.94 | 1.36 |
+| 1   | RTX 4070 Ti | after  |     9.52 |       8.30 | 1.26 | 3.26 | 2.14 | 2.02 |  6.56 | 2.23 |
+| 2   | RTX 4070 Ti | before |    10.71 |      14.31 | 3.19 | 1.19 | 4.90 | 1.84 | 10.52 | 2.45 |
+| 2   | RTX 4070 Ti | after  |    17.29 |       9.73 | 2.44 | 1.24 | 3.65 | 1.64 |  8.70 | 2.37 |
+
+The run-to-run spread is as large as the change in the worst case, so these rows only show that
+nothing got markedly worse.
+
+The three phases this task changed, timed on their own (temporary instrumentation, not
+committed; RTX 4070, same load):
+
+| phase                                             | before  | after                      |
+|---------------------------------------------------|--------:|---------------------------:|
+| Menus refresh on a selection change (menus closed)| 1.8-2.1 ms (502 commands) | 0.09 ms median, 0.13 ms max (2 commands) |
+| First palette draw                                | 4.4 ms  | 0.6-0.8 ms                 |
+| Label provider on the UI thread (max per frame)   | 3.8 ms  | 0.33 ms (median 0.004 ms)  |
+
+The "before" figures for the palette and labels are single observations from one traced run.
+Some providers still take 1-3 ms in single frames (state marks, ratsnest, backdrill), although
+their work is on the worker for a board this size; this looks like the UI thread being preempted
+on the loaded machine, but that is not confirmed.

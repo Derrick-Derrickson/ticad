@@ -670,6 +670,14 @@ fn large_board_zoomed_query_labels_items_after_1024() {
         pad_numbers: true,
         via_spans: true,
     });
+    // A board this large is labelled on the worker: the first build asks for the labels.
+    let (tx, rx) = std::sync::mpsc::channel();
+    provider.set_wake(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    provider.build(&snapshot, &editor, &view, &mut OverlayList::new());
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("labels worker must wake after building");
     let mut list = OverlayList::new();
     provider.build(&snapshot, &editor, &view, &mut list);
     let texts: Vec<&str> = list

@@ -13,6 +13,7 @@ use ticad_edit::{
 };
 use ticad_engine::Engine;
 use ticad_engine::command::Params;
+use ticad_engine::handle::EngineHandle;
 use ticad_model::item::ItemKind;
 use ticad_model::{Board, Nm};
 
@@ -181,8 +182,9 @@ pub fn format_tooltip_text(tip: &Tooltip) -> String {
     out
 }
 
+/// What the enabled state and tooltip of a command depend on: they are cached until it changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct MetaCacheKey {
+pub(crate) struct MetaCacheKey {
     dispatcher_ptr: usize,
     reg_gen: u64,
     keymap_gen: u64,
@@ -194,13 +196,35 @@ struct MetaCacheKey {
     locale: String,
 }
 
+impl MetaCacheKey {
+    /// The key of the current state of `state` with the registry `reg`.
+    pub(crate) fn of(state: &ShellState, reg: &Registry) -> Self {
+        Self {
+            dispatcher_ptr: reg as *const Registry as usize,
+            reg_gen: reg.generation(),
+            keymap_gen: reg.keymap().lock().generation(),
+            snap_ptr: state
+                .snapshot
+                .as_ref()
+                .map_or(0, |s| Arc::as_ptr(s) as usize),
+            snap_rev: state.snapshot.as_ref().map(|s| s.rev),
+            selection_hash: selection_hash(state),
+            active_tool: active_tool_id(state),
+            can_step_back: state.editor.can_step_back() || reg.tool_back().has_handler(),
+            locale: crate::i18n::locale(),
+        }
+    }
+}
+
 /// Menubar, main toolbar, toolbox, and context menu controller for [`crate::app::Shell`].
 pub struct MenuChrome {
     menu_model: Option<MenuModel>,
     toolbar_model: Option<ToolbarModel>,
     menu_tree: Vec<Node>,
     toolbar_tree: Vec<Node>,
+    /// Metadata of the commands shown since `last_meta_key` changed, filled as they are drawn.
     cmd_meta: HashMap<String, CmdMeta>,
+    states_evaluated: u64,
     tools: Vec<ToolEntry>,
     context: ContextMenuState,
     last_tooltip: Option<Tooltip>,
@@ -334,6 +358,7 @@ impl MenuChrome {
                 .collect(),
             toolbar_tree: Vec::new(),
             cmd_meta: HashMap::new(),
+            states_evaluated: 0,
             tools,
             context: ContextMenuState::default(),
             last_tooltip: None,
@@ -401,8 +426,60 @@ impl MenuChrome {
         self.last_tooltip.as_ref()
     }
 
-    /// Refresh menu, toolbar, and command metadata from the engine's registry when the registry,
-    /// keymap, board revision, selection, active tool, or UI locale changes.
+    /// Command enabled states evaluated since this controller was made.
+    pub fn command_states_evaluated(&self) -> u64 {
+        self.states_evaluated
+    }
+
+    /// The tooltip (with the disabled reason) of `id` as last drawn, if it has been shown since
+    /// the state last changed.
+    pub fn command_tooltip_shown(&self, id: &str) -> Option<&Tooltip> {
+        self.cmd_meta.get(id).map(|m| &m.tooltip)
+    }
+
+    /// Evaluate the enabled state and tooltip of each of `ids` not yet cached. Only the commands
+    /// about to be drawn are asked for, so a selection change costs what is on show rather than
+    /// the whole registry.
+    fn ensure_meta(&mut self, handle: &EngineHandle, ids: &[&str]) {
+        let missing: Vec<&str> = ids
+            .iter()
+            .copied()
+            .filter(|id| !self.cmd_meta.contains_key(*id))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let cmd_meta = &mut self.cmd_meta;
+        let evaluated = &mut self.states_evaluated;
+        handle.read(|engine| {
+            let dispatcher = engine.dispatcher();
+            let Some(reg) = dispatcher
+                .as_ref()
+                .and_then(|d| d.as_any().downcast_ref::<Registry>())
+            else {
+                return;
+            };
+            for id in missing {
+                let Some(spec) = reg.get(id) else {
+                    continue;
+                };
+                if let Some(tooltip) = command_tooltip(reg, engine, id) {
+                    *evaluated += 1;
+                    cmd_meta.insert(
+                        id.to_string(),
+                        CmdMeta {
+                            tooltip,
+                            icon: spec.icon.clone(),
+                        },
+                    );
+                }
+            }
+        });
+    }
+
+    /// Rebuild the menu and toolbar trees when the registry or their layouts change, and drop the
+    /// cached command metadata when the registry, keymap, board revision, selection, active tool,
+    /// or UI locale changes.
     pub fn refresh(&mut self, state: &ShellState) {
         let Some(dispatcher) = state.handle.dispatcher() else {
             return;
@@ -410,24 +487,8 @@ impl MenuChrome {
         let Some(reg) = dispatcher.as_any().downcast_ref::<Registry>() else {
             return;
         };
-        let dispatcher_ptr = reg as *const Registry as usize;
-        let reg_gen = reg.generation();
-        let reg_key = (dispatcher_ptr, reg_gen);
-        let keymap_gen = reg.keymap().lock().generation();
-        let key = MetaCacheKey {
-            dispatcher_ptr,
-            reg_gen,
-            keymap_gen,
-            snap_ptr: state
-                .snapshot
-                .as_ref()
-                .map_or(0, |s| Arc::as_ptr(s) as usize),
-            snap_rev: state.snapshot.as_ref().map(|s| s.rev),
-            selection_hash: selection_hash(state),
-            active_tool: active_tool_id(state),
-            can_step_back: state.editor.can_step_back() || reg.tool_back().has_handler(),
-            locale: crate::i18n::locale(),
-        };
+        let key = MetaCacheKey::of(state, reg);
+        let reg_key = (key.dispatcher_ptr, key.reg_gen);
 
         let toolbar_pref = reg
             .prefs()
@@ -473,29 +534,8 @@ impl MenuChrome {
         }
 
         if self.last_meta_key.as_ref() != Some(&key) {
-            let meta = state.handle.read(|engine| {
-                let dispatcher = engine.dispatcher();
-                let reg = dispatcher
-                    .as_ref()
-                    .and_then(|d| d.as_any().downcast_ref::<Registry>())?;
-                let mut meta = HashMap::new();
-                for spec in reg.iter() {
-                    if let Some(tooltip) = command_tooltip(reg, engine, &spec.id) {
-                        meta.insert(
-                            spec.id.clone(),
-                            CmdMeta {
-                                tooltip,
-                                icon: spec.icon.clone(),
-                            },
-                        );
-                    }
-                }
-                Some(meta)
-            });
-            if let Some(meta) = meta {
-                self.cmd_meta = meta;
-                self.last_meta_key = Some(key);
-            }
+            self.cmd_meta.clear();
+            self.last_meta_key = Some(key);
         }
     }
 
@@ -582,6 +622,7 @@ impl MenuChrome {
                         self.draw_menu_nodes(
                             ui,
                             children,
+                            &state.handle,
                             &state.ui_tokens,
                             &mut invoke,
                             if is_settings {
@@ -639,6 +680,9 @@ impl MenuChrome {
             None
         };
 
+        let toolbar_ids: Vec<&str> = direct_commands(&toolbar_tree);
+        self.ensure_meta(&state.handle, &toolbar_ids);
+
         ui.horizontal(|ui| {
             for node in &toolbar_tree {
                 match node {
@@ -675,6 +719,7 @@ impl MenuChrome {
                         self.draw_menu_nodes_with_settings(
                             ui,
                             &full_menu,
+                            &state.handle,
                             &state.ui_tokens,
                             &mut invoke,
                             &mut settings,
@@ -830,6 +875,7 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         nodes: &[Node],
+        handle: &EngineHandle,
         tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         settings: &mut SettingsActions<'_>,
@@ -842,6 +888,7 @@ impl MenuChrome {
                     self.draw_menu_nodes(
                         ui,
                         children,
+                        handle,
                         tokens,
                         invoke,
                         if is_settings {
@@ -864,10 +911,12 @@ impl MenuChrome {
         &mut self,
         ui: &mut egui::Ui,
         nodes: &[Node],
+        handle: &EngineHandle,
         tokens: &Tokens,
         invoke: &mut Option<(String, Params)>,
         settings_actions: Option<SettingsActions<'_>>,
     ) {
+        self.ensure_meta(handle, &direct_commands(nodes));
         for node in nodes {
             match node {
                 Node::Separator => {
@@ -876,7 +925,7 @@ impl MenuChrome {
                 Node::Menu { name, children } => {
                     let label = localized_menu_name(name);
                     ui.menu_button(label, |ui| {
-                        self.draw_menu_nodes(ui, children, tokens, invoke, None);
+                        self.draw_menu_nodes(ui, children, handle, tokens, invoke, None);
                     });
                 }
                 Node::Command(id) => {
@@ -1019,6 +1068,8 @@ impl MenuChrome {
         let mut invoke: Option<(String, Params)> = None;
         let items = self.context.items.clone();
         let pos = self.context.pos;
+        let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+        self.ensure_meta(&state.handle, &ids);
 
         let area_resp = egui::Area::new(egui::Id::unique("ticad_context_menu"))
             .order(egui::Order::Foreground)
@@ -1273,6 +1324,17 @@ fn icon_button(
     .inner
 }
 
+
+/// The commands directly in `nodes`, not those of submenus (which are drawn only when open).
+fn direct_commands(nodes: &[Node]) -> Vec<&str> {
+    nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Command(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect()
+}
 
 fn collect_node_commands(nodes: &[Node], out: &mut Vec<String>) {
     for n in nodes {
