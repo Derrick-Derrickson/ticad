@@ -448,6 +448,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup select.set: {}", r.text);
             Params::new().text("source", "selection").text("anchor", "RP_A1").text("targets", "RP_B1,RP_B2").text("map", "RP_A1:RP_B1,RP_A2:RP_B2")
         }
+        "reuse.replicate_routing" => {
+            let twins = ticad_testkit::channel_twins(e.board().unwrap()).expect("two alike footprints");
+            let r = e.invoke("object.add", Params::new().text("kind", "track").text("props", &twins.track));
+            assert!(!r.is_error, "setup object.add: {}", r.text);
+            let r = e.invoke("select.set", Params::new().text("items", &twins.source));
+            assert!(!r.is_error, "setup select.set: {}", r.text);
+            Params::new().text("source", "selection").text("anchor", &twins.source).text("targets", &twins.target)
+        }
         "room.move" => {
             let r = e.invoke("area.add", Params::new().text("kind", "room").text("layers", "F.Cu").text("settings", "2,2 8,8 name=RF class=Analog"));
             assert!(!r.is_error, "setup area.add room: {}", r.text);
@@ -1198,7 +1206,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["reuse.replicate_placement", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
+    for id in ["reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }
