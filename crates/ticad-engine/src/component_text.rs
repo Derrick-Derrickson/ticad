@@ -206,8 +206,9 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
             bold: field.style.bold,
             italic: field.style.italic,
             mirrored: field.style.mirror,
-            // As the file reader takes a field without `(unlocked yes)`, so that the board is
-            // the same before and after a save.
+            // Footprint text is kept upright unless the file says `(unlocked yes)`, which a
+            // field does not record: draw it as the file reader does, so that the board is the
+            // same before and after a save.
             keep_upright: true,
             ..TextStyle::default()
         },
@@ -217,14 +218,14 @@ fn graphic_from_field(fp: &Footprint, field: &Field, kind: TextFieldKind) -> Gra
     Graphic {
         geom: GraphicGeom::Text { item, face: field.style.face.clone() },
         layer: field.layer,
-        width: field.style.thickness,
+        width: 0,
         filled: false,
         net: NetId::NONE,
         uuid: new_uuid(),
     }
 }
 
-fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind, old_layer: LayerId) {
+pub(crate) fn sync_field_graphic(fp: &mut Footprint, kind: TextFieldKind, old_layer: LayerId) {
     let Some(field) = fp.field(kind.field_name()).cloned() else {
         return;
     };

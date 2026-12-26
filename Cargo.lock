@@ -1295,6 +1295,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "git2"
+version = "0.22.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c497be5cd0f0d090cea6eb2dfc4a241900a884379509ab78d7cca2a30f5b8150"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "libgit2-sys",
+]
+
+[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1850,6 +1861,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libgit2-sys"
+version = "0.19.0+2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0124c60fca92c1c21f68e342143c8f40e8731af94856c6bfde41ef0ee2de0750"
+dependencies = [
+ "cc",
+ "libc",
+ "libz-sys",
+ "pkg-config",
+]
+
+[[package]]
 name = "libloading"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1875,6 +1898,18 @@ dependencies = [
  "libc",
  "plain",
  "redox_syscall 0.9.5",
+]
+
+[[package]]
+name = "libz-sys"
+version = "1.1.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fee3f59f4321dab0c78d828942e7aa09d0bd8ad6e78a501977e6bf3d02938045"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -3695,20 +3730,26 @@ dependencies = [
  "serde_json",
  "ticad-agent",
  "ticad-api",
+ "ticad-conn",
  "ticad-core",
  "ticad-drc",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-fab",
+ "ticad-geom",
+ "ticad-gpu",
  "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
  "ticad-render",
+ "ticad-route",
  "ticad-sexpr",
  "ticad-testkit",
  "ticad-ui",
+ "ticad-zone",
  "tokio",
 ]
 
@@ -3718,8 +3759,13 @@ version = "0.3.0"
 dependencies = [
  "cc",
  "flate2",
+ "quick-xml",
+ "rayon",
  "sha2",
  "ticad-core",
+ "ticad-geom",
+ "ticad-model",
+ "ticad-render",
 ]
 
 [[package]]
@@ -3912,6 +3958,8 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
@@ -3963,6 +4011,7 @@ dependencies = [
  "serde_json",
  "ticad-core",
  "ticad-drc",
+ "ticad-fab",
  "ticad-geom",
  "ticad-lib",
  "ticad-model",
@@ -3978,6 +4027,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-core",
+ "ticad-fab",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
@@ -4056,12 +4106,18 @@ name = "ticad-project"
 version = "0.3.0"
 dependencies = [
  "flate2",
+ "git2",
+ "semver",
+ "serde",
  "serde_json",
  "sha2",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-model",
  "ticad-platform",
  "ticad-sexpr",
  "toml",
+ "toml_edit 0.22.27",
  "uuid",
 ]
 
@@ -4123,6 +4179,8 @@ name = "ticad-script"
 version = "0.3.0"
 dependencies = [
  "pyo3",
+ "semver",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-dsl",
@@ -4130,6 +4188,7 @@ dependencies = [
  "ticad-engine",
  "ticad-mcp",
  "ticad-model",
+ "toml",
 ]
 
 [[package]]
@@ -4140,6 +4199,8 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "ticad-conn",
  "ticad-core",
  "ticad-geom",
@@ -4168,6 +4229,7 @@ dependencies = [
  "ticad-rules",
  "ticad-script",
  "ticad-sexpr",
+ "ticad-signal",
 ]
 
 [[package]]
@@ -4190,6 +4252,7 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-geom",
+ "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
@@ -4627,6 +4690,12 @@ dependencies = [
  "serde_core",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "vello_common"

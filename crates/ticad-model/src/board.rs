@@ -375,6 +375,9 @@ pub struct Keepout {
     /// Height limits per board side: the zone is a height area (REQ_BRD_148). Stored on the
     /// board's `ticad:height_limit` property, see [`crate::area`].
     pub height: Option<crate::area::HeightLimit>,
+    /// Stencil thickness of a step-stencil zone (REQ_OUT_090). Stored on the board's
+    /// `ticad:stencil_step` property, see [`crate::area`].
+    pub stencil: Option<Nm>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
@@ -607,6 +610,8 @@ pub struct Board {
     pub zone_defaults: crate::defaults::ZoneDefaults,
     /// Automatic refill of affected zones after edits (REQ_RTE_143); off by default.
     pub auto_refill: bool,
+    /// Teardrops are not updated when routing changes (REQ_RTE_100); updating is the default.
+    pub teardrop_update_off: bool,
     /// Per-zone fill mode and hatch parameters (REQ_BRD_079), keyed by zone uuid.
     pub zone_fill_styles: std::collections::BTreeMap<String, crate::defaults::ZoneFillStyle>,
     /// Per-zone degassing parameters (REQ_RTE_149), keyed by zone uuid.
@@ -633,6 +638,8 @@ pub struct Board {
     pub rule_sets: String,
     /// Per-check and per-rule online/batch DRC enables (REQ_RUL_013) as JSON text; see `drc_config`.
     pub drc_config: String,
+    /// Simulation setup records (ARCH_SIG_005) as JSON text; see `sim_setup`.
+    pub sim_setup: String,
     /// Schematic-originated rule names (REQ_RUL_025, REQ_RUL_026) as JSON text; see `rule_origins`.
     pub schematic_rule_origins: String,
     /// Net groups, matched groups and group rules the user defined (REQ_RUL_038, REQ_RTE_069).
