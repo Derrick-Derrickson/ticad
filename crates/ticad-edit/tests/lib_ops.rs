@@ -1,0 +1,142 @@
+//! Tests for the library and footprint editing commands (T3.089): the library table rows follow
+//! the directories.
+
+use std::path::{Path, PathBuf};
+use ticad_edit::commands::registry;
+use ticad_engine::command::{Params, Value};
+use ticad_engine::{Engine, Reply};
+
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A board copy in a temp dir, open.
+fn project(tag: &str) -> (TempDir, Engine) {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|a| a.join("corpus/boards/pic_programmer/pic_programmer.kicad_pcb"))
+        .find(|p| p.is_file())
+        .expect("corpus board pic_programmer not found");
+    let dir = std::env::temp_dir().join(format!("ticad_lib_ops_cmd_{}_{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let guard = TempDir(dir.clone());
+    std::fs::copy(src, dir.join("pic_programmer.kicad_pcb")).unwrap();
+    let mut e = Engine::new();
+    e.open(&dir.join("pic_programmer.kicad_pcb")).unwrap();
+    (guard, e)
+}
+
+fn run(e: &mut Engine, id: &str, p: Params) -> Reply {
+    registry().invoke(e, id, p)
+}
+
+fn ok(e: &mut Engine, id: &str, p: Params) -> String {
+    let r = run(e, id, p);
+    assert!(!r.is_error, "{id}: {}", r.text);
+    r.text
+}
+
+fn params(pairs: &[(&str, &str)]) -> Params {
+    pairs.iter().fold(Params::new(), |p, (k, v)| p.text(k, v))
+}
+
+#[test]
+fn library_commands_keep_the_table_in_step() {
+    let (dir, mut e) = project("table");
+    let root = &dir.0;
+    let table = || std::fs::read_to_string(root.join("fp-lib-table")).unwrap();
+
+    ok(&mut e, "lib.create", params(&[("path", "${KIPRJMOD}/Mine")]));
+    assert!(root.join("Mine.pretty").is_dir());
+    assert!(table().contains("(name \"Mine\") (type \"KiCad\") (uri \"${KIPRJMOD}/Mine.pretty\")"), "{}", table());
+    let again = run(&mut e, "lib.create", params(&[("path", "other/Mine")]));
+    assert!(again.is_error && again.text.contains("exists"), "{}", again.text);
+    assert!(!root.join("other/Mine.pretty").exists(), "a refused command changes nothing");
+
+    // a relative path is beside the board, and is written that way
+    ok(&mut e, "lib.create", params(&[("path", "Second")]));
+    assert!(table().contains("${KIPRJMOD}/Second.pretty"), "{}", table());
+
+    ok(&mut e, "lib.rename", params(&[("library", "Mine"), ("name", "Ours")]));
+    assert!(root.join("Ours.pretty").is_dir() && !root.join("Mine.pretty").exists());
+    assert!(table().contains("(name \"Ours\") (type \"KiCad\") (uri \"${KIPRJMOD}/Ours.pretty\")"), "{}", table());
+    assert!(run(&mut e, "lib.rename", params(&[("library", "Ours"), ("name", "Second")])).is_error);
+
+    ok(&mut e, "lib.footprint_create", params(&[("footprint", "Ours:Part")]));
+    ok(&mut e, "lib.copy", params(&[("library", "Ours"), ("path", "Backup")]));
+    assert!(root.join("Backup.pretty/Part.kicad_mod").is_file() && root.join("Ours.pretty").is_dir());
+
+    ok(&mut e, "lib.save_as", params(&[("library", "Ours"), ("path", "Saved")]));
+    assert!(table().contains("(name \"Ours\") (type \"KiCad\") (uri \"${KIPRJMOD}/Saved.pretty\")"), "{}", table());
+    assert!(root.join("Saved.pretty/Part.kicad_mod").is_file() && root.join("Ours.pretty/Part.kicad_mod").is_file());
+
+    ok(&mut e, "lib.move", params(&[("library", "Ours"), ("path", "parts/Ours")]));
+    assert!(root.join("parts/Ours.pretty/Part.kicad_mod").is_file() && !root.join("Saved.pretty").exists());
+    assert!(table().contains("${KIPRJMOD}/parts/Ours.pretty"), "{}", table());
+
+    // clipboard: cut from one library, paste into another
+    let text = ok(&mut e, "lib.footprint_cut", params(&[("footprint", "Ours:Part")]).with("permanent", Value::Bool(true)));
+    assert!(!root.join("parts/Ours.pretty/Part.kicad_mod").exists());
+    let pasted = ok(&mut e, "lib.footprint_paste", params(&[("library", "Second"), ("text", &text)]));
+    assert!(pasted.contains("Second:Part"), "{pasted}");
+    ok(&mut e, "lib.footprint_move", params(&[("footprint", "Second:Part"), ("to", "Ours:Moved")]));
+    assert!(root.join("parts/Ours.pretty/Moved.kicad_mod").is_file());
+
+    ok(&mut e, "lib.delete", params(&[("library", "Second")]).with("permanent", Value::Bool(true)));
+    assert!(!root.join("Second.pretty").exists() && !table().contains("Second"), "{}", table());
+    assert_eq!(e.s().unwrap().history().len(), 0, "library files are not the board");
+}
+
+#[test]
+fn a_refused_library_command_leaves_table_and_files() {
+    let (dir, mut e) = project("refused");
+    let root = &dir.0;
+    // a table row that points at the project directory must never take it away
+    ok(&mut e, "lib.table_add", params(&[("nickname", "Here"), ("path", "${KIPRJMOD}")]));
+    let before = std::fs::read_to_string(root.join("fp-lib-table")).unwrap();
+    for (id, p) in [
+        ("lib.delete", params(&[("library", "Here")]).with("permanent", Value::Bool(true))),
+        ("lib.move", params(&[("library", "Here"), ("path", "gone")])),
+        ("lib.rename", params(&[("library", "Here"), ("name", "Gone")])),
+    ] {
+        let r = run(&mut e, id, p);
+        assert!(r.is_error && r.text.contains("not a .pretty directory"), "{id}: {}", r.text);
+        assert_eq!(std::fs::read_to_string(root.join("fp-lib-table")).unwrap(), before, "{id}");
+    }
+    assert!(root.join("pic_programmer.kicad_pcb").is_file());
+    let r = run(&mut e, "lib.footprint_delete", params(&[("footprint", "Part")]));
+    assert!(r.is_error && r.text.contains("library:name"), "{}", r.text);
+}
+
+/// `lib.from_board` makes a new library with its table row, and takes the selection or the whole
+/// board into an existing one.
+// req: REQ_LIB_078
+#[test]
+fn req_lib_078_command_makes_a_library_from_the_selection_and_the_board() {
+    let (dir, mut e) = project("from_board");
+    let lib = dir.0.join("Picked.pretty");
+    let count = || std::fs::read_dir(&lib).unwrap().count();
+    let r = registry();
+    let before = e.s().unwrap().history().len();
+
+    let none = r.invoke(&mut e, "lib.from_board", params(&[("target", "${KIPRJMOD}/Picked"), ("scope", "selection")]));
+    assert!(none.is_error && !lib.exists(), "nothing selected: {}", none.text);
+    r.selection().add(e.board().unwrap().footprints[0].uuid.clone());
+    let one = r.invoke(&mut e, "lib.from_board", params(&[("target", "${KIPRJMOD}/Picked"), ("scope", "selection")]));
+    assert!(!one.is_error, "{}", one.text);
+    assert_eq!(count(), 1);
+    let table = std::fs::read_to_string(dir.0.join("fp-lib-table")).unwrap();
+    assert!(table.contains("${KIPRJMOD}/Picked.pretty"), "{table}");
+
+    let all = r.invoke(&mut e, "lib.from_board", params(&[("target", "Picked")]));
+    assert!(!all.is_error && all.text.contains("already there 1"), "{}", all.text);
+    assert!(count() > 10);
+    let unknown = r.invoke(&mut e, "lib.from_board", params(&[("target", "Nope")]));
+    assert!(unknown.is_error && unknown.text.contains("unknown library"), "{}", unknown.text);
+    assert_eq!(e.s().unwrap().history().len(), before, "the board is not changed");
+}

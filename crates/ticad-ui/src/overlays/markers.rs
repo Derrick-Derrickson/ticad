@@ -42,6 +42,9 @@ impl MarkersProvider {
 
 impl OverlayProvider for MarkersProvider {
     fn build(&self, snapshot: &Snapshot, editor: &EditorState, view: &View, out: &mut OverlayList) {
+        if let Some(v) = snapshot.violations() {
+            crate::latency::record_ui_item_visit(v.len().min(self.budget));
+        }
         let ui_scale = self
             .readout
             .as_ref()

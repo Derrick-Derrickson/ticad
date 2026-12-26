@@ -134,12 +134,84 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "padstack.new" | "padstack.save" => Params::new().text("name", "V04").with("size", EValue::Length(450_000)).with("drill", EValue::Length(200_000)).text("kind", "via"),
+        // Deleted for good, so that nothing reaches the user's trash.
+        "padstack.delete" | "padstack.apply" => {
+            let r = e.invoke("padstack.new", Params::new().text("name", "P1").with("size", EValue::Length(1_300_000)));
+            assert!(!r.is_error, "setup padstack.new: {}", r.text);
+            let p = Params::new().text("name", "P1");
+            if id == "padstack.delete" { p.with("permanent", EValue::Bool(true)) } else { p.text("items", "U3.1") }
+        }
+        "git.stage" | "git.unstage" | "git.commit" => {
+            let r = e.invoke("git.init", Params::new());
+            assert!(!r.is_error, "setup git.init: {}", r.text);
+            if id != "git.stage" {
+                let r = e.invoke("git.stage", Params::new().text("path", "."));
+                assert!(!r.is_error, "setup git.stage: {}", r.text);
+            }
+            let config = dir.join(".git/config");
+            let mut text = std::fs::read_to_string(&config).unwrap();
+            text.push_str("[user]\n\tname = Test Author\n\temail = author@example.invalid\n");
+            std::fs::write(config, text).unwrap();
+            if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
+        }
+        "job.new" => Params::new().text("job", "release"),
+        "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" => {
+            let r = e.invoke("job.new", Params::new().text("job", "release"));
+            assert!(!r.is_error, "setup job.new: {}", r.text);
+            let gerber = Params::new().text("job", "release").text("generator", "gerber");
+            if id == "job.add_step" {
+                return gerber;
+            }
+            let r = e.invoke("job.add_step", gerber);
+            assert!(!r.is_error, "setup job.add_step: {}", r.text);
+            let step = Params::new().text("job", "release").with("step", EValue::Int(1));
+            match id {
+                "job.move_step" => step.with("to", EValue::Int(1)),
+                "job.set" => step.text("key", "name").text("value", "copper"),
+                _ => step,
+            }
+        }
         "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
         "lib.table_edit" | "lib.table_remove" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
             assert!(!r.is_error, "setup lib.table_add: {}", r.text);
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
+        }
+        "lib.pin" => {
+            let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
+            assert!(!r.is_error, "setup lib.table_add: {}", r.text);
+            Params::new().text("library", "Mine")
+        }
+        "lib.unpin" => Params::new().text("library", "Mine"),
+        "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
+        id if id.starts_with("lib.") && id != "lib.search" => {
+            // A library with one footprint and a second, empty one; deletes are permanent so that
+            // nothing reaches the user's trash.
+            for (cmd, p) in [
+                ("lib.create", Params::new().text("path", "${KIPRJMOD}/Mine.pretty")),
+                ("lib.create", Params::new().text("path", "${KIPRJMOD}/Other.pretty")),
+                ("lib.footprint_create", Params::new().text("footprint", "Mine:NewPart")),
+            ] {
+                let r = e.invoke(cmd, p);
+                assert!(!r.is_error, "setup {cmd}: {}", r.text);
+            }
+            let lib = Params::new().text("library", "Mine");
+            let fp = Params::new().text("footprint", "Mine:NewPart");
+            let permanent = |p: Params| p.with("permanent", EValue::Bool(true));
+            match id {
+                "lib.rename" => lib.text("name", "Ours"),
+                "lib.copy" | "lib.move" | "lib.save_as" => lib.text("path", "${KIPRJMOD}/Moved.pretty"),
+                "lib.delete" => permanent(lib),
+                "lib.footprint_create" => Params::new().text("footprint", "Mine:Second"),
+                "lib.footprint_rename" => fp.text("name", "Renamed"),
+                "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
+                "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
+                "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                "lib.from_board" => Params::new().text("target", "Mine"),
+                other => panic!("no arguments for {other}"),
+            }
         }
         "place.find" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "place.pick" => {
@@ -203,6 +275,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("id", "latest")
         }
         "place.flip" => Params::new().text("ref", "U3"),
+        "place.alternate" => Params::new().text("ref", "R1").text("of", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
         "script.run" => {
             // Two operations of one script: still one history entry.
@@ -417,6 +490,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("items", "zu1")
         }
         "route.begin" => Params::new().text("from", &at_text(t.at)).text("layer", &t.layer).text("net", &t.net),
+        "route.pair" => {
+            let r = e.invoke("diffpair.define", Params::new().text("name", "P").text("positive", "Net-(R15-Pad1)").text("negative", "Net-(R16-Pad1)"));
+            assert!(!r.is_error, "setup diffpair.define: {}", r.text);
+            Params::new().text("from", "R15.1")
+        }
         "stack.insert_layer" => core_layer_params(),
         "stack.move_layer" | "stack.remove_layer" | "stack.set_material" => {
             let r = e.invoke("stack.insert_layer", core_layer_params());
@@ -560,6 +638,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "component.swap" => Params::new().text("items", "U1 U3"),
         "place.arrange" => Params::new().text("target", "outside").text("items", "U1 U3"),
+        "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
+        "edit.test_point" => Params::new().text("target", "U3.1"),
+        "place.rooms_generate" => Params::new().text("by", "sheet"),
+        "place.fiducial" => Params::new()
+            .text("kind", "global")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(10_000_000)),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -809,6 +894,16 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let t0 = first_track(e).uuids[0].clone();
             Params::new().text("item", &t0).text("delta", "0.05,0.05").text("mode", "ignore")
         }
+        "route.bundle_add" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            Params::new().text("name", "bus").text("points", "0,0 10,0").with("width", EValue::Length(3_000_000)).text("nets", &net)
+        }
+        "route.bundle_edit" | "route.bundle_remove" | "route.bundle_route" => {
+            let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
+            let r = e.invoke("route.bundle_add", Params::new().text("name", "bus").text("points", "0,0 10,0").with("width", EValue::Length(3_000_000)).text("nets", &net));
+            assert!(!r.is_error, "setup route.bundle_add: {}", r.text);
+            Params::new().text("name", "bus")
+        }
         "route.fillet" => {
             let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
             let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
@@ -837,6 +932,28 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let net = e.board().unwrap().nets.iter().find(|n| !n.is_empty()).expect("named net").clone();
             let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
             assert!(!r1.is_error, "setup track: {}", r1.text);
+            Params::new().text("scope", "board")
+        }
+        "route.selected" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.selected: {}", r.text);
+            let b = e.board().unwrap();
+            let pads = b
+                .nets
+                .iter()
+                .filter(|n| !n.is_empty())
+                .find_map(|n| {
+                    let id = b.net(n)?;
+                    let pads: Vec<String> = b.footprints.iter().flat_map(|f| f.pads.iter().filter(|p| p.net == id).map(|p| format!("{}.{}", f.reference, p.number))).collect();
+                    (pads.len() == 2).then(|| pads.join("-"))
+                })
+                .expect("a net with two pads");
+            Params::new().text("items", &pads)
+        }
+        "route.teardrops_add" => Params::new().text("scope", "board"),
+        "route.teardrops_remove" => {
+            let r = e.invoke("route.teardrops_add", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.teardrops_add: {}", r.text);
             Params::new().text("scope", "board")
         }
         "pads.unused_layers" => Params::new().text("mode", "remove_all").text("scope", "all"),

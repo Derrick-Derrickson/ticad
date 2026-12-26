@@ -8,6 +8,7 @@
 //! [unconnected_items].
 
 pub mod batch;
+pub mod broadphase_stage;
 pub mod check;
 pub mod checks;
 pub mod config;
@@ -15,6 +16,7 @@ pub mod courtyard;
 pub mod findings;
 pub mod report;
 pub mod rules;
+pub mod variant_filter;
 pub mod violation;
 pub mod waiver;
 pub mod waiver_state;
@@ -25,7 +27,7 @@ pub use check::{
     run, run_board, run_in, run_with, run_with_library, sizes, sizes_with_index,
     sizes_with_index_for_mode, sizes_with_index_for_mode_in, DrcOptions, DRC_EPSILON, DRC_TILE,
 };
-pub(crate) use check::{anchor, fan, fan_some, fan_vecs, par_chunks};
+pub(crate) use check::{anchor, fan, fan_vecs, par_chunks};
 pub use checks::clearance::{
     copper_clearance, copper_clearance_gpu, copper_clearance_gpu_caps, copper_clearance_in,
     copper_clearance_with_tile, pair_clearance,

@@ -8,6 +8,7 @@ license.workspace = true
 ticad-engine = { path = "../../crates/ticad-engine" }
 ticad-drc = { path = "../../crates/ticad-drc" }
 ticad-edit = { path = "../../crates/ticad-edit" }
+ticad-api = { path = "../../crates/ticad-api" }
 ticad-mcp = { path = "../../crates/ticad-mcp" }
 ticad-render = { path = "../../crates/ticad-render" }
 ticad-dsl = { path = "../../crates/ticad-dsl" }
@@ -15,12 +16,19 @@ ticad-agent = { path = "../../crates/ticad-agent" }
 ticad-model = { path = "../../crates/ticad-model" }
 ticad-ui = { path = "../../crates/ticad-ui" }
 ticad-platform = { path = "../../crates/ticad-platform" }
+ticad-conn = { path = "../../crates/ticad-conn" }
+ticad-fab = { path = "../../crates/ticad-fab" }
+ticad-geom = { path = "../../crates/ticad-geom" }
+ticad-gpu = { path = "../../crates/ticad-gpu" }
+ticad-route = { path = "../../crates/ticad-route" }
+ticad-zone = { path = "../../crates/ticad-zone" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 rayon = "1"
 
 [dev-dependencies]
 ticad-core = { path = "../../crates/ticad-core" }
+ticad-interop = { path = "../../crates/ticad-interop" }
 ticad-project = { path = "../../crates/ticad-project" }
 ticad-sexpr = { path = "../../crates/ticad-sexpr" }
 ticad-testkit = { path = "../../crates/ticad-testkit" }

@@ -15,6 +15,7 @@ use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::geom::{arc_points, pad_polygon};
 use ticad_model::par::{par_items, NoCtx};
 use ticad_model::store::ItemId;
+use ticad_model::wire_bond::bond_ends;
 use ticad_model::{Board, Graphic, GraphicGeom, LayerId, NetId, PadKind, PadShape, Point, Shape, TrackGeom};
 
 pub const OUTLINE_ONLY_FLAG: u32 = 0x100;
@@ -38,8 +39,10 @@ pub enum SceneLayer {
     Board(LayerId),
     /// Zone fills drawn under the copper of the same layer.
     ZoneFill(LayerId),
-    /// Plated + non-plated holes, drawn last.
+    /// Plated + non-plated holes.
     Holes,
+    /// Wire bonds, which run above the board from die pad to bond finger.
+    WireBonds,
 }
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -112,6 +115,8 @@ enum DrawItem {
     Table(ItemId),
     ZoneFill(ItemId, usize),
     ZoneOutline(ItemId),
+    /// A wire bond with its die and finger ends.
+    WireBond(ItemId, Point, Point),
 }
 
 fn tile_of(p: Point) -> (i64, i64) {
@@ -135,22 +140,10 @@ pub(crate) fn board_bbox_mm(b: &Board) -> [f32; 4] {
     [lo[0], lo[1], hi[0], hi[1]]
 }
 
-/// Build tessellated geometry per layer and tile on the worker pool (ARCH_CORE_009).
-///
-/// When `only` is `Some(layers)`, only those layers are built, and any layer in `only` that has no
-/// geometry on `b` is still returned with an empty `LayerGeom` so callers can clear stale state.
-pub fn build_layers(
-    b: &Board,
-    fonts: &ticad_model::font::FontDb,
-    only: Option<&BTreeSet<SceneLayer>>,
-) -> BTreeMap<SceneLayer, LayerGeom> {
+/// Calls `push` with every drawable item of the layers in `only` (all layers when `None`), its
+/// layer and the point that places it in a tile.
+fn for_each_item(b: &Board, only: Option<&BTreeSet<SceneLayer>>, mut push: impl FnMut(SceneLayer, Point, DrawItem)) {
     let want = |l: SceneLayer| only.is_none_or(|s| s.contains(&l));
-    let mut buckets: BTreeMap<(SceneLayer, i64, i64), Vec<DrawItem>> = BTreeMap::new();
-    let mut push = |l: SceneLayer, anchor: Point, item: DrawItem| {
-        let (ty, tx) = tile_of(anchor);
-        buckets.entry((l, ty, tx)).or_default().push(item);
-    };
-
     for (id, t) in b.tracks.iter_ids() {
         let l = SceneLayer::Board(t.layer);
         if want(l) {
@@ -253,6 +246,79 @@ pub fn build_layers(
         }
     }
 
+    if want(SceneLayer::WireBonds) {
+        for ((id, _), ends) in b.wire_bonds.iter_ids().zip(bond_ends(b)) {
+            if let Some(e) = ends {
+                push(SceneLayer::WireBonds, e.die, DrawItem::WireBond(id, e.die, e.finger));
+            }
+        }
+    }
+}
+
+/// The tessellation of one source object on one layer.
+#[derive(Debug, PartialEq)]
+pub struct ObjectGeom {
+    pub layer: SceneLayer,
+    /// The object's uuid; the footprint's for a pad or footprint graphic that has none.
+    pub uuid: String,
+    pub geom: LayerGeom,
+}
+
+/// The tessellation of [`build_layers`] kept apart per source object, ordered by layer and uuid,
+/// for consumers that need to know which object drew what (the 3D scene, ARCH_3D_001). Zone
+/// boundaries are not objects' material and are left out. No tile index is built.
+pub fn build_objects(b: &Board, fonts: &ticad_model::font::FontDb, only: Option<&BTreeSet<SceneLayer>>) -> Vec<ObjectGeom> {
+    let mut objects: BTreeMap<(SceneLayer, String), Vec<DrawItem>> = BTreeMap::new();
+    for_each_item(b, only, |l, _, item| {
+        if !matches!(item, DrawItem::ZoneOutline(_)) {
+            objects.entry((l, item_uuid(b, item).to_owned())).or_default().push(item);
+        }
+    });
+    let tasks: Vec<((SceneLayer, String), Vec<DrawItem>)> = objects.into_iter().collect();
+    let built = par_items(&tasks, &NoCtx, |_, (_, items), _| {
+        let mut g = LayerGeom::default();
+        for item in items {
+            tessellate_item(b, fonts, *item, &mut g);
+        }
+        g
+    })
+    .expect("NoCtx never cancels");
+    tasks.into_iter().zip(built).map(|(((layer, uuid), _), geom)| ObjectGeom { layer, uuid, geom }).collect()
+}
+
+fn item_uuid(b: &Board, item: DrawItem) -> &str {
+    fn or<'a>(own: &'a str, owner: &'a str) -> &'a str {
+        if own.is_empty() { owner } else { own }
+    }
+    let fp = |i| b.footprints.get(i).expect("valid footprint index");
+    match item {
+        DrawItem::Track(i) => &b.tracks.get(i).expect("valid track index").uuid,
+        DrawItem::ViaLayer(i, _) | DrawItem::ViaHole(i) => &b.vias.get(i).expect("valid via index").uuid,
+        DrawItem::FpGraphic(i, g) => or(&fp(i).graphics[g].uuid, &fp(i).uuid),
+        DrawItem::FpPadLayer(i, p, _) | DrawItem::FpPadHole(i, p) => or(&fp(i).pads[p].uuid, &fp(i).uuid),
+        DrawItem::Graphic(i) => &b.graphics.get(i).expect("valid graphic index").uuid,
+        DrawItem::Text(i) => &b.texts.get(i).expect("valid text index").uuid,
+        DrawItem::Table(i) => &b.tables.get(i).expect("valid table index").uuid,
+        DrawItem::ZoneFill(i, _) | DrawItem::ZoneOutline(i) => &b.zones.get(i).expect("valid zone index").uuid,
+        DrawItem::WireBond(i, ..) => &b.wire_bonds.get(i).expect("valid wire bond index").uuid,
+    }
+}
+
+/// Build tessellated geometry per layer and tile on the worker pool (ARCH_CORE_009).
+///
+/// When `only` is `Some(layers)`, only those layers are built, and any layer in `only` that has no
+/// geometry on `b` is still returned with an empty `LayerGeom` so callers can clear stale state.
+pub fn build_layers(
+    b: &Board,
+    fonts: &ticad_model::font::FontDb,
+    only: Option<&BTreeSet<SceneLayer>>,
+) -> BTreeMap<SceneLayer, LayerGeom> {
+    let mut buckets: BTreeMap<(SceneLayer, i64, i64), Vec<DrawItem>> = BTreeMap::new();
+    for_each_item(b, only, |l, anchor, item| {
+        let (ty, tx) = tile_of(anchor);
+        buckets.entry((l, ty, tx)).or_default().push(item);
+    });
+
     let tasks: Vec<((SceneLayer, i64, i64), Vec<DrawItem>)> = buckets.into_iter().collect();
     let built = par_items(&tasks, &NoCtx, |_, (_, items), _| {
         let mut g = LayerGeom::default();
@@ -308,6 +374,10 @@ fn tessellate_item(b: &Board, fonts: &ticad_model::font::FontDb, item: DrawItem,
                     }
                 }
             }
+        }
+        DrawItem::WireBond(idx, die, finger) => {
+            let w = b.wire_bonds.get(idx).expect("valid wire bond index");
+            add_wire_bond_to(g, die, finger, w.diameter, w.net);
         }
         DrawItem::ViaLayer(idx, l) => {
             let v = b.vias.get(idx).expect("valid via index");
@@ -443,6 +513,36 @@ impl Scene {
     }
 }
 
+/// Most dashes one wire bond is drawn with; longer bonds get longer dashes.
+const BOND_MAX_DASHES: f64 = 64.0;
+
+/// A wire bond: a dashed line of the wire's diameter with a round ball on the die pad and a
+/// smaller stitch on the bond finger, so it differs from a track by pattern as well as colour
+/// (UIG-045).
+fn add_wire_bond_to(g: &mut LayerGeom, die: Point, finger: Point, diameter: i64, net: NetId) {
+    let d = diameter.max(1) as f64;
+    let (dx, dy) = ((finger.x - die.x) as f64, (finger.y - die.y) as f64);
+    let len = dx.hypot(dy);
+    let class = ObjectClass::WireBond;
+    g.push_cap(die, die, (d * 1.5 / 1e6) as f32, net, class);
+    g.push_cap(finger, finger, (d / 1e6) as f32, net, class);
+    if len <= 0.0 {
+        return;
+    }
+    let at = |s: f64| {
+        let t = s / len;
+        Point::new(die.x + (dx * t).round() as i64, die.y + (dy * t).round() as i64)
+    };
+    // The round caps add a diameter to each dash, so the visible gap is two diameters.
+    let period = (9.0 * d).max(len / BOND_MAX_DASHES);
+    let dash = period * 2.0 / 3.0;
+    let mut s = 0.0;
+    while s < len {
+        g.push_cap(at(s), at((s + dash).min(len)), (d / 2e6) as f32, net, class);
+        s += period;
+    }
+}
+
 fn add_pad_to(g: &mut LayerGeom, p: &ticad_model::Pad, l: LayerId, fonts: &ticad_model::font::FontDb, class: ObjectClass) {
     let owned;
     let p = if p.padstack.is_per_layer() {
@@ -568,6 +668,15 @@ pub(crate) fn fill_poly(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, class
 }
 
 fn tessellate_rings(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, tri_class: u32) {
+    let tris = triangulate(rings);
+    let n = tris.len();
+    g.tris.extend(tris);
+    g.tri_nets.extend(std::iter::repeat_n(net.0, n));
+    g.tri_classes.extend(std::iter::repeat_n(tri_class, n));
+}
+
+/// Triangle list (mm) filling `rings` by the non-zero rule; empty when lyon rejects them.
+pub fn triangulate(rings: &[&[Point]]) -> Vec<[f32; 2]> {
     let mut pb = Path::builder();
     for ring in rings {
         if ring.len() < 3 {
@@ -589,11 +698,7 @@ fn tessellate_rings(g: &mut LayerGeom, rings: &[&[Point]], net: NetId, tri_class
         .tessellate_path(&path, &opts, &mut BuffersBuilder::new(&mut buf, |v: FillVertex| v.position().to_array()))
         .is_err()
     {
-        return;
+        return Vec::new();
     }
-    for i in buf.indices {
-        g.tris.push(buf.vertices[i as usize]);
-        g.tri_nets.push(net.0);
-        g.tri_classes.push(tri_class);
-    }
+    buf.indices.iter().map(|&i| buf.vertices[i as usize]).collect()
 }

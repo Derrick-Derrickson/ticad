@@ -375,6 +375,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::layerdefs::read(&mut b, root);
     crate::grid::read(&mut b, root);
     crate::guides::read(&mut b, root);
+    crate::bundle::read(&mut b, root);
     crate::via_structure::read(&mut b, root);
     crate::sheet::read(&mut b, root);
     crate::diffpair::read(&mut b, root);
@@ -791,7 +792,11 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     let mut value = String::new();
     let mut fields = Vec::new();
     for p in e.children("property") {
-        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| !n.starts_with("ticad:") || *n == crate::footprint::REVISION_PROP) else { continue };
+        let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| {
+            !n.starts_with("ticad:")
+                || *n == crate::footprint::REVISION_PROP
+                || *n == "ticad:fiducial_for"
+        }) else { continue };
         let text = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();
         match name {
             "Reference" => reference = text.clone(),
@@ -1101,6 +1106,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             footprints: !allowed("footprints"),
             keep_in: None,
             height: None,
+            stencil: None,
         }
     });
     let cp = e.child("connect_pads");

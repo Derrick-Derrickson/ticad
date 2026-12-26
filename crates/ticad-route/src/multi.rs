@@ -414,7 +414,20 @@ impl MultiRoute {
         ops
     }
 
-    fn effective_board(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
+    /// Move the centre line to `centre` with the direction `dir` of the run arriving there, after
+    /// the members were extended by themselves (a pair's breakout).
+    pub(crate) fn place(&mut self, centre: Point, dir: Option<F>) {
+        self.centre = centre;
+        self.prev_dir = dir;
+    }
+
+    /// Record a push made outside [`MultiRoute::to`].
+    pub(crate) fn push_shove(&mut self, pushed: shove::Pushed) {
+        self.shoves.push((self.history.len(), pushed));
+    }
+
+    /// The board with the pushes of this route applied, when there are any.
+    pub(crate) fn effective_board(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
         if self.shoves.is_empty() {
             return None;
         }

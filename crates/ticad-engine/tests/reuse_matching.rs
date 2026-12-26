@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use ticad_engine::reuse::{match_circuits, Conflict, Mapping, MappingError};
+use ticad_engine::reuse::{apply_sets, match_circuits, sets_to_text, Conflict, Mapping, MappingError};
 use ticad_model::board::Board;
 
 fn multichannel() -> Board {
@@ -181,13 +181,41 @@ fn ambiguous_parts_left_unmatched_not_guessed() {
     assert!(m.is_complete() && m.conflicts().is_empty());
     assert_eq!(m.to_text(), "C1:C12,C2:C11,U1:U11");
 
-    // A shared target and an incompatible footprint are reported.
+    // A shared target, an incompatible footprint, and split/merged nets are reported.
     m.set("C2", "C12").unwrap();
     assert_eq!(m.conflicts(), [Conflict::SharedTarget { target: "C12".into(), sources: vec!["C1".into(), "C2".into()] }]);
     m.set("C2", "U11").unwrap();
     assert!(m.conflicts().contains(&Conflict::Footprint { source: "C2".into(), target: "U11".into() }));
     m.unset("C2").unwrap();
     assert_eq!(m.unmatched(), ["C2"]);
+
+    let split_net = board(&[
+        ("R1", "R", "10k", &["/A", "/B"]),
+        ("R2", "R", "10k", &["/A", "/C"]),
+        ("R11", "R", "10k", &["/D", "/E"]),
+        ("R12", "R", "10k", &["/F", "/G"]),
+    ]);
+    let mut cm = match_circuits(&split_net, &["R1", "R2"], &["R11", "R12"]).unwrap();
+    cm.apply_text("R1:R11,R2:R12").unwrap();
+    assert!(cm.conflicts().contains(&Conflict::SplitNet { source: "/A".into(), targets: vec!["/D".into(), "/F".into()] }));
+    let mut rev = match_circuits(&split_net, &["R11", "R12"], &["R1", "R2"]).unwrap();
+    rev.apply_text("R11:R1,R12:R2").unwrap();
+    assert!(rev.conflicts().contains(&Conflict::MergedNet { target: "/A".into(), sources: vec!["/D".into(), "/F".into()] }));
+
+    // Duplicate references: lookup by reference is ambiguous, so UUIDs are used instead.
+    let dup = board(&[
+        ("R1", "R", "10k", &["/A", "/B"]),
+        ("R1", "R", "10k", &["/B", "/C"]),
+        ("R2", "R", "10k", &["/D", "/E"]),
+    ]);
+    let u0 = dup.footprints[0].uuid.clone();
+    let u1 = dup.footprints[1].uuid.clone();
+    let u2 = dup.footprints[2].uuid.clone();
+    assert_eq!(match_circuits(&dup, &["R1"], &["R2"]).unwrap_err(), MappingError::AmbiguousReference("R1".into()));
+    let mut dm = match_circuits(&dup, &[u0.as_str(), u1.as_str()], &[u2.as_str()]).unwrap();
+    dm.set(&u0, "R2").unwrap();
+    assert_eq!(dm.uuid_pairs(), vec![(u0.as_str(), u2.as_str())]);
+    assert_eq!(dm.to_text(), format!("{u0}:R2"));
 
     // Bad text changes nothing.
     let before = m.to_text();
@@ -249,4 +277,39 @@ fn mapping_is_deterministic() {
     let m = match_circuits(&b, &["R1", "R2"], &["R11", "R12"]).unwrap();
     assert_eq!(pairs(&m), want(&[("R1", "R12"), ("R2", "R11")]));
     assert_eq!(match_circuits(&b, &["R2", "R1"], &["R12", "R11"]).unwrap(), m);
+}
+
+#[test]
+fn map_parameter_gives_each_target_set_its_own_pairs() {
+    // Three channels of two parallel resistors: nothing tells R from R within a channel.
+    let b = board(&[
+        ("R1", "R", "10k", &["/A", "/B"]),
+        ("R2", "R", "10k", &["/A", "/B"]),
+        ("R101", "R", "10k", &["/C", "/D"]),
+        ("R102", "R", "10k", &["/C", "/D"]),
+        ("R201", "R", "10k", &["/E", "/F"]),
+        ("R202", "R", "10k", &["/E", "/F"]),
+    ]);
+    let set = |targets: &[&str]| match_circuits(&b, &["R1", "R2"], targets).unwrap();
+    let mut sets = [set(&["R101", "R102"]), set(&["R201", "R202"])];
+    assert_eq!(sets_to_text(&sets), ";");
+
+    // A group that is empty or left out keeps the set as it is.
+    apply_sets(&mut sets, ";R1:R202").unwrap();
+    assert_eq!(sets_to_text(&sets), ";R1:R202");
+    apply_sets(&mut sets, "R1:R101").unwrap();
+    assert_eq!(sets_to_text(&sets), "R1:R101;R1:R202");
+
+    let full = "R1:R101,R2:R102;R1:R201,R2:R202";
+    apply_sets(&mut sets, full).unwrap();
+    assert!(sets.iter().all(Mapping::is_complete));
+    assert_eq!(sets_to_text(&sets), full);
+
+    // A bad group changes no set, and neither does a group too many.
+    assert_eq!(apply_sets(&mut sets, "R1:R102;R1:R101"), Err(MappingError::NotACandidate("R101".into())));
+    assert_eq!(
+        apply_sets(&mut sets, "R1:R102;R1:R202;R1:R101"),
+        Err(MappingError::NoTargetSet("R1:R101".into()))
+    );
+    assert_eq!(sets_to_text(&sets), full);
 }
