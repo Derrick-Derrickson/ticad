@@ -4,6 +4,7 @@
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
+use crate::commands::recent::RecentHandle;
 use crate::console_echo::{ConsoleEchoHandle, ConsoleEchoRecord};
 use crate::documents::DocumentsHandle;
 use crate::highlight::HighlightHandle;
@@ -204,6 +205,7 @@ pub struct Registry {
     next_unrouted: NextUnroutedHandle,
     analysis: crate::commands::analysis::AnalysisHandle,
     console_echo: ConsoleEchoHandle,
+    recent: RecentHandle,
 }
 
 impl Default for Registry {
@@ -255,6 +257,7 @@ impl Default for Registry {
             next_unrouted: NextUnroutedHandle::default(),
             analysis: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            recent: RecentHandle::default(),
         }
     }
 }
@@ -484,6 +487,11 @@ impl Registry {
         self.analysis.clone()
     }
 
+    /// The recent-projects list; clone into the `project.*` command handlers.
+    pub fn recent(&self) -> RecentHandle {
+        self.recent.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -686,7 +694,7 @@ impl Registry {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);
             }
-            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board") {
+            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board" | "project.open_recent") {
                 self.repeat.clear();
                 self.select_connected.clear();
                 self.select_slots.clear();
@@ -715,6 +723,9 @@ impl Dispatch for Registry {
                 macro_rec.truncate(saved_macro_len);
             }
         })
+    }
+    fn project_used(&self, path: &std::path::Path) {
+        self.recent.record(path);
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
