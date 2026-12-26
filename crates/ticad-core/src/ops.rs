@@ -3,6 +3,7 @@
 use ticad_model::store::ItemId;
 use ticad_model::*;
 use ticad_model::layerdefs::LayerPairs;
+use ticad_model::padstack::Face;
 use ticad_model::padshape::{CORNER_BL, CORNER_BR, CORNER_TL, CORNER_TR};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1474,6 +1475,13 @@ pub fn flip_footprint_in_place(f: &mut Footprint, axis: FlipAxis, pairs: &LayerP
             }
         }
         p.unused.zone_connections = xf.layers(p.unused.zone_connections);
+        // A counterbore or countersink moves to the other face with its pad, as in KiCad.
+        for m in &mut p.padstack.post_machining {
+            m.face = match m.face {
+                Face::Top => Face::Bottom,
+                Face::Bottom => Face::Top,
+            };
+        }
     }
     for g in &mut f.graphics {
         xf.graphic(g);
