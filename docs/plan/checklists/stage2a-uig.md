@@ -20,6 +20,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `design_status` | Panel | Design Status | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `history` | Panel | History | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `history.rows` | Panel | History (with rows) | [ ] | [ ] | [ ] | [ ] | |
+| `import_report` | Panel | Import Report | [ ] | [ ] | [ ] | [ ] | |
 | `versions` | Panel | Versions | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `model_paths` | Panel | Model Paths | [ ] | [ ] | [ ] | [ ] | |
@@ -38,6 +39,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `shortcuts` | Dialog | Configure Keyboard Shortcuts | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `toolbars` | Dialog | Configure Toolbars | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `board_setup` | Dialog | Board Setup | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `import_board` | Dialog | Import Board | [ ] | [ ] | [ ] | [ ] | |
 | `drc_prefill` | Dialog | Run DRC | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `close_confirmation` | Dialog | Save Changes Before Closing? | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `main_toolbar` | Toolbar | Main Toolbar | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

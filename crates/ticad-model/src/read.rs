@@ -1103,6 +1103,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
             footprints: !allowed("footprints"),
             keep_in: None,
             height: None,
+            stencil: None,
         }
     });
     let cp = e.child("connect_pads");
