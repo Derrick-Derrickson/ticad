@@ -294,9 +294,10 @@ impl KillChild {
         args.push(&port_s);
         args.push("--headless");
         args.extend_from_slice(extra_args);
-        let lvp = "/usr/share/vulkan/icd.d/lvp_icd.json";
         let mut envs: Vec<(&str, &str)> = Vec::new();
-        if std::env::var_os("VK_ICD_FILENAMES").is_none() && Path::new(lvp).exists() {
+        if std::env::var_os("VK_ICD_FILENAMES").is_none()
+            && let Some(lvp) = ticad_platform::software_vulkan_icd()
+        {
             envs.push(("VK_ICD_FILENAMES", lvp));
         }
         let mut child = Self::spawn(bin, &args, &envs, log_path)?;

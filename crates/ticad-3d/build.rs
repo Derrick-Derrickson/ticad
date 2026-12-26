@@ -16,9 +16,8 @@ fn occt() {
     println!("cargo:rerun-if-env-changed=OCCT_INCLUDE_DIR");
     println!("cargo:rerun-if-env-changed=OCCT_LIB_DIR");
 
-    let include = PathBuf::from(
-        std::env::var_os("OCCT_INCLUDE_DIR").unwrap_or_else(|| "/usr/include/opencascade".into()),
-    );
+    let include = std::env::var_os("OCCT_INCLUDE_DIR")
+        .map_or_else(ticad_platform::occt_include_dir, PathBuf::from);
     let version = std::fs::read_to_string(include.join("Standard_Version.hxx")).unwrap_or_else(|_| {
         panic!(
             "OpenCASCADE headers not found in {}: install them (Debian and Ubuntu: \

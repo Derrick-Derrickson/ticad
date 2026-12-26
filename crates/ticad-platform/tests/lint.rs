@@ -44,6 +44,146 @@ fn req_ui_258_os_code_only_in_platform_layer() {
 }
 
 #[test]
+fn platform_lint_passes() {
+    let out = lint(&root());
+    assert!(out.status.success(), "platform lint:\n{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn platform_lint_finds_fixture_violation() {
+    let dir = std::env::temp_dir().join(format!("ticad_lint_paths_{}", std::process::id()));
+    let src = dir.join("crates/other/src");
+    std::fs::create_dir_all(&src).unwrap();
+    let lint_of = |code: &str| {
+        std::fs::write(src.join("lib.rs"), code).unwrap();
+        lint(&dir)
+    };
+    for code in [
+        "const D: &str = \"/usr/share/kicad\";\n",
+        "fn f() { std::fs::read_dir(\"/proc\").ok(); }\n",
+        "fn f(p: u32) -> String { format!(\"/proc/{p}/stat\") }\n",
+        "const D: &str = \"C:\\\\Program Files\";\n",
+        "fn f(h: &std::path::Path) { h.join(\".config\"); }\n",
+        "fn f() { std::env::var_os(\"XDG_CACHE_HOME\"); }\n",
+        "fn f() { std::env::var(\"HOME\").ok(); }\n",
+        "fn f(d: &std::path::Path) -> String { format!(\"{}/x\", d.display()) }\n",
+        "fn f(d: &std::path::Path) { d.to_string_lossy().split('/').count(); }\n",
+        "#[cfg(test)]\nmod tests {\n}\nconst D: &str = \"/tmp/x\";\n",
+        // Code after a test-only item that does not end in a brace is still scanned.
+        "#[cfg(test)]\nconst A: &[u8] = &[\n    1,\n];\nconst D: &str = \"/tmp/x\";\n",
+        "#[cfg(test)]\nstatic A: u8 =\n    1;\nconst D: &str = \"/tmp/x\";\n",
+        "struct S {\n    #[cfg(test)]\n    a: u8,\n}\nconst D: &str = \"/tmp/x\";\n",
+        "const D: &str = r\"C:\\Tools\";\n",
+        "const D: &str = \"C:/Tools\";\n",
+        "fn f() -> bool { std::env::consts::OS == \"linux\" }\n",
+    ] {
+        let out = lint_of(code);
+        assert_eq!(out.status.code(), Some(1), "fixture {code:?} must fail the lint");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("lib.rs:"), "finding names file and line");
+    }
+    for code in [
+        // Test code may use made-up paths as data.
+        "#[cfg(test)]\nmod tests {\n    const D: &str = \"/tmp/x\";\n}\n",
+        // Separators that are not file system paths, and paths that handle both separators.
+        "fn f(v: &str) { v.split_once('/'); }\n",
+        "fn f(d: &std::path::Path) -> bool { d.to_string_lossy().contains(['/', '\\\\']) }\n",
+        "const URL: &str = \"https://example.org/usr/share\";\n",
+    ] {
+        let out = lint_of(code);
+        assert!(out.status.success(), "fixture {code:?} must pass: {}", String::from_utf8_lossy(&out.stdout));
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The targets the headless crates must keep compiling for.
+const OTHER_TARGETS: [&str; 2] = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"];
+
+/// Whether the compiler cargo will use has the standard library of `target`. Asked before cargo
+/// runs, because cargo fetches and builds for a target before it finds the library missing.
+fn std_installed(target: &str) -> bool {
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let out = Command::new(rustc).args(["--print", "target-libdir", "--target", target]).output().expect("rustc");
+    let libdir = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    out.status.success()
+        && std::fs::read_dir(libdir).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("libcore-") && name.ends_with(".rlib")
+            })
+        })
+}
+
+/// Removes its directory when dropped, so a failed assertion leaves nothing behind.
+struct RemoveDir(PathBuf);
+
+impl Drop for RemoveDir {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+// `cargo check` of everything but the windowed crates. A check never links, so the C and C++
+// code that some dependencies compile in their build scripts is replaced by a stand-in compiler
+// that only creates the files it was asked for. CI's `portability` job runs the same check on
+// Windows and macOS runners with their real compilers.
+#[test]
+fn headless_crates_check_for_other_targets() {
+    let ci = std::fs::read_to_string(root().join(".github/workflows/ci.yml")).unwrap();
+    assert!(ci.contains("cargo check --workspace --exclude ticad --exclude ticad-ui --target ${{ matrix.target }}"));
+    for target in OTHER_TARGETS {
+        assert!(ci.contains(&format!("target: {target}")), "CI does not check {target}");
+    }
+    let installed: Vec<&str> = OTHER_TARGETS
+        .into_iter()
+        .filter(|target| {
+            let found = std_installed(target);
+            if !found {
+                eprintln!("skipped {target}: not installed (rustup target add {target})");
+            }
+            found
+        })
+        .collect();
+    if installed.is_empty() {
+        return;
+    }
+    if Command::new("sh").args(["-c", ":"]).status().map_or(true, |s| !s.success()) {
+        eprintln!("skipped: the stand-in C compiler needs sh");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("ticad_cross_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _remove = RemoveDir(dir.clone());
+    let stub = dir.join("cc.sh");
+    std::fs::write(
+        &stub,
+        "next=\nfor a in \"$@\"; do\n  if [ \"$next\" ]; then : > \"$a\"; next=; continue; fi\n  case \"$a\" in\n    \
+         -o|cq) next=1 ;;\n    -Fo*) : > \"${a#-Fo}\" ;;\n    -out:*) : > \"${a#-out:}\" ;;\n  esac\ndone\n",
+    )
+    .unwrap();
+    let tool = format!("sh {}", stub.display());
+    for target in installed {
+        let mut cargo = Command::new("cargo");
+        cargo
+            .current_dir(root())
+            // Offline: a test never downloads crates.
+            .args(["check", "--offline", "--workspace", "--exclude", "ticad", "--exclude", "ticad-ui", "--target", target])
+            // Its own target directory, so the stand-in's empty libraries are never linked.
+            .env("CARGO_TARGET_DIR", Path::new(env!("CARGO_TARGET_TMPDIR")).join("other-targets"));
+        for var in ["CC", "CXX", "AR"] {
+            cargo.env(format!("{var}_{}", target.replace('-', "_")), &tool);
+        }
+        let out = cargo.output().expect("cargo");
+        let err = String::from_utf8_lossy(&out.stderr);
+        // A dependency of this target only that was never fetched: cargo names `--offline`.
+        if !out.status.success() && err.contains("--offline") {
+            eprintln!("skipped {target}: a dependency is not downloaded (cargo fetch --target {target}):\n{err}");
+            continue;
+        }
+        assert!(out.status.success(), "cargo check for {target} failed:\n{err}");
+    }
+}
+
+#[test]
 fn platform_allowed_cores_respects_affinity() {
     assert!(ticad_platform::allowed_cores() >= 1);
     #[cfg(target_os = "linux")]

@@ -101,20 +101,6 @@ pub fn api_name(backend: wgpu::Backend) -> &'static str {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn vulkan_api_version(adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
-    // SAFETY: `as_hal` only borrows the HAL adapter for the duration of the guard;
-    // we only read its immutable physical device properties.
-    let hal_adapter = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
-    let v = hal_adapter.physical_device_capabilities().properties().api_version;
-    Some(((v >> 22) & 0x7f, (v >> 12) & 0x3ff, v & 0xfff))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn vulkan_api_version(_adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
-    None
-}
-
 fn is_vulkan_1_2_or_newer(version: (u32, u32, u32)) -> bool {
     (version.0, version.1) >= (1, 2)
 }
@@ -123,7 +109,7 @@ fn supports_vulkan_1_2(adapter: &wgpu::Adapter) -> bool {
     if adapter.get_info().backend != wgpu::Backend::Vulkan {
         return true;
     }
-    match vulkan_api_version(adapter) {
+    match ticad_platform::vulkan_api_version(adapter) {
         Some(v) => is_vulkan_1_2_or_newer(v),
         None => true,
     }
@@ -132,7 +118,7 @@ fn supports_vulkan_1_2(adapter: &wgpu::Adapter) -> bool {
 /// Human-readable graphics API name and version for `adapter` when available.
 pub fn api_name_for_adapter(adapter: &wgpu::Adapter, backend: wgpu::Backend) -> String {
     if backend == wgpu::Backend::Vulkan
-        && let Some((maj, min, patch)) = vulkan_api_version(adapter)
+        && let Some((maj, min, patch)) = ticad_platform::vulkan_api_version(adapter)
     {
         return format!("Vulkan {maj}.{min}.{patch}");
     }
