@@ -130,9 +130,11 @@ class UserDocs(unittest.TestCase):
             shutil.copytree(USER_DOCS, source, ignore=shutil.ignore_patterns("_build"))
             (Path(tmp) / "docs/requirements").mkdir()
             shutil.copy(ROOT / "docs/requirements/guide.rst", Path(tmp) / "docs/requirements")
-            pages = ["guide/routing", "reference/schemas/package", "scripting/python",
+            pages = ["guide/routing", "reference/schemas/crash-report", "scripting/python",
                      "release_notes"]
             for page in pages:
+                # A planned page that has landed would clash with the one written here.
+                self.assertFalse(any(source.glob(f"{page}.*")), page)
                 path = source / f"{page}.rst"
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("A new page\n==========\n", encoding="utf-8")
