@@ -9,4 +9,5 @@ ticad-core = { path = "../ticad-core" }
 ticad-model = { path = "../ticad-model" }
 
 [dev-dependencies]
+ticad-project = { path = "../ticad-project" }
 ticad-sexpr = { path = "../ticad-sexpr" }
