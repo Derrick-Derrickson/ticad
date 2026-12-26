@@ -3745,6 +3745,7 @@ dependencies = [
  "ticad-testkit",
  "ticad-ui",
  "tokio",
+ "toml",
 ]
 
 [[package]]
