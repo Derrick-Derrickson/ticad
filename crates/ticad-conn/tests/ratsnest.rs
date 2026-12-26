@@ -268,3 +268,27 @@ fn dynamic_ratsnest_call_time_on_densest_footprint() {
         assert!(worst < budget, "{name}: footprint {fi} with {pads} netted pads took {worst:?} per call, budget {budget:?}");
     }
 }
+
+/// Equal-length edges are chosen by where their ends are, not by the order of the items: a board
+/// whose footprints and pads are listed backwards has the same ratsnest.
+#[test]
+fn ratsnest_ties_do_not_depend_on_item_order() {
+    for name in BOARDS {
+        let mut b = load(name);
+        b.tracks.retain(|_| false);
+        b.vias.retain(|_| false);
+        let mut reversed = b.clone();
+        let footprints: Vec<_> = b.footprints.iter().cloned().collect();
+        reversed.footprints.clear();
+        for mut f in footprints.into_iter().rev() {
+            f.pads.reverse();
+            reversed.footprints.push(f);
+        }
+        let lines = |b: &Board| {
+            let mut v: Vec<(NetId, Point, Point)> = connectivity(b).1.ratsnest.iter().map(|e| (e.net, e.a.min(e.b), e.a.max(e.b))).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(lines(&b), lines(&reversed), "{name}");
+    }
+}

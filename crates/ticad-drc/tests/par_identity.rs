@@ -38,7 +38,9 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
-    ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
+    // Ratsnest ties are broken by position: one unconnected_items line names another of two equally
+    // long connections.
+    ("tiny_tapeout/tinytapeout-demo", 462, 4077405680370758201),
     ("video/video", 0, 14695981039346656037),
     // T2.517 text-mirroring check adds 10 violations; matches KiCad.
     ("vme-wren/vme-wren", 556, 3476477710820702186),

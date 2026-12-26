@@ -1,5 +1,10 @@
 //! Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
 //!
+//! Equally long edges are ordered by where their ends are ([`edge_order`]), never by the order of
+//! the items: a live board and the same board saved and reopened list their items differently and
+//! must join the same anchors. That order is total, so there is one minimum spanning tree; the
+//! cluster order only decides which end of an edge is `a`.
+//!
 //! The textbook Prim is O(k^2) in the cluster count k, and a ground or power net can hold tens of
 //! thousands of clusters (T1.153: that one task was most of the connectivity time and could not
 //! be spread over the pool). [`mst_edges`] makes the same choices as the textbook loop, ties
@@ -17,10 +22,10 @@
 use crate::RatsnestEdge;
 use rayon::prelude::*;
 use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::collections::BinaryHeap;
 use ticad_geom::ItemRef;
-use ticad_model::{NetId, Point};
+use ticad_model::{Board, NetId, Point};
 
 type Cluster = Vec<(Point, ItemRef)>;
 
@@ -28,14 +33,50 @@ type Cluster = Vec<(Point, ItemRef)>;
 const TREE_MIN: usize = 256;
 const LEAF: usize = 8;
 
-/// Closest anchor pair of two clusters: distance and the two anchors (the first strictly nearest
-/// pair in anchor order).
-fn closest(x: &Cluster, y: &Cluster) -> (f64, (Point, ItemRef), (Point, ItemRef)) {
+/// The order of two anchors by where they are, then by what is there: a track, then a via, then
+/// a pad, as the copper index lists them. The item index comes last, only so that the order is
+/// total: it separates anchors that nothing in a ratsnest line tells apart.
+pub(crate) fn anchor_order(b: &Board, x: (Point, ItemRef), y: (Point, ItemRef)) -> Ordering {
+    fn what(b: &Board, it: ItemRef) -> (u8, u128, &str, &str) {
+        match it {
+            ItemRef::Track(i) => (0, b.tracks.nth(i as usize).map_or(0, |t| u128::from(t.layer.0)), "", ""),
+            ItemRef::Via(i) => (1, b.vias.nth(i as usize).map_or(0, |v| (u128::from(v.layers.0.0) << 8) | u128::from(v.layers.1.0)), "", ""),
+            ItemRef::Pad { fp, pad } => {
+                let f = b.footprints.nth(fp as usize);
+                let p = f.and_then(|f| f.pads.get(pad as usize));
+                (2, p.map_or(0, |p| p.layers.0), f.map_or("", |f| &f.reference), p.map_or("", |p| &p.number))
+            }
+            _ => (3, 0, "", ""),
+        }
+    }
+    x.0.cmp(&y.0).then_with(|| what(b, x.1).cmp(&what(b, y.1))).then_with(|| x.1.cmp(&y.1))
+}
+
+/// An edge between two anchors: its length and ends.
+type Link = (f64, (Point, ItemRef), (Point, ItemRef));
+
+/// The order of edges: by length, then by the ends (the direction of an edge does not count).
+fn edge_order(b: &Board, x: &Link, y: &Link) -> Ordering {
+    x.0.total_cmp(&y.0).then_with(|| {
+        let ends = |e: &Link| if anchor_order(b, e.1, e.2).is_le() { (e.1, e.2) } else { (e.2, e.1) };
+        let (p, q) = (ends(x), ends(y));
+        anchor_order(b, p.0, q.0).then_with(|| anchor_order(b, p.1, q.1))
+    })
+}
+
+/// The order of the ratsnest lines of one net: [`edge_order`], shortest first.
+pub(crate) fn line_order(b: &Board, x: &RatsnestEdge, y: &RatsnestEdge) -> Ordering {
+    let link = |e: &RatsnestEdge| (e.length, (e.a, e.a_item), (e.b, e.b_item));
+    edge_order(b, &link(x), &link(y))
+}
+
+/// Closest anchor pair of two clusters: the first pair by [`edge_order`].
+fn closest(b: &Board, x: &Cluster, y: &Cluster) -> Link {
     let mut best = (f64::INFINITY, x[0], y[0]);
     for &p in x {
         for &q in y {
             let d = p.0.dist(q.0);
-            if d < best.0 {
+            if d < best.0 || (d == best.0 && edge_order(b, &(d, p, q), &best).is_lt()) {
                 best = (d, p, q);
             }
         }
@@ -43,7 +84,7 @@ fn closest(x: &Cluster, y: &Cluster) -> (f64, (Point, ItemRef), (Point, ItemRef)
     best
 }
 
-fn edge(net: NetId, cl: &[&Cluster], from: usize, to: usize, known_dist: Option<f64>) -> RatsnestEdge {
+fn edge(b: &Board, net: NetId, cl: &[&Cluster], from: usize, to: usize, known_dist: Option<f64>) -> RatsnestEdge {
     if let Some(d) = known_dist
         && cl[from].len() == 1
         && cl[to].len() == 1
@@ -51,33 +92,30 @@ fn edge(net: NetId, cl: &[&Cluster], from: usize, to: usize, known_dist: Option<
         let (p, q) = (cl[from][0], cl[to][0]);
         return RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d };
     }
-    let (d, p, q) = closest(cl[from], cl[to]);
+    let (d, p, q) = closest(b, cl[from], cl[to]);
     RatsnestEdge { net, a: p.0, b: q.0, a_item: p.1, b_item: q.1, length: d }
 }
 
-/// The textbook loop: the nearest candidate outside the tree (lowest index on a tie), then the
-/// update of every candidate's distance to the tree (a tie keeps the earlier tree member).
-pub(crate) fn mst_naive(net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
+/// The textbook loop: the nearest candidate outside the tree (by [`edge_order`]), then the update
+/// of every candidate's nearest tree member.
+pub(crate) fn mst_naive(b: &Board, net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
     let k = cl.len();
     let mut out = Vec::new();
     if k < 2 {
         return out;
     }
     let mut in_tree = vec![false; k];
-    let mut best: Vec<(f64, usize)> = (0..k).map(|j| (if j == 0 { f64::INFINITY } else { closest(cl[0], cl[j]).0 }, 0)).collect();
+    let mut best: Vec<(Link, usize)> = (0..k).map(|j| (closest(b, cl[0], cl[j]), 0)).collect();
     in_tree[0] = true;
     for _ in 1..k {
-        let (j, _) = (0..k).filter(|&j| !in_tree[j]).map(|j| (j, best[j].0)).fold((usize::MAX, f64::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
-        if j == usize::MAX {
-            break;
-        }
+        let Some(j) = (0..k).filter(|&j| !in_tree[j]).min_by(|&x, &y| edge_order(b, &best[x].0, &best[y].0)) else { break };
         in_tree[j] = true;
-        out.push(edge(net, cl, best[j].1, j, None));
+        out.push(edge(b, net, cl, best[j].1, j, None));
         for m in 0..k {
             if !in_tree[m] {
-                let dm = closest(cl[j], cl[m]).0;
-                if dm < best[m].0 {
-                    best[m] = (dm, j);
+                let link = closest(b, cl[j], cl[m]);
+                if edge_order(b, &link, &best[m].0).is_lt() {
+                    best[m] = (link, j);
                 }
             }
         }
@@ -217,14 +255,14 @@ fn nearest(t: &Tree, n: usize, u: (i64, i64), own: u32, near: &mut Near) {
 
 /// Minimum spanning tree over the clusters of one net (Prim, nearest anchors), in cluster order.
 /// The edges and their order are those of [`mst_naive`].
-pub(crate) fn mst_edges(net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
-    mst_edges_in(net, cl, &NoCtx).expect("no cancellation")
+pub(crate) fn mst_edges(b: &Board, net: NetId, cl: &[&Cluster]) -> Vec<RatsnestEdge> {
+    mst_edges_in(b, net, cl, &NoCtx).expect("no cancellation")
 }
 
-pub(crate) fn mst_edges_in(net: NetId, cl: &[&Cluster], ctx: &dyn TaskCtx) -> Result<Vec<RatsnestEdge>, Cancelled> {
+pub(crate) fn mst_edges_in(b: &Board, net: NetId, cl: &[&Cluster], ctx: &dyn TaskCtx) -> Result<Vec<RatsnestEdge>, Cancelled> {
     let k = cl.len();
     if k < TREE_MIN {
-        return Ok(mst_naive(net, cl));
+        return Ok(mst_naive(b, net, cl));
     }
     let tree = one_task(ctx, || {
         let pts: Vec<(i64, i64, u32)> = cl.iter().enumerate().flat_map(|(m, c)| c.iter().map(move |a| (a.0.x, a.0.y, m as u32))).collect();
@@ -287,57 +325,67 @@ pub(crate) fn mst_edges_in(net: NetId, cl: &[&Cluster], ctx: &dyn TaskCtx) -> Re
         pairs.dedup();
         pairs
     })?;
-    let weights: Vec<f64> = if ctx.scheduled() {
+    let links: Vec<Link> = if ctx.scheduled() {
         let ranges: Vec<std::ops::Range<usize>> = (0..pairs.len()).step_by(2000).map(|s| s..(s + 2000).min(pairs.len())).collect();
         let parts = par_items(&ranges, ctx, |_, r, _| {
-            pairs[r.clone()].iter().map(|&(a, b)| closest(cl[a as usize], cl[b as usize]).0).collect::<Vec<_>>()
+            pairs[r.clone()].iter().map(|&(x, y)| closest(b, cl[x as usize], cl[y as usize])).collect::<Vec<_>>()
         })?;
         parts.into_iter().flatten().collect()
     } else {
-        pairs.par_iter().with_min_len(1024).map(|&(a, b)| closest(cl[a as usize], cl[b as usize]).0).collect()
+        pairs.par_iter().with_min_len(1024).map(|&(x, y)| closest(b, cl[x as usize], cl[y as usize])).collect()
     };
     one_task(ctx, move || {
+        // The pairs from the first edge to the last by `edge_order`: the place of a pair in this
+        // list is its rank, and Prim compares ranks.
+        let mut by_rank: Vec<u32> = (0..pairs.len() as u32).collect();
+        let order = |&x: &u32, &y: &u32| edge_order(b, &links[x as usize], &links[y as usize]).then(x.cmp(&y));
+        if ctx.scheduled() {
+            by_rank.sort_unstable_by(order);
+        } else {
+            by_rank.par_sort_unstable_by(order);
+        }
         let mut deg = vec![0u32; k];
-        for &(a, b) in &pairs {
-            deg[a as usize] += 1;
-            deg[b as usize] += 1;
+        for &(x, y) in &pairs {
+            deg[x as usize] += 1;
+            deg[y as usize] += 1;
         }
         let mut head = vec![0u32; k + 1];
         for i in 0..k {
             head[i + 1] = head[i] + deg[i];
         }
         let mut cur = head[..k].to_vec();
-        let mut adj = vec![(0u32, 0.0f64); head[k] as usize];
-        for (&(a, b), &d) in pairs.iter().zip(&weights) {
-            let pa = cur[a as usize] as usize;
-            cur[a as usize] += 1;
-            adj[pa] = (b, d);
-            let pb = cur[b as usize] as usize;
-            cur[b as usize] += 1;
-            adj[pb] = (a, d);
+        let mut adj = vec![(0u32, 0u32); head[k] as usize];
+        for (rank, &i) in by_rank.iter().enumerate() {
+            let (x, y) = pairs[i as usize];
+            let px = cur[x as usize] as usize;
+            cur[x as usize] += 1;
+            adj[px] = (y, rank as u32);
+            let py = cur[y as usize] as usize;
+            cur[y as usize] += 1;
+            adj[py] = (x, rank as u32);
         }
-        // Prim on the sparse graph: the heap holds (distance, candidate, tree member); an entry is
-        // current when it is the candidate's best (a tie keeps the earlier member, as the plain loop).
+        // Prim on the sparse graph: the heap holds (rank, candidate, tree member); an entry is
+        // current when it is the candidate's best.
         let mut in_tree = vec![false; k];
-        let mut best: Vec<(f64, usize)> = vec![(f64::INFINITY, 0); k];
-        let mut heap: BinaryHeap<Reverse<(u64, u32, u32)>> = BinaryHeap::new();
+        let mut best: Vec<(u32, usize)> = vec![(u32::MAX, 0); k];
+        let mut heap: BinaryHeap<Reverse<(u32, u32, u32)>> = BinaryHeap::new();
         let mut out = Vec::with_capacity(k - 1);
         let mut j = 0usize;
         loop {
             in_tree[j] = true;
-            for &(m, d) in &adj[head[j] as usize..head[j + 1] as usize] {
+            for &(m, rank) in &adj[head[j] as usize..head[j + 1] as usize] {
                 let m = m as usize;
-                if !in_tree[m] && d < best[m].0 {
-                    best[m] = (d, j);
-                    heap.push(Reverse((d.to_bits(), m as u32, j as u32)));
+                if !in_tree[m] && rank < best[m].0 {
+                    best[m] = (rank, j);
+                    heap.push(Reverse((rank, m as u32, j as u32)));
                 }
             }
             let next = loop {
                 match heap.pop() {
                     None => break None,
-                    Some(Reverse((bits, m, from))) => {
+                    Some(Reverse((rank, m, from))) => {
                         let m = m as usize;
-                        if !in_tree[m] && best[m] == (f64::from_bits(bits), from as usize) {
+                        if !in_tree[m] && best[m] == (rank, from as usize) {
                             break Some(m);
                         }
                     }
@@ -345,11 +393,11 @@ pub(crate) fn mst_edges_in(net: NetId, cl: &[&Cluster], ctx: &dyn TaskCtx) -> Re
             };
             let Some(m) = next else { break };
             j = m;
-            out.push(edge(net, cl, best[j].1, j, Some(best[j].0)));
+            out.push(edge(b, net, cl, best[j].1, j, Some(links[by_rank[best[j].0 as usize] as usize].0)));
         }
         if out.len() + 1 != k {
             // Not reached for finite distances; the plain loop is the answer if it ever is.
-            return mst_naive(net, cl);
+            return mst_naive(b, net, cl);
         }
         out
     })
