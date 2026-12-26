@@ -713,6 +713,19 @@ fn is_known_feature(feature: &Feature) -> bool {
     }
 }
 
+/// The values of the XSD's `EDMDFunctionalItemShapeType`.
+const FUNCTIONAL_SHAPE_TYPES: [&str; 6] =
+    ["RigidArea", "FlexibleArea", "Stiffener", "UserArea", "PlacementGroupArea", "MechanicalItem"];
+
+/// The function a `FunctionalItemShape` states, `None` for any other body object.
+fn functional_shape_type(e: &Element) -> Option<&str> {
+    if short_name(e.attribute("xsi:type").unwrap_or(&e.name)) != "FunctionalItemShape" {
+        return None;
+    }
+    let stated = e.children.iter().find(|c| short_name(&c.name) == "FunctionalItemShapeType")?;
+    Some(stated.text.trim())
+}
+
 /// Body objects of the XSD that have no typed structure here.
 const OTHER_BODY_TYPES: [&str; 46] = [
     "3DMasterModelType",
@@ -920,6 +933,9 @@ impl Document {
                 let layer = on_layer(item) || parents[at].iter().any(|&p| on_layer(items[p]));
                 item.shapes.iter().find_map(|id| match by_id.get(id.trim()) {
                     Some(Object::Feature(f)) => category_of_feature(f, layer),
+                    Some(Object::Other(e)) if functional_shape_type(e) == Some("MechanicalItem") => {
+                        Some(ItemCategory::Component)
+                    }
                     _ => None,
                 })
             })
@@ -946,7 +962,7 @@ impl Document {
 
     /// The items and body objects whose type is not known: a body object that the XSD does not
     /// name, an item with an unknown geometry type, or a shaped item that has neither a category
-    /// nor a feature of a known type. All are kept and written back.
+    /// nor a feature or functional shape of a known type. All are kept and written back.
     pub fn unknown_items(&self) -> Vec<UnknownItem> {
         let others = self.objects.iter().filter_map(|o| match &o.object {
             Object::Other(e) => {
@@ -961,6 +977,9 @@ impl Document {
             .iter()
             .filter_map(|o| match &o.object {
                 Object::Feature(f) if is_known_feature(f) => Some(f.id.as_deref()?.trim()),
+                Object::Other(e) if functional_shape_type(e).is_some_and(|t| FUNCTIONAL_SHAPE_TYPES.contains(&t)) => {
+                    Some(e.attribute("id")?.trim())
+                }
                 _ => None,
             })
             .collect();

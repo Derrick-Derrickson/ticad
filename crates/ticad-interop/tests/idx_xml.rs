@@ -1,5 +1,6 @@
-//! IDX (EDMD) reading and writing. The sample files are written by hand after the EDMD 4.0 XSD
-//! and validate against it. The prostep ivip samples are copyrighted, so none is in the tree.
+//! IDX (EDMD) reading and writing. The files under `fixtures/idx` are written by hand after the
+//! EDMD 4.0 XSD and validate against it. The public samples, exported by ECAD and MCAD tools,
+//! are in `corpus/import/idx` (see its PROVENANCE.md).
 
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
@@ -8,6 +9,9 @@ use ticad_interop::idx::{Document, ItemCategory, Measure, MessageKind, Object};
 
 const BASELINE: &str = include_str!("fixtures/idx/baseline.idx");
 const PROPOSAL: &str = include_str!("fixtures/idx/proposal.idx");
+const PUBLIC_BASELINE: &str =
+    include_str!("../../../corpus/import/idx/lcore_5/1674666597_Baseline_LCORE_5_6775_B.idx");
+const PUBLIC_PROPOSAL: &str = include_str!("../../../corpus/import/idx/ft2/1551346421_ftx_r004.idx");
 
 fn read(text: &str) -> Document {
     Document::read(text.as_bytes()).unwrap()
@@ -141,6 +145,45 @@ fn idx_xml_round_trip_baseline_and_proposal() {
     assert_eq!(proposal.items().next().unwrap().identifier.as_ref(), Some(new));
     assert_eq!(changes[0].predecessor_item.as_ref().unwrap().sequence.as_deref(), Some("0"));
     assert_eq!(changes[1].deleted_instances[0].object_name.as_deref(), Some("J1"));
+
+    // The public sample files.
+    let count = |document: &Document, category| {
+        document.item_categories().iter().filter(|(_, c)| *c == Some(category)).count()
+    };
+    let baseline = round_trips(PUBLIC_BASELINE);
+    assert_eq!(baseline.kind(), Some(MessageKind::Baseline));
+    assert_eq!(baseline.items().count(), 62);
+    assert_eq!(
+        [BoardOutline, Component, Copper, Cutout].map(|c| count(&baseline, c)),
+        [1, 42, 1, 6]
+    );
+    assert_eq!(baseline.unknown_items(), []);
+
+    let proposal = round_trips(PUBLIC_PROPOSAL);
+    assert_eq!(proposal.kind(), Some(MessageKind::ChangeProposal));
+    assert_eq!(proposal.items().count(), 26);
+    // Its five mechanical parts have functional shapes, not features: each part and the assembly
+    // that places it is a component.
+    assert_eq!([BoardOutline, Component, BendArea].map(|c| count(&proposal, c)), [2, 10, 10]);
+    assert_eq!(proposal.unknown_items(), []);
+}
+
+#[test]
+fn idx_functional_shapes_of_the_schema_are_known() {
+    let typed = |kind: &str| {
+        let shape = format!(
+            "<foundation:FunctionalItemShape id=\"FS\"><pdm:FunctionalItemShapeType>{kind}\
+             </pdm:FunctionalItemShapeType></foundation:FunctionalItemShape>\
+             <foundation:Item id=\"M\"><pdm:ItemType>single</pdm:ItemType><pdm:Shape>FS</pdm:Shape>\
+             </foundation:Item></foundation:Body>"
+        );
+        let document = read(&BASELINE.replace("</foundation:Body>", &shape));
+        let category = document.item_categories().into_iter().find(|(i, _)| i.id.as_deref() == Some("M")).unwrap().1;
+        (category, document.unknown_items().iter().any(|u| u.id.as_deref() == Some("M")))
+    };
+    assert_eq!(typed("MechanicalItem"), (Some(ItemCategory::Component), false));
+    assert_eq!(typed("Stiffener"), (None, false));
+    assert_eq!(typed("Widget"), (None, true));
 }
 
 #[test]
