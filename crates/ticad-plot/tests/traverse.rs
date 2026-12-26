@@ -487,4 +487,11 @@ fn plot_leaves_out_the_review_markup_layer() {
         assert_eq!(files(&marked, None, multi_page), files(&plain, None, multi_page));
         assert_eq!(files(&marked, Some(&[LayerId::F_CU, layer]), multi_page), files(&plain, Some(&[LayerId::F_CU]), multi_page));
     }
+    // A run naming only the markup layer has nothing left to plot.
+    let mut settings = Settings::new();
+    settings.set("format", toml::Value::String("count".into()));
+    settings.set("layers", toml::Value::Array(vec![layer.name().into()]));
+    let defs = [OutputDef { generator: "plot".into(), settings, name: None }];
+    let error = run_outputs(&Snapshot::new(Arc::new(marked.clone()), "b"), &registry, &defs, None).unwrap_err();
+    assert!(error.contains("no layer to plot"), "{error}");
 }

@@ -345,8 +345,11 @@ fn markup_allowed_in_read_only_session_kind() {
     }
     run(&reg, &mut e, "markup.toggle");
     let marked = board(&e).graphics.len();
+    let texts = board(&e).texts.len();
     run(&reg, &mut e, "edit.undo");
+    assert_eq!(board(&e).texts.len(), texts - 1, "the last markup command added a text");
     run(&reg, &mut e, "edit.redo");
+    assert_eq!(board(&e).texts.len(), texts);
     assert_eq!(board(&e).graphics.len(), marked);
     let line = "draw.line Dwgs.User 0,0 5,5";
     let (id, params) = ticad_edit::tl::parse_line(&reg, line).unwrap().unwrap();
