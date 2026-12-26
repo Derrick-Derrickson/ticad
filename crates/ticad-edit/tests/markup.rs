@@ -11,8 +11,10 @@ use ticad_edit::Registry;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::Engine;
 use ticad_fab::framework::{Registry as Outputs, Settings, Snapshot};
+use ticad_model::annot::{Dimension, Leader, Table, TextItem};
+use ticad_model::group::Group;
 use ticad_model::layerdefs::REVIEW_MARKUP_FUNCTION;
-use ticad_model::{Board, Item, ItemKind, LayerId};
+use ticad_model::{Board, Item, ItemKind, LayerId, Point};
 use ticad_render::overlay::{GlyphKind, OverlayList, OverlayPrimitive, StrokePattern};
 
 const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -184,10 +186,10 @@ fn markup_refuses_bad_input() {
     assert!(run(&reg, &mut e, "markup.toggle").contains("no review markup"));
 }
 
-/// Every file of every built-in generator, and the Gerbers again with the documentation layers
+/// Every file of every generator the engine registers, and the Gerbers again with the documentation layers
 /// and with `extra` layers added to each file.
-fn all_outputs(b: &Board, extra: &[LayerId]) -> Vec<(String, Vec<u8>)> {
-    let generators = Outputs::with_defaults();
+fn all_outputs(e: &Engine, b: &Board, extra: &[LayerId]) -> Vec<(String, Vec<u8>)> {
+    let generators = e.output_registry(&[]).unwrap();
     let snapshot = Snapshot::new(Arc::new(b.clone()), "b");
     let mut runs: Vec<(String, Settings)> = generators.ids().map(|id| (id.to_owned(), Settings::new())).collect();
     for table in ["documentation = true".to_owned(), format!("add_to_all = [{}]", quoted(extra))] {
@@ -206,6 +208,10 @@ fn all_outputs(b: &Board, extra: &[LayerId]) -> Vec<(String, Vec<u8>)> {
     out
 }
 
+fn ext(exporter: &str) -> &'static str {
+    ticad_interop::export::ExporterRegistry::with_builtins().get(exporter).unwrap().extension()
+}
+
 fn quoted(layers: &[LayerId]) -> String {
     layers.iter().map(|l| format!("\"{}\"", l.name())).collect::<Vec<_>>().join(", ")
 }
@@ -222,10 +228,13 @@ fn markup_layer_absent_from_every_fabrication_output() {
     run(&reg, &mut e, &format!("layer.rename {} Fab-notes", layer.name()));
     let marked = board(&e).clone();
 
-    let with = all_outputs(&marked, &[layer]);
-    let without = all_outputs(&plain, &[layer]);
+    let with = all_outputs(&e, &marked, &[layer]);
+    let without = all_outputs(&e, &plain, &[layer]);
     let failed: Vec<&String> = with.iter().map(|f| &f.0).filter(|n| n.contains(":gerber") && n.ends_with(":error")).collect();
     assert!(failed.is_empty(), "a Gerber run compared nothing: {failed:?}");
+    for id in ["altium", "pcad", "dsn"] {
+        assert!(with.iter().any(|f| f.0.ends_with(&format!(":b.{}", ext(id)))), "{id} wrote no design file");
+    }
     assert!(with.len() > 10, "{}", with.len());
     assert_eq!(with.iter().map(|f| &f.0).collect::<Vec<_>>(), without.iter().map(|f| &f.0).collect::<Vec<_>>());
     for (a, b) in with.iter().zip(&without) {
@@ -245,6 +254,48 @@ fn markup_layer_absent_from_every_fabrication_output() {
     let mut note = marked;
     note.set_layer_function(layer, "note").unwrap();
     assert_ne!(ticad_fab::gerber_layer(&note, layer, "b"), ticad_fab::gerber_layer(&plain, layer, "b"));
+}
+
+/// Markup of the kinds the markup tools do not draw, put on the layer by hand: the output-job
+/// exporters leave each one out too.
+#[test]
+fn markup_layer_absent_from_exporter_steps_whatever_is_drawn_on_it() {
+    let (_dir, _path, reg, mut e) = engine("kinds");
+    let plain = board(&e).clone();
+    for (_, line) in MARKUP {
+        run(&reg, &mut e, line);
+    }
+    let layer = board(&e).review_markup_layer().unwrap();
+    let mut marked = board(&e).clone();
+    let graphic = marked.graphics.iter().find(|g| g.layer == layer).unwrap().clone();
+    let text = marked.texts.iter().find(|t| t.layer == layer).unwrap().clone();
+    marked.dimensions.push(Dimension { uuid: "dim-m".into(), layer, last: [Point::ZERO, Point::new(5_000_000, 0)], ..Dimension::default() });
+    marked.tables.push(Table { uuid: "table-m".into(), layer, ..Table::default() });
+    let callout = TextItem { uuid: "leader-m".into(), ..text };
+    marked.leaders.push(Leader { uuid: "leader-m".into(), target: None, callout, last: Point::ZERO });
+    let ids: Vec<_> = marked.footprints.iter_ids().map(|(id, _)| id).collect();
+    marked.footprints.for_each_mut(&ids, |_, fp| {
+        fp.graphics.push(graphic.clone());
+        fp.pads.iter_mut().for_each(|p| p.layers.insert(layer));
+    });
+    marked.add_group(Group { name: "review".into(), uuid: "group-m".into(), members: vec![graphic.uuid.clone()] }).unwrap();
+
+    let exports = |b: &Board| -> Vec<(String, Vec<u8>)> {
+        let generators = e.output_registry(&[]).unwrap();
+        let snapshot = Snapshot::new(Arc::new(b.clone()), "b");
+        let mut out = Vec::new();
+        for id in ["altium", "pcad", "dsn"] {
+            let mut sink = Default::default();
+            generators.get(id).unwrap().generate(&snapshot, &Settings::new(), &mut sink).unwrap();
+            out.extend(sink.into_files().into_iter().map(|f| (f.name, f.bytes)));
+        }
+        out
+    };
+    let (with, without) = (exports(&marked), exports(&plain));
+    assert_eq!(with.iter().map(|f| &f.0).collect::<Vec<_>>(), without.iter().map(|f| &f.0).collect::<Vec<_>>());
+    for (a, b) in with.iter().zip(&without) {
+        assert_eq!(String::from_utf8_lossy(&a.1), String::from_utf8_lossy(&b.1), "{} holds markup", a.0);
+    }
 }
 
 #[test]
