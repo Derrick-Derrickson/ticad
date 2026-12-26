@@ -53,6 +53,7 @@ pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
 use ticad_drc::courtyard::{courtyard_box, courtyard_shape, shapes_overlap, CourtyardShape};
+use ticad_drc::variant_filter::alternates;
 pub use ticad_drc::courtyard::{courtyard_gaps, CourtyardGap, Hit, Trial};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
@@ -333,6 +334,31 @@ impl Engine {
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
     pub fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
+    }
+
+    /// Run `work` as the foreground job `key`, which the status bar shows with its progress and
+    /// can cancel, then `done` with its result. Under the commit thread the reply comes when the
+    /// job ends and the commit thread is free meanwhile; otherwise the caller waits for it.
+    /// `done` gets an error if the job panicked or never delivered.
+    pub fn run_job<T: Send + 'static>(
+        &mut self,
+        key: &str,
+        title: &str,
+        work: impl FnOnce(&ticad_core::jobs::JobCtx) -> T + Send + 'static,
+        done: impl FnOnce(&mut Engine, Result<T, String>) -> Reply + Send + 'static,
+    ) -> Reply {
+        let jobs = self.jobs();
+        let (key, title) = (key.to_owned(), title.to_owned());
+        self.run_or_defer_uninstalled(
+            move || {
+                let handle = jobs.spawn_titled(ticad_core::jobs::JobClass::Foreground, key.clone(), title, work);
+                match handle.recv() {
+                    Some(Ok(out)) => Ok(out),
+                    Some(Err(_)) | None => Err(format!("the job {key} failed")),
+                }
+            },
+            done,
+        )
     }
 
     fn run_or_defer_with<T: Send + 'static>(&mut self, install: bool, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
@@ -2243,7 +2269,19 @@ impl Engine {
         let shape = courtyard_shape(me, Trial::NONE);
         let mr = shape.rect;
         let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
-        let overlaps: Vec<&str> = neighbours().filter(|o| shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))).map(|o| o.reference.as_str()).collect();
+        let mine = b.footprints.iter().position(|f| f.uuid == me.uuid).expect("footprint is on the board");
+        let overlaps: Vec<&str> = b
+            .footprints
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                o.reference != reference
+                    && o.layer == me.layer
+                    && shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))
+                    && !alternates(b, mine, *i)
+            })
+            .map(|(_, o)| o.reference.as_str())
+            .collect();
         // An open outline is not checked: name it, with the neighbours whose box it may touch.
         let mut open: Vec<&str> = Vec::new();
         if courtyard_is_open(me) {
@@ -5441,7 +5479,7 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
             let (f, g) = (&b.footprints[i], &b.footprints[j]);
-            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) {
+            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) && !alternates(b, i, j) {
                 out.push((f.reference.clone(), g.reference.clone()));
             }
         }
