@@ -130,3 +130,50 @@ fn req_lib_152_cleanup_and_teardrop_removal_leave_owned_copper() {
     assert!(has(&e, owned_track), "the owned dangling track stays");
     assert!(!has(&e, "00000000-0000-0000-0000-000000000002"), "the other dangling track goes");
 }
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_unroute_leaves_owned_copper() {
+    let reg = registry();
+    let mut e = Engine::new();
+    let dir = std::env::temp_dir().join(format!("ticad_mech_unroute_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let _temp = Temp(dir.clone());
+    let file = dir.join("u.kicad_pcb");
+    let id = |n: u32| format!("00000000-0000-0000-0000-00000000000{n}");
+    let segment = |n: u32, from: &str, to: &str| {
+        format!("(segment (start {from}) (end {to}) (width 0.25) (layer \"F.Cu\") (net 1) (uuid \"{}\"))\n", id(n))
+    };
+    let text = format!(
+        "(kicad_pcb (version 20241229) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (net 0 \"\") (net 1 \"SIG\")\n\
+         {}{}(via (at 30 10) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net 1) (uuid \"{}\")))\n",
+        segment(1, "10 10", "20 10"),
+        segment(2, "20 10", "30 10"),
+        id(3),
+    );
+    std::fs::write(&file, text).unwrap();
+    e.open(&file).unwrap();
+    let run = |e: &mut Engine, command: &str, args: &[(&str, &str)]| {
+        let params = args.iter().fold(Params::new(), |p, (k, v)| p.text(k, v));
+        let r = reg.invoke(e, command, params);
+        (r.is_error, r.text)
+    };
+    for target in [id(1), id(3)] {
+        let r = run(&mut e, "object.set", &[("target", &target), ("props", "Mechanical_Owner=true")]);
+        assert!(!r.0, "{}", r.1);
+    }
+    let left = |e: &Engine| {
+        let b = e.board().unwrap();
+        (b.tracks.iter().map(|t| t.uuid.clone()).collect::<Vec<_>>(), b.vias.len())
+    };
+
+    // The walk from the free segment stops at owned copper; a whole-net unroute steps over it.
+    for (scope, target) in [("connection", id(2)), ("net", "SIG".to_owned())] {
+        let r = run(&mut e, "route.unroute", &[("scope", scope), ("target", &target)]);
+        assert!(!r.0, "{scope}: {}", r.1);
+        assert!(r.1.starts_with("unrouted 1 track(s) and 0 via(s); mechanically owned and left: "), "{scope}: {}", r.1);
+        assert!(r.1.contains("track"), "{scope}: {}", r.1);
+        assert_eq!(left(&e), (vec![id(1)], 1), "{scope}");
+        e.undo().unwrap();
+    }
+}

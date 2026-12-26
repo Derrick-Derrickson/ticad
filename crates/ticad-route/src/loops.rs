@@ -2,8 +2,8 @@
 //!
 //! When a committed route joins two points of its net that existing tracks and vias already
 //! connected (without passing through an intermediate pad or zone fill), the redundant old
-//! tracks and vias are removed in the same commit. Locked items and any copper needed to keep
-//! all remaining items on the net connected are preserved.
+//! tracks and vias are removed in the same commit. Locked and mechanically owned items and any
+//! copper needed to keep all remaining items on the net connected are preserved.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -170,7 +170,7 @@ fn build_net_board(board: &Board, route: &Route, start_split: Option<&TrackSplit
         {
             continue;
         }
-        old_tracks_meta.push((t.uuid.clone(), t.locked));
+        old_tracks_meta.push((t.uuid.clone(), t.locked || board.mechanical_owner.contains(&t.uuid)));
         b.tracks.push(t.clone());
     }
     if let Some(split) = start_split {
@@ -185,7 +185,7 @@ fn build_net_board(board: &Board, route: &Route, start_split: Option<&TrackSplit
     let mut old_vias_meta = Vec::new();
     for v in board.vias.iter() {
         if v.net == net {
-            old_vias_meta.push((v.uuid.clone(), v.locked));
+            old_vias_meta.push((v.uuid.clone(), v.locked || board.mechanical_owner.contains(&v.uuid)));
             b.vias.push(v.clone());
         }
     }

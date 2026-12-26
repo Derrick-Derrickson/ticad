@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use ticad_core::mech_owner::is_owned;
 use ticad_core::{Op, Snapshot};
 use ticad_geom::index::{pad_prims, via_layers};
 use ticad_geom::prim::gap;
@@ -27,28 +28,33 @@ pub enum UnrouteScope {
     Board,
 }
 
-/// Result of [`unroute_with_report`], including any locked items in scope that were skipped.
+/// Result of [`unroute_with_report`], including any locked or mechanically owned items in scope
+/// that were skipped.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnrouteReport {
     /// Operations to remove unlocked routing items in scope.
     pub ops: Vec<Op>,
     /// UUIDs of locked tracks or vias in scope that were skipped.
     pub skipped_locked: Vec<String>,
+    /// UUIDs of mechanically owned, unlocked tracks or vias in scope that were skipped.
+    pub skipped_owned: Vec<String>,
 }
 
-/// Compute the operations to unroute `scope` on `snapshot`, skipping locked items.
+/// Compute the operations to unroute `scope` on `snapshot`, skipping locked and mechanically
+/// owned items.
 pub fn unroute(snapshot: &Snapshot, scope: &UnrouteScope) -> Vec<Op> {
     unroute_with_report(snapshot, scope).ops
 }
 
-/// Compute the operations to unroute `scope` on `snapshot`, including locked items
-/// so callers that delegate lock enforcement to `Session::commit` preserve refusal semantics.
+/// Compute the operations to unroute `scope` on `snapshot`, including locked and mechanically
+/// owned items so callers that delegate enforcement to `Session::commit` preserve refusal
+/// semantics.
 pub fn unroute_including_locked(snapshot: &Snapshot, scope: &UnrouteScope) -> Vec<Op> {
     unroute_inner(snapshot, scope, true).ops
 }
 
-/// Compute the operations to unroute `scope` on `snapshot`, skipping locked items
-/// and reporting their UUIDs.
+/// Compute the operations to unroute `scope` on `snapshot`, skipping locked and mechanically
+/// owned items and reporting their UUIDs.
 pub fn unroute_with_report(snapshot: &Snapshot, scope: &UnrouteScope) -> UnrouteReport {
     unroute_inner(snapshot, scope, false)
 }
@@ -59,14 +65,21 @@ fn unroute_inner(
     include_locked: bool,
 ) -> UnrouteReport {
     let b = &snapshot.board;
-    match scope {
+    let mut report = match scope {
         UnrouteScope::Segments(uuids) => unroute_segments(b, uuids, include_locked),
         UnrouteScope::Connection(uuids) => unroute_connections(b, uuids, include_locked),
         UnrouteScope::Net(net) => unroute_net(b, *net, include_locked),
         UnrouteScope::Component(refdes) => unroute_component(b, refdes, include_locked),
         UnrouteScope::Room(room_key) => unroute_room(b, room_key, include_locked),
         UnrouteScope::Board => unroute_board(b, include_locked),
-    }
+    };
+    // The scope walks skip both kinds into one list; an item that is locked is reported as locked.
+    let locked = |u: &str| {
+        b.tracks.by_uuid(u).is_some_and(|i| b.tracks[i].locked) || b.vias.by_uuid(u).is_some_and(|i| b.vias[i].locked)
+    };
+    (report.skipped_locked, report.skipped_owned) =
+        std::mem::take(&mut report.skipped_locked).into_iter().partition(|u| locked(u));
+    report
 }
 
 fn collect_ops(
@@ -79,7 +92,7 @@ fn collect_ops(
     let mut skipped_locked = Vec::new();
     for (i, t) in b.tracks.iter().enumerate() {
         if rem_tracks[i] {
-            if !t.locked || include_locked {
+            if include_locked || !(t.locked || is_owned(b, &t.uuid)) {
                 ops.push(Op::RemoveTrack {
                     uuid: t.uuid.clone(),
                 });
@@ -90,7 +103,7 @@ fn collect_ops(
     }
     for (i, v) in b.vias.iter().enumerate() {
         if rem_vias[i] {
-            if !v.locked || include_locked {
+            if include_locked || !(v.locked || is_owned(b, &v.uuid)) {
                 ops.push(Op::RemoveVia {
                     uuid: v.uuid.clone(),
                 });
@@ -102,6 +115,7 @@ fn collect_ops(
     UnrouteReport {
         ops,
         skipped_locked,
+        skipped_owned: Vec::new(),
     }
 }
 
@@ -111,6 +125,7 @@ fn unroute_segments(b: &Board, uuids: &[String], include_locked: bool) -> Unrout
         return UnrouteReport {
             ops: Vec::new(),
             skipped_locked: Vec::new(),
+            skipped_owned: Vec::new(),
         };
     }
     let rem_tracks: Vec<bool> = b
@@ -191,6 +206,7 @@ fn unroute_room(b: &Board, room_key: &str, include_locked: bool) -> UnrouteRepor
         return UnrouteReport {
             ops: Vec::new(),
             skipped_locked: Vec::new(),
+            skipped_owned: Vec::new(),
         };
     };
     let rem_tracks: Vec<bool> = b
@@ -348,7 +364,7 @@ impl<'a> NetGraph<'a> {
             match node {
                 Node::Track(ti) => {
                     let t = &self.board.tracks[ti];
-                    if !state.include_locked && t.locked {
+                    if !state.include_locked && (t.locked || is_owned(self.board, &t.uuid)) {
                         if state.skipped_seen.insert(t.uuid.clone()) {
                             state.skipped_locked.push(t.uuid.clone());
                         }
@@ -361,7 +377,7 @@ impl<'a> NetGraph<'a> {
                 }
                 Node::Via(vi) => {
                     let v = &self.board.vias[vi];
-                    if !state.include_locked && v.locked {
+                    if !state.include_locked && (v.locked || is_owned(self.board, &v.uuid)) {
                         if state.skipped_seen.insert(v.uuid.clone()) {
                             state.skipped_locked.push(v.uuid.clone());
                         }
@@ -438,6 +454,7 @@ fn unroute_connections(b: &Board, uuids: &[String], include_locked: bool) -> Unr
         return UnrouteReport {
             ops: Vec::new(),
             skipped_locked: Vec::new(),
+            skipped_owned: Vec::new(),
         };
     }
     let stack = b.copper_stack();
@@ -479,6 +496,7 @@ fn unroute_component(b: &Board, refdes: &str, include_locked: bool) -> UnrouteRe
         return UnrouteReport {
             ops: Vec::new(),
             skipped_locked: Vec::new(),
+            skipped_owned: Vec::new(),
         };
     };
     let stack = b.copper_stack();
