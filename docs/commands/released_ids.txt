@@ -498,6 +498,7 @@ git.stage
 git.unstage
 git.commit
 git.log
+route.selected
 sim.set_port
 sim.set_source
 sim.set_sink
