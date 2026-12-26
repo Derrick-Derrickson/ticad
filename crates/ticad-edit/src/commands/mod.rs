@@ -40,6 +40,7 @@ pub mod git;
 mod global_edit;
 pub mod group;
 pub mod import;
+pub mod job;
 pub mod layer_content;
 pub mod layers;
 pub mod lib_ops;
@@ -224,6 +225,7 @@ pub(crate) fn build_registry_with_macro(
     check::register_with_plugins(&mut reg, Arc::clone(plugins)).expect("check command family");
     fab_preset::register_with_plugins(&mut reg, Arc::clone(plugins))
         .expect("fab preset command family");
+    job::register(&mut reg, Arc::clone(plugins)).expect("output job command family");
     check_config::register(&mut reg).expect("check config command family");
     check_report::register(&mut reg).expect("check report command family");
     waiver::register(&mut reg).expect("waiver command family");
