@@ -511,6 +511,7 @@ padstack.save
 padstack.delete
 padstack.list
 padstack.apply
+reuse.replicate_placement
 project.recent
 project.open_recent
 project.clear_recent
