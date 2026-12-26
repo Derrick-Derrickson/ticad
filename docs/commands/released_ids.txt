@@ -491,6 +491,7 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
 sim.set_port
 sim.set_source
 sim.set_sink
