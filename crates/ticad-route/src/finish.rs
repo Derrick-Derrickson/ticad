@@ -460,6 +460,14 @@ fn rippable(it: &CopperItem, b: &Board, net: NetId, protected: &HashSet<String>)
 
 /// Remove tracks and vias by uuid, then the stubs of their nets left hanging where they were.
 fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
+    let frontier = stub_points(b, tracks, vias);
+    b.tracks.retain(|t| !tracks.contains(&t.uuid));
+    b.vias.retain(|v| !vias.contains(&v.uuid));
+    prune_stubs(b, frontier);
+}
+
+/// The points of `b` where removing these tracks and vias could leave a stub hanging.
+pub fn stub_points(b: &Board, tracks: &HashSet<String>, vias: &HashSet<String>) -> Vec<(NetId, Point)> {
     let mut frontier: Vec<(NetId, Point)> = Vec::new();
     for t in b.tracks.iter().filter(|t| tracks.contains(&t.uuid)) {
         let (a, e) = t.endpoints();
@@ -478,15 +486,26 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
     for v in b.vias.iter().filter(|v| vias.contains(&v.uuid)) {
         frontier.push((v.net, v.pos));
     }
-    b.tracks.retain(|t| !tracks.contains(&t.uuid));
-    b.vias.retain(|v| !vias.contains(&v.uuid));
+    frontier
+}
+
+/// Remove the tracks left hanging at `frontier` points (see [`stub_points`]), following each stub
+/// back to the pad, via, zone or junction that holds it, then the vias left with nothing on them.
+/// Locked tracks and vias are kept, and a locked via holds the tracks that reach it.
+pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
+    let zone_fills: Vec<(NetId, LayerId, Vec<ticad_geom::P>)> = b
+        .zones
+        .iter()
+        .filter(|z| z.keepout.is_none())
+        .flat_map(|z| z.fills.iter().map(|(l, pts)| (z.net, *l, pts.iter().map(|p| ticad_geom::P::from(*p)).collect())))
+        .collect();
     let mut touched = frontier.clone();
     // A remaining track of the net ending at a frontier point with nothing else there is a stub.
     while let Some((net, p)) = frontier.pop() {
         let at: Vec<ticad_model::store::ItemId> = b
             .tracks
             .iter_ids()
-            .filter(|(_, t)| t.net == net && matches!(t.geom, TrackGeom::Segment { .. }))
+            .filter(|(_, t)| t.net == net)
             .filter(|(_, t)| {
                 let (a, e) = t.endpoints();
                 a == p || e == p
@@ -497,15 +516,43 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
             continue;
         }
         let t = &b.tracks[at[0]];
-        // A via holds the track only if something else still connects to it.
-        let held = b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && via_connected(b, v, Some(&t.uuid)))
-            || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
-            || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p));
-        if held {
+        if t.locked {
             continue;
         }
+        // Something other than `t` itself keeps its end at `p`.
+        let holds = |t: &Track, p: Point| {
+            // A via holds the track only if it is locked or something else still connects to it.
+            b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && (v.locked || via_connected(b, v, Some(&t.uuid))))
+                || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
+                || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p))
+                || zone_fills.iter().any(|(n, l, poly)| *n == net && *l == t.layer && ticad_geom::prim::pt_in_poly(ticad_geom::P::from(p), poly))
+        };
         let (a, e) = t.endpoints();
         let other = if a == p { e } else { a };
+        // A true T-junction (one track alone, clear of the far end) whose track leads on still needs `t`.
+        let ends_at = |x: &Track, q: Point| x.net == net && (x.endpoints().0 == q || x.endpoints().1 == q);
+        let needed = b.tracks.iter().filter(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid).any(|o| {
+            let (oa, oe) = o.endpoints();
+            [(oa, oe), (oe, oa)].into_iter().any(|(q, far)| {
+                touches_inside(t, q)
+                    && q.dist(other) > (t.width / 2) as f64
+                    && !b.tracks.iter().any(|x| x.uuid != o.uuid && ends_at(x, q))
+                    && (holds(o, far) || b.tracks.iter().any(|x| x.uuid != o.uuid && ends_at(x, far)))
+            })
+        });
+        if needed || holds(t, p) {
+            continue;
+        }
+        // Tracks that joined the stub part-way along are now stubs too.
+        for o in b.tracks.iter().filter(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid) {
+            let (oa, oe) = o.endpoints();
+            for q in [oa, oe] {
+                if touches_inside(t, q) {
+                    frontier.push((net, q));
+                    touched.push((net, q));
+                }
+            }
+        }
         b.tracks.remove(at[0]);
         frontier.push((net, other));
         touched.push((net, other));
@@ -515,7 +562,7 @@ fn rip(b: &mut Board, tracks: &HashSet<String>, vias: &HashSet<String>) {
         .vias
         .iter()
         .filter(|v| touched.iter().any(|(n, p)| *n == v.net && v.pos.dist(*p) <= (v.size / 2) as f64))
-        .filter(|v| !via_connected(b, v, None))
+        .filter(|v| !v.locked && !via_connected(b, v, None))
         .map(|v| v.uuid.clone())
         .collect();
     b.vias.retain(|v| !stranded.contains(&v.uuid));
@@ -583,8 +630,9 @@ fn touches_inside(o: &Track, p: Point) -> bool {
     if a == p || e == p {
         return false;
     }
-    let (pa, pe, pp) = (ticad_geom::P::from(a), ticad_geom::P::from(e), ticad_geom::P::from(p));
-    gap(&Prim::Cap { a: pa, b: pe, r: 0.0 }, &Prim::Cap { a: pp, b: pp, r: 0.0 }) <= (o.width / 2) as f64
+    let pp = ticad_geom::P::from(p);
+    let point = Prim::Cap { a: pp, b: pp, r: 0.0 };
+    ticad_geom::index::track_prims(o).iter().any(|prim| gap(prim, &point) <= 0.0)
 }
 
 /// Rip up whatever a costed path for `e` crosses, route `e`, and re-route the ripped connections
@@ -712,4 +760,132 @@ fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOp
         return Err(format!("ripping {} items left {after} unrouted (was {before}); undone", rt.len() + rv.len()));
     }
     Ok((work, format!("routed by ripping up {} track(s) and {} via(s), {rerouted} re-routed, {failed} not; unrouted {before} -> {after}", rt.len(), rv.len())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(b: &mut Board, uuid: &str, a: (f64, f64), e: (f64, f64), locked: bool) {
+        let net = b.intern_net("N");
+        b.tracks.push(Track { geom: TrackGeom::Segment { a: Point::mm(a.0, a.1), b: Point::mm(e.0, e.1) }, width: 250_000, layer: LayerId::F_CU, net, locked, uuid: uuid.into() });
+    }
+
+    /// A half circle of radius 2.5 mm from (5, 0) to (10, 0); its middle is 2.5 mm off the chord.
+    fn arc(b: &mut Board, uuid: &str) {
+        let net = b.intern_net("N");
+        b.tracks.push(Track { geom: TrackGeom::Arc { start: Point::mm(5.0, 0.0), mid: Point::mm(7.5, 2.5), end: Point::mm(10.0, 0.0) }, width: 250_000, layer: LayerId::F_CU, net, locked: false, uuid: uuid.into() });
+    }
+
+    fn via(b: &mut Board, uuid: &str, pos: (f64, f64)) {
+        let net = b.intern_net("N");
+        b.vias.push(Via { pos: Point::mm(pos.0, pos.1), size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: true, unused: Default::default(), padstack: Default::default(), uuid: uuid.into(), drill_info: Default::default() });
+    }
+
+    fn uuids(b: &Board) -> Vec<&str> {
+        b.tracks.iter().map(|t| t.uuid.as_str()).collect()
+    }
+
+    #[test]
+    fn pruning_follows_a_stub_and_what_joined_it_part_way() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "stub", (5.0, 0.0), (10.0, 0.0), false);
+        track(&mut b, "stub_end", (10.0, 0.0), (12.0, 0.0), false);
+        track(&mut b, "branch", (7.0, 0.0), (7.0, 3.0), false);
+        let ripped: HashSet<String> = ["ripped".to_string()].into();
+        let loose = stub_points(&b, &ripped, &HashSet::new());
+        b.tracks.retain(|t| t.uuid != "ripped");
+        prune_stubs(&mut b, loose);
+        assert!(uuids(&b).is_empty(), "{:?}", uuids(&b));
+    }
+
+    #[test]
+    fn pruning_keeps_a_locked_stub() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "locked", (5.0, 0.0), (10.0, 0.0), true);
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["locked"]);
+    }
+
+    #[test]
+    fn pruning_keeps_a_locked_via_and_the_track_beyond_it() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "beyond", (5.0, 0.0), (10.0, 0.0), false);
+        let net = b.intern_net("N");
+        b.vias.push(Via { pos: Point::mm(5.0, 0.0), size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: true, unused: Default::default(), padstack: Default::default(), uuid: "v".into(), drill_info: Default::default() });
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["beyond"]);
+        assert_eq!(b.vias.len(), 1);
+    }
+
+    #[test]
+    fn pruning_keeps_a_segment_that_joins_two_held_ends_part_way() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "trunk", (5.0, 0.0), (10.0, 0.0), false);
+        track(&mut b, "branch", (7.0, 0.0), (7.0, 3.0), false);
+        let net = b.intern_net("N");
+        for (uuid, pos) in [("v1", Point::mm(10.0, 0.0)), ("v2", Point::mm(7.0, 3.0))] {
+            b.vias.push(Via { pos, size: 600_000, drill: 300_000, layers: (LayerId::F_CU, LayerId::B_CU), net, locked: true, unused: Default::default(), padstack: Default::default(), uuid: uuid.into(), drill_info: Default::default() });
+        }
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["trunk", "branch"]);
+    }
+
+    #[test]
+    fn pruning_keeps_an_arc_that_a_branch_leaves_part_way() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        arc(&mut b, "arc");
+        track(&mut b, "branch", (7.5, 2.5), (7.5, 5.0), false);
+        via(&mut b, "v", (7.5, 5.0));
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["arc", "branch"]);
+    }
+
+    #[test]
+    fn pruning_removes_a_dangling_branch_with_its_arc_stub() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        arc(&mut b, "arc");
+        track(&mut b, "branch", (7.5, 2.5), (7.5, 5.0), false);
+        // Ends on the arc's chord, well clear of the arc itself: not part of the stub.
+        track(&mut b, "apart", (7.5, 0.0), (7.5, -3.0), false);
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["apart"]);
+    }
+
+    #[test]
+    fn pruning_keeps_a_track_whose_loose_end_is_in_a_zone_fill_of_its_net() {
+        let mut b = Board::new();
+        track(&mut b, "ripped", (0.0, 0.0), (5.0, 0.0), false);
+        track(&mut b, "into_zone", (5.0, 0.0), (10.0, 0.0), false);
+        let net = b.intern_net("N");
+        let square = vec![Point::mm(4.0, -1.0), Point::mm(6.0, -1.0), Point::mm(6.0, 1.0), Point::mm(4.0, 1.0)];
+        b.zones.push(Zone {
+            net,
+            layers: Default::default(),
+            name: String::new(),
+            priority: 0,
+            outline: vec![square.clone()],
+            fills: std::sync::Arc::new(vec![(LayerId::F_CU, square)]),
+            clearance: 0,
+            min_thickness: 0,
+            thermal_gap: 0,
+            thermal_bridge_width: 0,
+            keepout: None,
+            pad_connection: Default::default(),
+            island_removal: 0,
+            min_island_area: 0.0,
+            filled: true,
+            teardrop: false,
+            smoothing: None,
+            uuid: "z".into(),
+        });
+        rip(&mut b, &["ripped".to_string()].into(), &HashSet::new());
+        assert_eq!(uuids(&b), ["into_zone"]);
+    }
 }

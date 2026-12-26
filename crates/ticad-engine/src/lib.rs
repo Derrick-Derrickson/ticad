@@ -4974,8 +4974,10 @@ impl Engine {
         }
         // Repair the connections the rip-up broke, with our route as an obstacle.
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
+        // Where what stays of the ripped lines may end up leading nowhere.
+        let loose = ticad_route::finish::stub_points(&b, &uuids.iter().map(|u| u.to_string()).collect(), &Default::default());
         let before: usize = self.connectivity()?.ratsnest.iter().filter(|e| nets.contains(&e.net)).count();
-        let (repairs, after) = install_carrying_uuids(&jobs, || {
+        let (repairs, stubs, stub_vias, after) = install_carrying_uuids(&jobs, || {
             let mut b3 = b2.clone();
             for t in &r2.tracks {
                 b3.tracks.push(t.clone());
@@ -5020,11 +5022,21 @@ impl Engine {
                     }
                 }
             }
+            // The repairs may not have rejoined every loose end: drop the dead copper.
             let mut b_check = b3;
+            ticad_route::finish::prune_stubs(&mut b_check, loose.clone());
+            let kept: std::collections::HashSet<&str> = b_check.tracks.iter().map(|t| t.uuid.as_str()).chain(b_check.vias.iter().map(|v| v.uuid.as_str())).collect();
+            repairs.retain(|op| match op {
+                Op::AddTrack(t) => kept.contains(t.uuid.as_str()),
+                Op::AddVia(v) => kept.contains(v.uuid.as_str()),
+                _ => true,
+            });
+            let stubs: Vec<String> = b2.tracks.iter().filter(|t| !kept.contains(t.uuid.as_str())).map(|t| t.uuid.clone()).collect();
+            let stub_vias: Vec<String> = b2.vias.iter().filter(|v| !kept.contains(v.uuid.as_str())).map(|v| v.uuid.clone()).collect();
             b_check.tracks.retain(|t| !r2.tracks.iter().any(|x| x.uuid == t.uuid));
             b_check.vias.retain(|v| !r2.vias.iter().any(|x| x.uuid == v.uuid));
             let after: usize = ticad_conn::ratsnest(&b_check).iter().filter(|e| nets.contains(&e.net)).count();
-            (repairs, after)
+            (repairs, stubs, stub_vias, after)
         });
         if after > before {
             let r = self.route.as_ref().unwrap();
@@ -5034,6 +5046,8 @@ impl Engine {
             return Ok(rep);
         }
         let mut ops: Vec<Op> = removed.iter().map(|t| Op::RemoveTrack { uuid: t.uuid.clone() }).collect();
+        ops.extend(stubs.into_iter().map(|uuid| Op::RemoveTrack { uuid }));
+        ops.extend(stub_vias.into_iter().map(|uuid| Op::RemoveVia { uuid }));
         let n_rep = repairs.len();
         ops.extend(repairs);
         self.apply(ops)?;

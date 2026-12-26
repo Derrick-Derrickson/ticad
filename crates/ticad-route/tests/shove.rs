@@ -1,18 +1,27 @@
 //! Push-and-shove on real boards: a parallel segment of another net drawn too close to a
 //! straight track must push that track aside, with no new violations and no lost connections.
+use std::collections::BTreeSet;
 use std::path::Path;
 use ticad_engine::Engine;
 use ticad_model::{to_mm, LayerId};
 
-fn new_violations(e: &mut Engine) -> usize {
-    // REQ_RUL_150: batch DRC now runs all enabled registry checks. Exclude `track_dangling` and
-    // `connection_width` until #585 fixes shove leaving dangling stubs / width
-    // mismatches on these corpus boards.
+/// Violations that appeared since the board was opened, without their listing numbers.
+fn new_violations(e: &mut Engine) -> BTreeSet<String> {
     let d = e.drc(None, usize::MAX).unwrap();
     d.lines()
         .filter(|l| l.starts_with('#') && !l.contains("[pre-existing]"))
-        .filter(|l| !l.contains(" track_dangling ") && !l.contains(" connection_width "))
-        .count()
+        .filter_map(|l| l.split_once(' ').map(|(_, v)| v.to_owned()))
+        .collect()
+}
+
+/// What refilling the untouched board's zones reports by itself; the board is left as opened.
+fn refill_baseline(e: &mut Engine) -> BTreeSet<String> {
+    e.fill_zones().unwrap();
+    let base = new_violations(e);
+    while !e.session.as_ref().unwrap().history().is_empty() {
+        e.undo().unwrap();
+    }
+    base
 }
 
 #[test]
@@ -29,7 +38,7 @@ fn run_board(name: &str) -> usize {
     let mut e = Engine::new();
     e.open(&board).unwrap();
     let b = e.board().unwrap().clone();
-    let base_new = new_violations(&mut e);
+    let base_new = refill_baseline(&mut e);
     // Long horizontal tracks on B.Cu, not on a power net.
     let mut cands: Vec<usize> = (0..b.tracks.len())
         .filter(|&i| {
@@ -75,7 +84,8 @@ fn run_board(name: &str) -> usize {
                 assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), total_before, "connections lost after: {r1} | {r2}");
                 e.fill_zones().unwrap();
                 let nv = new_violations(&mut e);
-                assert!(nv <= base_new, "{} new violations (baseline {base_new}) after: {r1} | {r2}\n{}", nv, e.drc(None, 8).unwrap());
+                let added: Vec<&String> = nv.difference(&base_new).collect();
+                assert!(added.is_empty(), "new violations after: {r1} | {r2}\n{added:#?}");
                 checked += 1;
                 while !e.session.as_ref().unwrap().history().is_empty() {
                     e.undo().unwrap();
@@ -110,7 +120,7 @@ fn run_vias(name: &str) -> usize {
     let mut e = Engine::new();
     e.open(&board).unwrap();
     let b = e.board().unwrap().clone();
-    let base_new = new_violations(&mut e);
+    let base_new = refill_baseline(&mut e);
     let other = b.nets.iter().position(|n| n.contains("GND")).unwrap_or(1);
     let other_name = b.nets[other].clone();
     let vias: Vec<usize> = (0..b.vias.len())
@@ -144,7 +154,8 @@ fn run_vias(name: &str) -> usize {
                 assert_eq!(ticad_engine::unrouted_count(e.board().unwrap()), before, "connections lost after: {r}");
                 e.fill_zones().unwrap();
                 let nv = new_violations(&mut e);
-                assert!(nv <= base_new, "{nv} new violations (baseline {base_new}) after: {r}\n{}", e.drc(None, 8).unwrap());
+                let added: Vec<&String> = nv.difference(&base_new).collect();
+                assert!(added.is_empty(), "new violations after: {r}\n{added:#?}");
                 while !e.session.as_ref().unwrap().history().is_empty() {
                     e.undo().unwrap();
                 }
