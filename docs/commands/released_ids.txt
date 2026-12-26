@@ -39,6 +39,7 @@ edit.rip_net
 edit.undo
 export.altium
 export.pcad
+export.dsn
 fab.export
 fab.exporters
 fab.preset_list
@@ -505,5 +506,10 @@ git.commit
 git.log
 route.selected
 place.fiducial
+padstack.new
+padstack.save
+padstack.delete
+padstack.list
+padstack.apply
 export.idf
 import.idf

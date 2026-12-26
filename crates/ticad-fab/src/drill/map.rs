@@ -590,6 +590,9 @@ fn push_legend_table(
     origin: Point,
 ) {
     let rows = build_report_rows(table, units);
+    // The `Feature` column is there only for a table with a counterbore or countersink.
+    let featured = table.tools().iter().any(|t| t.post_machining.is_some());
+    let columns = if featured { 10 } else { 9 };
     let headers = [
         "Symbol",
         "Tool",
@@ -600,8 +603,9 @@ fn push_legend_table(
         "Shape",
         "Qty",
         "Span",
+        "Feature",
     ];
-    let mut max_chars: [usize; 9] = headers.map(str::len);
+    let mut max_chars: [usize; 10] = headers.map(str::len);
     max_chars[0] = max_chars[0].max(4);
     for row in &rows {
         let cells = [
@@ -614,13 +618,15 @@ fn push_legend_table(
             row.shape,
             row.quantity.as_str(),
             row.span.as_str(),
+            row.feature.as_str(),
         ];
         for (i, c) in cells.iter().enumerate() {
             max_chars[i] = max_chars[i].max(c.chars().count());
         }
     }
 
-    let col_widths: [Nm; 9] = max_chars.map(|n| n as Nm * TABLE_CHAR_ADVANCE + 2 * TABLE_PAD_X);
+    let all_widths: [Nm; 10] = max_chars.map(|n| n as Nm * TABLE_CHAR_ADVANCE + 2 * TABLE_PAD_X);
+    let col_widths = &all_widths[..columns];
     let total_w: Nm = col_widths.iter().sum();
     let num_rows = 2 + rows.len(); // title + header + data rows
     let total_h = num_rows as Nm * TABLE_ROW_HEIGHT;
@@ -636,7 +642,7 @@ fn push_legend_table(
     // Header row.
     let header_y = origin.y + TABLE_ROW_HEIGHT + TABLE_ROW_HEIGHT / 2;
     let mut x = origin.x;
-    for (col_idx, header) in headers.iter().enumerate() {
+    for (col_idx, header) in headers[..columns].iter().enumerate() {
         out.push(DrillMapPrimitive::Text {
             text: (*header).into(),
             pos: Point::new(x + TABLE_PAD_X, header_y),
@@ -671,9 +677,10 @@ fn push_legend_table(
             row.shape,
             row.quantity.as_str(),
             row.span.as_str(),
+            row.feature.as_str(),
         ];
         let mut cx = origin.x + col_widths[0];
-        for (i, cell) in text_cells.iter().enumerate() {
+        for (i, cell) in text_cells[..columns - 1].iter().enumerate() {
             out.push(DrillMapPrimitive::Text {
                 text: (*cell).into(),
                 pos: Point::new(cx + TABLE_PAD_X, row_cy),

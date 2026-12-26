@@ -477,6 +477,8 @@ fn commands_query_make_no_commit() {
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
     let pcad_out_path = std::env::temp_dir().join(format!("ticad_cq_pcad_{}.pcb", std::process::id()));
     let pcad_out_str = pcad_out_path.to_string_lossy().into_owned();
+    let dsn_out_path = std::env::temp_dir().join(format!("ticad_cq_dsn_{}.dsn", std::process::id()));
+    let dsn_out_str = dsn_out_path.to_string_lossy().into_owned();
     let idf_out_path = std::env::temp_dir().join(format!("ticad_cq_idf_{}.emn", std::process::id()));
     let idf_out_str = idf_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
@@ -782,6 +784,7 @@ fn commands_query_make_no_commit() {
         ("git.status", Params::new()),
         ("git.log", Params::new()),
         ("lib.table_list", Params::new()),
+        ("padstack.list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
@@ -793,6 +796,7 @@ fn commands_query_make_no_commit() {
         ("cursor.double_click", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
         ("export.pcad", Params::new().text("file", &pcad_out_str)),
+        ("export.dsn", Params::new().text("file", &dsn_out_str)),
         ("export.idf", Params::new().text("file", &idf_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
@@ -877,6 +881,7 @@ fn commands_query_make_no_commit() {
     let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&pcad_out_path);
+    let _ = std::fs::remove_file(&dsn_out_path);
     let _ = std::fs::remove_file(&net_report_path);
     let _ = std::fs::remove_file(&analysis_path);
 }

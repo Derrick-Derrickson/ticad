@@ -93,6 +93,7 @@ fn should_skip_live_execution(id: &str) -> bool {
             | "fab.export"
             | "export.altium"
             | "export.pcad"
+            | "export.dsn"
             | "export.idf"
             | "checkpoint.restore"
             | "history.jump"

@@ -1,5 +1,6 @@
 //! Board export commands: `export.altium` (T4.220, REQ_LIB_190, ARCH_IO_008), `export.pcad`
-//! (T4.018, REQ_LIB_174) and `export.idf` (T4.025, REQ_LIB_141, ARCH_MCAD_001).
+//! (T4.018, REQ_LIB_174), `export.dsn` (T4.017, REQ_RTE_151) and `export.idf` (T4.025,
+//! REQ_LIB_141, ARCH_MCAD_001).
 
 use crate::commands::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -47,6 +48,26 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             reply(e.export_pcad(Path::new(p.str("file").unwrap_or_default().trim())))
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("export.dsn", "Export SPECCTRA DSN");
+    s.description = "Export the open board as a SPECCTRA DSN design for an external autorouter.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "specctra", "dsn", "autorouter", "freerouting"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text).doc("Destination path for the .dsn file."),
+    ];
+    s.example = Some("export.dsn board.dsn".into());
+
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            reply(e.export_dsn(Path::new(p.str("file").unwrap_or_default().trim())))
         }),
     )?;
 

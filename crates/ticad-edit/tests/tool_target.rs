@@ -411,6 +411,16 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
     let mut sel_via = Selection::new();
     assert!(sel_via.add(snap.board.vias.iter().next().expect("corpus board should have vias").uuid.clone()));
 
+    // padstack.apply needs a definition: one in the project library beside the temp board.
+    let mut def = Params::new();
+    for (k, v) in [("name", "TEST_PAD"), ("scope", "project")] {
+        def.0.insert(k.into(), Value::Text(v.into()));
+    }
+    def.0.insert("size".into(), Value::Length(2_000_000));
+    def.0.insert("drill".into(), Value::Length(900_000));
+    let reply = reg.invoke(&mut engine, "padstack.new", def);
+    assert!(!reply.is_error, "padstack.new failed: {}", reply.text);
+
     let flagged: Vec<_> = reg.iter().filter(|s| s.acts_on_selection).collect();
     assert!(
         !flagged.is_empty(),
@@ -462,6 +472,9 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
             }
             "pads.unused_layers" => {
                 params.0.insert("mode".into(), Value::Text("remove_all".into()));
+            }
+            "padstack.apply" => {
+                params.0.insert("name".into(), Value::Text("TEST_PAD".into()));
             }
             "place.arrange" => {
                 params.0.insert("target".into(), Value::Text("outside".into()));
