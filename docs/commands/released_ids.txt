@@ -512,6 +512,12 @@ padstack.delete
 padstack.list
 padstack.apply
 reuse.replicate_placement
+sim.set_port
+sim.set_source
+sim.set_sink
+sim.set_model
+sim.set_power
+sim.set_current
 project.recent
 project.open_recent
 project.clear_recent
