@@ -35,7 +35,7 @@ fn disabled_command_reports_reason() {
     assert_eq!(reply.text, format!("place.move: not available: {REASON}"));
 
     // Queries, navigation, search and leaving for another board stay enabled.
-    for id in ["check.drc", "check.integrity", "find.text", "history.list", "checkpoint.save", "checkpoint.diff", "route.options", "route.arc_radius", "route.auto_layers", "zone.list", "edit.copy", "fab.export", "board.open", "board.save"] {
+    for id in ["check.drc", "check.integrity", "find.text", "history.list", "checkpoint.save", "checkpoint.diff", "route.options", "route.arc_radius", "route.auto_layers", "zone.list", "edit.copy", "fab.export", "board.open", "project.open_file", "board.save"] {
         assert_eq!(r.enabled(id, &e), Ok(()), "{id}");
     }
     let found = r.invoke(&mut e, "find.text", Params::new().text("pattern", "U3"));
@@ -73,4 +73,7 @@ fn disabled_command_reports_reason() {
     assert!(!open.is_error, "{}", open.text);
     assert!(e.session.as_ref().unwrap().read_only());
     assert_eq!(r.enabled("place.move", &e), Err(REASON.to_owned()));
+    let open = r.invoke(&mut e, "project.open_file", Params::new().text("path", "pic_programmer.kicad_pcb"));
+    assert!(!open.is_error, "{}", open.text);
+    assert!(e.session.as_ref().unwrap().read_only());
 }

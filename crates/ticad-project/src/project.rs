@@ -181,6 +181,14 @@ impl Project {
         &self.problems
     }
 
+    /// The files whose changes are held in memory until [`Project::write`].
+    pub(crate) fn unsaved_files(&self) -> Vec<PathBuf> {
+        [(self.pro_dirty, self.pro_path()), (self.rules_dirty, self.rules_path()), (self.config_dirty, self.config_path())]
+            .into_iter()
+            .filter_map(|(dirty, path)| dirty.then_some(path))
+            .collect()
+    }
+
     fn sibling(&self, ext: &str) -> PathBuf {
         self.dir.join(format!("{}.{ext}", self.name))
     }

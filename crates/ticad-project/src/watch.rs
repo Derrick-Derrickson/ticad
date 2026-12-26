@@ -125,6 +125,16 @@ impl FileWatcher {
         let _ = self.cmd_tx.send(WatchCmd::SetTargets(targets));
     }
 
+    /// [`FileWatcher::set_targets`], returning once the new files are stamped, so that every
+    /// later change to them is reported.
+    pub(crate) fn set_targets_and_wait(&self, targets: Vec<WatchTarget>) {
+        self.set_targets(targets);
+        let (tx, rx) = mpsc::channel();
+        if self.cmd_tx.send(WatchCmd::Sync(tx)).is_ok() {
+            let _ = rx.recv();
+        }
+    }
+
     /// Replace the set of watched directories. The files a new directory already holds are its
     /// baseline and are not reported.
     pub fn set_dirs(&self, dirs: Vec<DirTarget>) {
@@ -153,11 +163,22 @@ impl Drop for FileWatcher {
     }
 }
 
+/// The bytes that are hashed: a file's contents, or the names in a folder, so that a watched
+/// folder reports files being added, removed and renamed.
+fn read_contents(path: &Path, is_dir: bool) -> Option<Vec<u8>> {
+    if !is_dir {
+        return std::fs::read(path).ok();
+    }
+    let mut names: Vec<_> = std::fs::read_dir(path).ok()?.flatten().map(|e| e.file_name()).collect();
+    names.sort();
+    Some(names.iter().flat_map(|n| n.as_encoded_bytes().iter().copied().chain([0])).collect())
+}
+
 fn read_stamp(path: &Path) -> Option<FileStamp> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?;
     let len = meta.len();
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = read_contents(path, meta.is_dir())?;
     let hash = board_hash(&bytes);
     Some(FileStamp {
         modified,
@@ -293,7 +314,7 @@ fn watch_loop(
             if !meta_changed {
                 continue;
             }
-            let Ok(bytes) = std::fs::read(&target.path) else {
+            let Some(bytes) = read_contents(&target.path, meta.is_dir()) else {
                 continue;
             };
             let hash = board_hash(&bytes);

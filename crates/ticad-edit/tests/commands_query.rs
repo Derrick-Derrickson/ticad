@@ -764,6 +764,7 @@ fn commands_query_make_no_commit() {
         ("route.next_mode", Params::new()),
         ("route.toggle_posture", Params::new()),
         ("file.history_list", Params::new()),
+        ("project.files", Params::new()),
         (
             "check.export_findings",
             Params::new().text("file", &findings_str),
