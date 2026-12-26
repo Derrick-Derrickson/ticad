@@ -89,6 +89,7 @@ pub mod setup;
 pub mod setup_import;
 pub mod shape;
 pub mod silk;
+pub mod sim;
 pub mod stack;
 pub mod stack_symmetry;
 pub mod stack_template;
@@ -288,6 +289,7 @@ pub(crate) fn build_registry_with_macro(
     mech::register(&mut reg).expect("mechanical ownership command family");
     unused_pads::register(&mut reg).expect("unused_pads command family");
     rules::register(&mut reg).expect("rules exchange command family");
+    sim::register(&mut reg).expect("simulation setup command family");
     crate::keymap::register(&mut reg).expect("keymap command family");
     crate::keymap_io::register(&mut reg).expect("keymap io command family");
     crate::keymap_preset::register(&mut reg).expect("keymap preset command");
