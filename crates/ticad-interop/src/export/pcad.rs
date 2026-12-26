@@ -16,7 +16,7 @@
 use crate::export::{ExportError, ExportOptions, ExportReport, Exporter};
 use crate::loss::{LossEntry, LossKind, SourceLocation};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use ticad_fab::framework::OutputFile;
 use ticad_model::annot::vars::resolved_text;
 use ticad_model::annot::{HAlign, TextItem, VAlign};
 use ticad_model::{
@@ -36,21 +36,18 @@ impl Exporter for PcadExporter {
         "P-CAD ASCII PCB"
     }
 
-    fn export(
+    fn extension(&self) -> &'static str {
+        "pcb"
+    }
+
+    fn files(
         &self,
         board: &Board,
-        path: &Path,
+        name: &str,
         options: &ExportOptions,
-    ) -> Result<ExportReport, ExportError> {
+    ) -> Result<(Vec<OutputFile>, ExportReport), ExportError> {
         let (bytes, report) = write_pcad_ascii(board, options)?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| ExportError(format!("{}: {e}", parent.display())))?;
-        }
-        std::fs::write(path, &bytes).map_err(|e| ExportError(format!("{}: {e}", path.display())))?;
-        Ok(report.with_target(path.display().to_string()))
+        Ok((vec![OutputFile { name: format!("{name}.pcb"), bytes }], report))
     }
 }
 
