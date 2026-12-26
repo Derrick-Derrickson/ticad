@@ -61,6 +61,7 @@ pub mod place_rooms;
 pub mod place_testpoint;
 pub mod plane;
 pub mod plot;
+pub mod reuse;
 pub mod history;
 pub mod netlist;
 pub mod object;
@@ -217,6 +218,7 @@ pub(crate) fn build_registry_with_macro(
     pattern::register(&mut reg).expect("pattern command family");
     area::register(&mut reg).expect("area command family");
     room::register(&mut reg).expect("room command family");
+    reuse::register(&mut reg).expect("layout reuse command family");
     convert::register(&mut reg).expect("convert command family");
     variant::register(&mut reg).expect("variant command family");
     vertex::register(&mut reg).expect("vertex command family");

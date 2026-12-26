@@ -511,6 +511,7 @@ padstack.save
 padstack.delete
 padstack.list
 padstack.apply
+reuse.replicate_placement
 # Usage data (T5.011).
 usage.show
 usage.reset_id

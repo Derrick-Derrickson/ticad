@@ -1280,6 +1280,8 @@ impl Engine {
             s.set_read_only();
         }
         s.set_pipeline(p.clone());
+        // Generated objects that follow the routing are updated in the commit that moves it.
+        s.set_follow_up(Arc::new(ticad_route::edit::teardrop_update::teardrop_updates));
         self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
