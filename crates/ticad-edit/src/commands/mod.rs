@@ -36,6 +36,7 @@ pub mod file_history;
 pub mod find_text;
 pub mod findings;
 pub mod flip;
+pub mod git;
 mod global_edit;
 pub mod group;
 pub mod import;
@@ -165,6 +166,7 @@ pub(crate) fn build_registry_with_macro(
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
+    git::register(&mut reg).expect("git command family");
     corner::register(&mut reg).expect("outline corner command family");
     project::register(&mut reg).expect("project command family");
     cutout::register(&mut reg).expect("cutout command family");
