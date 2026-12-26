@@ -175,7 +175,7 @@ fn dot(a: F, b: F) -> f64 {
 fn unit(a: Point, b: Point) -> Option<F> {
     let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
     let len = (dx * dx + dy * dy).sqrt();
-    (len >= 1.0).then(|| (dx / len, dy / len))
+    (len >= 1.0).then_some((dx / len, dy / len))
 }
 
 fn snap8(v: F) -> F {

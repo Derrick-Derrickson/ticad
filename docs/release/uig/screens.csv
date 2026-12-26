@@ -32,6 +32,8 @@ empty_window,Placeholder,crates/ticad-ui/src/app.rs,T5.056
 file_change_bar,MessageBar,crates/ticad-ui/src/live.rs,T5.058
 history,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
 history.rows,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
+import_board,Dialog,crates/ticad-ui/src/dialogs/import_board.rs,T5.070
+import_report,Panel,crates/ticad-ui/src/dialogs/import_board.rs,T5.070
 layers,Panel,crates/ticad-ui/src/panels/layers.rs,T5.061
 library_browser,Panel,crates/ticad-ui/src/panels/library_filter.rs,T5.066
 main_toolbar,Toolbar,crates/ticad-ui/src/menus.rs,T5.056

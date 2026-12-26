@@ -19,6 +19,7 @@ ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
 ticad-geom = { path = "../ticad-geom" }
+ticad-interop = { path = "../ticad-interop" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-project = { path = "../ticad-project" }
