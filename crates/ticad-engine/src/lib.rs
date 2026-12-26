@@ -53,6 +53,7 @@ pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
 use ticad_drc::courtyard::{courtyard_box, courtyard_shape, shapes_overlap, CourtyardShape};
+use ticad_drc::variant_filter::alternates;
 pub use ticad_drc::courtyard::{courtyard_gaps, CourtyardGap, Hit, Trial};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
@@ -237,6 +238,7 @@ pub struct Engine {
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
+    last_import_report: Option<ticad_interop::import::ImportReport>,
     /// Severities present in the board files when opened, so `drc` only tags `[warning]` on overrides.
     initial_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
     initial_custom_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
@@ -330,8 +332,33 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
+    }
+
+    /// Run `work` as the foreground job `key`, which the status bar shows with its progress and
+    /// can cancel, then `done` with its result. Under the commit thread the reply comes when the
+    /// job ends and the commit thread is free meanwhile; otherwise the caller waits for it.
+    /// `done` gets an error if the job panicked or never delivered.
+    pub fn run_job<T: Send + 'static>(
+        &mut self,
+        key: &str,
+        title: &str,
+        work: impl FnOnce(&ticad_core::jobs::JobCtx) -> T + Send + 'static,
+        done: impl FnOnce(&mut Engine, Result<T, String>) -> Reply + Send + 'static,
+    ) -> Reply {
+        let jobs = self.jobs();
+        let (key, title) = (key.to_owned(), title.to_owned());
+        self.run_or_defer_uninstalled(
+            move || {
+                let handle = jobs.spawn_titled(ticad_core::jobs::JobClass::Foreground, key.clone(), title, work);
+                match handle.recv() {
+                    Some(Ok(out)) => Ok(out),
+                    Some(Err(_)) | None => Err(format!("the job {key} failed")),
+                }
+            },
+            done,
+        )
     }
 
     fn run_or_defer_with<T: Send + 'static>(&mut self, install: bool, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
@@ -393,7 +420,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -753,9 +780,26 @@ impl Engine {
                 .map_err(EngineError)?;
         }
         let reg = ticad_interop::import::ImporterRegistry::with_builtins();
-        let (board, report) = reg
-            .import_file(path, format, &options)
-            .map_err(|e| EngineError(e.0))?;
+        // A scheduler job, so the import is listed with its title and can be cancelled.
+        let job = {
+            let path = path.to_path_buf();
+            let format = format.map(str::to_owned);
+            self.jobs().spawn_titled(
+                ticad_core::jobs::JobClass::Foreground,
+                "import.board",
+                "Importing board",
+                move |ctx| {
+                    let out = reg.import_file(&path, format.as_deref(), &options);
+                    (ctx.cancelled(), out)
+                },
+            )
+        };
+        let (board, report) = match job.recv() {
+            Some(Ok((true, _))) => return Err(EngineError("import cancelled".to_owned())),
+            Some(Ok((false, out))) => out.map_err(|e| EngineError(e.0))?,
+            Some(Err(_)) => return Err(EngineError("import.board panicked".to_owned())),
+            None => return Err(EngineError("import cancelled".to_owned())),
+        };
         let findings = ticad_model::integrity::check_integrity(&board);
         if !findings.is_empty() {
             return Err(EngineError(format!(
@@ -778,7 +822,13 @@ impl Engine {
         self.install(s)?;
         let info = self.info()?;
         let report_text = report.to_text();
+        self.last_import_report = Some(report);
         Ok(format!("{report_text}{info}"))
+    }
+
+    /// The translation report of the latest successful [`Engine::import_board`].
+    pub fn last_import_report(&self) -> Option<&ticad_interop::import::ImportReport> {
+        self.last_import_report.as_ref()
     }
 
     /// Export the open board as an Altium Designer ASCII `.PcbDoc` (`REQ_LIB_190`, `ARCH_IO_008`).
@@ -791,6 +841,20 @@ impl Engine {
         let reg = ticad_interop::export::ExporterRegistry::with_builtins();
         let report = reg
             .export_file(board, path, Some("altium"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
+    /// Export the open board as a P-CAD ASCII PCB file (`REQ_LIB_174`, `ARCH_IO_008`).
+    pub fn export_pcad(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("pcad"), &options)
             .map_err(|e| EngineError(e.0))?;
         Ok(report.to_text())
     }
@@ -2205,7 +2269,19 @@ impl Engine {
         let shape = courtyard_shape(me, Trial::NONE);
         let mr = shape.rect;
         let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
-        let overlaps: Vec<&str> = neighbours().filter(|o| shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))).map(|o| o.reference.as_str()).collect();
+        let mine = b.footprints.iter().position(|f| f.uuid == me.uuid).expect("footprint is on the board");
+        let overlaps: Vec<&str> = b
+            .footprints
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                o.reference != reference
+                    && o.layer == me.layer
+                    && shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))
+                    && !alternates(b, mine, *i)
+            })
+            .map(|(_, o)| o.reference.as_str())
+            .collect();
         // An open outline is not checked: name it, with the neighbours whose box it may touch.
         let mut open: Vec<&str> = Vec::new();
         if courtyard_is_open(me) {
@@ -2579,86 +2655,26 @@ impl Engine {
     /// board, and its result is applied on the commit thread when it finishes. If the board moved
     /// on meanwhile nothing is applied: the routes were made for another board.
     pub fn finish_reply(&mut self, secs: f64, rip: bool) -> Reply {
-        if self.has_active_route() {
-            return Reply::error("a route is active: commit (.) or abort (x) it first");
-        }
-        let (board, rev) = match self.s() {
-            Ok(s) => (s.board.clone(), s.rev()),
-            Err(e) => return Reply::error(e.0),
-        };
         let o = finish_options(secs, rip, self.auto_layers.clone());
-        let caller = ticad_core::uuid_sequence();
-        self.run_or_defer(
-            move || {
-                let t = std::time::Instant::now();
-                let f = route_job_uuids(caller, rev, || ticad_route::finish::finish(&board, &o));
-                (f, t.elapsed())
-            },
-            move |e, (f, took)| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
-                if !same_board || e.has_active_route() {
-                    return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
-                }
-                text_reply(e.finish_apply(f, took))
-            },
-        )
+        self.finish_job("route.finish", o, |e, f, took| e.finish_apply(f, took))
     }
 
-    /// `route.finish` as a command reply, optionally restricted to a [`RouteScope`].
-    pub fn finish_scoped_reply(
-        &mut self,
-        secs: f64,
-        rip: bool,
-        scope: Option<&str>,
-        rip_outside: bool,
-        selection: &[String],
-    ) -> Reply {
-        let scope = scope.map(str::trim).filter(|s| !s.is_empty());
-        if scope.is_none_or(|s| s.eq_ignore_ascii_case("all")) && !rip_outside {
-            return self.finish_reply(secs, rip);
+    /// Autoroute only the connections of `scope` (`route.auto scope=` and `route.selected`), as
+    /// one undoable change. Rip-up stays inside the scope unless `rip_outside`.
+    pub fn route_scope_reply(&mut self, command: &'static str, scope: ticad_route::RouteScope, secs: f64, rip: bool, rip_outside: bool) -> Reply {
+        if let Some(Err(why)) = self.s().ok().map(|s| scope.check(&s.board)) {
+            return Reply::error(format!("{command}: {why}"));
         }
-        if self.has_active_route() {
-            return Reply::error("a route is active: commit (.) or abort (x) it first");
-        }
-        let (board, rev) = match self.s() {
-            Ok(s) => (s.board.clone(), s.rev()),
-            Err(e) => return Reply::error(e.0),
-        };
-        let parsed_scope = match ticad_route::scope::RouteScope::parse(
-            &board,
-            scope.unwrap_or("all"),
-            selection,
-        ) {
-            Ok(s) => s,
-            Err(msg) => return Reply::error(msg),
-        };
-        let mut o = finish_options(secs, rip, self.auto_layers.clone());
-        o.scope = parsed_scope;
-        o.rip_outside = rip_outside;
-        let caller = ticad_core::uuid_sequence();
-        self.run_or_defer(
-            move || {
-                let t = std::time::Instant::now();
-                let f = route_job_uuids(caller, rev, || ticad_route::finish::finish(&board, &o));
-                (f, t.elapsed())
-            },
-            move |e, (f, took)| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
-                if !same_board || e.has_active_route() {
-                    return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
-                }
-                text_reply(e.finish_apply_scoped(f, took))
-            },
-        )
+        let o = ticad_route::finish::FinishOptions { scope, rip_outside, ..finish_options(secs, rip, self.auto_layers.clone()) };
+        self.finish_job(command, o, move |e, f, took| e.scope_apply(command, f, took))
     }
 
-    /// `route.selected` as a command reply: route the selected pads or ratsnest lines one after
-    /// another in selection order with rip-up off, as one undoable change.
-    pub fn route_selected_reply(
+    /// Run the finishing router off the commit thread and `report` its result on it.
+    fn finish_job(
         &mut self,
-        secs: f64,
-        items: Option<&str>,
-        selection: &[String],
+        command: &'static str,
+        o: ticad_route::finish::FinishOptions,
+        report: impl FnOnce(&mut Engine, ticad_route::finish::Finished, std::time::Duration) -> R<String> + Send + 'static,
     ) -> Reply {
         if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
@@ -2667,23 +2683,6 @@ impl Engine {
             Ok(s) => (s.board.clone(), s.rev()),
             Err(e) => return Reply::error(e.0),
         };
-        let raw_items: Vec<String> = match items.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(s) => s
-                .split(|c: char| c.is_whitespace() || c == ',')
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            None => selection.to_vec(),
-        };
-        let resolved = match ticad_route::scope::resolve_selection_targets(&board, &raw_items) {
-            Ok(r) => r,
-            Err(msg) => return Reply::error(msg),
-        };
-        let ignored = resolved.ignored;
-        let mut o = finish_options(secs, false, self.auto_layers.clone());
-        o.scope = ticad_route::scope::RouteScope::Selection(resolved.targets);
-        o.rip_outside = false;
         let caller = ticad_core::uuid_sequence();
         self.run_or_defer(
             move || {
@@ -2694,9 +2693,9 @@ impl Engine {
             move |e, (f, took)| {
                 let same_board = e.s().is_ok_and(|s| s.rev() == rev);
                 if !same_board || e.has_active_route() {
-                    return Reply::error("the board changed while route.selected ran, so nothing was changed: run route.selected again");
+                    return Reply::error(format!("the board changed while {command} ran, so nothing was changed: run {command} again"));
                 }
-                text_reply(e.finish_apply_selected(f, took, &ignored))
+                text_reply(report(e, f, took))
             },
         )
     }
@@ -2747,20 +2746,8 @@ impl Engine {
     }
 
     /// Apply the connections `finish` routed, as one undoable change, and report them.
-    fn finish_apply_ops(&mut self, f: &ticad_route::finish::Finished) -> R<()> {
-        let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
-        ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
-        ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
-        ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
-        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills: Arc::new(fills) }));
-        if !ops.is_empty() {
-            self.apply(ops)?;
-        }
-        Ok(())
-    }
-
     fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
-        self.finish_apply_ops(&f)?;
+        self.apply_finished(&f)?;
         let mut o = format!(
             "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
             took,
@@ -2773,68 +2760,38 @@ impl Engine {
             f.added_tracks.len(),
             f.added_vias.len()
         );
-        for l in f.log.iter().take(40) {
-            let _ = writeln!(o, "  {l}");
-        }
-        if f.log.len() > 40 {
-            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
-        }
+        push_finish_log(&mut o, &f.log);
         Ok(o)
     }
 
-    fn finish_apply_scoped(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
-        self.finish_apply_ops(&f)?;
-        let routed = f.routed + f.routed_by_rip;
-        let ripped = f.removed_tracks.len() + f.removed_vias.len();
+    /// Apply a scoped run and report the routed, failed and ripped counts.
+    fn scope_apply(&mut self, command: &str, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+        self.apply_finished(&f)?;
         let mut o = format!(
-            "FINISH in {:.1?}: {} routed, {} failed, {} ripped (unrouted {} -> {}; {} tracks and {} vias added; zones refilled).\n",
+            "{command} in {:.1?}: routed {}, failed {}, ripped up {} tracks and {} vias ({} routed by rip-up; unrouted {} -> {}). Run drc to check.\n",
             took,
-            routed,
+            f.routed + f.routed_by_rip,
             f.failed,
-            ripped,
+            f.removed_tracks.len(),
+            f.removed_vias.len(),
+            f.routed_by_rip,
             f.before,
-            f.after,
-            f.added_tracks.len(),
-            f.added_vias.len()
+            f.after
         );
-        for l in f.log.iter().take(40) {
-            let _ = writeln!(o, "  {l}");
-        }
-        if f.log.len() > 40 {
-            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
-        }
+        push_finish_log(&mut o, &f.log);
         Ok(o)
     }
 
-    fn finish_apply_selected(
-        &mut self,
-        f: ticad_route::finish::Finished,
-        took: std::time::Duration,
-        ignored: &[(String, &'static str)],
-    ) -> R<String> {
-        self.finish_apply_ops(&f)?;
-        let routed = f.routed + f.routed_by_rip;
-        let ripped = f.removed_tracks.len() + f.removed_vias.len();
-        let mut o = format!(
-            "SELECTED in {:.1?}: {} routed, {} failed, {} ripped ({} tracks and {} vias added).\n",
-            took,
-            routed,
-            f.failed,
-            ripped,
-            f.added_tracks.len(),
-            f.added_vias.len()
-        );
-        if !ignored.is_empty() {
-            let summary: Vec<String> = ignored.iter().map(|(id, kind)| format!("{kind} ({id})")).collect();
-            let _ = writeln!(o, "  ignored {} non-routable item(s): {}", ignored.len(), summary.join(", "));
+    fn apply_finished(&mut self, f: &ticad_route::finish::Finished) -> R<()> {
+        let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
+        ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
+        ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
+        ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
+        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills: Arc::new(fills) }));
+        if !ops.is_empty() {
+            self.apply(ops)?;
         }
-        for l in f.log.iter().take(40) {
-            let _ = writeln!(o, "  {l}");
-        }
-        if f.log.len() > 40 {
-            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
-        }
-        Ok(o)
+        Ok(())
     }
 
     /// `route.optimise` as a command reply. Optimises `items` (or `selection` when `items` is
@@ -5560,7 +5517,7 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
             let (f, g) = (&b.footprints[i], &b.footprints[j]);
-            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) {
+            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) && !alternates(b, i, j) {
                 out.push((f.reference.clone(), g.reference.clone()));
             }
         }
@@ -5663,9 +5620,20 @@ pub(crate) fn text_reply(r: R<String>) -> Reply {
     }
 }
 
+/// The first lines of a finishing run's log, one per connection attempted.
+fn push_finish_log(o: &mut String, log: &[String]) {
+    for l in log.iter().take(40) {
+        let _ = writeln!(o, "  {l}");
+    }
+    if log.len() > 40 {
+        let _ = writeln!(o, "  ... {} more", log.len() - 40);
+    }
+}
+
 /// The routing options `route.finish` runs with.
 fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_route::finish::FinishOptions {
-    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers, ..Default::default() }
+    let secs = if secs.is_nan() { 1.0 } else { secs.clamp(1.0, 86_400.0) };
+    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs), rip, layers, ..Default::default() }
 }
 
 /// The report of a fabrication export: where the files went and which came from templates.

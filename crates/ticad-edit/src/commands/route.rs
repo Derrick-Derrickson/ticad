@@ -181,20 +181,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ),
         Box::new(|e, p| rp(e.route_via_with_structure(opt(p, "layer"), opt(p, "structure")))),
     )?;
-    reg.register(
-        spec(
-            "route.auto",
-            "Auto-Route to Target",
-            "Auto-route from the head of the active route to a pad (\"R12.1\") or a point (\"x,y\") with a walkaround router (A*, vias allowed); every segment is verified by the exact rule checker.",
-            ">>",
-            "route_auto",
-            &[">>"],
-            vec![ParamSpec::required("target", ParamType::Text).doc("Target pad \"R12.1\" or point \"x,y\" in mm.")],
-            "Route/Auto-route to target",
-            "route.auto R12.1",
-        ),
-        Box::new(|e, p| rp(e.route_auto(p.str("target").unwrap()))),
-    )?;
+    crate::commands::route_scope::register_auto(reg)?;
     reg.register(
         spec(
             "route.variants",
@@ -292,7 +279,6 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ),
         Box::new(options),
     )?;
-    let sel_finish = reg.selection();
     reg.register(
         spec(
             "route.finish",
@@ -305,60 +291,17 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 ParamSpec::optional("seconds", ParamType::Num, Value::Num(120.0)).doc("Time budget in seconds (default 120)."),
                 ParamSpec::optional("rip", ParamType::Bool, Value::Bool(true)).doc("Allow ripping up other nets (default true)."),
                 text("on").doc("Layers the auto-router may use for this run, as for route_options auto_layers (default: the current setting)."),
-                text("scope").doc("Connections to attempt: \"all\" (default), \"net:<name>\", \"netclass:<name>\", \"connection:<from>,<to>\", \"component:<ref>\", \"area:<x0>,<y0>,<x1>,<y1>\", or \"selection\"."),
-                ParamSpec::optional("rip_outside", ParamType::Bool, Value::Bool(false)).doc("When scope is not all, allow ripping up copper of nets outside the scope (default false)."),
             ],
             "Route/Auto-route everything",
             "route.finish seconds=60 rip=true on=F.Cu,B.Cu",
         ),
-        Box::new(move |e, p| {
+        Box::new(|e, p| {
             let saved = e.auto_layers.clone();
             if let Some(l) = opt(p, "on")
                 && let Err(err) = e.set_auto_layers(Some(l)) {
                     return Reply::error(err.0);
                 }
-            let sel_items = sel_finish.items();
-            let r = e.finish_scoped_reply(
-                p.num("seconds").unwrap(),
-                p.bool("rip").unwrap(),
-                opt(p, "scope"),
-                p.bool("rip_outside").unwrap_or(false),
-                &sel_items,
-            );
-            e.auto_layers = saved;
-            r
-        }),
-    )?;
-    let sel_selected = reg.selection();
-    let mut selected_spec = spec(
-        "route.selected",
-        "Route Selected Connections",
-        "Route every unrouted connection of the selected pads or ratsnest lines one after another in selection order, with rip-up off, applying the interactive router rules, as one undoable change.",
-        "",
-        "route_selected",
-        &[],
-        vec![
-            ParamSpec::optional("seconds", ParamType::Num, Value::Num(120.0)).doc("Time budget in seconds (default 120)."),
-            text("on").doc("Layers the auto-router may use for this run, as for route_options auto_layers (default: the current setting)."),
-            ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
-                .rest()
-                .doc("Optional pad specs (\"U1.1 R1.1\") or connections (\"U1.1->R1.1\"); defaults to the current selection."),
-        ],
-        "Route/Route selected",
-        "route.selected",
-    );
-    selected_spec.acts_on_selection = true;
-    reg.register(
-        selected_spec,
-        Box::new(move |e, p| {
-            let saved = e.auto_layers.clone();
-            if let Some(l) = opt(p, "on")
-                && let Err(err) = e.set_auto_layers(Some(l)) {
-                    return Reply::error(err.0);
-                }
-            let items = opt(p, "items");
-            let sel_items = if items.is_none() { sel_selected.items() } else { Vec::new() };
-            let r = e.route_selected_reply(p.num("seconds").unwrap(), items, &sel_items);
+            let r = e.finish_reply(p.num("seconds").unwrap(), p.bool("rip").unwrap());
             e.auto_layers = saved;
             r
         }),

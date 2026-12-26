@@ -53,6 +53,7 @@ pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChai
 pub use multi::{drag_set, MultiRoute};
 pub use pair::{pad_spec, pair_dims, PairDims, PairRoute};
 pub use posture::infer_posture;
+pub use scope::RouteScope;
 pub use session::*;
 pub use session_state::*;
 pub use settings::*;

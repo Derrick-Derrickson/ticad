@@ -17,6 +17,7 @@ use ticad_rules::model::{Rule, RuleKind, Severity};
 use ticad_rules::scope::{Ctx as ScopeCtx, Subject};
 use ticad_rules::Resolver;
 
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{
     board_bodies, fmt_mm_readout, par_chunks, sort_violations_in, DrcOptions, Violation, DRC_EPSILON,
@@ -828,7 +829,7 @@ fn creepage_in(
                     if j as usize == i || (j as usize <= i && lower_checked) {
                         continue;
                     }
-                    if it.net == jt.net || it.has_net(jt.net) || jt.has_net(it.net) {
+                    if it.net == jt.net || it.has_net(jt.net) || jt.has_net(it.net) || items_of_alternates(b, it.item, jt.item) {
                         continue;
                     }
                     if bbox_gap(it.bbox, jt.bbox) >= max_creep as f64 - DRC_EPSILON {

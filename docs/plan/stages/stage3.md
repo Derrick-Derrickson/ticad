@@ -362,11 +362,9 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Do: The finishing router routes every remaining connection (`finish`, tl `fin`, MCP
   `route_finish`). Add `RouteScope` (all, net, net class, connection, component, area, selection of
   pads or ratsnest lines) to `FinishOptions`, so only connections in scope are attempted and rip-up
-  never touches copper of nets outside the scope unless `rip_outside` is set. Command `route.finish
-  scope=...` (deviation from original `route.auto scope=...` wording: `route.auto` is the
-  point-to-point interactive auto-route, so the scope parameters live on `route.finish`);
-  `route.selected` is the selection scope with rip-up off, connections taken one after another in
-  selection order.
+  never touches copper of nets outside the scope unless `rip_outside` is set. Command `route.auto
+  scope=...`; `route.selected` is the selection scope with rip-up off, connections taken one after
+  another in selection order.
 - Tests: req_rte_153_scope_net_class_routes_only_that_class;
   req_rte_153_scope_area_component_and_connection;
   req_rte_027_selected_ratsnest_lines_routed_in_order; fin_without_scope_unchanged (existing finish
