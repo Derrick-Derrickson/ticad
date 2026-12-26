@@ -2,11 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use ticad_core::lock::describe_item;
+use ticad_core::mech_owner::set_owned_op;
+use ticad_core::ops::ItemRef;
 use ticad_core::Op;
 use ticad_engine::reuse::replicate::{replicate_placement, ReplicationRequest, ReplicationSource};
 use ticad_engine::reuse::replicate_routing::{replicate_routing, RoutingReplication, RoutingRequest};
 use ticad_engine::{ratsnest_nets, Engine};
 use ticad_model::board::{Board, NetId, TrackGeom, Zone};
+use ticad_model::item::ItemKind;
 use ticad_model::layer::LayerId;
 use ticad_model::units::{mm_f64, Point};
 
@@ -413,6 +417,36 @@ fn replicate_routing_replaces_only_on_request() {
     assert!(copper(board(&e), "GND").contains(&gnd_out), "routing outside the region stays");
     assert_eq!(copper(board(&e), "MID_A").len(), 5, "the source is never replaced");
     assert_eq!(copper(board(&e), "IN_A").len(), 2);
+}
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_routing_replication_leaves_mechanically_owned_copper() {
+    let mut p = channels();
+    // Other routing of B: a detour of two tracks.
+    p.track("MID_B", (60.8, 20.0), (60.8, 18.0), "F.Cu");
+    p.track("MID_B", (60.8, 18.0), (65.2, 18.0), "F.Cu");
+    let (_dir, mut e) = p.open("owned");
+    let side = segment(in_b(20.8, 20.0), in_b(20.8, 18.0), LayerId::F_CU);
+    let top = segment(in_b(20.8, 18.0), in_b(25.2, 18.0), LayerId::F_CU);
+    let owned = {
+        let b = board(&e);
+        let id = b.net("MID_B").expect("net");
+        b.tracks.iter().filter(|t| t.net == id).nth(1).expect("track").clone()
+    };
+    let item = ItemRef::new(ItemKind::Track, owned.uuid.clone());
+    let flag = set_owned_op(board(&e), &[item], true).expect("flag").expect("a change");
+    e.apply(vec![flag]).expect("flag");
+
+    let request = request(ReplicationSource::Sheet("A"), "U1", None, true);
+    let out = run(&mut e, &request);
+    let name = describe_item(board(&e), Some(ItemKind::Track), &owned.uuid);
+    assert!(out.text.contains("; 1 replaced"), "{}", out.text);
+    assert!(out.text.contains(&format!("mechanically owned and left: {name}")), "{}", out.text);
+    assert_eq!(board(&e).tracks.iter().find(|t| t.uuid == owned.uuid), Some(&owned));
+    let detour = copper(board(&e), "MID_B");
+    assert!(detour.contains(&top) && !detour.contains(&side), "only the other old track is replaced");
+    assert_eq!(detour.len(), 5 + 1);
 }
 
 /// The multichannel corpus board, copied with its project files.
