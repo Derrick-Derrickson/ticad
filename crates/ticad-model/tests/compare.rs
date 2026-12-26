@@ -389,6 +389,24 @@ fn compare_needs_no_refill_after_a_value_or_lock_change() {
 }
 
 #[test]
+fn compare_needs_a_refill_after_a_copper_text_change() {
+    let a = pic();
+    for (layer, refill) in [(LayerId::F_CU, true), (LayerId::F_SILKS, false)] {
+        let mut b = a.clone();
+        b.texts.push(ticad_model::annot::TextItem { uuid: "added-text".to_owned(), text: "REV B".to_owned(), layer, ..Default::default() });
+        let d = compare(&a, &b);
+        assert_eq!(rows(&d), vec![row(Section::Object, Change::Added, "text", "REV B", &[])]);
+        assert_eq!(d.refill_needed, refill, "added on {layer:?}");
+        assert_eq!(compare(&b, &a).refill_needed, refill, "removed from {layer:?}");
+
+        let mut c = b.clone();
+        let id = c.texts.iter_ids().find(|(_, t)| t.uuid == "added-text").unwrap().0;
+        c.texts.get_mut(id).unwrap().at = Point::new(1_000_000, 0);
+        assert_eq!(compare(&b, &c).refill_needed, refill, "moved on {layer:?}");
+    }
+}
+
+#[test]
 fn compare_reports_routing_bundle_changes() {
     let a = pic();
     let mut b = a.clone();

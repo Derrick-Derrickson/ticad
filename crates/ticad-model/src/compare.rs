@@ -910,6 +910,8 @@ impl<'a> Cx<'a> {
         // derived data. The flag is `true` for side `b`.
         normal: impl Fn(&Self, &T, bool) -> T,
         describe: impl Fn(&T) -> (String, Point),
+        // Tells whether a zone fill can depend on the object.
+        affects: impl Fn(&T) -> bool,
     ) where
         T: 'a + Reflect + PartialEq + std::fmt::Debug,
     {
@@ -924,6 +926,7 @@ impl<'a> Cx<'a> {
             (move |x: &T| keys_a[&(x as *const T)].clone(), move |x: &T| keys_b[&(x as *const T)].clone()),
             |x, _| describe(x),
         );
+        self.refill |= m.added.iter().chain(&m.removed).any(|x| affects(x));
         for (x, y) in m.pairs {
             let (p, q) = (normal(self, x, false), normal(self, y, true));
             let mut props = Vec::new();
@@ -932,6 +935,7 @@ impl<'a> Cx<'a> {
                 props.push(opaque("Other"));
             }
             self.lock(uuid(x), uuid(y), &mut props);
+            self.refill |= more_than_lock(&props) && (affects(x) || affects(y));
             let (name, at) = describe(y);
             self.changed(kind, name, at, uuid(x), uuid(y), props);
         }
@@ -956,7 +960,10 @@ impl<'a> Cx<'a> {
 
         macro_rules! named {
             ($kind:literal, $store:ident, $normal:expr, $describe:expr) => {
-                self.simple($kind, (a.$store.iter(), b.$store.iter()), |x| &x.uuid, $normal, $describe)
+                named!($kind, $store, $normal, $describe, |_| false)
+            };
+            ($kind:literal, $store:ident, $normal:expr, $describe:expr, $affects:expr) => {
+                self.simple($kind, (a.$store.iter(), b.$store.iter()), |x| &x.uuid, $normal, $describe, $affects)
             };
         }
         macro_rules! unuuid {
@@ -1013,7 +1020,8 @@ impl<'a> Cx<'a> {
                 normalize_text(&mut x);
                 x
             },
-            |x| (x.text.clone(), x.at)
+            |x| (x.text.clone(), x.at),
+            |x| affects_fill(x.layer)
         );
         named!(
             "dimension",
@@ -1037,7 +1045,8 @@ impl<'a> Cx<'a> {
                 }
                 x
             },
-            |x| (String::new(), x.last[0])
+            |x| (String::new(), x.last[0]),
+            |x| affects_fill(x.layer)
         );
         named!(
             "table",
@@ -1051,9 +1060,10 @@ impl<'a> Cx<'a> {
                 }
                 x
             },
-            |x| (String::new(), x.at)
+            |x| (String::new(), x.at),
+            |x| affects_fill(x.layer)
         );
-        named!("barcode", barcodes, |_, x, _| unuuid!(x), |x| (x.content.clone(), x.at));
+        named!("barcode", barcodes, |_, x, _| unuuid!(x), |x| (x.content.clone(), x.at), |x| affects_fill(x.layer));
         named!(
             "leader",
             leaders,
@@ -1069,7 +1079,8 @@ impl<'a> Cx<'a> {
                 }
                 x
             },
-            |x| (x.callout.text.clone(), x.callout.at)
+            |x| (x.callout.text.clone(), x.callout.at),
+            |x| affects_fill(x.callout.layer)
         );
         named!(
             "wire_bond",
