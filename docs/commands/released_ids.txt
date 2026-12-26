@@ -504,5 +504,6 @@ git.unstage
 git.commit
 git.log
 route.selected
+place.fiducial
 help.tour
 help.tour_skip
