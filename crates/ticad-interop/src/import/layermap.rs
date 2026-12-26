@@ -117,6 +117,20 @@ impl LayerMap {
         }
     }
 
+    /// Write the map in the form [`LayerMap::parse_spec`] reads. Fails for a foreign name that
+    /// the form cannot hold.
+    pub fn to_spec(&self) -> Result<String, String> {
+        let mut items = Vec::with_capacity(self.entries.len());
+        for (name, target) in &self.entries {
+            if name.trim() != name || name.is_empty() || name.contains([',', ';', '=']) {
+                return Err(format!("layer name '{name}' cannot be written in a layer mapping"));
+            }
+            let native = target.map_or_else(|| "-".to_owned(), LayerId::name);
+            items.push(format!("{name}={native}"));
+        }
+        Ok(items.join(","))
+    }
+
     /// Parse a comma- or semicolon-separated `foreign=native` mapping specification.
     ///
     /// Use `-` or `drop` on the right-hand side to drop a layer (e.g. `TopLayer=F.Cu,KeepOut=-`).

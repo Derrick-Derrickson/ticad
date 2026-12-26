@@ -375,6 +375,9 @@ pub struct Keepout {
     /// Height limits per board side: the zone is a height area (REQ_BRD_148). Stored on the
     /// board's `ticad:height_limit` property, see [`crate::area`].
     pub height: Option<crate::area::HeightLimit>,
+    /// Stencil thickness of a step-stencil zone (REQ_OUT_090). Stored on the board's
+    /// `ticad:stencil_step` property, see [`crate::area`].
+    pub stencil: Option<Nm>,
 }
 
 /// Board-level design rule defaults (from setup + project file netclass "Default").
