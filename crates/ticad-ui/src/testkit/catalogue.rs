@@ -1695,6 +1695,12 @@ fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
         .state
         .hover_tracker
         .with_lock(|t| t.last_move_at = never);
+    // The status bar shows the size of the recovery journal, which a thread of its own writes
+    // behind the commands. Wait for it, so that the size does not depend on how far it has got.
+    let state = &mut shell.shell.state;
+    state.handle.flush_journal();
+    state.journal_size = state.handle.journal_size();
+    state.status.journal_bytes = state.journal_size;
     for time in [1_000_000, 1_001_000] {
         set_time(time);
         std::thread::sleep(frame_pause);
@@ -1778,14 +1784,33 @@ pub fn capture_paced(
     scale: u32,
     frame_pause: Duration,
 ) -> Result<Screenshot, Box<dyn std::error::Error>> {
+    let engine = ticad_dsl::front_end_engine();
+    capture_on(screen, board, theme, scale, frame_pause, engine)
+}
+
+/// [`capture`] on an engine the caller prepared, to check that a slow disk takes the same picture.
+pub fn capture_with_engine(
+    screen: &Screen,
+    board: &Path,
+    theme: ThemeMode,
+    scale: u32,
+    engine: ticad_engine::Engine,
+) -> Result<Screenshot, Box<dyn std::error::Error>> {
+    capture_on(screen, board, theme, scale, Duration::ZERO, engine)
+}
+
+fn capture_on(
+    screen: &Screen,
+    board: &Path,
+    theme: ThemeMode,
+    scale: u32,
+    frame_pause: Duration,
+    mut engine: ticad_engine::Engine,
+) -> Result<Screenshot, Box<dyn std::error::Error>> {
     set_time(100);
     let factor = scale as f32 / 100.0;
-    let mut shell = HeadlessShell::new_with_adapter_and_jobs(
-        None,
-        WINDOW.map(|side| side * scale / 100),
-        Some("software"),
-        Arc::new(ticad_core::jobs::Jobs::new(2)),
-    )?;
+    engine.set_jobs(Arc::new(ticad_core::jobs::Jobs::new(2)));
+    let mut shell = HeadlessShell::new_with_engine(engine, WINDOW.map(|side| side * scale / 100))?;
     shell.shell.register_default_panels();
     shell.egui_ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = false);
     shell.shell.state.hover_card_suppressed = true;
