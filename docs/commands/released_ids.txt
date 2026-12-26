@@ -491,5 +491,6 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
 project.files
 project.open_file
