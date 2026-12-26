@@ -498,6 +498,7 @@ git.stage
 git.unstage
 git.commit
 git.log
+route.selected
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
