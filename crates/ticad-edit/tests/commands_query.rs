@@ -477,6 +477,8 @@ fn commands_query_make_no_commit() {
     let altium_out_str = altium_out_path.to_string_lossy().into_owned();
     let pcad_out_path = std::env::temp_dir().join(format!("ticad_cq_pcad_{}.pcb", std::process::id()));
     let pcad_out_str = pcad_out_path.to_string_lossy().into_owned();
+    let dsn_out_path = std::env::temp_dir().join(format!("ticad_cq_dsn_{}.dsn", std::process::id()));
+    let dsn_out_str = dsn_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
     let analysis_path = std::env::temp_dir().join(format!("ticad_cq_analysis_{}.csv", std::process::id()));
@@ -777,7 +779,10 @@ fn commands_query_make_no_commit() {
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("plot.layers", Params::new()),
+        ("git.status", Params::new()),
+        ("git.log", Params::new()),
         ("lib.table_list", Params::new()),
+        ("padstack.list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
@@ -790,6 +795,7 @@ fn commands_query_make_no_commit() {
         ("cursor.double_click", Params::new()),
         ("export.altium", Params::new().text("file", &altium_out_str)),
         ("export.pcad", Params::new().text("file", &pcad_out_str)),
+        ("export.dsn", Params::new().text("file", &dsn_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
@@ -832,16 +838,32 @@ fn commands_query_make_no_commit() {
         }
     }
     r.cursor_click().set_handler(|_| true);
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let git_dir = TempDir(std::env::temp_dir().join(format!("ticad_cq_git_{}", std::process::id())));
+    std::fs::create_dir_all(&git_dir.0).unwrap();
+    let git_board = git_dir.0.join("pic_programmer.kicad_pcb");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/pic_programmer/pic_programmer.kicad_pcb"), &git_board).unwrap();
+    let mut git_e = Engine::new();
+    git_e.open(&git_board).unwrap();
+    let init = r.invoke(&mut git_e, "git.init", Params::new());
+    assert!(!init.is_error, "{}", init.text);
     for (id, p) in calls {
         assert!(
             r.get(id).unwrap().read_only,
             "{id} must be declared read-only"
         );
-        let before = rev(&mut e);
+        // Git looks above the board for a repository: the corpus board would give it this checkout.
+        let e = if id.starts_with("git.") { &mut git_e } else { &mut e };
+        let before = rev(e);
         let hist = e.s_mut().unwrap().history().len();
-        let reply = r.invoke(&mut e, id, p);
+        let reply = r.invoke(e, id, p);
         assert!(!reply.is_error, "{id}: {}", reply.text);
-        assert_eq!(rev(&mut e), before, "{id} changed the revision");
+        assert_eq!(rev(e), before, "{id} changed the revision");
         assert_eq!(
             e.s_mut().unwrap().history().len(),
             hist,
@@ -855,6 +877,7 @@ fn commands_query_make_no_commit() {
     let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&pcad_out_path);
+    let _ = std::fs::remove_file(&dsn_out_path);
     let _ = std::fs::remove_file(&net_report_path);
     let _ = std::fs::remove_file(&analysis_path);
 }

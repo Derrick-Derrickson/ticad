@@ -1,16 +1,17 @@
 //! Deterministic drill table computed once per snapshot from padstacks and via spans.
 //!
-//! One tool is created per `(finished_size, tolerance, plated, span, shape, back_drill)` in
-//! total-order sorted key order (never hash order), so tool numbering and symbols are identical
-//! across runs and thread counts.
+//! One tool is created per `(post_machining, finished_size, tolerance, plated, span, shape,
+//! back_drill)` in total-order sorted key order (never hash order), so tool numbering and symbols
+//! are identical across runs and thread counts.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::drill_cbore::{face_span, post_machined, PostMachiningInfo};
 use crate::framework::Snapshot;
 use ticad_model::board::{Board, DrillInfo};
 use ticad_model::layer::LayerId;
-use ticad_model::padstack::{barrel_length, BackDrillCut, BackDrillStop, Face, Padstack};
+use ticad_model::padstack::{barrel_length, BackDrillCut, BackDrillStop, Face, Padstack, SlotShape};
 use ticad_model::units::{Nm, Point};
 
 /// Default drill-chart symbols assigned deterministically when a hole has no explicit symbol.
@@ -23,6 +24,10 @@ const DEFAULT_SYMBOLS: &[&str] = &[
 pub enum HoleShape {
     Round,
     Slot,
+    /// A slot with square corners (REQ_LIB_038). Its drill path is that of a slot: a round bit
+    /// cannot cut a square corner, so Excellon and Gerber drill files give it round ends, and
+    /// only the drill report names it rectangular.
+    RectSlot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -126,6 +131,8 @@ pub struct DrillTool {
     pub quantity: usize,
     /// Present for back-drilled holes: depth and/or stop layer.
     pub back_drill: Option<BackDrillInfo>,
+    /// Present for counterbores and countersinks; `finished_size` is then their diameter.
+    pub post_machining: Option<PostMachiningInfo>,
     /// Individual hole hits in deterministic board order.
     pub hits: Vec<DrillHit>,
 }
@@ -137,6 +144,8 @@ pub struct DrillTable {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct ToolKey {
+    /// First, so that the features are numbered after all the holes.
+    post_machining: Option<PostMachiningInfo>,
     finished_size: Nm,
     tolerance: Option<(Nm, Nm)>,
     plated: bool,
@@ -158,6 +167,7 @@ struct HoleSpec<'a> {
     span: DrillSpan,
     shape: HoleShape,
     back_drill: Option<BackDrillInfo>,
+    post_machining: Option<PostMachiningInfo>,
     hit: DrillHit,
 }
 
@@ -168,6 +178,7 @@ fn push_hole(groups: &mut BTreeMap<ToolKey, ToolAcc>, allowance: Nm, spec: HoleS
         spec.finished_size
     };
     let key = ToolKey {
+        post_machining: spec.post_machining,
         finished_size: spec.finished_size,
         tolerance: spec.info.tolerance,
         plated: spec.plated,
@@ -243,6 +254,38 @@ fn push_backdrills(
                 span,
                 shape: HoleShape::Round,
                 back_drill: Some(bd),
+                post_machining: None,
+                hit: DrillHit {
+                    pos,
+                    slot: None,
+                    origin,
+                    order: usize::MAX,
+                },
+            },
+        );
+    }
+}
+
+fn push_post_machining(
+    groups: &mut BTreeMap<ToolKey, ToolAcc>,
+    pos: Point,
+    origin: HoleOrigin,
+    padstack: &Padstack,
+    hole: Nm,
+) {
+    let info = DrillInfo::default();
+    for (size, post) in post_machined(padstack, hole) {
+        push_hole(
+            groups,
+            0,
+            HoleSpec {
+                finished_size: size,
+                info: &info,
+                plated: false,
+                span: face_span(post.face),
+                shape: HoleShape::Round,
+                back_drill: None,
+                post_machining: Some(post),
                 hit: DrillHit {
                     pos,
                     slot: None,
@@ -279,25 +322,39 @@ impl DrillTable {
             let span = DrillSpan::normalized(&copper, v.layers.0, v.layers.1);
             let order = next_order;
             next_order += 1;
+            // A slotted hole (REQ_LIB_038) is cut by a tool of its width along its length.
+            let (finished_size, shape, slot) = match v.padstack.slot {
+                Some(s) if s.length > s.width && s.width > 0 => {
+                    let half = Point::new((s.length - s.width) / 2, 0).rotated(s.rotation);
+                    let shape = match s.shape {
+                        SlotShape::Oval => HoleShape::Slot,
+                        SlotShape::Rect => HoleShape::RectSlot,
+                    };
+                    (s.width, shape, Some((v.pos - half, v.pos + half)))
+                }
+                _ => (v.drill, HoleShape::Round, None),
+            };
             push_hole(
                 &mut groups,
                 allowance,
                 HoleSpec {
-                    finished_size: v.drill,
+                    finished_size,
                     info: &v.drill_info,
                     plated: true,
                     span,
-                    shape: HoleShape::Round,
+                    shape,
                     back_drill: None,
+                    post_machining: None,
                     hit: DrillHit {
                         pos: v.pos,
-                        slot: None,
+                        slot,
                         origin: HoleOrigin::Via,
                         order,
                     },
                 },
             );
             push_backdrills(&mut groups, board, &copper, allowance, v.pos, HoleOrigin::Via, &v.padstack);
+            push_post_machining(&mut groups, v.pos, HoleOrigin::Via, &v.padstack, v.drill);
         }
 
         for f in &board.footprints {
@@ -328,6 +385,7 @@ impl DrillTable {
                         span: through_span,
                         shape,
                         back_drill: None,
+                        post_machining: None,
                         hit: DrillHit {
                             pos: c,
                             slot,
@@ -337,6 +395,7 @@ impl DrillTable {
                     },
                 );
                 push_backdrills(&mut groups, board, &copper, allowance, c, HoleOrigin::Pad, &p.padstack);
+                push_post_machining(&mut groups, c, HoleOrigin::Pad, &p.padstack, finished_size);
             }
         }
 
@@ -375,6 +434,7 @@ impl DrillTable {
                 shape: key.shape,
                 quantity,
                 back_drill: key.back_drill,
+                post_machining: key.post_machining,
                 hits: acc.hits,
             });
         }

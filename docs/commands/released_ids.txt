@@ -39,6 +39,7 @@ edit.rip_net
 edit.undo
 export.altium
 export.pcad
+export.dsn
 fab.export
 fab.exporters
 fab.preset_list
@@ -55,6 +56,11 @@ history.depth
 history.jump
 history.list
 import.board
+job.add_step
+job.move_step
+job.new
+job.remove_step
+job.set
 layer.add_user
 layer.pair
 layer.rename
@@ -455,7 +461,6 @@ place.arrange
 place.wire_bond
 edit.wire_bond
 place.wire_bonds_auto
-lib.filter
 lib.table_add
 lib.table_edit
 lib.table_list
@@ -492,3 +497,18 @@ edit.test_point
 lib.from_board
 analysis.export
 analysis.run
+place.alternate
+git.init
+git.status
+git.stage
+git.unstage
+git.commit
+git.log
+route.selected
+place.fiducial
+padstack.new
+padstack.save
+padstack.delete
+padstack.list
+padstack.apply
+lib.filter
