@@ -199,6 +199,8 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
     FixtureCase { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     FixtureCase { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
+    FixtureCase { id: "export.idf", pre: &[], line: Some("export.idf {DIR}/board.emn") },
+    FixtureCase { id: "import.idf", pre: &["export.idf {DIR}/board.emn", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("import.idf {DIR}/board.emn") },
     FixtureCase { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     FixtureCase { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },
     FixtureCase { id: "find.next", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },

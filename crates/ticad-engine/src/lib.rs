@@ -83,6 +83,7 @@ pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
+pub mod idf;
 pub mod journal_writer;
 pub mod library_compare;
 pub mod markers;
@@ -3378,6 +3379,7 @@ impl Engine {
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
         ticad_interop::export::register_generators(&mut reg).map_err(EngineError)?;
+        idf::register_generator(&mut reg).map_err(EngineError)?;
         ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;

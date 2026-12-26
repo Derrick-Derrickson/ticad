@@ -19,3 +19,4 @@ flate2 = "1"
 [dev-dependencies]
 serde_json = "1"
 ticad-drc = { path = "../ticad-drc" }
+ticad-engine = { path = "../ticad-engine" }

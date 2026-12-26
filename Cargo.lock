@@ -4011,6 +4011,7 @@ dependencies = [
  "serde_json",
  "ticad-core",
  "ticad-drc",
+ "ticad-engine",
  "ticad-fab",
  "ticad-geom",
  "ticad-lib",
