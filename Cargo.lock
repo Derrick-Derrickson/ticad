@@ -4109,6 +4109,7 @@ version = "0.3.0"
 dependencies = [
  "flate2",
  "git2",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
