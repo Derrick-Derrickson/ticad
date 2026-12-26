@@ -165,6 +165,7 @@ pub fn place_fiducial(board: &Board, o: &FiducialOptions) -> Result<PlacedFiduci
             footprints: false,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
         pad_connection: ZoneConnection::Thermal,
         island_removal: 0,
