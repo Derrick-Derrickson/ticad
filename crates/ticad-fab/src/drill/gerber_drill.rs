@@ -7,6 +7,7 @@
 //! Gerber Layer Format Specification. Round holes are flashed (`D03`) and slots are
 //! written as draws (`D02` + `D01`) with a round aperture of the slot's minor diameter.
 
+use crate::drill_cbore;
 use crate::drill::spans::{SpanKind, group_by_span, span_file_function, span_file_stem};
 use crate::drill::{DrillHit, DrillSpan, DrillTable, DrillTool, HoleOrigin};
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
@@ -204,6 +205,7 @@ fn gerber_drill_file_name(
         SpanKind::BackDrill => {
             format!("{board_name}-{}-backdrill-drl.gbr", span_file_stem(span))
         }
+        SpanKind::PostMachining => format!("{board_name}-{}-drl.gbr", drill_cbore::file_stem(span)),
     }
 }
 
@@ -247,7 +249,9 @@ fn gerber_drill_file_function(
 }
 
 fn aper_function_for(tool: &DrillTool, hit: &DrillHit) -> &'static str {
-    if tool.back_drill.is_some() {
+    if let Some(post) = &tool.post_machining {
+        drill_cbore::aper_function(post.mode)
+    } else if tool.back_drill.is_some() {
         "BackDrill"
     } else if !tool.plated {
         "MechanicalDrill"
@@ -383,7 +387,7 @@ pub fn generate_gerber_drill_files(
         if tools.is_empty() {
             continue;
         }
-        let plated_filter = if group.kind == SpanKind::BackDrill {
+        let plated_filter = if matches!(group.kind, SpanKind::BackDrill | SpanKind::PostMachining) {
             Some(false)
         } else {
             Some(true)

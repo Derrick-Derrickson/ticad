@@ -1,11 +1,16 @@
 //! Exporters that write the board for other design tools (`ARCH_IO_008`).
 
 pub mod altium;
+pub mod dsn;
 pub mod pcad;
 
 use crate::loss::{LossEntry, LossKind, SourceLocation};
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
+use ticad_fab::framework::{
+    Generator, OutputFile, OutputSink, Registry, Schema, Settings, Snapshot,
+};
 use ticad_model::Board;
 
 /// Error returned by a board exporter or registry lookup.
@@ -114,18 +119,96 @@ pub trait Exporter: Send + Sync {
     /// Human-readable format name.
     fn name(&self) -> &'static str;
 
+    /// File name extension of the format, without the dot.
+    fn extension(&self) -> &'static str;
+
+    /// The files of `board` under the base name `name`, the main file first, with the report.
+    fn files(
+        &self,
+        board: &Board,
+        name: &str,
+        options: &ExportOptions,
+    ) -> Result<(Vec<OutputFile>, ExportReport), ExportError>;
+
     /// Write `board` to `path` and return an [`ExportReport`].
     fn export(
         &self,
         board: &Board,
         path: &Path,
         options: &ExportOptions,
-    ) -> Result<ExportReport, ExportError>;
+    ) -> Result<ExportReport, ExportError> {
+        let stem = path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let (files, report) = self.files(board, &stem, options)?;
+        let Some(main) = files.first() else {
+            return Err(ExportError(format!("the {} export wrote no file", self.id())));
+        };
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ExportError(format!("{}: {e}", parent.display())))?;
+        }
+        std::fs::write(path, &main.bytes)
+            .map_err(|e| ExportError(format!("{}: {e}", path.display())))?;
+        Ok(report.with_target(path.display().to_string()))
+    }
+}
+
+/// An [`Exporter`] as an output-job step (`ARCH_OUT_001`). Anything dropped or approximated is
+/// written to a `<name>-<id>-report.txt` file beside the export.
+pub struct ExporterGenerator(pub Arc<dyn Exporter>);
+
+impl Generator for ExporterGenerator {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+
+    fn settings(&self) -> Schema {
+        Schema::new()
+    }
+
+    fn generate(
+        &self,
+        snapshot: &Snapshot,
+        _settings: &Settings,
+        sink: &mut OutputSink,
+    ) -> Result<(), String> {
+        let (files, report) = self
+            .0
+            .files(&snapshot.board, &snapshot.name, &ExportOptions::default())
+            .map_err(|e| e.0)?;
+        for f in files {
+            sink.push_bytes(f.name, f.bytes);
+        }
+        if !report.losses.is_empty() {
+            sink.push_text(
+                format!("{}-{}-report.txt", snapshot.name, self.0.id()),
+                report.to_text(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// Register every built-in exporter as a generator of the output framework.
+pub fn register_generators(registry: &mut Registry) -> Result<(), String> {
+    for exporter in builtins() {
+        registry.register(ExporterGenerator(exporter))?;
+    }
+    Ok(())
+}
+
+fn builtins() -> [Arc<dyn Exporter>; 3] {
+    [
+        Arc::new(altium::AltiumExporter),
+        Arc::new(pcad::PcadExporter),
+        Arc::new(dsn::DsnExporter),
+    ]
 }
 
 /// Registry of board exporters.
 pub struct ExporterRegistry {
-    exporters: Vec<Box<dyn Exporter>>,
+    exporters: Vec<Arc<dyn Exporter>>,
 }
 
 impl Default for ExporterRegistry {
@@ -145,14 +228,13 @@ impl ExporterRegistry {
     /// Create a registry pre-populated with all built-in exporters.
     pub fn with_builtins() -> Self {
         let mut reg = Self::new();
-        reg.register(Box::new(altium::AltiumExporter));
-        reg.register(Box::new(pcad::PcadExporter));
+        reg.exporters.extend(builtins());
         reg
     }
 
     /// Register an exporter.
     pub fn register(&mut self, exporter: Box<dyn Exporter>) {
-        self.exporters.push(exporter);
+        self.exporters.push(exporter.into());
     }
 
     /// Look up an exporter by its format identifier (case-insensitive).
