@@ -147,6 +147,23 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             std::fs::write(config, text).unwrap();
             if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
         }
+        "job.new" => Params::new().text("job", "release"),
+        "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" => {
+            let r = e.invoke("job.new", Params::new().text("job", "release"));
+            assert!(!r.is_error, "setup job.new: {}", r.text);
+            let gerber = Params::new().text("job", "release").text("generator", "gerber");
+            if id == "job.add_step" {
+                return gerber;
+            }
+            let r = e.invoke("job.add_step", gerber);
+            assert!(!r.is_error, "setup job.add_step: {}", r.text);
+            let step = Params::new().text("job", "release").with("step", EValue::Int(1));
+            match id {
+                "job.move_step" => step.with("to", EValue::Int(1)),
+                "job.set" => step.text("key", "name").text("value", "copper"),
+                _ => step,
+            }
+        }
         "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
         "lib.table_edit" | "lib.table_remove" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
@@ -616,6 +633,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
         "edit.test_point" => Params::new().text("target", "U3.1"),
         "place.rooms_generate" => Params::new().text("by", "sheet"),
+        "place.fiducial" => Params::new()
+            .text("kind", "global")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(10_000_000)),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -904,6 +925,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
             assert!(!r1.is_error, "setup track: {}", r1.text);
             Params::new().text("scope", "board")
+        }
+        "route.selected" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.selected: {}", r.text);
+            let b = e.board().unwrap();
+            let pads = b
+                .nets
+                .iter()
+                .filter(|n| !n.is_empty())
+                .find_map(|n| {
+                    let id = b.net(n)?;
+                    let pads: Vec<String> = b.footprints.iter().flat_map(|f| f.pads.iter().filter(|p| p.net == id).map(|p| format!("{}.{}", f.reference, p.number))).collect();
+                    (pads.len() == 2).then(|| pads.join("-"))
+                })
+                .expect("a net with two pads");
+            Params::new().text("items", &pads)
         }
         "route.teardrops_add" => Params::new().text("scope", "board"),
         "route.teardrops_remove" => {
