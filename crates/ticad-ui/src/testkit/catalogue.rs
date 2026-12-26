@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ticad_edit::tool::Input;
 use ticad_engine::command::{Params, Value};
@@ -491,10 +491,6 @@ pub fn advance_time(ms: u64) -> u64 {
     })
 }
 
-/// The longest wait for an expected state or for work off the UI thread, far more than a slow
-/// runner needs.
-const PATIENCE: Duration = Duration::from_secs(30);
-
 fn set_time(ms: u64) {
     CLOCK_MS.with(|c| c.set(ms));
 }
@@ -523,11 +519,17 @@ pub fn send_pointer_button(shell: &mut HeadlessShell, pos: egui::Pos2, pressed: 
     );
 }
 
+/// The longest the harness waits for an expected state or for work off the UI thread, far above
+/// what a loaded machine needs.
+const PUMP_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run idle frames until `pred` holds or [`PUMP_LIMIT`] has passed. The limit is wall-clock time:
+/// a count of polls gives up too early when a slow machine is still working on the answer.
 pub fn pump_idle(shell: &mut HeadlessShell, mut pred: impl FnMut(&HeadlessShell) -> bool) {
-    let deadline = std::time::Instant::now() + PATIENCE;
-    while !pred(shell) {
+    let start = Instant::now();
+    while !pred(shell) && start.elapsed() < PUMP_LIMIT {
         let _ = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if pred(shell) || std::time::Instant::now() >= deadline {
+        if pred(shell) {
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -550,12 +552,12 @@ fn background_pending(shell: &HeadlessShell) -> bool {
 /// shown, and can move the canvas under a pointer position already worked out (the stale zone
 /// message bar does), so a screen must not depend on how fast the workers are.
 fn await_background(shell: &mut HeadlessShell) {
-    let deadline = std::time::Instant::now() + PATIENCE;
+    let deadline = Instant::now() + PUMP_LIMIT;
     loop {
         // Sampled before the frame: what had finished by now is drawn by it.
         let was_pending = background_pending(shell);
         frame(shell);
-        if (!was_pending && !background_pending(shell)) || std::time::Instant::now() >= deadline {
+        if (!was_pending && !background_pending(shell)) || Instant::now() >= deadline {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -1706,7 +1708,7 @@ fn settle(shell: &mut HeadlessShell) {
     let mut quiet = 0;
     for _ in 0..400 {
         let drew = shell.step_idle(Duration::from_millis(next_time_ms()));
-        if drew || shell.is_canvas_rerender_pending() {
+        if drew || shell.is_canvas_rerender_pending() || shell.is_panel_fetch_pending() {
             quiet = 0;
         } else {
             quiet += 1;
@@ -1716,7 +1718,7 @@ fn settle(shell: &mut HeadlessShell) {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let deadline = std::time::Instant::now() + PATIENCE;
+    let deadline = Instant::now() + PUMP_LIMIT;
     loop {
         // A quiet spell alone is not enough: a slow runner's workers take longer than it.
         await_background(shell);
@@ -1728,12 +1730,12 @@ fn settle(shell: &mut HeadlessShell) {
                 .shell
                 .state
                 .hover_tracker
-                .with_lock(|t| t.last_move_at = std::time::Instant::now());
+                .with_lock(|t| t.last_move_at = Instant::now());
             set_time(time);
             shell.render_frame(Duration::from_millis(time));
         }
         // These frames can start a new build off the UI thread; if so, draw its result too.
-        if (!was_pending && !background_pending(shell)) || std::time::Instant::now() >= deadline {
+        if (!was_pending && !background_pending(shell)) || Instant::now() >= deadline {
             break;
         }
     }
@@ -1782,6 +1784,7 @@ pub fn capture(
     )?;
     shell.shell.register_default_panels();
     shell.egui_ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = false);
+    shell.shell.state.hover_card_suppressed = true;
     shell.set_scale_factor(factor);
     let mut params = Params::default();
     let name = match theme {

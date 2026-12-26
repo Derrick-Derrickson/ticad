@@ -8,6 +8,7 @@ use std::sync::Arc;
 use ticad_engine::{EngineError, Reply};
 
 pub mod align;
+pub mod analysis;
 pub mod area;
 pub mod array;
 pub mod array_polar;
@@ -53,6 +54,8 @@ pub mod place_arrange;
 pub mod place_pick;
 pub mod place_reannotate;
 pub mod place_region;
+pub mod place_rooms;
+pub mod place_testpoint;
 pub mod plane;
 pub mod plot;
 pub mod history;
@@ -64,6 +67,7 @@ pub mod rules;
 pub mod route;
 pub mod route_bundle;
 pub mod route_bus;
+pub mod route_cleanup;
 pub mod route_pair;
 pub mod route_drag;
 pub mod route_fillet;
@@ -153,6 +157,7 @@ pub(crate) fn build_registry_with_macro(
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
+    analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
     file_history::register(&mut reg).expect("file history command family");
     lib_table::register(&mut reg).expect("library table command family");
@@ -187,6 +192,8 @@ pub(crate) fn build_registry_with_macro(
     place_arrange::register(&mut reg).expect("place_arrange command");
     place_reannotate::register(&mut reg).expect("place_reannotate command");
     place_region::register(&mut reg).expect("place_region command family");
+    place_rooms::register(&mut reg).expect("place_rooms command");
+    place_testpoint::register(&mut reg).expect("place_testpoint command");
     component_text::register(&mut reg).expect("component text command family");
     history::register(&mut reg).expect("history command family");
     object::register(&mut reg).expect("object command family");
@@ -217,6 +224,7 @@ pub(crate) fn build_registry_with_macro(
     route_bus::register(&mut reg).expect("route bus command");
     route_pair::register(&mut reg).expect("route pair command");
     route_drag::register(&mut reg).expect("route drag command");
+    route_cleanup::register(&mut reg).expect("route cleanup command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_fillet::register(&mut reg).expect("route fillet commands");
     route_teardrop::register(&mut reg).expect("route teardrop commands");

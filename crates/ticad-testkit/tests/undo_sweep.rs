@@ -62,6 +62,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_delete", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
+    ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
     ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),
@@ -145,6 +146,7 @@ const CASES: &[Case] = &[
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
     Case { id: "place.reannotate", setup: &["object.add footprint Reference=PR_2", "object.add footprint Reference=PR_1", "edit.move 10,10 items=PR_2", "edit.move 20,10 items=PR_1"], line: "place.reannotate direction=ltr-ttb side=both start=1 scope=all", setup_may_refuse: false },
+    Case { id: "place.rooms_generate", setup: &[], line: "place.rooms_generate by=sheet margin=2mm", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "distribute.vertical", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 12,18 items=AL_B", "edit.move 14,40 items=AL_C"], line: "distribute.vertical mode=gaps items=AL_A,AL_B,AL_C", setup_may_refuse: false },
     Case { id: "component.absorb", setup: &[], line: "component.absorb {R0} {G0}", setup_may_refuse: false },
@@ -161,6 +163,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.move_each", setup: &["object.add footprint Reference=ME_B"], line: "edit.move_each \"+5,+0 +0,+5\" relative=true items=\"{R0} ME_B\"", setup_may_refuse: false },
     Case { id: "edit.rotate", setup: &[], line: "edit.rotate cw items={R0}", setup_may_refuse: false },
     Case { id: "edit.rotate_by", setup: &[], line: "edit.rotate_by 90 about=origin items={R0}", setup_may_refuse: false },
+    Case { id: "edit.test_point", setup: &[], line: "edit.test_point {P0}", setup_may_refuse: false },
     Case { id: "edit.set", setup: &[], line: "edit.set Width +0.1mm items={T0}", setup_may_refuse: false },
     Case { id: "edit.unlock", setup: &["edit.lock {R0}"], line: "edit.unlock {R0}", setup_may_refuse: false },
     Case { id: "file.history_restore", setup: &["board.save", "place.move {R0} x=12.5 y=30 rotation=90"], line: "file.history_restore id=latest", setup_may_refuse: false },
@@ -198,6 +201,7 @@ const CASES: &[Case] = &[
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },
     Case { id: "place.move", setup: &[], line: "place.move {R0} x=12.5 y=30 rotation=90", setup_may_refuse: false },
     Case { id: "place.pick", setup: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: "place.pick UP1 x=25 y=25", setup_may_refuse: false },
+    Case { id: "route.cleanup", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\""], line: "route.cleanup", setup_may_refuse: false },
     Case { id: "route.drag", setup: &[], line: "route.drag {T0} 0.05,0.05 mode=ignore", setup_may_refuse: false },
     Case { id: "route.bundle_edit", setup: &["route.bundle_add bus \"0,0 10,0\" 3 {N0}"], line: "route.bundle_edit bus width=4", setup_may_refuse: true },
     Case { id: "route.bundle_remove", setup: &["route.bundle_add bus \"0,0 10,0\" 3 {N0}"], line: "route.bundle_remove bus", setup_may_refuse: true },
@@ -522,7 +526,9 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// which an undo or a redo may order differently from a fresh read of the saved text, so the items
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
-/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
+/// The ratsnest is compared as the net and length of each line of `unrouted`, without the pads it
+/// joins: equal lengths (a grid of stitching vias) tie in the spanning tree, and the tie is broken
+/// by item order. Every minimum spanning tree over the same clusters has the same nets and lengths.
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -542,7 +548,15 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
+    let mut ratsnest: Vec<String> = e
+        .unrouted(usize::MAX)
+        .unwrap_or_else(|err| panic!("unrouted: {}", err.0))
+        .lines()
+        .map(|line| match (line.split_once("] "), line.rsplit_once(" (")) {
+            (Some((net, _)), Some((_, length))) => format!("{net}] ({length}"),
+            _ => line.to_owned(),
+        })
+        .collect();
     ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();

@@ -1501,3 +1501,40 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+# Clean Up Tracks and Vias dialog (T3.015)
+dialog-cleanup-title = Clean Up Routing
+dialog-cleanup-scope-label = Scope:
+dialog-cleanup-scope-board = Entire Board
+dialog-cleanup-scope-net = Net
+dialog-cleanup-scope-net-class = Net Class
+dialog-cleanup-scope-layer = Layer
+dialog-cleanup-scope-selection = Selection
+dialog-cleanup-target-label = Target:
+dialog-cleanup-opt-single-layer-vias = Single-layer vias
+dialog-cleanup-opt-dangling-tracks = Dangling tracks
+dialog-cleanup-opt-tracks-inside-pads = Tracks inside pads
+dialog-cleanup-opt-duplicates = Duplicate and zero-length segments
+dialog-cleanup-opt-collinear = Merge collinear segments
+dialog-cleanup-opt-shorts = Shorting tracks
+dialog-cleanup-col-item = Item
+dialog-cleanup-col-reason = Reason
+dialog-cleanup-col-net = Net
+dialog-cleanup-col-layer = Layer
+dialog-cleanup-empty = No redundant tracks or vias found.
+dialog-cleanup-action = Clean Up
+dialog-cleanup-close = Close
+dialog-cleanup-count = { $count ->
+    [one] 1 item to clean up
+   *[other] { $count } items to clean up
+}
+dialog-cleanup-computing = Computing preview…
+dialog-cleanup-reason-single-layer-via = Single-layer via
+dialog-cleanup-reason-dangling-track = Dangling track
+dialog-cleanup-reason-track-inside-pad = Track inside pad
+dialog-cleanup-reason-duplicate-segment = Duplicate segment
+dialog-cleanup-reason-zero-length-segment = Zero-length segment
+dialog-cleanup-reason-collinear-merge = Collinear merge
+dialog-cleanup-reason-shorting-nets = Shorting nets
+dialog-cleanup-item-track = Track ({ $x1 }, { $y1 }) -> ({ $x2 }, { $y2 })
+dialog-cleanup-item-via = Via at ({ $x }, { $y })

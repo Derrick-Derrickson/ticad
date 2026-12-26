@@ -171,6 +171,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
                 "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                "lib.from_board" => Params::new().text("target", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }
@@ -598,6 +599,9 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "component.swap" => Params::new().text("items", "U1 U3"),
         "place.arrange" => Params::new().text("target", "outside").text("items", "U1 U3"),
+        "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
+        "edit.test_point" => Params::new().text("target", "U3.1"),
+        "place.rooms_generate" => Params::new().text("by", "sheet"),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));

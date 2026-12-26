@@ -85,6 +85,7 @@ pub mod handle;
 pub mod journal_writer;
 pub mod library_compare;
 pub mod markers;
+pub mod mech;
 pub mod outline;
 pub mod pipeline;
 pub mod place_modes;
@@ -329,7 +330,7 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
     }
 
@@ -790,6 +791,20 @@ impl Engine {
         let reg = ticad_interop::export::ExporterRegistry::with_builtins();
         let report = reg
             .export_file(board, path, Some("altium"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
+    /// Export the open board as a P-CAD ASCII PCB file (`REQ_LIB_174`, `ARCH_IO_008`).
+    pub fn export_pcad(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("pcad"), &options)
             .map_err(|e| EngineError(e.0))?;
         Ok(report.to_text())
     }
