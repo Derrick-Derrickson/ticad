@@ -3820,14 +3820,28 @@ impl Engine {
         self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
+    /// `diff`: the current board against the checkpoint `name` or, when there is no such
+    /// checkpoint, against the board file at `name` (ARCH_IO_009).
     pub fn diff(&self, name: &str) -> R<String> {
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let now_unrouted = self.connectivity()?.ratsnest.len();
         let s = self.s()?;
-        let a = s.checkpoint_board(name).ok_or_else(|| EngineError(format!("no checkpoint '{name}'")))?;
-        Ok(Self::format_board_diff(&format!("'{name}'"), a, &s.board, now_unrouted, &jobs))
+        let label = format!("'{name}'");
+        if let Some(a) = s.checkpoint_board(name) {
+            return Ok(Self::format_board_diff(&label, a, &s.board, now_unrouted, &jobs));
+        }
+        let path = Path::new(name);
+        if !(path.extension().is_some_and(|e| e == "kicad_pcb") && path.is_file()) {
+            return Err(EngineError(format!("no checkpoint '{name}'")));
+        }
+        let (mut a, _) = ticad_model::read::load(path).map_err(|e| EngineError(format!("{name}: {e}")))?;
+        // The open board has its generated tables rebuilt on open; the file gets the same.
+        ticad_model::annot::table_gen::refresh_all(&mut a);
+        Ok(Self::format_board_diff(&label, &a, &s.board, now_unrouted, &jobs))
     }
 
+    /// The `diff` reply, counted from the general comparison, so that a track deleted and
+    /// redrawn identically counts neither as removed nor as added.
     fn format_board_diff(
         label: &str,
         a: &Board,
@@ -3835,23 +3849,19 @@ impl Engine {
         now_unrouted: usize,
         jobs: &Arc<ticad_core::jobs::Jobs>,
     ) -> String {
-        let set = |v: &ticad_model::store::Store<Track>| {
-            v.iter()
-                .map(|t| t.uuid.clone())
-                .collect::<std::collections::HashSet<_>>()
+        use ticad_model::compare::{compare, Change, Section};
+        let d = install_carrying_uuids(jobs, || compare(a, b));
+        let objects = |kind: &'static str, change: Change| {
+            d.entries.iter().filter(move |e| e.section == Section::Object && e.kind == kind && e.change == change)
         };
-        let (ta, tb) = (set(&a.tracks), set(&b.tracks));
-        let moved = a
-            .footprints
-            .iter()
-            .zip(&b.footprints)
-            .filter(|(x, y)| x.pos != y.pos || x.angle != y.angle)
+        let moved = objects("footprint", Change::Changed)
+            .filter(|e| e.props.iter().any(|p| p.name == "Position" || p.name == "Orientation"))
             .count();
         let before_unrouted = install_carrying_uuids(jobs, || ticad_conn::ratsnest(a).len());
         format!(
             "vs {label}: tracks +{} -{}, vias {} -> {}, footprints moved {}, unrouted {} -> {}",
-            tb.difference(&ta).count(),
-            ta.difference(&tb).count(),
+            objects("track", Change::Added).count(),
+            objects("track", Change::Removed).count(),
             a.vias.len(),
             b.vias.len(),
             moved,
