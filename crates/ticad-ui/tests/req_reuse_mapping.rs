@@ -1,5 +1,6 @@
 //! Manual mapping dialog for layout reuse (T3.083, REQ_BRD_169), driven with a stub reuse
-//! command: it matches R1, R2, U1 to the targets and copies their places 20 mm down.
+//! command: it matches R1, R2, U1 to each `;`-separated target set and copies their places
+//! 20 mm down for the first set, 40 mm for the second.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use ticad_edit::params::{ParamSpec, ParamType};
 use ticad_edit::registry::CommandSpec;
 use ticad_edit::view::ViewportSize;
 use ticad_engine::command::{Params, Value};
-use ticad_engine::reuse::{match_circuits, PartialMapping};
+use ticad_engine::reuse::{apply_sets, match_circuits, Mapping, PartialMapping};
 use ticad_engine::{Engine, Reply};
 use ticad_model::units::{mm_f64, Point};
 use ticad_testkit::boards::BoardBuilder;
@@ -20,6 +21,8 @@ use ticad_ui::testkit::UiTestKit;
 const SOURCE: &str = "R1,R2,U1";
 const TARGETS: &str = "R101,R102,R103,U101,J101";
 const FULL_MAP: &str = "R1:R101,R2:R102,U1:U101";
+const SECOND_TARGETS: &str = "R201,R202,U201";
+const SECOND_MAP: &str = "R1:R201,R2:R202,U1:U201";
 
 fn names(list: &str) -> Vec<&str> {
     list.split(',').collect()
@@ -28,22 +31,28 @@ fn names(list: &str) -> Vec<&str> {
 fn replicate(engine: &mut Engine, params: &Params) -> Result<String, String> {
     let board = engine.board().map_err(|e| e.0)?;
     let source = names(params.str("source").unwrap_or_default());
-    let targets = names(params.str("targets").unwrap_or_default());
-    let mut mapping = match_circuits(board, &source, &targets).map_err(|e| e.to_string())?;
-    mapping.apply_text(params.str("map").unwrap_or_default()).map_err(|e| e.to_string())?;
-    if !mapping.is_complete() {
-        let line = PartialMapping::of(&mapping).to_line();
-        return Ok(format!("mapping incomplete; nothing changed\n{line}"));
+    let mut sets = params
+        .str("targets")
+        .unwrap_or_default()
+        .split(';')
+        .map(|targets| match_circuits(board, &source, &names(targets)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    apply_sets(&mut sets, params.str("map").unwrap_or_default()).map_err(|e| e.to_string())?;
+    if !sets.iter().all(Mapping::is_complete) {
+        let lines: Vec<String> = sets.iter().map(|m| PartialMapping::of(m).to_line()).collect();
+        return Ok(format!("mapping incomplete; nothing changed\n{}", lines.join("\n")));
     }
     let footprint = |uuid: &str| board.footprints.iter().find(|f| f.uuid == uuid).expect("footprint");
-    let ops: Vec<Op> = mapping
-        .uuid_pairs()
-        .into_iter()
-        .map(|(s, t)| {
+    let ops: Vec<Op> = sets
+        .iter()
+        .zip(1..)
+        .flat_map(|(mapping, channel)| mapping.uuid_pairs().into_iter().map(move |pair| (pair, channel)))
+        .map(|((s, t), channel)| {
             let (s, t) = (footprint(s), footprint(t));
             Op::PlaceFootprint {
                 reference: t.reference.clone(),
-                pos: Point::new(s.pos.x, s.pos.y + mm_f64(20.0)),
+                pos: Point::new(s.pos.x, s.pos.y + mm_f64(20.0 * f64::from(channel))),
                 angle: s.angle,
             }
         })
@@ -64,8 +73,13 @@ fn engine() -> Engine {
         .soic("U101", 8, 62.0, 24.0)
         .smd2("R103", 74.0, 22.0)
         .header("J101", 2, 86.0, 22.0)
+        .smd2("R201", 42.0, 40.0)
+        .smd2("R202", 50.0, 42.0)
+        .soic("U201", 8, 62.0, 42.0)
         .net("A", &[("R1", "1"), ("R2", "1"), ("U1", "1")])
         .net("B", &[("R1", "2"), ("R2", "2"), ("U1", "2")])
+        .net("A3", &[("R201", "1"), ("R202", "1"), ("U201", "1")])
+        .net("B3", &[("R201", "2"), ("R202", "2"), ("U201", "2")])
         .net("A2", &[("R101", "1"), ("R102", "1"), ("U101", "1")])
         .net("B2", &[("R101", "2"), ("R102", "2"), ("U101", "2")])
         .net("X", &[("R103", "1")])
@@ -147,9 +161,18 @@ fn entry(kit: &UiTestKit, reference: &str) -> egui::Pos2 {
     node.bounds.expect("entry bounds").center()
 }
 
-/// Open the chooser of `source`, showing `from`, and click `to`.
+/// Open the chooser of `source`, showing `from`, and click `to`. With several target sets the
+/// topmost such chooser is the one of the earliest set.
 fn pick(kit: &mut UiTestKit, source: &str, from: &str, to: &str) {
-    kit.click_by_name(&format!("Target for {source}: {from}")).expect("open the chooser");
+    let name = format!("Target for {source}: {from}");
+    let chooser = kit
+        .find_all_by_name(&name)
+        .into_iter()
+        .filter_map(|n| n.bounds)
+        .min_by(|a, b| a.min.y.total_cmp(&b.min.y))
+        .unwrap_or_else(|| panic!("no chooser {name}"));
+    kit.click_pos(chooser.center());
+    kit.settle();
     let at = entry(kit, to);
     kit.click_pos(at);
     kit.settle();
@@ -294,6 +317,44 @@ fn req_brd_169_mapping_parameter_by_tl_gives_same_board() {
     assert_eq!(done.reply.text, "replicated");
     wait_for(&mut by_tl, "the replication", |kit| position(kit, "R101").y == mm_f64(28.0));
     assert!(!by_tl.shell().reuse_mapping.is_open(), "tl gives the mapping; nothing is asked");
+    assert_eq!(saved(&mut by_tl, &scratch.0.join("tl.kicad_pcb")), dialog_board);
+}
+
+// req: REQ_BRD_169
+#[test]
+fn req_brd_169_two_target_sets_complete_the_replication() {
+    let scratch = Scratch::new("two-sets");
+    let targets = format!("{TARGETS};{SECOND_TARGETS}");
+    let full_map = format!("{FULL_MAP};{SECOND_MAP}");
+    let replicated = |kit: &mut UiTestKit| {
+        position(kit, "R101").y == mm_f64(28.0) && position(kit, "R201").y == mm_f64(48.0)
+    };
+
+    let mut by_dialog = kit();
+    let params = Params::new().text("source", SOURCE).text("targets", &targets);
+    by_dialog.shell_mut().state.send_command("test.replicate", params);
+    wait_for(&mut by_dialog, "the mapping rows", |kit| !kit.shell().reuse_mapping.rows().is_empty());
+    let sets: Vec<usize> = by_dialog.shell().reuse_mapping.rows().iter().map(|r| r.set).collect();
+    assert_eq!(sets, [0, 0, 0, 1, 1, 1]);
+    // Once a row of the first set is chosen, its name no longer says "Not mapped".
+    for (source, target) in [("R1", "R101"), ("R1", "R201"), ("R2", "R102"), ("R2", "R202")] {
+        pick(&mut by_dialog, source, "Not mapped", target);
+    }
+    assert_eq!(by_dialog.shell().reuse_mapping.map_param(), full_map);
+    confirm(&mut by_dialog);
+    wait_for(&mut by_dialog, "the replication", replicated);
+    assert!(!by_dialog.shell().reuse_mapping.is_open(), "a complete mapping does not ask again");
+    for (source, target) in [("R1", "R201"), ("R2", "R202"), ("U1", "U201")] {
+        let (s, t) = (position(&by_dialog, source), position(&by_dialog, target));
+        assert_eq!(t, Point::new(s.x, s.y + mm_f64(40.0)), "{target}");
+    }
+    let dialog_board = saved(&mut by_dialog, &scratch.0.join("dialog.kicad_pcb"));
+
+    let mut by_tl = kit();
+    let line = format!("test.replicate source={SOURCE} targets={targets} map={full_map}");
+    let done = ticad_dsl::exec_line(&mut &by_tl.shell().state.handle, &line).expect("tl line");
+    assert_eq!(done.reply.text, "replicated");
+    wait_for(&mut by_tl, "the replication", replicated);
     assert_eq!(saved(&mut by_tl, &scratch.0.join("tl.kicad_pcb")), dialog_board);
 }
 

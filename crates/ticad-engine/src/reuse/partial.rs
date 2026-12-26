@@ -1,7 +1,11 @@
 //! The reply of a reuse command whose mapping is incomplete: one line per target set, which the
 //! GUI's mapping dialog reads and tl and MCP callers answer with `map=` (REQ_BRD_169).
+//!
+//! A reply that has such lines has one for every target set, complete or not: `map=` answers
+//! them by position. Its value is one `R1:R101,...` group per set, in the order of the lines,
+//! with `;` between groups. [`apply_sets`] reads it and [`sets_to_text`] writes it.
 
-use super::Mapping;
+use super::{Mapping, MappingError};
 
 /// The start of a partial-mapping line in a reply.
 const PREFIX: &str = "reuse-mapping ";
@@ -12,7 +16,7 @@ const PREFIX: &str = "reuse-mapping ";
 pub struct PartialMapping {
     pub source: Vec<String>,
     pub candidates: Vec<String>,
-    /// The pairs in the form of the `map=` parameter, `R1:R101,...`.
+    /// The pairs of this set, `R1:R101,...`: its group of the `map=` parameter.
     pub map: String,
 }
 
@@ -44,6 +48,29 @@ impl PartialMapping {
             })
             .collect()
     }
+}
+
+/// The `map=` parameter for the target sets `sets`, in the order of their `reuse-mapping`
+/// lines: `R1:R101,R2:R102;R1:R201,R2:R202`.
+pub fn sets_to_text(sets: &[Mapping]) -> String {
+    let groups: Vec<String> = sets.iter().map(Mapping::to_text).collect();
+    groups.join(";")
+}
+
+/// Gives each of `sets`, in the order of their `reuse-mapping` lines, the pairs of its own
+/// group of `map`, as [`Mapping::apply_text`] does. A set whose group is empty or left out at
+/// the end keeps its pairs. On an error no set changes.
+pub fn apply_sets(sets: &mut [Mapping], map: &str) -> Result<(), MappingError> {
+    let mut next = sets.to_vec();
+    for (i, group) in map.split(';').enumerate() {
+        match next.get_mut(i) {
+            Some(mapping) => mapping.apply_text(group)?,
+            None if group.trim().is_empty() => {}
+            None => return Err(MappingError::NoTargetSet(group.trim().to_owned())),
+        }
+    }
+    sets.clone_from_slice(&next);
+    Ok(())
 }
 
 #[cfg(test)]

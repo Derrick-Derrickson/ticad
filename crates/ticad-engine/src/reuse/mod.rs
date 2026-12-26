@@ -4,4 +4,4 @@ pub mod matching;
 pub mod partial;
 
 pub use matching::{empty_mapping, match_circuits, Conflict, Mapping, MappingError, NetPair};
-pub use partial::PartialMapping;
+pub use partial::{apply_sets, sets_to_text, PartialMapping};

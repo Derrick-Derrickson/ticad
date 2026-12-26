@@ -4,7 +4,8 @@
 //! It serves any reuse command: when a command's reply holds
 //! [`PartialMapping`] lines, the dialog lists each source component beside its target, offers
 //! the compatible candidates for the unmatched ones, and confirming sends the same command
-//! again with the completed `map=` parameter.
+//! again with the completed `map=` parameter, one group of pairs per target set
+//! ([`sets_to_text`]).
 
 use std::path::PathBuf;
 
@@ -13,7 +14,7 @@ use egui::{Align2, RichText, Vec2};
 use ticad_core::jobs::{JobClass, JobHandle};
 use ticad_edit::Registry;
 use ticad_engine::command::{Params, Value};
-use ticad_engine::reuse::{empty_mapping, Conflict, Mapping, PartialMapping};
+use ticad_engine::reuse::{empty_mapping, sets_to_text, Conflict, Mapping, PartialMapping};
 use ticad_model::board::Board;
 
 use crate::a11y;
@@ -334,12 +335,7 @@ impl ReuseMappingDialog {
 
     /// The pairs made so far in the form of the `map=` parameter.
     pub fn map_param(&self) -> String {
-        let pairs: Vec<String> = self
-            .rows
-            .iter()
-            .filter_map(|r| r.target.as_ref().map(|t| format!("{}:{t}", r.source.name)))
-            .collect();
-        pairs.join(",")
+        sets_to_text(&self.mappings)
     }
 
     fn columns(&self) -> impl Iterator<Item = Column> {

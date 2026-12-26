@@ -90,6 +90,8 @@ pub enum MappingError {
     NotACandidate(String),
     /// A source component is named twice in one text.
     Repeated(String),
+    /// A `map=` group beyond the number of target sets.
+    NoTargetSet(String),
 }
 
 impl fmt::Display for MappingError {
@@ -101,6 +103,7 @@ impl fmt::Display for MappingError {
             MappingError::NotInSource(s) => write!(f, "'{s}' is not in the source set"),
             MappingError::NotACandidate(s) => write!(f, "'{s}' is not a target candidate"),
             MappingError::Repeated(s) => write!(f, "'{s}' is mapped twice"),
+            MappingError::NoTargetSet(s) => write!(f, "there is no target set for '{s}'"),
         }
     }
 }
