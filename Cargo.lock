@@ -3947,6 +3947,8 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-conn",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",

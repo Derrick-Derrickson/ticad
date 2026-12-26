@@ -162,6 +162,7 @@ fn req_rul_066_via_differing_from_allowed_style_flagged() {
             footprints: false,
             height: None,
             keep_in: None,
+            stencil: None,
         }),
         pad_connection: ZoneConnection::Thermal,
         island_removal: 1,
