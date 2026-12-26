@@ -498,6 +498,7 @@ git.stage
 git.unstage
 git.commit
 git.log
+route.selected
 # Usage data (T5.011).
 usage.show
 usage.reset_id
