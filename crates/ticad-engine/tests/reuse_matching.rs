@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use ticad_engine::reuse::{match_circuits, Conflict, Mapping, MappingError};
+use ticad_engine::reuse::{apply_sets, match_circuits, sets_to_text, Conflict, Mapping, MappingError};
 use ticad_model::board::Board;
 
 fn multichannel() -> Board {
@@ -277,4 +277,39 @@ fn mapping_is_deterministic() {
     let m = match_circuits(&b, &["R1", "R2"], &["R11", "R12"]).unwrap();
     assert_eq!(pairs(&m), want(&[("R1", "R12"), ("R2", "R11")]));
     assert_eq!(match_circuits(&b, &["R2", "R1"], &["R12", "R11"]).unwrap(), m);
+}
+
+#[test]
+fn map_parameter_gives_each_target_set_its_own_pairs() {
+    // Three channels of two parallel resistors: nothing tells R from R within a channel.
+    let b = board(&[
+        ("R1", "R", "10k", &["/A", "/B"]),
+        ("R2", "R", "10k", &["/A", "/B"]),
+        ("R101", "R", "10k", &["/C", "/D"]),
+        ("R102", "R", "10k", &["/C", "/D"]),
+        ("R201", "R", "10k", &["/E", "/F"]),
+        ("R202", "R", "10k", &["/E", "/F"]),
+    ]);
+    let set = |targets: &[&str]| match_circuits(&b, &["R1", "R2"], targets).unwrap();
+    let mut sets = [set(&["R101", "R102"]), set(&["R201", "R202"])];
+    assert_eq!(sets_to_text(&sets), ";");
+
+    // A group that is empty or left out keeps the set as it is.
+    apply_sets(&mut sets, ";R1:R202").unwrap();
+    assert_eq!(sets_to_text(&sets), ";R1:R202");
+    apply_sets(&mut sets, "R1:R101").unwrap();
+    assert_eq!(sets_to_text(&sets), "R1:R101;R1:R202");
+
+    let full = "R1:R101,R2:R102;R1:R201,R2:R202";
+    apply_sets(&mut sets, full).unwrap();
+    assert!(sets.iter().all(Mapping::is_complete));
+    assert_eq!(sets_to_text(&sets), full);
+
+    // A bad group changes no set, and neither does a group too many.
+    assert_eq!(apply_sets(&mut sets, "R1:R102;R1:R101"), Err(MappingError::NotACandidate("R101".into())));
+    assert_eq!(
+        apply_sets(&mut sets, "R1:R102;R1:R202;R1:R101"),
+        Err(MappingError::NoTargetSet("R1:R101".into()))
+    );
+    assert_eq!(sets_to_text(&sets), full);
 }
