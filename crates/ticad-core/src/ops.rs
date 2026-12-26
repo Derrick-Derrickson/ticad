@@ -1235,6 +1235,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
             Value::Bool(std::mem::replace(&mut b.auto_refill, v))
         }
+        "teardrops.auto_update" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(!std::mem::replace(&mut b.teardrop_update_off, !v))
+        }
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1275,6 +1279,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
             | "rules.tent_vias_front"
             | "rules.tent_vias_back"
             | "zones.auto_refill"
+            | "teardrops.auto_update"
     )
 }
 
