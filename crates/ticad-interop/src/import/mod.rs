@@ -5,6 +5,7 @@
 
 pub mod altium;
 pub mod eagle;
+pub mod easyeda;
 pub mod layermap;
 pub mod netlist;
 pub mod pads;
@@ -105,6 +106,7 @@ impl ImporterRegistry {
         reg.register(Box::new(tiny::TinyImporter));
         reg.register(Box::new(altium::AltiumImporter));
         reg.register(Box::new(eagle::EagleImporter));
+        reg.register(Box::new(easyeda::EasyEdaImporter));
         reg.register(Box::new(pads::PadsImporter));
         reg
     }

@@ -15,7 +15,8 @@ ticad-core = { path = "../ticad-core" }
 quick-xml = "0.41"
 base64 = "0.22"
 flate2 = "1"
+serde_json = "1"
 
 [dev-dependencies]
-serde_json = "1"
 ticad-drc = { path = "../ticad-drc" }
+ticad-platform = { path = "../ticad-platform" }

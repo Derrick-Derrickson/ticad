@@ -1,0 +1,8 @@
+{
+  "board_std.json": {
+    "kicad": {"copper_layers": 4, "footprints": 4, "pads": 7, "tracks": 4, "vias": 2, "zones": 3, "outline": 5, "texts": 1, "nets": 3}
+  },
+  "board_pro.epro": {
+    "kicad": {"copper_layers": 4, "footprints": 4, "pads": 7, "tracks": 4, "vias": 2, "zones": 2, "outline": 4, "texts": 1, "nets": 3}
+  }
+}
