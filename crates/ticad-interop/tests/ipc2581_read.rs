@@ -138,14 +138,22 @@ fn electrical(s: &LayerStack) -> Vec<StackLayer> {
     s.layers.iter().filter(|l| matches!(l.kind, StackKind::Copper | StackKind::Dielectric)).cloned().collect()
 }
 
+/// A missing tool or corpus file fails the test. TICAD_NO_CORPUS=1 makes it a visible skip.
+fn skip_or_fail(why: &str) {
+    assert!(std::env::var_os("TICAD_NO_CORPUS").is_some(), "{why}: provide kicad-cli and the corpus, or set TICAD_NO_CORPUS=1 to skip");
+    eprintln!("skipped: {why}");
+}
+
 // req: REQ_LIB_177
 #[test]
 fn req_lib_177_stack_from_a_kicad_cli_export_matches_the_board() {
     if Command::new("kicad-cli").arg("--version").output().is_err() {
-        eprintln!("skipped: kicad-cli is not installed");
-        return;
+        return skip_or_fail("kicad-cli is not installed");
     }
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb");
+    if !source.is_file() {
+        return skip_or_fail("the corpus board is missing");
+    }
     let dir = Scratch::new("kicad-cli");
     let pcb = dir.0.join("source.kicad_pcb");
     std::fs::write(&pcb, std::fs::read(&source).unwrap()).unwrap();
