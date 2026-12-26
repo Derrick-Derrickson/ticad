@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 7;
+pub const CODEC_VERSION: u16 = 9;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -3670,6 +3670,10 @@ mod tests {
         let mut bytes = encode_ops(&[Op::RemoveTrack { uuid: "a".into() }]).unwrap();
         bytes[4] = 99;
         assert!(decode_ops(&bytes).is_err());
+
+        // Bytes of the layout before padstacks named their library and slot are not misread.
+        bytes[4] = 7;
+        assert_eq!(decode_ops(&bytes).unwrap_err().0, "unsupported ops_codec version 7");
 
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());

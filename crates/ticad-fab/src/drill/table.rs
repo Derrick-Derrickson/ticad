@@ -23,7 +23,9 @@ const DEFAULT_SYMBOLS: &[&str] = &[
 pub enum HoleShape {
     Round,
     Slot,
-    /// A slot with square corners (REQ_LIB_038). Its drill path is that of a slot.
+    /// A slot with square corners (REQ_LIB_038). Its drill path is that of a slot: a round bit
+    /// cannot cut a square corner, so Excellon and Gerber drill files give it round ends, and
+    /// only the drill report names it rectangular.
     RectSlot,
 }
 
