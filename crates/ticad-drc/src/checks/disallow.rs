@@ -12,6 +12,7 @@ use ticad_rules::scope::{Ctx as RuleCtx, Subject};
 use ticad_rules::{Rule, RuleKind, RuleSet, Severity};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
+use crate::variant_filter::alternates;
 use crate::Violation;
 
 const ARC_ERR: f64 = 10_000.0;
@@ -474,7 +475,10 @@ fn check_pads(
             };
 
             for entry in areas {
-                if entry.parent_fp == Some(fi) || !entry.area.forbids.pad {
+                if entry.parent_fp == Some(fi)
+                    || entry.parent_fp.is_some_and(|p| alternates(b, p, fi))
+                    || !entry.area.forbids.pad
+                {
                     continue;
                 }
                 if let Some(l) = first_forbidding_layer(entry, &shape, layers) {

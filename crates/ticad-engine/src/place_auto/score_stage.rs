@@ -27,6 +27,7 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use ticad_core::ops::place_footprint_in_place;
 use ticad_drc::courtyard::{courtyard_shape, shapes_overlap, CourtyardShape, Trial};
+use ticad_drc::variant_filter::alternates;
 use ticad_gpu::{Candidates, ComputeQueue, Dispatch, PlaceBox, PlaceMove, PlaceProblem, SizeClass, Stage, StageError, StageId};
 use ticad_model::board::{Board, PadKind};
 use ticad_model::footprint::Footprint;
@@ -94,6 +95,7 @@ pub struct Scored {
 
 /// A batch of candidate placements of one board, as flat tables. Also the stage input.
 pub struct ScoreBatch<'a> {
+    board: &'a Board,
     footprints: Vec<&'a Footprint>,
     placements: Vec<Placement>,
     problem: PlaceProblem,
@@ -153,7 +155,7 @@ impl<'a> ScoreBatch<'a> {
         let mut base_overlaps = Vec::new();
         for i in 0..footprints.len() {
             for j in i + 1..footprints.len() {
-                if footprints[i].layer == footprints[j].layer && shapes_overlap(&base_shapes[i], &base_shapes[j]) {
+                if footprints[i].layer == footprints[j].layer && shapes_overlap(&base_shapes[i], &base_shapes[j]) && !alternates(board, i, j) {
                     base_overlaps.push((i as u32, j as u32));
                 }
             }
@@ -181,7 +183,7 @@ impl<'a> ScoreBatch<'a> {
             .collect();
         let (moves, moved_shapes): (Vec<_>, Vec<_>) = built.into_iter().unzip();
         problem.candidates = moves;
-        Ok(ScoreBatch { footprints, placements: placements.to_vec(), problem, base_shapes, moved_shapes, base_overlaps })
+        Ok(ScoreBatch { board, footprints, placements: placements.to_vec(), problem, base_shapes, moved_shapes, base_overlaps })
     }
 
     /// Number of candidates.
@@ -278,7 +280,7 @@ impl<'a> ScoreBatch<'a> {
                 let hit = row
                     .pairs
                     .iter()
-                    .filter(|&&(i, j)| self.footprints[i as usize].layer == self.footprints[j as usize].layer && shapes_overlap(shape(i), shape(j)))
+                    .filter(|&&(i, j)| self.footprints[i as usize].layer == self.footprints[j as usize].layer && shapes_overlap(shape(i), shape(j)) && !alternates(self.board, i as usize, j as usize))
                     .count();
                 Scored { candidate: c, wire_nm: row.wire_nm, overlaps: kept + hit }
             })

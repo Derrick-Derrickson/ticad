@@ -106,6 +106,7 @@ impl ScreenCatalogue {
             ("constraints", "Constraints"),
             ("design_status", "Design Status"),
             ("history", "History"),
+            ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
             ("nets", "Nets"),
@@ -130,6 +131,7 @@ impl ScreenCatalogue {
                     "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
+                    "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
@@ -246,6 +248,13 @@ impl ScreenCatalogue {
             title: "Board Setup",
             activate: |s| s.shell.board_setup.open(),
             deactivate: |s| s.shell.board_setup.close(),
+        });
+        entries.push(ScreenEntry {
+            id: "import_board",
+            kind: ScreenKind::Dialog,
+            title: "Import Board",
+            activate: |s| s.shell.import_board.open(&s.shell.state, None, None),
+            deactivate: |s| s.shell.import_board.close(),
         });
         entries.push(ScreenEntry {
             id: "drc_prefill",
@@ -1027,6 +1036,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "shortcuts" => ui!("dialogs/shortcuts.rs", "T5.068"),
         "toolbars" => ui!("dialogs/toolbars.rs", "T5.068"),
         "board_setup" => ui!("dialogs/board_setup.rs", "T5.069"),
+        "import_board" | "import_report" => ui!("dialogs/import_board.rs", "T5.070"),
         "netlist_changes" => ui!("panels/eco_review.rs", "T5.070"),
         "context.canvas.empty" | "context.canvas.pad" | "context.canvas.track"
         | "context.canvas.via" | "context.canvas.zone" | "context.panel"
