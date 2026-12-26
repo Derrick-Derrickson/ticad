@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -229,6 +229,7 @@ const CASES: &[Case] = &[
     Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave", setup_may_refuse: false },
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
+    Case { id: "reuse.replicate_placement", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: "reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
     Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
     Case { id: "mech.release", setup: &["object.set {R0} Mechanical_Owner=true"], line: "mech.release {R0}", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },

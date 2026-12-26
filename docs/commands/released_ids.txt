@@ -511,4 +511,5 @@ padstack.save
 padstack.delete
 padstack.list
 padstack.apply
+reuse.replicate_placement
 mech.release
