@@ -3718,6 +3718,7 @@ version = "0.3.0"
 dependencies = [
  "cc",
  "flate2",
+ "quick-xml",
  "rayon",
  "sha2",
  "ticad-core",

@@ -5,7 +5,7 @@
 //! them the heights of the layer stack.
 //!
 //! Solid models need OpenCASCADE and the `occt` feature; without it the crate has no C++
-//! dependency and the solid-model calls say so.
+//! dependency and the solid-model calls say so. Mesh formats are read natively.
 
 pub mod extrude;
 pub mod mesh;
@@ -13,6 +13,8 @@ pub mod mesh;
 mod occt;
 pub mod scene;
 pub mod solid;
+pub mod vrml;
+pub mod x3d;
 
 pub use extrude::Mesh;
 pub use scene::{Failed, Node, NodeKey, PendingScene3d, Scene3d};
