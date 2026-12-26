@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by hand for these tests after the EDMD 4.0 XSD, with other prefixes than usual. -->
+<f:EDMDDataSet xmlns:f="http://www.prostep.org/ecad-mcad/edmd/4.0/foundation" xmlns:p="http://www.prostep.org/ecad-mcad/edmd/4.0/pdm" xmlns:g="http://www.prostep.org/ecad-mcad/edmd/4.0/geometry.d2" xmlns:q="http://www.prostep.org/ecad-mcad/edmd/4.0/property" xmlns="http://www.prostep.org/ecad-mcad/edmd/4.0/computational" xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
+  <f:Header i:type="f:EDMDHeader">
+    <f:Description><![CDATA[<moved> connector]]></f:Description>
+    <f:CreatorName>someone</f:CreatorName>
+    <f:CreatorCompany>Example</f:CreatorCompany>
+    <f:CreatorSystem>hand written</f:CreatorSystem>
+    <f:PostProcessor>none</f:PostProcessor>
+    <f:PostProcessorVersion>0</f:PostProcessorVersion>
+    <f:CreationDateTime>2026-01-02T03:04:05Z</f:CreationDateTime>
+    <f:GlobalUnitLength>UNIT_MM</f:GlobalUnitLength>
+  </f:Header>
+  <f:Body i:type="f:EDMDDataSetBody">
+    <f:CartesianPoint id="P9" i:type="g:EDMDCartesianPoint">
+      <g:X i:type="q:EDMDLengthProperty"><q:Value>1</q:Value></g:X>
+      <g:Y i:type="q:EDMDLengthProperty"><q:Value>2</q:Value></g:Y>
+    </f:CartesianPoint>
+    <f:Item id="PART-2" GeometryType="COMPONENT" i:type="p:EDMDItem">
+      <p:ItemType>assembly</p:ItemType>
+      <p:Identifier><f:SystemScope>ECADSYSTEM</f:SystemScope><f:Number>PART-A</f:Number><f:Version>1</f:Version><f:Revision>0</f:Revision><f:Sequence>1</f:Sequence></p:Identifier>
+    </f:Item>
+  </f:Body>
+  <f:ProcessInstruction id="PI1" i:type="EDMDProcessInstructionSendChanges">
+    <Actor>ECADSYSTEM</Actor>
+    <Changes i:type="EDMDTransaction">
+      <Change id="CH1">
+        <NewItem><f:SystemScope>ECADSYSTEM</f:SystemScope><f:Number>PART-A</f:Number><f:Version>1</f:Version><f:Revision>0</f:Revision><f:Sequence>1</f:Sequence></NewItem>
+        <PredecessorItem><f:SystemScope>ECADSYSTEM</f:SystemScope><f:Number>PART-A</f:Number><f:Version>1</f:Version><f:Revision>0</f:Revision><f:Sequence>0</f:Sequence></PredecessorItem>
+      </Change>
+      <Change id="CH2">
+        <NewItem><f:SystemScope>ECADSYSTEM</f:SystemScope><f:Number>BOARD-A</f:Number><f:Version>1</f:Version><f:Revision>0</f:Revision><f:Sequence>1</f:Sequence></NewItem>
+        <DeletedInstanceName><f:SystemScope>ECADSYSTEM</f:SystemScope><f:ObjectName>J1</f:ObjectName></DeletedInstanceName>
+      </Change>
+    </Changes>
+  </f:ProcessInstruction>
+</f:EDMDDataSet>
