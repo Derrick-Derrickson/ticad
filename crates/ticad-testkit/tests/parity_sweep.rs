@@ -38,6 +38,8 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
+    Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
@@ -54,6 +56,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.repeat", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
+    Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
@@ -72,6 +75,10 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: None },
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
+    Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
+    Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
+    Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
+    Case { id: "git.unstage", pre: &["git.init", "git.stage ."], line: Some("git.unstage .") },
     Case { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },
     Case { id: "find.next", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
     Case { id: "find.previous", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
@@ -136,6 +143,7 @@ const CASES: &[Case] = &[
     Case { id: "via.structure_define", pre: &["select.set {V0}"], line: Some("via.structure_define HS_VIA") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
+    Case { id: "route.cleanup", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net=GND\""], line: Some("route.cleanup") },
     Case { id: "route.bus", pre: &[], line: Some("route.bus from=R15.1,R16.1 to=RV1.1,RV1.3") },
     Case { id: "route.pair", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)"], line: Some("route.pair R15.1") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
@@ -305,13 +313,37 @@ const CASES: &[Case] = &[
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
+    ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
 ];
+
+/// A stub analysis: `analysis.run` and `analysis.export` need one, and none ships yet.
+struct StubAnalysis;
+
+impl ticad_signal::analysis::Analysis for StubAnalysis {
+    fn id(&self) -> &'static str {
+        "stub"
+    }
+    fn params(&self) -> ticad_signal::analysis::Schema {
+        Vec::new()
+    }
+    fn run(
+        &self,
+        s: &ticad_core::Snapshot,
+        _: &ticad_signal::analysis::Params,
+        _: &ticad_core::jobs::JobCtx,
+    ) -> ticad_signal::analysis::AnalysisResult {
+        use ticad_signal::analysis::{AnalysisResult, Cell, Column, Row};
+        let rows = s.board.nets.iter().skip(1).map(|n| Row { cells: vec![Cell::Text(n.clone())], items: Vec::new() });
+        AnalysisResult { columns: vec![Column::new("net")], rows: rows.collect(), ..AnalysisResult::default() }
+    }
+}
 
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
     r.cursor_click().set_handler(|_| true);
+    r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
     r.prefs()
         .register_schema(|schema| {
             schema
