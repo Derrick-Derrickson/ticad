@@ -151,6 +151,7 @@ const CASES: &[Case] = &[
     Case { id: "padstack.apply", setup: &["padstack.save SWEEP kind=pad size=1.3 height=0.7 mask_margin=0.05"], line: "padstack.apply SWEEP items={R0}", setup_may_refuse: false },
     Case { id: "place.alternate", setup: &[VARIANT, "object.add footprint Reference=ALT_A"], line: "place.alternate ALT_A of={R0}", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
+    Case { id: "place.fiducial", setup: &[], line: "place.fiducial kind=global x=10 y=10", setup_may_refuse: false },
     Case { id: "place.reannotate", setup: &["object.add footprint Reference=PR_2", "object.add footprint Reference=PR_1", "edit.move 10,10 items=PR_2", "edit.move 20,10 items=PR_1"], line: "place.reannotate direction=ltr-ttb side=both start=1 scope=all", setup_may_refuse: false },
     Case { id: "place.rooms_generate", setup: &[], line: "place.rooms_generate by=sheet margin=2mm", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },

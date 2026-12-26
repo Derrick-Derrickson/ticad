@@ -641,6 +641,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
         "edit.test_point" => Params::new().text("target", "U3.1"),
         "place.rooms_generate" => Params::new().text("by", "sheet"),
+        "place.fiducial" => Params::new()
+            .text("kind", "global")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(10_000_000)),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
