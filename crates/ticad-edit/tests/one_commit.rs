@@ -225,6 +225,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("reference", "UP1").text("x", "140").text("y", "60")
         }
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
+        "sim.set_port" | "sim.set_source" | "sim.set_sink" => {
+            let pads = pads_on(e, &t.net);
+            let p = Params::new().text("name", "wf_sim").text("pad", &format!("{}.{}", pads[0].0, pads[0].1));
+            match id {
+                "sim.set_source" => p.with("voltage", ticad_engine::command::Value::Num(5.0)),
+                "sim.set_sink" => p.with("current", ticad_engine::command::Value::Num(0.1)),
+                _ => p,
+            }
+        }
+        "sim.set_model" => Params::new().text("ref", &pads_on(e, &t.net)[0].0).text("file", "models/fake.ibs"),
+        "sim.set_power" => Params::new().text("ref", &pads_on(e, &t.net)[0].0).with("watts", ticad_engine::command::Value::Num(0.5)),
+        "sim.set_current" => Params::new().text("net", &nets_of(e)[0]).with("amps", ticad_engine::command::Value::Num(1.5)),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
         "check.waive" => {
             let nets = nets_of(e);
@@ -435,6 +447,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let r = e.invoke("select.set", Params::new().text("items", "RP_A1 RP_A2"));
             assert!(!r.is_error, "setup select.set: {}", r.text);
             Params::new().text("source", "selection").text("anchor", "RP_A1").text("targets", "RP_B1,RP_B2").text("map", "RP_A1:RP_B1,RP_A2:RP_B2")
+        }
+        "reuse.replicate_routing" => {
+            let twins = ticad_testkit::channel_twins(e.board().unwrap()).expect("two alike footprints");
+            let r = e.invoke("object.add", Params::new().text("kind", "track").text("props", &twins.track));
+            assert!(!r.is_error, "setup object.add: {}", r.text);
+            let r = e.invoke("select.set", Params::new().text("items", &twins.source));
+            assert!(!r.is_error, "setup select.set: {}", r.text);
+            Params::new().text("source", "selection").text("anchor", &twins.source).text("targets", &twins.target)
         }
         "room.move" => {
             let r = e.invoke("area.add", Params::new().text("kind", "room").text("layers", "F.Cu").text("settings", "2,2 8,8 name=RF class=Analog"));
@@ -1184,7 +1204,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["reuse.replicate_placement", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
+    for id in ["reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }
