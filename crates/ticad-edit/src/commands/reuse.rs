@@ -1,9 +1,11 @@
-//! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167) and
-//! `reuse.replicate_routing` (T3.082, REQ_BRD_168, REQ_RTE_094).
+//! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167),
+//! `reuse.replicate_routing` (T3.082, REQ_BRD_168, REQ_RTE_094) and `reuse.copy_pattern`
+//! (T3.084, REQ_BRD_177).
 
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
+use ticad_engine::reuse::pattern::{copy_pattern, PatternRequest};
 use ticad_engine::reuse::replicate::{replicate_placement, ReplicationRequest, ReplicationSource};
 use ticad_engine::reuse::replicate_routing::RoutingRequest;
 
@@ -37,7 +39,52 @@ fn channel_request<'a>(p: &'a Params, selected: &'a [String]) -> ReplicationRequ
     }
 }
 
+/// The components of a list parameter.
+fn names(p: &Params, name: &str) -> Vec<String> {
+    let list = p.str(name).unwrap_or("");
+    list.split(|c: char| c.is_whitespace() || c == ',').filter(|n| !n.is_empty()).map(str::to_owned).collect()
+}
+
+fn register_copy_pattern(r: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("reuse.copy_pattern", "Copy Placement Pattern");
+    s.description = "Give a set of components the relative positions, rotations and sides of a source set with the same footprints, about an anchor component, in one undo step.".into();
+    s.keywords = vec!["reuse".into(), "replicate".into(), "pattern".into(), "placement".into(), "arrange".into()];
+    s.menu = Some("Place/Copy Placement Pattern".into());
+    s.mcp_name = Some("reuse_copy_pattern".into());
+    s.example = Some("reuse.copy_pattern U1,R1 U2,R2 U1".into());
+    s.params = vec![
+        ParamSpec::required("source", ParamType::TextList).doc("Components whose placement is the pattern, e.g. U1,R1,C1."),
+        ParamSpec::required("target", ParamType::TextList)
+            .doc("Components that take it: the same footprints, paired by footprint and connectivity."),
+        ParamSpec::required("anchor", ParamType::Text)
+            .doc("Component of the source; its partner in the target stays where it is."),
+        ParamSpec::optional("map", ParamType::Text, Value::Text(String::new()))
+            .doc("Pairs chosen by hand, R1:R101,..., for parts that footprint and connectivity do not tell apart."),
+    ];
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let (source, target) = (names(p, "source"), names(p, "target"));
+                let request = PatternRequest {
+                    source: &source,
+                    target: &target,
+                    anchor: p.str("anchor").unwrap_or(""),
+                    map: p.str("map").unwrap_or(""),
+                };
+                let outcome = copy_pattern(&*e.snapshot()?, &request)?;
+                if !outcome.ops.is_empty() {
+                    e.apply(outcome.ops)?;
+                }
+                Ok(outcome.text)
+            })();
+            reply(res)
+        }),
+    )
+}
+
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    register_copy_pattern(r)?;
     let selection = r.selection();
     let mut s = CommandSpec::new("reuse.replicate_placement", "Replicate Placement");
     s.description = "Copy the component placement of a reference channel to each matching channel about an anchor component in one undo step.".into();

@@ -248,8 +248,9 @@ impl Mapping {
     /// Grows the mapping from the pairs made so far. A round pairs every component whose one
     /// consistent candidate is consistent with no other component, unless two such pairs
     /// contradict each other. Footprint and connectivity decide; equal values are asked only when
-    /// they leave nothing to pair.
-    fn match_connectivity(&mut self) {
+    /// they leave nothing to pair. It reads no hierarchy data, so it is also the matching of a
+    /// placement pattern copy.
+    pub(super) fn match_connectivity(&mut self) {
         loop {
             let mut new = self.forced_pairs(false);
             if new.is_empty() {
