@@ -10,7 +10,7 @@ use ticad_model::{
 
 use super::layermap::{auto_map, ForeignLayer, LayerFunction};
 use super::report::ImportReport;
-use super::{ImportError, ImportOptions, Importer};
+use super::{ImportError, ImportOptions, Importer, LayerPreview};
 
 const MAGIC: &str = "#!ticad-test-board";
 
@@ -38,6 +38,65 @@ impl Importer for TinyImporter {
         let file_label = path.display().to_string();
         import_tiny_str(&text, Some(&file_label), options)
     }
+
+    fn layers(&self, path: &Path) -> Result<Vec<LayerPreview>, ImportError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
+        let trimmed = text.trim_start_matches('\u{feff}');
+        let declared = declared_layers(trimmed);
+        let matched = auto_map(&declared);
+        let mut layers: Vec<LayerPreview> = Vec::new();
+        for fl in &declared {
+            if layers.iter().all(|l| l.name != fl.name) {
+                layers.push(LayerPreview {
+                    name: fl.name.clone(),
+                    matched: matched.resolve(&fl.name),
+                    objects: 0,
+                });
+            }
+        }
+        for line in trimmed.lines() {
+            let mut parts = line.split_whitespace();
+            if parts.next() != Some("track") {
+                continue;
+            }
+            let Some(name) = parts.next() else { continue };
+            match layers.iter_mut().find(|l| l.name == name) {
+                Some(l) => l.objects += 1,
+                // A track may name a native layer without a `layer` line.
+                None => layers.push(LayerPreview {
+                    name: name.to_owned(),
+                    matched: LayerId::from_name(name),
+                    objects: 1,
+                }),
+            }
+        }
+        Ok(layers)
+    }
+}
+
+/// The layers named by the file's `layer` lines.
+fn declared_layers(text: &str) -> Vec<ForeignLayer> {
+    let mut foreign_layers = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some("layer")
+            && let Some(name) = parts.next()
+        {
+            let mut fl = ForeignLayer::new(name);
+            if let Some(func_str) = parts.next()
+                && let Some(func) = parse_layer_function(func_str)
+            {
+                fl = fl.with_function(func);
+            }
+            foreign_layers.push(fl);
+        }
+    }
+    foreign_layers
 }
 
 /// Parse a tiny test board from text.
@@ -59,25 +118,7 @@ pub fn import_tiny_str(
     }
 
     // First pass: collect foreign layers so auto_map can resolve them.
-    let mut foreign_layers = Vec::new();
-    for raw in trimmed.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        if parts.next() == Some("layer")
-            && let Some(name) = parts.next()
-        {
-            let mut fl = ForeignLayer::new(name);
-            if let Some(func_str) = parts.next()
-                && let Some(func) = parse_layer_function(func_str)
-            {
-                fl = fl.with_function(func);
-            }
-            foreign_layers.push(fl);
-        }
-    }
+    let foreign_layers = declared_layers(trimmed);
 
     let mut resolved_map = if options.auto_map_unlisted {
         auto_map(&foreign_layers)
@@ -167,10 +208,10 @@ pub fn import_tiny_str(
                     )));
                 }
                 let layer_name = toks[1];
-                let Some(layer) = resolved_map
-                    .resolve(layer_name)
-                    .or_else(|| LayerId::from_name(layer_name))
-                else {
+                let Some(layer) = resolved_map.resolve(layer_name).or_else(|| {
+                    LayerId::from_name(layer_name)
+                        .filter(|_| !resolved_map.is_dropped(layer_name))
+                }) else {
                     report.drop_object(
                         format!("track:{layer_name}"),
                         loc(line_no, &format!("track/{layer_name}")),
