@@ -36,9 +36,11 @@ pub mod file_history;
 pub mod find_text;
 pub mod findings;
 pub mod flip;
+pub mod git;
 mod global_edit;
 pub mod group;
 pub mod import;
+pub mod job;
 pub mod layer_content;
 pub mod layers;
 pub mod lib_ops;
@@ -74,6 +76,7 @@ pub mod route_fillet;
 pub mod route_layers;
 pub mod route_mode;
 pub mod route_optimise;
+pub mod route_scope;
 pub mod route_sizes;
 pub mod route_teardrop;
 pub mod route_unroute;
@@ -164,6 +167,7 @@ pub(crate) fn build_registry_with_macro(
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
+    git::register(&mut reg).expect("git command family");
     corner::register(&mut reg).expect("outline corner command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
@@ -212,6 +216,7 @@ pub(crate) fn build_registry_with_macro(
     check::register_with_plugins(&mut reg, Arc::clone(plugins)).expect("check command family");
     fab_preset::register_with_plugins(&mut reg, Arc::clone(plugins))
         .expect("fab preset command family");
+    job::register(&mut reg, Arc::clone(plugins)).expect("output job command family");
     check_config::register(&mut reg).expect("check config command family");
     check_report::register(&mut reg).expect("check report command family");
     waiver::register(&mut reg).expect("waiver command family");
@@ -226,6 +231,7 @@ pub(crate) fn build_registry_with_macro(
     route_drag::register(&mut reg).expect("route drag command");
     route_cleanup::register(&mut reg).expect("route cleanup command");
     route_optimise::register(&mut reg).expect("route optimise command");
+    route_scope::register(&mut reg).expect("route scope commands");
     route_fillet::register(&mut reg).expect("route fillet commands");
     route_teardrop::register(&mut reg).expect("route teardrop commands");
     route_unroute::register(&mut reg).expect("route unroute command");
