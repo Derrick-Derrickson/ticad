@@ -54,6 +54,7 @@ const CASES: &[Case] = &[
     Case { id: "edit.repeat", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
+    Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
     Case { id: "padstack.apply", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.apply V04 items={V0}") },
