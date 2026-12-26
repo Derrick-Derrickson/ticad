@@ -480,6 +480,7 @@ fn req_rul_101_widened_dependencies_mark_zone_out_of_date() {
             footprints: false,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
         pad_connection: ZoneConnection::Thermal,
         island_removal: 1,
