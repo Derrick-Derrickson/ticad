@@ -610,8 +610,7 @@ fn rip_and_route(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptio
 fn rip_and_route_at(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, o: &FinishOptions, targets: &Targets, rules: &[StoredRule], cost: f64, depth: usize, protected: &HashSet<String>, deadline: Instant) -> Result<(Board, String), String> {
     let before = unrouted(b);
     let may_rip = |it: &CopperItem| rippable(it, b, e.net, protected) && (o.rip_outside || targets.holds_net(it.net));
-    let filter = |it: &CopperItem| may_rip(it);
-    let ripup = RipUp { rippable: &filter, cost };
+    let ripup = RipUp { rippable: &may_rip, cost };
     let ao = auto_opts_for(o, b, rules, e.net);
     // Plan through rippable items.
     let mut planned = None;
