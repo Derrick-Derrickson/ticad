@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.6.2">
+<drawing>
+<settings><setting alwaysvectorfont="no"/></settings>
+<grid distance="0.1" unitdist="inch" unit="inch"/>
+<layers>
+<layer number="1" name="Top" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="2" name="Route2" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="15" name="Route15" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="19" name="Unrouted" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="29" name="tStop" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="30" name="bStop" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="31" name="tCream" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="32" name="bCream" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="39" name="tKeepout" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="41" name="tRestrict" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="42" name="bRestrict" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="43" name="vRestrict" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="47" name="Measures" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="48" name="Document" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="52" name="bDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="100" name="Muster" color="7" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="50" y2="0" width="0.1" layer="20"/>
+<wire x1="50" y1="0" x2="50" y2="28" width="0.1" layer="20"/>
+<wire x1="50" y1="28" x2="48" y2="30" width="0.1" layer="20" curve="90"/>
+<wire x1="48" y1="30" x2="0" y2="30" width="0.1" layer="20"/>
+<wire x1="0" y1="30" x2="0" y2="0" width="0.1" layer="20"/>
+<hole x="3" y="3" drill="3.2"/>
+<hole x="47" y="3" drill="3.2"/>
+<text x="10" y="27" size="1.5" layer="21" ratio="12">SAMPLE A</text>
+<text x="30" y="2" size="1.5" layer="22" rot="MR0">BOTTOM</text>
+<rectangle x1="20" y1="24" x2="24" y2="26" layer="21"/>
+<circle x="40" y="24" radius="1.5" width="0.2" layer="51"/>
+<dimension x1="0" y1="0" x2="50" y2="0" x3="25" y3="-3" layer="47"/>
+<text x="1" y="1" size="1" layer="100">user layer note</text>
+</plain>
+<libraries>
+<library name="rcl"><packages>
+<package name="R0805">
+<description>&lt;b&gt;Chip resistor&lt;/b&gt; 0805</description>
+<wire x1="-0.4" y1="0.62" x2="0.4" y2="0.62" width="0.1524" layer="21"/>
+<wire x1="-0.4" y1="-0.62" x2="0.4" y2="-0.62" width="0.1524" layer="51"/>
+<smd name="1" x="-0.95" y="0" dx="1" dy="1.3" layer="1"/>
+<smd name="2" x="0.95" y="0" dx="1" dy="1.3" layer="1"/>
+<text x="-1.5" y="1" size="1" layer="25">&gt;NAME</text>
+<text x="-1.5" y="-2" size="1" layer="27">&gt;VALUE</text>
+</package>
+</packages></library>
+<library name="con"><packages>
+<package name="HDR3">
+<pad name="1" x="-2.54" y="0" drill="1.016" diameter="1.8796" shape="square"/>
+<pad name="2" x="0" y="0" drill="1.016"/>
+<pad name="3" x="2.54" y="0" drill="1.016" diameter="1.8796"/>
+<hole x="0" y="3" drill="2.2"/>
+<text x="-3" y="1.5" size="1.27" layer="25">&gt;NAME</text>
+</package>
+</packages></library>
+</libraries>
+<attributes/>
+<variantdefs/>
+<classes>
+<class number="0" name="default" width="0.3" drill="0"></class>
+<class number="1" name="power" width="0.6" drill="0.5"><clearance class="0" value="0.3"/></class>
+</classes>
+<designrules name="sample">
+<description language="en">Sample rules</description>
+<param name="layerSetup" value="(1*16)"/>
+<param name="mtCopper" value="0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm"/>
+<param name="mtIsolate" value="1.5mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm 0.15mm 0.2mm"/>
+<param name="mdWireWire" value="8mil"/>
+<param name="mdWirePad" value="8mil"/>
+<param name="mdWireVia" value="8mil"/>
+<param name="mdPadPad" value="10mil"/>
+<param name="mdPadVia" value="8mil"/>
+<param name="mdViaVia" value="8mil"/>
+<param name="mdSmdPad" value="8mil"/>
+<param name="mdSmdVia" value="8mil"/>
+<param name="mdSmdSmd" value="6mil"/>
+<param name="mdCopperDimension" value="40mil"/>
+<param name="mdDrill" value="8mil"/>
+<param name="msWidth" value="6mil"/>
+<param name="msDrill" value="0.35mm"/>
+<param name="rvPadTop" value="0.25"/>
+<param name="rlMinPadTop" value="10mil"/>
+<param name="rlMaxPadTop" value="20mil"/>
+<param name="rvViaOuter" value="0.25"/>
+<param name="rlMinViaOuter" value="8mil"/>
+<param name="rlMaxViaOuter" value="20mil"/>
+<param name="mlMinStopFrame" value="4mil"/>
+<param name="mlMaxStopFrame" value="4mil"/>
+<param name="mlMinCreamFrame" value="0mil"/>
+<param name="mlMaxCreamFrame" value="0mil"/>
+<param name="slThermalIsolate" value="10mil"/>
+<param name="psElongationLong" value="100"/>
+<param name="srRoundness" value="0"/>
+</designrules>
+<autorouter><pass name="Default"><param name="RoutingGrid" value="50mil"/></pass></autorouter>
+<elements>
+<element name="R1" library="rcl" package="R0805" value="10k" x="10" y="10"/>
+<element name="R2" library="rcl" package="R0805" value="4k7" x="20" y="10" rot="R90">
+<attribute name="MPN" value="RC0805-4K7" x="20" y="10" size="1.27" layer="27" display="off"/>
+</element>
+<element name="R3" library="rcl" package="R0805" value="100" x="30" y="10" rot="MR90" populate="no"/>
+<element name="J1" library="con" package="HDR3" value="CONN" x="40" y="15" smashed="yes" locked="yes">
+<attribute name="NAME" x="37" y="19" size="1.778" layer="25" ratio="10"/>
+</element>
+</elements>
+<signals>
+<signal name="GND">
+<contactref element="R1" pad="1"/>
+<contactref element="J1" pad="1"/>
+<contactref element="R3" pad="1"/>
+<wire x1="9.05" y1="10" x2="9.05" y2="14" width="0.4" layer="1"/>
+<via x="9.05" y="14" extent="1-16" drill="0.4"/>
+<wire x1="9.05" y1="14" x2="30" y2="14" width="0.4" layer="16"/>
+<polygon width="0.2" layer="16" isolate="0.4" rank="2" thermals="no">
+<vertex x="1" y="1"/><vertex x="49" y="1"/><vertex x="49" y="29"/><vertex x="1" y="29"/>
+</polygon>
+</signal>
+<signal name="VCC" class="1">
+<contactref element="J1" pad="2"/>
+<contactref element="R2" pad="2"/>
+<wire x1="40" y1="15" x2="30" y2="20" width="0.6" layer="1"/>
+<wire x1="30" y1="20" x2="20" y2="10.95" width="0.6" layer="1" curve="45"/>
+<via x="30" y="20" extent="1-16" drill="0.5" diameter="1.2" shape="octagon"/>
+<wire x1="30" y1="20" x2="31" y2="20" width="0.6" layer="16"/>
+</signal>
+<signal name="SIG">
+<contactref element="R1" pad="2"/>
+<contactref element="R2" pad="1"/>
+<contactref element="R9" pad="1"/>
+<wire x1="10.95" y1="10" x2="20" y2="9.05" width="0.25" layer="1"/>
+<wire x1="10.95" y1="10" x2="20" y2="9.05" width="0" layer="19" extent="1-1"/>
+</signal>
+<signal name="EMPTY"/>
+</signals>
+<errors><approved hash="1,1"/></errors>
+</board>
+</drawing>
+</eagle>
