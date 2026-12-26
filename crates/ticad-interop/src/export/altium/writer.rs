@@ -14,7 +14,7 @@ use crate::import::altium::keepout::{keepout_prim_for_zone, KeepoutPrim, RESTRIC
 use crate::import::altium::unions::union_indices;
 use crate::import::altium::{ALTIUM_REGION_GRAPHIC_PREFIX, ALTIUM_VIA_MASK};
 use std::collections::HashMap;
-use std::path::Path;
+use ticad_fab::framework::OutputFile;
 use ticad_model::pad::resolve_mask_paste;
 use ticad_model::stack::StackKind;
 use ticad_model::{
@@ -34,22 +34,18 @@ impl Exporter for AltiumExporter {
         "Altium Designer ASCII PcbDoc"
     }
 
-    fn export(
+    fn extension(&self) -> &'static str {
+        "PcbDoc"
+    }
+
+    fn files(
         &self,
         board: &Board,
-        path: &Path,
+        name: &str,
         options: &ExportOptions,
-    ) -> Result<ExportReport, ExportError> {
-        let (bytes, mut report) = write_pcbdoc_ascii(board, options)?;
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| ExportError(format!("{}: {e}", parent.display())))?;
-        }
-        std::fs::write(path, &bytes).map_err(|e| ExportError(format!("{}: {e}", path.display())))?;
-        report = report.with_target(path.display().to_string());
-        Ok(report)
+    ) -> Result<(Vec<OutputFile>, ExportReport), ExportError> {
+        let (bytes, report) = write_pcbdoc_ascii(board, options)?;
+        Ok((vec![OutputFile { name: format!("{name}.PcbDoc"), bytes }], report))
     }
 }
 
