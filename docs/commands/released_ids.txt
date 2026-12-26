@@ -498,6 +498,7 @@ git.stage
 git.unstage
 git.commit
 git.log
+route.selected
 panel.add_instance
 panel.array
 panel.new
