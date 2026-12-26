@@ -255,6 +255,13 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
+        // The parent of a bare file name is the empty path, which means the working directory
+        // but cannot be opened.
+        let dir = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
         std::fs::File::open(dir)?.sync_all()
     }
     #[cfg(not(unix))]
@@ -374,6 +381,12 @@ mod tests {
         assert_eq!(parse_cpu_max("50000 100000"), Some(1));
         assert_eq!(parse_cpu_max("100000 0"), None);
         assert_eq!(parse_cpu_max(""), None);
+    }
+
+    #[test]
+    fn sync_dir_accepts_the_parent_of_a_bare_file_name() {
+        let parent = std::path::Path::new("board.kicad_pcb").parent().expect("parent");
+        sync_dir(parent).expect("sync the working directory");
     }
 
     #[test]
