@@ -1150,6 +1150,13 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.custom_rules, text))
         }
+        // The project revision and its history (`.kicad_pro`), as JSON text.
+        "project.revision" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            let json = serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
+            let next = ticad_model::RevisionInfo::from_json(&json);
+            Value::Str(std::mem::replace(&mut b.project_revision, next).to_json().to_string())
+        }
         // The named rule sets and their assignments, as JSON text, replaced as a whole.
         "rules.sets" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
@@ -1159,6 +1166,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "drc.config" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.drc_config, text))
+        }
+        // Simulation setup records (ARCH_SIG_005), as JSON text, replaced as a whole.
+        "sim.setup" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.sim_setup, text))
         }
         // Per-violation-type severities (REQ_RUL_014), as JSON text (`{kind: "error"|"warning"|"ignore"}`).
         "rules.severities" => {
@@ -1236,6 +1248,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
             Value::Bool(std::mem::replace(&mut b.auto_refill, v))
         }
+        "teardrops.auto_update" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(!std::mem::replace(&mut b.teardrop_update_off, !v))
+        }
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1267,6 +1283,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
     matches!(
         path,
         "sheet.size"
+            | "sim.setup"
             | "board.extents"
             | "rules.pad_to_mask"
             | "rules.min_mask_web"
@@ -1276,6 +1293,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
             | "rules.tent_vias_front"
             | "rules.tent_vias_back"
             | "zones.auto_refill"
+            | "teardrops.auto_update"
     )
 }
 
