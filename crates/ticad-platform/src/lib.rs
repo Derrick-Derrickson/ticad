@@ -14,6 +14,10 @@ fn home() -> Option<PathBuf> {
     env_dir("HOME").or_else(|| env_dir("USERPROFILE"))
 }
 
+/// Names of the operating system and CPU architecture this build targets, for reports.
+pub const OS: &str = std::env::consts::OS;
+pub const ARCH: &str = std::env::consts::ARCH;
+
 /// Per-user configuration directory of the platform (not specific to ticad).
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {

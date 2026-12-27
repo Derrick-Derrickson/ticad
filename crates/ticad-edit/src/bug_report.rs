@@ -158,8 +158,8 @@ fn version_block(help: &HelpHandle, plugins: &PluginState) -> String {
         built_with(option_env!("TICAD_BUILD_COMMIT")),
         built_with(option_env!("TICAD_BUILD_DATE")),
         os.name,
-        std::env::consts::OS,
-        std::env::consts::ARCH,
+        ticad_platform::OS,
+        ticad_platform::ARCH,
         scrub(&os.kernel, &private),
         plugin_lines(plugins, &private),
     )
