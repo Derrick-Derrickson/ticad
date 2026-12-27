@@ -21,7 +21,6 @@ fn filter(e: &Engine, p: &Params) -> Reply {
     };
     let (resolver, table_problems) = Resolver::for_board(e.board_path().as_deref());
     let (mut libs, mut problems) = sources(&resolver);
-    problems.splice(0..0, table_problems.iter().map(ToString::to_string));
     if let Some(nick) = p.str("library").map(str::trim).filter(|s| !s.is_empty()) {
         libs.retain(|l| l.nickname == nick);
         if libs.is_empty() {
@@ -31,7 +30,10 @@ fn filter(e: &Engine, p: &Params) -> Reply {
             };
             return Reply::error(format!("no readable library `{nick}` in the library tables: {why}"));
         }
+        // Those are the other entries' problems: the one asked for resolved.
+        problems.clear();
     }
+    problems.splice(0..0, table_problems.iter().map(ToString::to_string));
     let mut lines = Vec::new();
     let mut found = 0usize;
     problems.extend(scan(&libs, 256, |batch| {

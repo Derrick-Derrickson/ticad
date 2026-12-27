@@ -25,6 +25,15 @@ fn lib_filter_command_lists_matching_parts() {
     let dir = TempDir(std::env::temp_dir().join(format!("ticad-lib-filter-cmd-{}", std::process::id())));
     let lib = dir.0.join("caps.pretty");
     std::fs::create_dir_all(&lib).unwrap();
+    // Keep this machine's global library table out: CI's KiCad writes one.
+    let config = dir.0.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    // SAFETY: this binary has one test, so no other thread reads the environment.
+    unsafe {
+        for name in ["XDG_CONFIG_HOME", "HOME", "APPDATA"] {
+            std::env::set_var(name, &config);
+        }
+    }
     for (name, value) in [("C1", "10nF"), ("C2", "100nF"), ("C3", "1uF")] {
         let src = format!("(footprint \"{name}\" (layer \"F.Cu\") (property \"Capacitance\" \"{value}\" (at 0 0 0) (layer \"F.Fab\")))\n");
         std::fs::write(lib.join(format!("{name}.kicad_mod")), src).unwrap();
@@ -33,7 +42,7 @@ fn lib_filter_command_lists_matching_parts() {
     std::fs::write(&board, "(kicad_pcb (version 20241229) (generator \"test\"))\n").unwrap();
     std::fs::write(
         dir.0.join("fp-lib-table"),
-        "(fp_lib_table (lib (name \"T4033Caps\") (type \"KiCad\") (uri \"${KIPRJMOD}/caps.pretty\") (options \"\") (descr \"\")))\n",
+        "(fp_lib_table (lib (name \"T4033Caps\") (type \"KiCad\") (uri \"${KIPRJMOD}/caps.pretty\") (options \"\") (descr \"\")) (lib (name \"T4033Gone\") (type \"KiCad\") (uri \"${T4033_UNDEFINED}/gone.pretty\") (options \"\") (descr \"\")))\n",
     )
     .unwrap();
     let mut e = Engine::new();
