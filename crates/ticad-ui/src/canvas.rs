@@ -409,7 +409,8 @@ pub(crate) fn canvas_ui(
             .cursor_readout
             .set_canvas_scale(state.scale.effective_canvas_scale());
         let now = std::time::Instant::now();
-        let hover_settings = state.hover_settings.get();
+        let mut hover_settings = state.hover_settings.get();
+        hover_settings.card_enabled &= !state.hover_card_suppressed;
         let pointer_on_canvas = ui.rect_contains_pointer(rect) && !pan_drag_active;
         let pointer_board = if pointer_on_canvas {
             state.editor.cursor().map(|c| c.raw)
@@ -452,6 +453,7 @@ pub(crate) fn canvas_ui(
         );
         let mut assembled = state.overlays.assemble(snap, &state.editor, v);
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
+        pick_menu::outline_footprints(&snap.board, &state.reuse_highlight, &mut assembled);
         if !assembled.is_empty() {
             let painter = ui.painter().with_clip_rect(rect);
             paint_overlay_list(

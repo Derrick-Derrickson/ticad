@@ -581,6 +581,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::swap_log::changed(orig_board, b) {
         let _ = ticad_model::swap_log::write(b, &mut root);
     }
+    if ticad_model::sim_setup::changed(orig_board, b) {
+        let _ = ticad_model::sim_setup::write(b, &mut root);
+    }
     if ticad_model::waivers::changed(orig_board, b) {
         let _ = ticad_model::waivers::write(b, &mut root);
     }
@@ -1031,12 +1034,12 @@ fn layer_names(set: LayerSet, copper: LayerSet) -> Vec<Sexpr> {
 
 const ZONE_TAIL: [&str; 2] = ["polygon", "filled_polygon"];
 
-/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area or
-/// a room with no flags still needs the node, or KiCad would fill it as copper. The keep-in and
+/// The keepout node a zone is written with: its flags, or none for a copper zone. A height area,
+/// step-stencil zone or room with no flags still needs the node, or KiCad would fill it as copper. The keep-in and
 /// height marks themselves are stored on the board (see `ticad_model::area`).
 fn zone_flags(k: Option<&Keepout>, room: bool) -> Option<Keepout> {
-    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some() || room)
-        .map(|k| Keepout { keep_in: None, height: None, ..k.clone() })
+    k.filter(|k| k.tracks || k.vias || k.pads || k.copperpour || k.footprints || k.height.is_some() || k.stencil.is_some() || room)
+        .map(|k| Keepout { keep_in: None, height: None, stencil: None, ..k.clone() })
 }
 
 /// The zone node for `z`. With `loaded` (the node and the zone it was read as) only what changed
@@ -1859,6 +1862,8 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         a.padstack.extra != c.padstack.extra
             || a.padstack.protection != c.padstack.protection
             || a.padstack.test_point != c.padstack.test_point
+            || a.padstack.library != c.padstack.library
+            || a.padstack.slot != c.padstack.slot
             || a.fab_property != c.fab_property
     }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);

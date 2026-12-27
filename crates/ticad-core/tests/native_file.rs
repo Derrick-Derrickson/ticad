@@ -429,6 +429,7 @@ fn build_fixture(dir: &TempDir) -> PathBuf {
             footprints: true,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
         outline: vec![vec![
             Point::mm(20.0, 2.0),

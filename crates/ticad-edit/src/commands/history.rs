@@ -144,7 +144,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ),
         (
             {
-                let mut s = spec("checkpoint.diff", "Diff Against Checkpoint", "Compare the current board against a checkpoint.", &["diff"], "diff", "diff", true);
+                let mut s = spec("checkpoint.diff", "Diff Against Checkpoint", "Compare the current board against a checkpoint, or against a board file when the name is a .kicad_pcb path.", &["diff"], "diff", "diff", true);
                 s.menu = Some("Edit/Checkpoint/Diff".into());
                 s.example = Some("diff before_swap".into());
                 s

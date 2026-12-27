@@ -7,10 +7,10 @@ use std::sync::{Mutex, MutexGuard};
 
 use ticad_ui::i18n::set_locale;
 use ticad_ui::testkit::catalogue::{
-    capture, is_plugin_screen, missing_screens, registry_shell, screens, screens_csv, Screen,
-    ScreenKind, SCALES, THEMES,
+    capture, capture_paced, is_plugin_screen, missing_screens, pump_idle, registry_shell, screens,
+    screens_csv, Screen, ScreenKind, SCALES, THEMES,
 };
-use ticad_ui::testkit::Screenshot;
+use ticad_ui::testkit::{compare_screenshots, CompareTolerance, Screenshot};
 use ticad_ui::tokens::ThemeMode;
 use ticad_ui::panels::Panel;
 
@@ -95,6 +95,28 @@ fn file_name(screen: &Screen, theme: ThemeMode, scale: u32) -> String {
     format!("{}_{theme}_{scale}.png", screen.id)
 }
 
+/// How many pixels two screenshots differ in and the box round them, for a failure that only a
+/// CI log records.
+fn difference(a: &Screenshot, b: &Screenshot) -> String {
+    let result = compare_screenshots(a, b, &CompareTolerance::strict());
+    if let Some((a, b)) = result.size_mismatch {
+        return format!("sizes {a:?} and {b:?}");
+    }
+    let (mut min, mut max) = ([u32::MAX; 2], [0; 2]);
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                min = [min[0].min(x), min[1].min(y)];
+                max = [max[0].max(x), max[1].max(y)];
+            }
+        }
+    }
+    format!(
+        "{} pixels from {min:?} to {max:?}, channels by up to {}",
+        result.differing_pixels, result.max_channel_delta
+    )
+}
+
 /// The screens to capture: all of them, or those whose ID contains `TICAD_SHOTS_FILTER`.
 fn selected_screens() -> Vec<Screen> {
     let shell = registry_shell().expect("headless shell starts on lavapipe");
@@ -139,6 +161,18 @@ fn catalogue_covers_every_registered_panel_dialog_and_tool() {
     let all = screens(&shell);
     assert!(all.iter().all(|s| !is_plugin_screen(&s.id)));
     assert_eq!(missing_screens(&shell, &all), vec!["unlisted".to_owned()]);
+}
+
+// Infrastructure test, no requirement (T5.018: a screen's background work may be slow).
+#[test]
+fn pump_idle_waits_for_slow_background_work() {
+    let _guard = lock();
+    let mut shell = registry_shell().expect("headless shell starts on lavapipe");
+    // Stands for an engine answer that arrives late, as on a loaded CI runner.
+    let start = std::time::Instant::now();
+    let answered = |_: &_| start.elapsed() >= std::time::Duration::from_secs(3);
+    pump_idle(&mut shell, answered);
+    assert!(answered(&shell), "pump_idle gave up after {:?}", start.elapsed());
 }
 
 // Infrastructure test, no requirement (T5.018: screens.csv matches the running application).
@@ -198,7 +232,11 @@ fn screenshots_are_deterministic_on_lavapipe() {
             let first = sample.capture(screen, theme, scale);
             let second = sample.capture(screen, theme, scale);
             if first != second {
-                differing.push(file_name(screen, theme, scale));
+                differing.push(format!(
+                    "{} ({})",
+                    file_name(screen, theme, scale),
+                    difference(&first, &second)
+                ));
             }
             if (theme, scale) == (ThemeMode::Dark, 100) {
                 for (other, shot) in &seen {
@@ -216,6 +254,30 @@ fn screenshots_are_deterministic_on_lavapipe() {
         differing.is_empty(),
         "screenshots differ between two runs: {differing:?}"
     );
+}
+
+// Infrastructure test, no requirement (T5.018: a slow machine takes the same screenshot).
+#[test]
+fn slow_frames_do_not_change_a_screenshot() {
+    let _guard = lock();
+    let shell = registry_shell().expect("headless shell starts on lavapipe");
+    // The pointer rests on a pad here, so a hover card is due once its delay has passed.
+    let screen = screens(&shell)
+        .into_iter()
+        .find(|s| s.id == "route.rejected")
+        .expect("route.rejected screen");
+    let sample = Sample::new();
+    let quick = sample.capture(&screen, ThemeMode::Light, 100);
+    sample.restore_board();
+    let slow = capture_paced(
+        &screen,
+        Path::new("board.kicad_pcb"),
+        ThemeMode::Light,
+        100,
+        std::time::Duration::from_millis(600),
+    )
+    .expect("capture with slow frames");
+    assert!(quick == slow, "a slow frame changed the screenshot");
 }
 
 #[test]
