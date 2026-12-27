@@ -59,7 +59,7 @@ fn error(text: impl Into<String>) -> EngineError {
 }
 
 /// `CH1`, `/CH1` and `/CH1/` as `/CH1/`.
-fn sheet_key(sheet: &str) -> String {
+pub(super) fn sheet_key(sheet: &str) -> String {
     match sheet.trim().trim_matches('/') {
         "" => "/".to_owned(),
         inner => format!("/{inner}/"),
@@ -164,28 +164,43 @@ fn named_targets(b: &Board, text: &str) -> Result<Vec<Vec<String>>, EngineError>
 }
 
 /// Where the anchor is in the reference channel and in one target channel.
-struct Frame<'a> {
-    from: &'a Footprint,
-    to: &'a Footprint,
+pub(super) struct Frame<'a> {
+    pub(super) from: &'a Footprint,
+    pub(super) to: &'a Footprint,
 }
 
 impl Frame<'_> {
+    const AXIS: FlipAxis = FlipAxis::TopBottom;
+
+    /// Whether the two anchors are on different sides, so that the copy is mirrored.
+    pub(super) fn mirrored(&self) -> bool {
+        self.from.layer != self.to.layer
+    }
+
+    /// How far the copy is turned about the anchor, after any mirroring.
+    fn turn(&self) -> f64 {
+        let from = if self.mirrored() { Self::AXIS.angle(self.from.angle) } else { self.from.angle };
+        self.to.angle - from
+    }
+
+    /// Where the point `p` of the reference channel is in the target channel.
+    pub(super) fn point(&self, p: Point) -> Point {
+        let mut offset = p - self.from.pos;
+        if self.mirrored() {
+            offset = Point::new(offset.x, -offset.y);
+        }
+        self.to.pos + offset.rotated(norm_angle(self.turn()))
+    }
+
     /// `source` as its copy stands in the target channel: moved, turned and, when the two anchors
     /// are on different sides, mirrored with them.
-    fn copy_of(&self, source: &Footprint, pairs: &LayerPairs) -> Footprint {
-        const AXIS: FlipAxis = FlipAxis::TopBottom;
-        let mirrored = self.from.layer != self.to.layer;
+    pub(super) fn copy_of(&self, source: &Footprint, pairs: &LayerPairs) -> Footprint {
         let mut copy = source.clone();
-        let mut offset = source.pos - self.from.pos;
-        let mut anchor_angle = self.from.angle;
-        if mirrored {
-            flip_footprint_in_place(&mut copy, AXIS, pairs);
-            offset = Point::new(offset.x, -offset.y);
-            anchor_angle = AXIS.angle(anchor_angle);
+        if self.mirrored() {
+            flip_footprint_in_place(&mut copy, Self::AXIS, pairs);
         }
-        let turn = self.to.angle - anchor_angle;
-        let angle = norm_angle(copy.angle + turn);
-        place_footprint_in_place(&mut copy, self.to.pos + offset.rotated(norm_angle(turn)), angle);
+        let angle = norm_angle(copy.angle + self.turn());
+        place_footprint_in_place(&mut copy, self.point(source.pos), angle);
         copy
     }
 }
@@ -242,7 +257,7 @@ fn posed(target: &Footprint, copy: &Footprint, pairs: &LayerPairs) -> Option<Pos
 
 /// The contradictions that make a placement copy meaningless. Differing nets do not: channels
 /// may be wired differently to the rest of the board.
-fn refuse_conflicts(sets: &[Mapping]) -> Result<(), EngineError> {
+pub(super) fn refuse_conflicts(sets: &[Mapping]) -> Result<(), EngineError> {
     for conflict in sets.iter().flat_map(Mapping::conflicts) {
         match conflict {
             Conflict::SharedTarget { target, sources } => {
@@ -263,10 +278,16 @@ fn refuse_conflicts(sets: &[Mapping]) -> Result<(), EngineError> {
     Ok(())
 }
 
-/// Copies the placement of the reference channel to every target channel (REQ_BRD_167). A pure
-/// function of the snapshot; the operations form one commit.
-pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) -> Result<Replication, EngineError> {
-    let b = &snapshot.board;
+/// The reference channel of a request and its matching with every target channel.
+pub(super) struct Channels<'a> {
+    pub(super) source: Vec<&'a Footprint>,
+    pub(super) anchor: &'a Footprint,
+    /// One mapping per target channel, with the pairs of `map=` applied.
+    pub(super) sets: Vec<Mapping>,
+}
+
+/// Finds the source, the anchor and the target channels of `request` and matches them.
+pub(super) fn channels<'a>(b: &'a Board, request: &ReplicationRequest) -> Result<Channels<'a>, EngineError> {
     let source = source_set(b, request.source)?;
     let anchor = component(&source, request.anchor.trim())
         .ok_or_else(|| error(format!("the anchor '{}' is not one component of the source", request.anchor)))?;
@@ -285,18 +306,33 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| error(e.to_string()))?;
     apply_sets(&mut sets, request.map).map_err(|e| error(e.to_string()))?;
+    Ok(Channels { source, anchor, sets })
+}
 
+/// The reply and the partial mappings when a set of `sets` is incomplete, else `None`.
+pub(super) fn incomplete(sets: &[Mapping]) -> Option<(String, Vec<PartialMapping>)> {
+    if sets.iter().all(Mapping::is_complete) {
+        return None;
+    }
+    let partial: Vec<PartialMapping> = sets.iter().map(PartialMapping::of).collect();
+    let mut text = String::from("mapping incomplete; nothing changed. Complete it with map=");
+    for (number, set) in sets.iter().enumerate().filter(|(_, s)| !s.is_complete()) {
+        text.push_str(&format!("\nchannel {}: unmatched {}", number + 1, set.unmatched().join(", ")));
+    }
+    for p in &partial {
+        text.push('\n');
+        text.push_str(&p.to_line());
+    }
+    Some((text, partial))
+}
+
+/// Copies the placement of the reference channel to every target channel (REQ_BRD_167). A pure
+/// function of the snapshot; the operations form one commit.
+pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) -> Result<Replication, EngineError> {
+    let b = &snapshot.board;
+    let Channels { anchor, sets, .. } = channels(b, request)?;
     let channels = sets.len();
-    if !sets.iter().all(Mapping::is_complete) {
-        let partial: Vec<PartialMapping> = sets.iter().map(PartialMapping::of).collect();
-        let mut text = String::from("mapping incomplete; nothing changed. Complete it with map=");
-        for (number, set) in sets.iter().enumerate().filter(|(_, s)| !s.is_complete()) {
-            text.push_str(&format!("\nchannel {}: unmatched {}", number + 1, set.unmatched().join(", ")));
-        }
-        for p in &partial {
-            text.push('\n');
-            text.push_str(&p.to_line());
-        }
+    if let Some((text, partial)) = incomplete(&sets) {
         return Ok(Replication { ops: Vec::new(), text, partial, channels, locked: Vec::new() });
     }
     refuse_conflicts(&sets)?;

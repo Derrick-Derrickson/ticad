@@ -512,3 +512,13 @@ padstack.delete
 padstack.list
 padstack.apply
 reuse.replicate_placement
+sim.set_port
+sim.set_source
+sim.set_sink
+sim.set_model
+sim.set_power
+sim.set_current
+reuse.replicate_routing
+reuse.copy_pattern
+project.set_revision
+project.add_revision_entry
