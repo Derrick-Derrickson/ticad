@@ -976,6 +976,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r1.is_error, "setup track: {}", r1.text);
             Params::new().text("scope", "board")
         }
+        "route.sketch" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.unroute: {}", r.text);
+            Params::new().text("path", "186.69,114.3 186.69,125.73").text("connections", "U1.6-U6.6").with("tolerance", EValue::Length(3_000_000))
+        }
         "route.selected" => {
             let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
             assert!(!r.is_error, "setup route.selected: {}", r.text);

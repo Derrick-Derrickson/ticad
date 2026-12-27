@@ -2770,6 +2770,50 @@ impl Engine {
         )
     }
 
+    /// `route.sketch` as a command reply: the chosen connections are routed along the sketch off
+    /// the commit thread, on the layers auto-routing may use, and applied as one undoable change.
+    /// A sketch that routes nothing and reports a failure is an error.
+    pub fn route_sketch_reply(&mut self, mut params: ticad_route::sketch::SketchParams) -> Reply {
+        if self.has_active_route() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        params.layers = self.auto_layers.clone();
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || route_job_uuids(caller, rev, || ticad_route::sketch::route(&board, &params)),
+            move |e, routed| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.has_active_route() {
+                    return Reply::error("the board changed while route.sketch ran, so nothing was changed: run it again");
+                }
+                let done = match routed {
+                    Ok(done) => done,
+                    Err(why) => return Reply::error(format!("route.sketch: {why}")),
+                };
+                if !done.ops.is_empty()
+                    && let Err(err) = e.apply(done.ops)
+                {
+                    return Reply::error(err.0);
+                }
+                if done.routed.is_empty() && done.failed.is_empty() {
+                    return Reply::text("SKETCH: nothing to route: the chosen connections are already routed");
+                }
+                let mut o = format!("SKETCH: {} routed, {} not routed", done.routed.len(), done.failed.len());
+                for connection in &done.routed {
+                    let _ = write!(o, "\n  {connection}: routed");
+                }
+                for failure in &done.failed {
+                    let _ = write!(o, "\n  {failure}");
+                }
+                if done.routed.is_empty() && !done.failed.is_empty() { Reply::error(o) } else { Reply::text(o) }
+            },
+        )
+    }
+
     /// Apply the connections `finish` routed, as one undoable change, and report them.
     fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
         self.apply_finished(&f)?;

@@ -250,6 +250,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "route.fillet", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={NP}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={NP}\"", "select.all_on_layer F.Cu"], line: None },
     FixtureCase { id: "route.follow", pre: &["region.add flex_tail flex 181,115,188,118", "route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.follow flex_tail 0.5 x=182.69 y=116.84") },
     FixtureCase { id: "route.pick", pre: &["route.variants {P0} {P1} count=4"], line: None },
+    FixtureCase { id: "route.sketch", pre: &["route.unroute board"], line: Some("route.sketch \"186.69,114.3 186.69,125.73\" U1.6-U6.6 tolerance=3") },
     FixtureCase { id: "route.shove", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.shove x=182.69 y=116.84") },
     FixtureCase { id: "route.teardrops_add", pre: &[], line: Some("route.teardrops_add board") },
     FixtureCase { id: "route.teardrops_remove", pre: &["route.teardrops_add board"], line: Some("route.teardrops_remove board") },

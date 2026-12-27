@@ -96,6 +96,7 @@ const BUNDLED_SVGS: &[(&str, BundledIcon)] = bundled_icons![
     "select",
     "select-lasso",
     "route",
+    "sketch-route",
     "drag",
     "differential-pair",
     "via",

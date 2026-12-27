@@ -1572,6 +1572,17 @@ impl ShellState {
                 }
                 true
             }
+            "sketch_route" => {
+                let selection = ticad_edit::selection::SelectionHandle::from_arc(selection);
+                let tool = ticad_edit::tools::SketchRouteTool::new(selection, appearance);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-sketch-route", context: "Toolbox sketch route tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
             "wire_bond" => {
                 let tool = ticad_edit::tools::WireBondTool::new(appearance);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
@@ -1697,6 +1708,11 @@ impl ShellState {
                 let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
                 let _ = self.editor.on_input(&input, &snap);
             }
+            return;
+        }
+        // The menu and palette take the sketch from the canvas, with the sketch tool.
+        if id == "route.sketch" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("sketch_route");
             return;
         }
         // The menu and palette place bonds on the canvas, with the bonding tool.

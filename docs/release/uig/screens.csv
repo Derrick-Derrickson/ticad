@@ -87,6 +87,9 @@ select_filter,Panel,crates/ticad-ui/src/panels/select_filter.rs,T5.062
 shortcuts,Dialog,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
 shortcuts.panel,DialogPage,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
 shortcuts.text_field,DialogPage,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
+sketch_route.busy,Tool,crates/ticad-edit/src/tools/sketch_route.rs,T5.074
+sketch_route.idle,Tool,crates/ticad-edit/src/tools/sketch_route.rs,T5.074
+sketch_route.rejected,Tool,crates/ticad-edit/src/tools/sketch_route.rs,T5.074
 tool_options,Toolbar,crates/ticad-ui/src/tool_options.rs,T5.057
 toolbars,Dialog,crates/ticad-ui/src/dialogs/toolbars.rs,T5.068
 toolbars.menu,DialogPage,crates/ticad-ui/src/dialogs/toolbars.rs,T5.068

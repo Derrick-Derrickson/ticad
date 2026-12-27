@@ -342,6 +342,12 @@ fn option_label(tool_id: &str, name: &str) -> String {
         ("route", "width") => tr!("tool-opt-route-width", context: "Tool option: Track width"),
         ("route", "pair") => tr!("tool-opt-route-pair", context: "Tool option: route a differential pair"),
         (_, "width") => tr!("tool-opt-width", context: "Tool option: Width"),
+        ("sketch_route", "tolerance") => {
+            tr!("tool-opt-sketch-tolerance", context: "Tool option: how far tracks may stray from the sketch")
+        }
+        ("sketch_route", "connections") => {
+            tr!("tool-opt-sketch-connections", context: "Tool option: the connections to route along the sketch")
+        }
         ("wire_bond", "diameter") => {
             tr!("tool-opt-bond-diameter", context: "Tool option: bond wire diameter")
         }
