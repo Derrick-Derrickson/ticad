@@ -3,4 +3,5 @@
 pub mod cleanup;
 pub mod fillet;
 pub mod teardrop;
+pub mod teardrop_update;
 pub mod unroute;

@@ -23,6 +23,10 @@ ghost), DRC panel, checkpoints with restore/diff, undo history, placement heatma
 and an agent pane that runs on a branch (pause/step/stop, accept or discard) and draws the
 region the agent is looking at with its token budget.
 
+ticad is built and tested on Linux only. CI type-checks the headless crates for Windows and macOS
+so that those platforms stay possible, but nothing is built, tested or packaged for them and they
+are not supported.
+
 ## Quick start
 
 ```bash

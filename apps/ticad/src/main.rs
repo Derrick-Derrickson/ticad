@@ -1,5 +1,6 @@
 //! ticad command-line entry point.
 
+mod crash;
 mod drc_cmd;
 mod import_cmd;
 
@@ -124,6 +125,7 @@ fn open(path: &str, recover: bool) -> Engine {
 }
 
 fn main() {
+    crash::install();
     ticad_platform::init_locale_time();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(n) = take_threads(&mut args) {
@@ -141,6 +143,15 @@ fn main() {
         return;
     }
     let cmd = args.first().map(String::as_str);
+    // Sessions a user works in keep the recent-projects list; batch verbs leave it alone.
+    let session = match cmd {
+        Some("mcp" | "serve") => true,
+        Some("gui") => !args.iter().any(|a| a == "--snapshot"),
+        _ => false,
+    };
+    if session {
+        ticad_edit::commands::recent::keep_in_user_state();
+    }
     match cmd {
         Some("mcp") => {
             let http = flag(&args, "--http");
@@ -176,6 +187,8 @@ fn main() {
             }
             say!("{}", r.text);
         }
+        // Test hook, not in USAGE: crash on purpose (T5.010).
+        Some("debug") if args.get(1).map(String::as_str) == Some("crash") => crash::test_hook(&args[2..]),
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
@@ -403,6 +416,16 @@ fn run_command(args: &[String], recover: bool) {
         }
     }
     let mut e = open(&args[1], recover);
+    // Only the recent-list commands work on the user's list. It is attached after BOARD is open:
+    // `run` is a batch verb, and recording BOARD would make it entry 1 of the list it is asked about.
+    // Other `project.*` commands edit BOARD, and saving with the list attached would record it.
+    if let Some(dir) = ticad_edit::commands::recent::user_state_dir()
+        && let Some(d) = e.dispatcher()
+        && let Some(reg) = d.as_any().downcast_ref::<ticad_edit::Registry>()
+        && reg.get(&args[2]).is_some_and(|c| matches!(c.id.as_ref(), "project.recent" | "project.open_recent" | "project.clear_recent"))
+    {
+        reg.recent().attach(&dir);
+    }
     let r = e.invoke(&args[2], params);
     if r.is_error {
         eprintln!("ticad run: {}", r.text);
