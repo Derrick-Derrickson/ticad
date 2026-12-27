@@ -14,6 +14,18 @@ fn home() -> Option<PathBuf> {
     env_dir("HOME").or_else(|| env_dir("USERPROFILE"))
 }
 
+/// Variables that move a child process's home, data and configuration directories under `home`,
+/// so that it never writes into the real ones.
+pub fn isolated_user_env(home: &std::path::Path) -> [(&'static str, PathBuf); 5] {
+    [
+        ("HOME", home.to_path_buf()),
+        ("XDG_DATA_HOME", home.join("data")),
+        ("XDG_CONFIG_HOME", home.join("config")),
+        ("LOCALAPPDATA", home.join("data")),
+        ("APPDATA", home.join("config")),
+    ]
+}
+
 /// Per-user configuration directory of the platform (not specific to ticad).
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {

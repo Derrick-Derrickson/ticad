@@ -185,11 +185,7 @@ impl KillChild {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let home = log_path.with_file_name("home");
-        cmd.env("HOME", &home)
-            .env("XDG_DATA_HOME", home.join("data"))
-            .env("XDG_CONFIG_HOME", home.join("config"))
-            .env("LOCALAPPDATA", home.join("data"))
-            .env("APPDATA", home.join("config"));
+        cmd.envs(ticad_platform::isolated_user_env(&home));
         for (k, v) in envs {
             cmd.env(k, v);
         }
