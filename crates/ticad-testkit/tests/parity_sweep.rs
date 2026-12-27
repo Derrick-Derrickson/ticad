@@ -43,6 +43,7 @@ const CASES: &[Case] = &[
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
+    Case { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
@@ -327,6 +328,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
     ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
+    ("project.recent", "lists the saved and opened files: the registry leg of a read-only run saves a scratch copy of the board before the command and the other legs do not, so their lists differ by the kit's own save. `ticad-edit/tests/recent.rs` covers the list it replies"),
 ];
 
 /// A stub analysis: `analysis.run` and `analysis.export` need one, and none ships yet.
