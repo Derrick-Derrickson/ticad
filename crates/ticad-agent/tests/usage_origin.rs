@@ -30,14 +30,17 @@ impl Model for ToolCall {
     }
 }
 
-/// An opted-in registry that keeps its records in memory, and an engine dispatching to it.
-fn opted_in() -> (Arc<Registry>, Engine) {
+/// An opted-in registry that keeps its records in memory, and an engine dispatching to it, with a
+/// copy of a corpus board in `dir` open.
+fn opted_in(dir: &Path) -> (Arc<Registry>, Engine) {
     let reg = ticad_edit::commands::registry();
     reg.prefs().set("usage.send", PrefValue::Bool(true)).unwrap();
     let reg = Arc::new(reg);
     let mut e = Engine::new();
     e.set_dispatch(reg.clone());
-    e.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb")).unwrap();
+    let board = dir.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb"), &board).unwrap();
+    e.open(&board).unwrap();
     (reg, e)
 }
 
@@ -58,7 +61,9 @@ const LINE: &str = "prefs.get path=usage.send";
 
 #[test]
 fn usage_each_front_end_names_its_origin() {
-    let (reg, mut e) = opted_in();
+    let dir = std::env::temp_dir().join(format!("ticad-usage-origin-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (reg, mut e) = opted_in(&dir);
     let args = json!({"path": "usage.send"});
 
     ticad_dsl::exec_script(&mut e, LINE, false);
@@ -83,4 +88,6 @@ fn usage_each_front_end_names_its_origin() {
 
     ticad_mcp::generated::call(&reg, &handle, "prefs_get", args.as_object()).unwrap();
     assert_eq!(take(reg.usage()), ["mcp"]);
+    drop(handle);
+    let _ = std::fs::remove_dir_all(&dir);
 }

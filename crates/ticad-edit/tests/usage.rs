@@ -173,7 +173,10 @@ fn usage_repeat_counts_itself_and_the_repeated_command() {
     let reg = recording(&dir.0.join("usage.json"));
     opt_in(&reg, true);
     let mut engine = Engine::new();
-    engine.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb")).unwrap();
+    // A copy: the edits below write a journal beside the board.
+    let board = dir.0.join("ecc83-pp.kicad_pcb");
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/boards/ecc83/ecc83-pp.kicad_pcb"), &board).unwrap();
+    engine.open(&board).unwrap();
     let to = Params::new().text("reference", "R1").text("x", "140").text("y", "60");
     let r = run(&reg, &mut engine, "place.move", to);
     assert!(!r.is_error, "{}", r.text);
