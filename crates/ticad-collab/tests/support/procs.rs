@@ -69,7 +69,7 @@ impl Drop for TempDir {
 /// Send one tl request to a `ticad serve` at `port` and return the reply.
 pub fn request(port: u16, text: &str) -> io::Result<String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut s = TcpStream::connect_timeout(&addr, REPLY)?;
+    let mut s = TcpStream::connect_timeout(&addr, REPLY)?; // addr is 127.0.0.1
     s.set_read_timeout(Some(REPLY))?;
     s.write_all(text.as_bytes())?;
     s.shutdown(Shutdown::Write)?;
