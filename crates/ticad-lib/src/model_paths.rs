@@ -133,7 +133,7 @@ impl Status {
 fn model_env(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
-        .or_else(|| (name.starts_with("KICAD") && name.ends_with("_3DMODEL_DIR")).then(|| "/usr/share/kicad/3dmodels".to_string()))
+        .or_else(|| (name.starts_with("KICAD") && name.ends_with("_3DMODEL_DIR")).then(|| ticad_platform::kicad_3dmodel_dir().to_string_lossy().into_owned()))
 }
 
 /// Expands model paths with the project's, the user's and the environment's variables.

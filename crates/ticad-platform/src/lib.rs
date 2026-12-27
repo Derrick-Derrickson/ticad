@@ -111,6 +111,12 @@ pub fn kicad_footprint_dir() -> PathBuf {
     }
 }
 
+/// Where an installed KiCad keeps its 3D models by default (not checked for existence).
+pub fn kicad_3dmodel_dir() -> PathBuf {
+    let footprints = kicad_footprint_dir();
+    footprints.with_file_name("3dmodels")
+}
+
 /// Where the system's OpenCASCADE headers are by default (not checked for existence). Only the
 /// Linux packages have a fixed place; other systems get the same path and set `OCCT_INCLUDE_DIR`.
 pub fn occt_include_dir() -> PathBuf {
