@@ -763,6 +763,7 @@ board-setup-field-zone-pad-conn = Pad connection
 board-setup-field-zone-thermal-gap = Thermal gap
 board-setup-field-zone-bridge = Thermal bridge width
 board-setup-field-zones-auto-refill = Auto-refill zones
+board-setup-field-teardrops-auto-update = Auto-update teardrops
 board-setup-sec-routing-defaults = Routing Defaults
 board-setup-sec-constraints = Constraints
 board-setup-sec-zone-defaults = Zone Defaults
