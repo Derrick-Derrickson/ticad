@@ -183,6 +183,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     FixtureCase { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     FixtureCase { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
+    FixtureCase { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     FixtureCase { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     FixtureCase { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     FixtureCase { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },

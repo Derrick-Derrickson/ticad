@@ -235,6 +235,7 @@ impl Gpu {
         // After a fallback to software the device is not on `adapter`; then it is not recorded.
         let adapter_info = (info.kind == device::kind_of(&adapter)).then_some(adapter);
         let kind = info.kind;
+        ticad_platform::crash::set_gpu(&info.summary());
         let name = info.name.clone();
         let inner = Arc::new(Pipelines::new(&device));
         Ok(Gpu { device, queue, adapter_name: name, adapter_info, device_info: info, kind, inner })
@@ -254,6 +255,7 @@ impl Gpu {
     pub fn from_device(device: wgpu::Device, queue: wgpu::Queue, info: &wgpu::AdapterInfo) -> Gpu {
         let inner = Arc::new(Pipelines::new(&device));
         let device_info = DeviceInfo::from_adapter_info(info);
+        ticad_platform::crash::set_gpu(&device_info.summary());
         let kind = device_info.kind;
         Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info.clone()), device_info, kind, inner }
     }
@@ -263,6 +265,7 @@ impl Gpu {
         let info = adapter.get_info();
         let inner = Arc::new(Pipelines::new(&device));
         let device_info = DeviceInfo::from_adapter(adapter);
+        ticad_platform::crash::set_gpu(&device_info.summary());
         let kind = device_info.kind;
         Gpu { device, queue, adapter_name: info.name.clone(), adapter_info: Some(info), device_info, kind, inner }
     }
