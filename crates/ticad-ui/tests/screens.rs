@@ -3,11 +3,14 @@
 //! `scripts/uishots.sh` writes the screenshots with the ignored test `write_screenshots`.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use ticad_project::{JournalFile, JournalFs, RealJournalFs};
 use ticad_ui::i18n::set_locale;
 use ticad_ui::testkit::catalogue::{
-    capture, capture_paced, is_plugin_screen, missing_screens, pump_idle, registry_shell, screens,
+    capture, capture_paced, capture_with_engine, is_plugin_screen, missing_screens, pump_idle,
+    registry_shell, screens,
     screens_csv, Screen, ScreenKind, SCALES, THEMES,
 };
 use ticad_ui::testkit::{compare_screenshots, CompareTolerance, Screenshot};
@@ -278,6 +281,71 @@ fn slow_frames_do_not_change_a_screenshot() {
     )
     .expect("capture with slow frames");
     assert!(quick == slow, "a slow frame changed the screenshot");
+}
+
+/// The real filesystem, except that the recovery journal takes seconds to create, as on a loaded
+/// disk: its writer thread is then still at work after the screen has been brought up.
+struct SlowJournal;
+
+impl JournalFs for SlowJournal {
+    fn create_new(&self, path: &Path) -> std::io::Result<Box<dyn JournalFile>> {
+        std::thread::sleep(Duration::from_secs(3));
+        RealJournalFs.create_new(path)
+    }
+    fn open_append(&self, path: &Path) -> std::io::Result<Box<dyn JournalFile>> {
+        RealJournalFs.open_append(path)
+    }
+    fn read_all(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        RealJournalFs.read_all(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        RealJournalFs.exists(path)
+    }
+    fn rename_and_sync(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        RealJournalFs.rename_and_sync(from, to)
+    }
+    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+        RealJournalFs.sync_dir(dir)
+    }
+    fn remove_file(&self, path: &Path) -> std::io::Result<()> {
+        RealJournalFs.remove_file(path)
+    }
+    fn metadata_len(&self, path: &Path) -> std::io::Result<u64> {
+        RealJournalFs.metadata_len(path)
+    }
+}
+
+// Infrastructure test, no requirement (T5.018: a slow disk takes the same screenshot).
+#[test]
+fn slow_journal_does_not_change_a_screenshot() {
+    let _guard = lock();
+    let shell = registry_shell().expect("headless shell starts on lavapipe");
+    let all = screens(&shell);
+    let sample = Sample::new();
+    let mut differing = Vec::new();
+    // The route tool writes its session to the recovery journal, whose size the status bar shows.
+    for id in ["route.busy", "route.rejected"] {
+        let screen = all.iter().find(|s| s.id == id).expect("route screen");
+        let quick = sample.capture(screen, ThemeMode::Light, 100);
+        sample.restore_board();
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.set_journal_fs(Arc::new(SlowJournal));
+        let slow = capture_with_engine(
+            screen,
+            Path::new("board.kicad_pcb"),
+            ThemeMode::Light,
+            100,
+            engine,
+        )
+        .expect("capture with a slow journal");
+        if quick != slow {
+            differing.push(format!("{id} ({})", difference(&quick, &slow)));
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "a slow journal changed the screenshots: {differing:?}"
+    );
 }
 
 #[test]
