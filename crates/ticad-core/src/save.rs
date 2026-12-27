@@ -581,6 +581,9 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     if ticad_model::swap_log::changed(orig_board, b) {
         let _ = ticad_model::swap_log::write(b, &mut root);
     }
+    if ticad_model::sim_setup::changed(orig_board, b) {
+        let _ = ticad_model::sim_setup::write(b, &mut root);
+    }
     if ticad_model::waivers::changed(orig_board, b) {
         let _ = ticad_model::waivers::write(b, &mut root);
     }
@@ -1859,6 +1862,8 @@ fn patch_footprint_node(it: &Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footprint,
         a.padstack.extra != c.padstack.extra
             || a.padstack.protection != c.padstack.protection
             || a.padstack.test_point != c.padstack.test_point
+            || a.padstack.library != c.padstack.library
+            || a.padstack.slot != c.padstack.slot
             || a.fab_property != c.fab_property
     }) {
         let _ = ticad_model::padstack::write_footprint(&mut n, f);
