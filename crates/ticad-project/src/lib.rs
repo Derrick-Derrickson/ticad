@@ -8,6 +8,7 @@ pub mod journal;
 pub mod materials;
 mod pathvars;
 mod project;
+mod recent;
 pub mod review_file;
 mod revision;
 mod samples;
@@ -26,6 +27,7 @@ pub use journal::{
 };
 pub use pathvars::{PROJECT_DIR_VAR, PathVarError, PathVars, read_user_vars, vars_from_table};
 pub use project::{Project, ProjectError, write_atomic};
+pub use recent::{MAX_RECENT, RecentEntry, RecentProjects};
 pub use revision::{RevisionEntry, RevisionInfo};
 pub use samples::{Sample, SampleCopy, SampleError, copy_sample, default_copy_dir, list_samples, samples_dir};
 pub use settings::{

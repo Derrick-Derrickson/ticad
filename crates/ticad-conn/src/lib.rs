@@ -16,16 +16,18 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ticad_geom::par::{one_task, par_items, Cancelled, NoCtx, TaskCtx};
 use ticad_geom::{CopperIndex, ItemRef, P};
-use ticad_model::{Board, LayerId, LayerSet, NetId, Point, TrackGeom};
+use ticad_model::{Board, LayerId, LayerSet, NetId, Point};
 
 mod dynamic;
 pub mod gpu_stage;
 mod mst;
+mod tie;
 mod unused_layers;
 mod update;
 
 use gpu_stage::PairTable;
 use mst::{mst_edges, mst_edges_in};
+use tie::{Anchor, Items};
 
 pub use dynamic::{dynamic_ratsnest, DynamicRatsnest, DYNAMIC_REACH};
 pub use unused_layers::{any_unused_pad_removal, copper_on, UnusedLayerMode};
@@ -105,22 +107,6 @@ impl Connectivity {
     /// Returns `true` if `item` has a recorded copper connection on `layer`.
     pub fn is_connected_on(&self, item: ItemRef, layer: LayerId) -> bool {
         self.item_layers.get(&item).is_some_and(|s| s.contains(layer))
-    }
-}
-
-/// Anchor points of an item (where a ratsnest line may attach).
-pub(crate) fn anchors(b: &Board, it: ItemRef) -> Vec<Point> {
-    match it {
-        ItemRef::Track(i) => {
-            let t = &b.tracks[i as usize];
-            match t.geom {
-                TrackGeom::Segment { a, b } => vec![a, b],
-                TrackGeom::Arc { start, end, .. } => vec![start, end],
-            }
-        }
-        ItemRef::Via(i) => vec![b.vias[i as usize].pos],
-        ItemRef::Pad { fp, pad } => vec![b.footprints[fp as usize].pads[pad as usize].pos],
-        _ => vec![],
     }
 }
 
@@ -303,7 +289,7 @@ struct NetFinal {
 /// One net's labels, dangling items and ratsnest, after the net ties (`tie` maps a touched
 /// cluster root to its final root; `class_padded` holds the final roots whose class has a pad).
 #[allow(clippy::too_many_arguments)] // private helper joining per-net cluster state
-fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize) -> NetFinal {
+fn net_final(items: &Items, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize) -> NetFinal {
     // Every cluster with an anchor participates (KiCad also links stray track/via clusters).
     let label_of = |li: usize| -> (u32, bool) {
         let root = j.roots[li];
@@ -315,11 +301,11 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
     let mut labels = Vec::with_capacity(members.len());
     let mut dangling = Vec::new();
     
-    let owned: Vec<Vec<(Point, ItemRef)>> = if members.len() >= par_min {
+    let owned: Vec<Vec<Anchor>> = if members.len() >= par_min {
         // One task per member for its label and anchors; the clusters are then the anchors grouped
         // by label in ascending label order, each in member order, which is what the map below
         // gives (T1.153: this pass was serial for a ground net of tens of thousands of members).
-        type MemberRow = (u32, bool, Vec<(Point, ItemRef)>);
+        type MemberRow = (u32, bool, Vec<Anchor>);
         let rows: Vec<MemberRow> = members
             .par_iter()
             .enumerate()
@@ -330,14 +316,14 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
                     return (label, false, Vec::new());
                 }
                 let dangles = matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !padded;
-                (label, dangles, anchors(b, it.item).into_iter().map(|a| (a, it.item)).collect())
+                (label, dangles, items.anchors(it.item))
             })
             .collect();
         labels.extend(rows.iter().map(|r| r.0));
         dangling.extend(rows.iter().zip(members).filter(|(r, _)| r.1).map(|(_, &i)| i));
         let mut order: Vec<usize> = (0..rows.len()).filter(|&k| !rows[k].2.is_empty()).collect();
         order.par_sort_by_key(|&k| rows[k].0);
-        let mut groups: Vec<Vec<(Point, ItemRef)>> = Vec::new();
+        let mut groups: Vec<Vec<Anchor>> = Vec::new();
         let mut last = None;
         for k in order {
             if last != Some(rows[k].0) {
@@ -348,7 +334,7 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
         }
         groups
     } else {
-        let mut clusters: BTreeMap<u32, Vec<(Point, ItemRef)>> = BTreeMap::new();
+        let mut clusters: BTreeMap<u32, Vec<Anchor>> = BTreeMap::new();
         for (li, &i) in members.iter().enumerate() {
             let (label, padded) = label_of(li);
             labels.push(label);
@@ -359,28 +345,26 @@ fn net_final(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], j: &NetJ
             if matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !padded {
                 dangling.push(i);
             }
-            let entry = clusters.entry(label).or_default();
-            for a in anchors(b, it.item) {
-                entry.push((a, it.item));
-            }
+            items.push_anchors(it.item, clusters.entry(label).or_default());
         }
         clusters.into_values().collect()
     };
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
-    let mut ratsnest = mst_edges(net, &cl);
-    // A stable sort by length within the net equals the (net, length) sort over all nets.
-    if ratsnest.len() >= PAR_NET_MIN {
-        ratsnest.par_sort_by(|a, b| a.length.total_cmp(&b.length));
-    } else {
-        ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
+    let mut owned = owned;
+    owned.retain(|v| !v.is_empty());
+    // A net of one cluster has no line, so nothing to break a tie of.
+    if owned.len() > 1 {
+        tie::rank(items, &mut owned, members.len() >= par_min);
     }
+    let cl: Vec<&Vec<Anchor>> = owned.iter().collect();
+    // Shortest line first (then by position): the nets follow one another in net order.
+    let ratsnest = mst_edges(net, &cl);
     NetFinal { labels, dangling, ratsnest }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize, ctx: &dyn TaskCtx) -> Result<NetFinal, Cancelled> {
+fn net_final_in(items: &Items, idx: &CopperIndex, net: NetId, members: &[u32], join: &NetJoin, tie: &HashMap<u32, u32>, class_padded: &HashMap<u32, bool>, par_min: usize, ctx: &dyn TaskCtx) -> Result<NetFinal, Cancelled> {
     if !ctx.scheduled() || members.len() < par_min {
-        return Ok(net_final(b, idx, net, members, join, tie, class_padded, par_min));
+        return Ok(net_final(items, idx, net, members, join, tie, class_padded, par_min));
     }
     let label_of = |li: usize| -> (u32, bool) {
         let r = join.roots[li];
@@ -401,14 +385,14 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
                     return (label, false, Vec::new());
                 }
                 let dangles = matches!(it.item, ItemRef::Track(_) | ItemRef::Via(_)) && !padded;
-                (label, dangles, anchors(b, it.item).into_iter().map(|a| (a, it.item)).collect())
+                (label, dangles, items.anchors(it.item))
             })
             .collect::<Vec<_>>()
     })?;
     let (labels, dangling, owned) = one_task(ctx, move || {
         let mut labels = Vec::with_capacity(members.len());
         let mut dangling = Vec::new();
-        let mut rows: Vec<(u32, Vec<(Point, ItemRef)>)> = Vec::with_capacity(members.len());
+        let mut rows: Vec<(u32, Vec<Anchor>)> = Vec::with_capacity(members.len());
         let mut li_base = 0;
         for part in row_parts {
             for (k, (label, dangles, anch)) in part.into_iter().enumerate() {
@@ -422,7 +406,7 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
         }
         let mut order: Vec<usize> = (0..rows.len()).filter(|&k| !rows[k].1.is_empty()).collect();
         order.sort_by_key(|&k| rows[k].0);
-        let mut groups: Vec<Vec<(Point, ItemRef)>> = Vec::new();
+        let mut groups: Vec<Vec<Anchor>> = Vec::new();
         let mut last = None;
         for k in order {
             if last != Some(rows[k].0) {
@@ -433,12 +417,17 @@ fn net_final_in(b: &Board, idx: &CopperIndex, net: NetId, members: &[u32], join:
         }
         (labels, dangling, groups)
     })?;
-    let cl: Vec<&Vec<(Point, ItemRef)>> = owned.iter().filter(|v| !v.is_empty()).collect();
-    let mut ratsnest = mst_edges_in(net, &cl, ctx)?;
-    one_task(ctx, move || {
-        ratsnest.sort_by(|a, b| a.length.total_cmp(&b.length));
-        NetFinal { labels, dangling, ratsnest }
-    })
+    let owned = one_task(ctx, move || {
+        let mut owned = owned;
+        owned.retain(|v| !v.is_empty());
+        if owned.len() > 1 {
+            tie::rank(items, &mut owned, false);
+        }
+        owned
+    })?;
+    let cl: Vec<&Vec<Anchor>> = owned.iter().collect();
+    let ratsnest = mst_edges_in(net, &cl, ctx)?;
+    Ok(NetFinal { labels, dangling, ratsnest })
 }
 
 /// Jumper pad groups (T1.117): the pads of one group that share a net are joined inside the part,
@@ -770,13 +759,14 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
         (adjacency, tie, class_padded)
     })?;
 
+    let items = &one_task(ctx, || Items::new(b))?;
     // Labels, dangling items and ratsnest: small nets run one task per net; big nets run
     // afterwards so their internal parallel steps get the whole pool. When unscheduled, big nets
     // still run concurrently with each other so their serial steps (tree build, dedup, Prim)
     // overlap across nets.
     let run_net = |k: usize| {
         let (net, members) = &nets[k];
-        net_final(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min)
+        net_final(items, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min)
     };
     let fins: Vec<NetFinal> = if ctx.scheduled() {
         let small: Vec<usize> = (0..nets.len()).filter(|&k| nets[k].1.len() < scope.par_min).collect();
@@ -788,7 +778,7 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
         for k in 0..nets.len() {
             if out[k].is_none() {
                 let (net, members) = &nets[k];
-                out[k] = Some(net_final_in(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min, ctx)?);
+                out[k] = Some(net_final_in(items, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min, ctx)?);
             }
         }
         out.into_iter().map(|o| o.expect("every net finished")).collect()
@@ -802,7 +792,7 @@ pub(crate) fn run_in(b: &Board, idx: &CopperIndex, scope: &Scope, ctx: &dyn Task
         }
         out.into_iter().map(|o| o.expect("every net finished")).collect()
     } else {
-        par_items(&nets, ctx, |k, (net, members), _| net_final(b, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min))?
+        par_items(&nets, ctx, |k, (net, members), _| net_final(items, idx, *net, members, &outs[k], &tie, &class_padded, scope.par_min))?
     };
 
     one_task(ctx, move || {
@@ -954,15 +944,25 @@ mod mst_tests {
 
     /// `n` clusters of one to three anchors at pseudo-random points of a coarse grid (so that many
     /// distances tie), from a fixed seed.
-    fn clusters(n: usize, seed: u64, grid: i64) -> Vec<Vec<(Point, ItemRef)>> {
+    fn clusters(n: usize, seed: u64, grid: i64) -> Vec<Vec<Anchor>> {
         let mut s = seed;
         let mut next = move |m: i64| {
             s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             ((s >> 33) as i64) % m
         };
         (0..n)
-            .map(|i| (0..1 + next(3)).map(|_| (Point::new(next(grid) * 1000, next(grid) * 1000), ItemRef::Track(i as u32))).collect())
+            .map(|i| (0..1 + next(3)).map(|_| Anchor { at: Point::new(next(grid) * 1000, next(grid) * 1000), item: ItemRef::Track(i as u32), rank: 0 }).collect())
             .collect()
+    }
+
+    /// Ranks by position, then item, as `tie::rank` does when items at one place look alike.
+    fn ranked(mut cl: Vec<Vec<Anchor>>) -> Vec<Vec<Anchor>> {
+        let mut keys: Vec<(Point, ItemRef)> = cl.iter().flatten().map(|a| (a.at, a.item)).collect();
+        keys.sort_unstable();
+        for a in cl.iter_mut().flatten() {
+            a.rank = keys.binary_search(&(a.at, a.item)).expect("every anchor is a key") as u32;
+        }
+        cl
     }
 
     // The tree search must give the textbook loop's edges, ties included (same endpoints and
@@ -970,8 +970,8 @@ mod mst_tests {
     #[test]
     fn mst_equals_the_textbook_prim() {
         for (n, seed, grid) in (1..=6u64).flat_map(|s| [(300usize, s, 1000i64), (500, s, 12), (800, s, 40), (400, s, 6), (260, s, 30)]) {
-            let cl = clusters(n, seed, grid);
-            let refs: Vec<&Vec<(Point, ItemRef)>> = cl.iter().collect();
+            let cl = ranked(clusters(n, seed, grid));
+            let refs: Vec<&Vec<Anchor>> = cl.iter().collect();
             let fast = mst_edges(NetId(1), &refs);
             assert_eq!(fast.len(), n - 1);
             let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap().install(|| mst_edges(NetId(1), &refs));

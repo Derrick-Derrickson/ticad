@@ -32,13 +32,17 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213", 0, 14695981039346656037),
     ("microwave/microwave", 8, 4496032253123373756),
     // T2.517 text-mirroring check adds 1 violation (nonmirrored_text_on_back_layer on R3 Reference); matches KiCad.
-    ("multichannel/multichannel_mixer-unrouted", 363, 2345062032427270661),
+    // Tracks that end at one point are told apart by their geometry: four unconnected_items lines
+    // name another of the tracks there, at the same places and lengths.
+    ("multichannel/multichannel_mixer-unrouted", 363, 3623165775208466816),
     ("multichannel/multichannel_mixer", 30, 13718704242308060182),
     ("openair-max/One-Air-Max", 479, 3919272411335225695),
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
-    ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
+    // Ratsnest ties are broken by position: one unconnected_items line names another of two equally
+    // long connections.
+    ("tiny_tapeout/tinytapeout-demo", 462, 4077405680370758201),
     ("video/video", 0, 14695981039346656037),
     // T2.517 text-mirroring check adds 10 violations; matches KiCad.
     ("vme-wren/vme-wren", 556, 3476477710820702186),
