@@ -42,7 +42,7 @@ fn main() {
                 let (p, q) = (*p > 127, *q > 127);
                 img.extend_from_slice(&match (p, q) { (true, true) => [90, 90, 90], (true, false) => [255, 40, 40], (false, true) => [40, 255, 40], _ => [0, 0, 0] });
             }
-            let f = std::fs::File::create("/tmp/fab_diff.png").unwrap();
+            let f = std::fs::File::create(std::env::temp_dir().join("fab_diff.png")).unwrap();
             let mut e = png::Encoder::new(f, w, h);
             e.set_color(png::ColorType::Rgb);
             e.write_header().unwrap().write_image_data(&img).unwrap();
