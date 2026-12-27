@@ -2,6 +2,8 @@
 //! The public interface is platform neutral; `scripts/platform_lint.py` keeps other crates
 //! from using OS-specific APIs.
 
+pub mod crash;
+
 use std::path::PathBuf;
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -42,6 +44,18 @@ pub fn data_dir() -> Option<PathBuf> {
         home().map(|h| h.join("Library/Application Support"))
     } else {
         env_dir("XDG_DATA_HOME").or_else(|| home().map(|h| h.join(".local/share")))
+    }
+}
+
+/// Per-user state directory of the platform: data that persists between runs but is not the
+/// user's work, such as logs and crash records.
+pub fn state_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Application Support"))
+    } else {
+        env_dir("XDG_STATE_HOME").or_else(|| home().map(|h| h.join(".local/state")))
     }
 }
 
