@@ -14,6 +14,24 @@ fn home() -> Option<PathBuf> {
     env_dir("HOME").or_else(|| env_dir("USERPROFILE"))
 }
 
+/// Names of the operating system and CPU architecture this build targets, for reports.
+pub const OS: &str = std::env::consts::OS;
+pub const ARCH: &str = std::env::consts::ARCH;
+
+/// Variables that move a child process's home, data and configuration directories under `home`,
+/// so that it never writes into the real ones.
+pub fn isolated_user_env(home: &std::path::Path) -> [(&'static str, PathBuf); 7] {
+    [
+        ("HOME", home.to_path_buf()),
+        ("XDG_DATA_HOME", home.join("data")),
+        ("XDG_CONFIG_HOME", home.join("config")),
+        ("XDG_STATE_HOME", home.join("state")),
+        ("XDG_CACHE_HOME", home.join("cache")),
+        ("LOCALAPPDATA", home.join("data")),
+        ("APPDATA", home.join("config")),
+    ]
+}
+
 /// Per-user configuration directory of the platform (not specific to ticad).
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -344,6 +362,13 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
+        // The parent of a bare file name is the empty path, which means the working directory
+        // but cannot be opened.
+        let dir = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
         std::fs::File::open(dir)?.sync_all()
     }
     #[cfg(not(unix))]
@@ -463,6 +488,12 @@ mod tests {
         assert_eq!(parse_cpu_max("50000 100000"), Some(1));
         assert_eq!(parse_cpu_max("100000 0"), None);
         assert_eq!(parse_cpu_max(""), None);
+    }
+
+    #[test]
+    fn sync_dir_accepts_the_parent_of_a_bare_file_name() {
+        let parent = std::path::Path::new("board.kicad_pcb").parent().expect("parent");
+        sync_dir(parent).expect("sync the working directory");
     }
 
     #[test]
