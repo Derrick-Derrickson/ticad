@@ -1489,6 +1489,7 @@ pub fn flip_footprint_in_place(f: &mut Footprint, axis: FlipAxis, pairs: &LayerP
                 xf.shape(&mut s.shape);
             }
         }
+        p.padstack.map_sizing_layers(|d| d.on_layer(|l| xf.layer(l)));
         p.unused.zone_connections = xf.layers(p.unused.zone_connections);
         // A counterbore or countersink moves to the other face with its pad, as in KiCad.
         for m in &mut p.padstack.post_machining {

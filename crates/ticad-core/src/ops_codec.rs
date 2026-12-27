@@ -32,7 +32,7 @@ use ticad_model::numeric::LengthUnit;
 use ticad_model::pad::{FabProperty, MaskPaste, Pad, SideSetting};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::{
-    BackDrill, BackDrillCut, BackDrillStop, Face, HoleSlot, IpcType, LayerExtra, LayerShape, Padstack, SlotShape,
+    BackDrill, BackDrillCut, BackDrillStop, Dependent, Face, HoleSlot, IpcType, LayerExtra, LayerShape, Padstack, SlotShape,
     PadstackMode, PostMachining, PostMachiningMode, Protection, SideProtection, TestPoint,
     TestPointKind,
 };
@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 9;
+pub const CODEC_VERSION: u16 = 10;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -1938,6 +1938,8 @@ impl Codec for Padstack {
         self.test_point.encode(enc);
         self.library.encode(enc);
         self.slot.encode(enc);
+        let sizing: BTreeMap<String, String> = self.sizing.iter().map(|(d, e)| (d.key(), e.clone())).collect();
+        sizing.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Padstack {
@@ -1951,6 +1953,13 @@ impl Codec for Padstack {
             test_point: Option::decode(dec)?,
             library: String::decode(dec)?,
             slot: Option::decode(dec)?,
+            sizing: BTreeMap::<String, String>::decode(dec)?
+                .into_iter()
+                .map(|(k, e)| match Dependent::from_key(&k) {
+                    Some(d) => Ok((d, e)),
+                    None => Err(err(format!("invalid padstack dimension {k}"))),
+                })
+                .collect::<Result<_, _>>()?,
         })
     }
 }

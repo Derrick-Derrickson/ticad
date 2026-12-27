@@ -6,6 +6,7 @@ pub mod index;
 pub mod library;
 pub mod managed;
 pub mod ops;
+pub mod padstack_expr;
 pub mod padstack_lib;
 pub mod pretty;
 pub mod provider;

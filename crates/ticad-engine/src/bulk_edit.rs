@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use ticad_core::mech_owner;
 use ticad_core::ops::{find_item, ItemRef};
 use ticad_core::{Op, Snapshot};
+use ticad_lib::padstack_expr;
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, Pad, Track, Via, Zone};
@@ -692,10 +693,18 @@ pub fn bulk_set(
         }
         let cur = reflected_get(&item, name)
             .map_err(|e| EngineError(format!("edit.set: {e}")))?;
-        let new_val = eval_item_value(b, name, &cur, raw_value, default_unit)
+        // A dependent padstack dimension given as an expression is recorded, and every one is
+        // recomputed in this commit (REQ_LIB_035).
+        let change = padstack_expr::change_for(&item, name, raw_value);
+        let text = change.as_ref().map_or(raw_value, |c| c.plain());
+        let new_val = eval_item_value(b, name, &cur, text, default_unit)
             .map_err(|e| EngineError(format!("edit.set: {name}: {e}")))?;
         reflected_set(&mut item, name, new_val)
             .map_err(|e| EngineError(format!("edit.set: {e}")))?;
+        if let Some(c) = &change {
+            padstack_expr::record_item(&mut item, c);
+        }
+        padstack_expr::resolve_item(&mut item).map_err(|e| EngineError(format!("edit.set: {e}")))?;
         ops.push(Op::Replace(item));
         updated += 1;
     }
