@@ -80,6 +80,7 @@ pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadE
         // `.kicad_pro` or `ticad.toml` leaves only that file's settings at the defaults.
         if let Ok(p) = ticad_project::Project::open_lenient(path) {
             apply_settings(&mut b, &p.settings());
+            b.project_revision = p.revision_info();
             if let Some(r) = p.rules_text() {
                 b.custom_rules = r.to_owned();
             }
