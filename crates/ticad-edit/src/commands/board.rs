@@ -68,8 +68,9 @@ pub fn register_board_prefs(schema: &mut PrefSchema) {
     }
 }
 
-/// Open the board at `path` for `board.open` and `project.open_file`: queued to the document
-/// tabs when a GUI is attached. `shown` names the board in the reply to a queued open.
+/// Open the board at `path` as `board.open` does, also for `project.open_file` and
+/// `project.open_recent`: queued as a document tab when a GUI is attached. `shown` names the
+/// board in the reply to a queued open.
 pub(super) fn open_board(
     e: &mut Engine,
     docs: &DocumentsHandle,
