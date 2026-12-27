@@ -159,6 +159,7 @@ fn flip_one(
                     flip_pad_shape(&mut s.shape, axis, sum, pairs);
                 }
             }
+            v.padstack.map_sizing_layers(|d| d.on_layer(|l| pairs.partner(l)));
             ops.push(Op::Replace(Item::Via(v)));
         }
         ItemKind::Zone => {
