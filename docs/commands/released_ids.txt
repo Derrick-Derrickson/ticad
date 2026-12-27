@@ -522,5 +522,8 @@ reuse.replicate_routing
 reuse.copy_pattern
 project.set_revision
 project.add_revision_entry
+project.recent
+project.open_recent
+project.clear_recent
 help.report_bug
 help.version_info

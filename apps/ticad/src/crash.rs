@@ -147,9 +147,9 @@ fn json(crash: &Crash, os_release: &str, buf: &mut [u8]) -> usize {
     o.put(", \"commit\": ");
     o.string(COMMIT);
     o.put("},\n  \"platform\": {\"os\": ");
-    o.string(std::env::consts::OS);
+    o.string(ticad_platform::OS);
     o.put(", \"arch\": ");
-    o.string(std::env::consts::ARCH);
+    o.string(ticad_platform::ARCH);
     o.put(", \"os_release\": ");
     o.string(os_release);
     o.put(", \"gpu\": ");
@@ -203,9 +203,9 @@ fn text(crash: &Crash, os_release: &str, buf: &mut [u8]) -> usize {
     o.put("\ncommit: ");
     o.put(COMMIT);
     o.put("\nplatform: ");
-    o.put(std::env::consts::OS);
+    o.put(ticad_platform::OS);
     o.put(" ");
-    o.put(std::env::consts::ARCH);
+    o.put(ticad_platform::ARCH);
     o.put(", release ");
     o.put(os_release);
     o.put("\ngpu: ");
