@@ -24,8 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::anchors;
-use crate::mst::anchor_order;
+use crate::tie::{self, Anchor, Items};
 use crate::RatsnestEdge;
 use ticad_geom::index::FastHash;
 use ticad_geom::{CopperIndex, ItemRef};
@@ -40,13 +39,6 @@ const CELL: Nm = 2_000_000;
 /// Rings of cells searched around a pad. An anchor within [`DYNAMIC_REACH`] lies in a cell at
 /// most `DYNAMIC_REACH / CELL` rings away, so the search covers the reach exactly.
 const RINGS: i64 = DYNAMIC_REACH / CELL + 1;
-
-/// One anchor of an item in the grid.
-#[derive(Clone, Copy, Debug)]
-struct Anchor {
-    at: Point,
-    item: ItemRef,
-}
 
 /// Cell-index bounds (inclusive) of the anchors of one net.
 #[derive(Clone, Copy, Debug)]
@@ -74,6 +66,9 @@ impl DynamicRatsnest {
         let mut cells: HashMap<(NetId, i64, i64), Vec<Anchor>, FastHash> = HashMap::default();
         let mut bounds: HashMap<NetId, Bounds, FastHash> = HashMap::default();
         let mut copper_pads = HashSet::new();
+        let items = Items::new(b);
+        let mut nets = Vec::new();
+        let mut anchors = Vec::new();
         for it in &idx.items {
             if it.fill.is_some() || it.hole_only || it.layers.intersect(copper).0 == 0 {
                 continue;
@@ -84,15 +79,21 @@ impl DynamicRatsnest {
             if it.net.is_none() {
                 continue;
             }
-            for at in anchors(b, it.item) {
-                let (x, y) = (at.x.div_euclid(CELL), at.y.div_euclid(CELL));
-                cells.entry((it.net, x, y)).or_default().push(Anchor { at, item: it.item });
-                let e = bounds.entry(it.net).or_insert(Bounds { x0: x, y0: y, x1: x, y1: y });
-                e.x0 = e.x0.min(x);
-                e.y0 = e.y0.min(y);
-                e.x1 = e.x1.max(x);
-                e.y1 = e.y1.max(y);
-            }
+            items.push_anchors(it.item, &mut anchors);
+            nets.resize(anchors.len(), it.net);
+        }
+        // All netted anchors are ranked together, so that a search compares ranks only.
+        let mut all = [anchors];
+        tie::rank(&items, &mut all, true);
+        let [anchors] = all;
+        for (anchor, net) in anchors.into_iter().zip(nets) {
+            let (x, y) = (anchor.at.x.div_euclid(CELL), anchor.at.y.div_euclid(CELL));
+            cells.entry((net, x, y)).or_default().push(anchor);
+            let e = bounds.entry(net).or_insert(Bounds { x0: x, y0: y, x1: x, y1: y });
+            e.x0 = e.x0.min(x);
+            e.y0 = e.y0.min(y);
+            e.x1 = e.x1.max(x);
+            e.y1 = e.y1.max(y);
         }
         DynamicRatsnest { cells, bounds, copper_pads }
     }
@@ -110,7 +111,7 @@ impl DynamicRatsnest {
                     continue;
                 }
                 let q = Point::new(pad.pos.x + offset.x, pad.pos.y + offset.y);
-                if let Some((length, b_point, b_item)) = self.nearest(b, pad.net, q, &moved_set) {
+                if let Some((length, b_point, b_item)) = self.nearest(pad.net, q, &moved_set) {
                     out.push(RatsnestEdge { net: pad.net, a: q, b: b_point, a_item: ItemRef::Pad { fp, pad: pi as u32 }, b_item, length });
                 }
             }
@@ -121,13 +122,13 @@ impl DynamicRatsnest {
     /// The nearest anchor of net `net` to `q` among items that do not belong to a moved
     /// footprint, within [`DYNAMIC_REACH`]. Searches rings of cells around `q` outwards and
     /// stops once the best anchor lies inside the searched rings.
-    fn nearest(&self, b: &Board, net: NetId, q: Point, moved: &HashSet<u32>) -> Option<(f64, Point, ItemRef)> {
+    fn nearest(&self, net: NetId, q: Point, moved: &HashSet<u32>) -> Option<(f64, Point, ItemRef)> {
         let bd = self.bounds.get(&net)?;
         let (cx, cy) = (q.x.div_euclid(CELL), q.y.div_euclid(CELL));
         // No cell of the net lies beyond ring `far` from `q`, so the rings stop there.
         let far = (cx - bd.x0).abs().max((cx - bd.x1).abs()).max((cy - bd.y0).abs()).max((cy - bd.y1).abs());
         let reach = DYNAMIC_REACH as f64;
-        let mut best: Option<(f64, Point, ItemRef)> = None;
+        let mut best: Option<(f64, Anchor)> = None;
         for r in 0..=RINGS.min(far) {
             visit_ring(cx, cy, r, |x, y| {
                 if x < bd.x0 || x > bd.x1 || y < bd.y0 || y > bd.y1 {
@@ -145,19 +146,19 @@ impl DynamicRatsnest {
                     }
                     let better = match best {
                         None => true,
-                        Some((bd, at, item)) => d < bd || (d == bd && anchor_order(b, (a.at, a.item), (at, item)).is_lt()),
+                        Some((best_d, at)) => d < best_d || (d == best_d && a.rank < at.rank),
                     };
                     if better {
-                        best = Some((d, a.at, a.item));
+                        best = Some((d, *a));
                     }
                 }
             });
             // Anchors in rings beyond `r` are at least `r * CELL` away from `q`.
-            if matches!(best, Some((d, _, _)) if d < (r * CELL) as f64) {
+            if matches!(best, Some((d, _)) if d < (r * CELL) as f64) {
                 break;
             }
         }
-        best
+        best.map(|(d, a)| (d, a.at, a.item))
     }
 }
 

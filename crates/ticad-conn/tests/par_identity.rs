@@ -111,7 +111,8 @@ fn conn_parallel_net_steps_identical_to_serial() {
 /// items), taken from the connectivity code before the per-net rebuild. Some ratsnest digests were
 /// recorded again when ties came to be broken by position: clusters, dangling items and the net and
 /// length of every edge did not change, only which of the equally long edges are chosen and listed
-/// first.
+/// first. `multichannel_mixer-unrouted` was recorded once more when tracks that end at one point
+/// came to be told apart by their geometry: the same lines, naming another of the tracks there.
 const RECORDED: &[(&str, u64, u64)] = &[
     ("RoyalBlue54L-NFC-Antenna/RoyalBlue54L-NFC-Antenna.kicad_pcb", 0xe9784c241d205b61, 0xc210e8160d4f329d),
     ("cm5_minima/CM5_MINIMA_3.kicad_pcb", 0xed8be19c5dca92, 0xc210e8160d4f329d),
@@ -122,7 +123,7 @@ const RECORDED: &[(&str, u64, u64)] = &[
     ("jetson-agx-thor-baseboard/jetson-agx-thor-baseboard.kicad_pcb", 0x89928bf7f0fe9fd4, 0xc210e8160d4f329d),
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213.kicad_pcb", 0xb887d7ecbda08bbd, 0xc210e8160d4f329d),
     ("microwave/microwave.kicad_pcb", 0x4c5d2da469086f59, 0xc210e8160d4f329d),
-    ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0xb2b9722f51339863, 0x48e6d03fe3254dba),
+    ("multichannel/multichannel_mixer-unrouted.kicad_pcb", 0xb2b9722f51339863, 0xf0701f535148f181),
     ("multichannel/multichannel_mixer.kicad_pcb", 0x50793a313e3616a6, 0xc210e8160d4f329d),
     ("openair-max/One-Air-Max.kicad_pcb", 0xed6d1279b8f74163, 0xc210e8160d4f329d),
     ("pic_programmer/pic_programmer.kicad_pcb", 0xe6eeb9e35a1a576e, 0xc210e8160d4f329d),
