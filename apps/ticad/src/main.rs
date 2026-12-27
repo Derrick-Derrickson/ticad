@@ -416,12 +416,13 @@ fn run_command(args: &[String], recover: bool) {
         }
     }
     let mut e = open(&args[1], recover);
-    // The `project.*` commands work on the user's recent list. It is attached after BOARD is open:
+    // Only the recent-list commands work on the user's list. It is attached after BOARD is open:
     // `run` is a batch verb, and recording BOARD would make it entry 1 of the list it is asked about.
-    if args[2].starts_with("project.")
-        && let Some(dir) = ticad_edit::commands::recent::user_state_dir()
+    // Other `project.*` commands edit BOARD, and saving with the list attached would record it.
+    if let Some(dir) = ticad_edit::commands::recent::user_state_dir()
         && let Some(d) = e.dispatcher()
         && let Some(reg) = d.as_any().downcast_ref::<ticad_edit::Registry>()
+        && reg.get(&args[2]).is_some_and(|c| matches!(c.id.as_ref(), "project.recent" | "project.open_recent" | "project.clear_recent"))
     {
         reg.recent().attach(&dir);
     }

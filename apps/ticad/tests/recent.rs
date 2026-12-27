@@ -57,6 +57,10 @@ fn req_ui_239_recent_is_kept_by_sessions_and_read_by_run() {
     stdout(&home, &["run", c, "project.open_recent", "n=2"]);
     assert_eq!(stdout(&home, &["run", c, "project.recent"]), format!("1  {a}\n2  {b}"));
 
+    // Other `project.*` commands leave the list alone, even when they save BOARD.
+    stdout(&home, &["run", c, "project.set_revision", "revision=B2", "--save"]);
+    assert_eq!(stdout(&home, &["run", c, "project.recent"]), format!("1  {a}\n2  {b}"));
+
     stdout(&home, &["run", c, "project.clear_recent"]);
     assert_eq!(stdout(&home, &["run", c, "project.recent"]), "no recent projects");
 }
