@@ -3765,6 +3765,7 @@ dependencies = [
  "ticad-core",
  "ticad-geom",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
 ]
 
@@ -3999,6 +4000,7 @@ dependencies = [
  "bytemuck",
  "pollster",
  "rayon",
+ "ticad-platform",
  "wgpu",
 ]
 
@@ -4085,6 +4087,7 @@ version = "0.3.0"
 dependencies = [
  "libc",
  "trash",
+ "wgpu",
 ]
 
 [[package]]
@@ -4137,6 +4140,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
+ "ticad-platform",
  "ticad-sexpr",
  "wgpu",
 ]
@@ -4226,6 +4230,7 @@ dependencies = [
  "ticad-geom",
  "ticad-mcp",
  "ticad-model",
+ "ticad-platform",
  "ticad-project",
  "ticad-rules",
  "ticad-script",
