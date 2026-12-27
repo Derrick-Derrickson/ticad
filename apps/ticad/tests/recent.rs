@@ -18,11 +18,7 @@ impl Drop for TempDir {
 fn ticad(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ticad"))
         .args(args)
-        .env("HOME", home)
-        .env("XDG_DATA_HOME", home.join("data"))
-        .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("LOCALAPPDATA", home.join("data"))
-        .env("APPDATA", home.join("config"))
+        .envs(ticad_platform::isolated_user_env(home))
         .stdin(Stdio::null())
         .output()
         .expect("ticad runs")

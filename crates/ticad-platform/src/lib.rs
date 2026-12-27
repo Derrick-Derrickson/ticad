@@ -20,11 +20,13 @@ pub const ARCH: &str = std::env::consts::ARCH;
 
 /// Variables that move a child process's home, data and configuration directories under `home`,
 /// so that it never writes into the real ones.
-pub fn isolated_user_env(home: &std::path::Path) -> [(&'static str, PathBuf); 5] {
+pub fn isolated_user_env(home: &std::path::Path) -> [(&'static str, PathBuf); 7] {
     [
         ("HOME", home.to_path_buf()),
         ("XDG_DATA_HOME", home.join("data")),
         ("XDG_CONFIG_HOME", home.join("config")),
+        ("XDG_STATE_HOME", home.join("state")),
+        ("XDG_CACHE_HOME", home.join("cache")),
         ("LOCALAPPDATA", home.join("data")),
         ("APPDATA", home.join("config")),
     ]
