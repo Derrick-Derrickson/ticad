@@ -245,7 +245,7 @@ fn easyeda_importer_makes_no_network_request() {
         if ticad_platform::deny_networking_on_this_thread() {
             assert!(std::net::TcpListener::bind("127.0.0.1:0").is_err(), "networking is not denied");
         } else {
-            assert!(!std::env::consts::OS.eq("linux"), "networking could not be denied");
+            assert!(!ticad_platform::OS.eq("linux"), "networking could not be denied");
         }
         for name in ["board_std.json", "board_pro.epro"] {
             let (board, _) = import(&fixture(name)).unwrap();
