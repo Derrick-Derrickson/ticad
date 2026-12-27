@@ -243,7 +243,7 @@ fn easyeda_importer_makes_no_network_request() {
     std::thread::spawn(|| {
         // Platforms without a way to deny networking still run the import.
         if ticad_platform::deny_networking_on_this_thread() {
-            assert!(std::net::UdpSocket::bind("127.0.0.1:0").is_err(), "networking is not denied");
+            assert!(std::net::TcpListener::bind("127.0.0.1:0").is_err(), "networking is not denied");
         } else {
             assert!(!std::env::consts::OS.eq("linux"), "networking could not be denied");
         }
