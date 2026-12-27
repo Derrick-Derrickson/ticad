@@ -234,7 +234,7 @@ fn spec(id: &str, title: &str, description: &str) -> CommandSpec {
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let _ = r.prefs().register_schema(register_help_prefs);
 
-    let mut contents = spec("help.contents", "Open ticad Handbook", "Open the contents of the installed documentation.");
+    let mut contents = spec("help.contents", "Open the Handbook", "Open the contents of the installed documentation.");
     contents.example = Some("help.contents".into());
     let (help, prefs) = (r.help(), r.prefs());
     r.register(contents, Box::new(move |_, _| show(&help, &prefs, INDEX_PAGE)))?;
