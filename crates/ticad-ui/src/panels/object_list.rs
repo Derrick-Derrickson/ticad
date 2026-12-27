@@ -1173,7 +1173,9 @@ impl Panel for ObjectListPanel {
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, err);
         }
 
-        let table_model = computed.model.clone();
+        // Borrowed, never copied: the table lists the whole board and only its visible rows are
+        // laid out (T3.201).
+        let table_model = &computed.model;
         let col_sig: Vec<(String, String)> = table_model
             .columns
             .iter()
@@ -1182,13 +1184,13 @@ impl Panel for ObjectListPanel {
         if self.sized_columns != col_sig
             || self.table_state.column_widths.len() != table_model.columns.len()
         {
-            size_columns_to_content(ui, &tokens, &table_model, &mut self.table_state);
+            size_columns_to_content(ui, &tokens, table_model, &mut self.table_state);
             self.sized_columns = col_sig;
         }
         let out = ItemTable::show(
             ui,
             &tokens,
-            &table_model,
+            table_model,
             &mut self.table_state,
             &self.table_selection,
         );
