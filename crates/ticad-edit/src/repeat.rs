@@ -61,6 +61,7 @@ pub fn is_repeatable(id: &str) -> bool {
         && id != "edit.undo"
         && id != "edit.redo"
         && id != "board.open"
+        && id != "project.open_recent"
         && id != "board.new"
         && id != "project.new"
         && id != "import.board"
