@@ -170,7 +170,9 @@ fn same_file_key(p: &Path) -> PathBuf {
 }
 
 fn slashed(p: &Path) -> String {
-    p.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    let parts: Vec<_> = p.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    // The OS split the components; "/" is the inventory's separator on every system.
+    parts.join("/")
 }
 
 /// `p` relative to `root`, both normal; `..` parts where `p` is outside it.
