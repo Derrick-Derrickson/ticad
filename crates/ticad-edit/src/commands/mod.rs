@@ -44,6 +44,7 @@ pub mod import;
 pub mod job;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_compare;
 pub mod lib_filter;
 pub mod lib_gen;
 pub mod lib_ops;
@@ -142,6 +143,7 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
 /// the platform configuration directory.
 pub fn registry_from_environment() -> Registry {
     let reg = registry_with(script::PluginState::from_environment());
+    reg.help().set_opener(|page| ticad_platform::open_path(page).map_err(|e| e.to_string()));
     if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
         let _ = reg.theme_store().attach(dir);
     }
@@ -177,6 +179,7 @@ pub(crate) fn build_registry_with_macro(
     recent::register(&mut reg).expect("recent projects command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_filter::register(&mut reg).expect("library filter command");
+    lib_compare::register(&mut reg).expect("library comparison command");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_gen::register(&mut reg).expect("footprint generator command family");
@@ -307,6 +310,7 @@ pub(crate) fn build_registry_with_macro(
     crate::keymap_preset::register(&mut reg).expect("keymap preset command");
     crate::grid::register(&mut reg).expect("grid command family");
     crate::guides::register(&mut reg).expect("guide command family");
+    crate::help::register(&mut reg).expect("help command family");
     crate::origin::register(&mut reg).expect("origin command family");
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");
