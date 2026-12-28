@@ -817,6 +817,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
+        ("samples.list", Params::new()),
         ("check.waivers", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
         ("highlight.net", Params::new().text("names", "GND")),
@@ -826,6 +827,7 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("markup.toggle", Params::new()),
         ("calc.delay_wavelength", Params::new().text("er", "4.5").text("length", "100mm")),
         ("calc.attenuator", Params::new().text("attenuation", "10")),
         ("calc.regulator", Params::new().text("vref", "0.8").text("vout", "3.3")),
@@ -833,11 +835,15 @@ fn commands_query_make_no_commit() {
         ("calc.colour_code", Params::new().text("value", "4700")),
         ("calc.cable_size", Params::new().text("gauge", "14")),
         ("calc.galvanic", Params::new().text("metal", "copper").text("other", "tin")),
+        ("help.version_info", Params::new()),
+        ("help.report_bug", Params::new()),
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
         ("project.recent", Params::new()),
         ("project.clear_recent", Params::new()),
+        ("help.tour", Params::new()),
+        ("help.tour_skip", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -852,6 +858,8 @@ fn commands_query_make_no_commit() {
         }
     }
     r.cursor_click().set_handler(|_| true);
+    // help.report_bug must not start a browser from a test.
+    r.bug_report().set_opener(|_| Ok(()));
     struct TempDir(std::path::PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {

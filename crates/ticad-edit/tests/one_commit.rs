@@ -201,6 +201,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "panel.new" => Params::new().text("file", "one.ticad_panel"),
+        "panel.array" | "panel.add_instance" => {
+            let r = e.invoke("panel.new", Params::new().text("file", "one.ticad_panel"));
+            assert!(!r.is_error, "setup panel.new: {}", r.text);
+            let board = e.board_path().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+            let p = Params::new().text("file", "one.ticad_panel").text("board", &board);
+            if id == "panel.array" { p.with("rows", EValue::Int(1)).with("columns", EValue::Int(2)) } else { p }
+        }
         "lib.pin" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
             assert!(!r.is_error, "setup lib.table_add: {}", r.text);
@@ -852,6 +860,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "project.set_revision" => Params::new().text("revision", "B2"),
         "project.add_revision_entry" => Params::new().text("revision", "B2").text("date", "2026-03-09").text("author", "designer"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
+        "import.stack" => {
+            let src = dir.join("stack.xml");
+            std::fs::write(&src, r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#).unwrap();
+            Params::new().text("file", src.to_str().unwrap())
+        }
         "setup.import" => {
             let src = dir.join("import_src.kicad_pcb");
             std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)) (setup (pad_to_mask_clearance 0.12)) (net 0 \"\"))").unwrap();
@@ -891,6 +904,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
             Params::new()
         }
+        "markup.arrow" | "markup.line" | "markup.rect" => Params::new().text("start", "0,0").text("end", "20,10"),
+        "markup.circle" => Params::new().text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "markup.polygon" => Params::new().text("points", "0,0 10,0 10,10"),
+        "markup.text" => Params::new().text("text", "check this"),
         "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
         "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
         "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
@@ -1207,12 +1224,12 @@ const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "rou
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_each_operation_is_one_undo_step() {
-    // Commands that write output files are not board edits checked here.
+    // Commands that write output files or open a board (samples.open) are not board edits checked here.
     let mut edited = Vec::new();
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "project.open_recent" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_recent" {
             continue;
         }
         let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));

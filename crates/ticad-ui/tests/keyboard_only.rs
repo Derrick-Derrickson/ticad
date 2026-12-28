@@ -89,6 +89,7 @@ fn should_skip_live_execution(id: &str) -> bool {
             | "board.open"
             | "board.save"
             | "board.save_template"
+            | "samples.open"
             | "check.drc"
             | "fab.export"
             | "export.altium"

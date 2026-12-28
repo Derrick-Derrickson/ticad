@@ -541,3 +541,21 @@ mech.release
 lib.compare
 help.contents
 help.open
+markup.arrow
+markup.line
+markup.rect
+markup.circle
+markup.polygon
+markup.text
+markup.toggle
+help.report_bug
+help.version_info
+panel.add_instance
+panel.array
+panel.new
+import.stack
+help.tour
+help.tour_skip
+# Stage 5 sample designs (T5.007).
+samples.list
+samples.open

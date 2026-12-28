@@ -186,6 +186,12 @@ fn nm(mm: f64) -> Nm {
     (mm * 1e6).round() as Nm
 }
 
+/// The courtyard grid, and the silkscreen's distance outside the body and from the pads.
+pub(super) fn drawing_rules() -> (Nm, Nm, Nm) {
+    let data = data();
+    (nm(data.courtyard_grid), nm(data.silk_offset), nm(data.silk_clearance))
+}
+
 /// Check the dimensions that do not depend on the density level.
 fn check(dims: &PackageDims) -> Result<(), String> {
     if dims.prefix.is_empty() || !dims.prefix.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {

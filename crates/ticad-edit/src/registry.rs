@@ -2,6 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::bug_report::BugReportHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
 use crate::commands::recent::RecentHandle;
@@ -33,6 +34,7 @@ use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::tools::place::PlaceAttachHandle;
 use crate::tools::steps::ToolBackHandle;
+use crate::tour::TourHandle;
 use crate::units::UnitsHandle;
 use crate::view_zoom::ViewHandle;
 use crate::vis_presets::VisPresetsHandle;
@@ -103,7 +105,7 @@ const NOT_EDITS: &[&str] = &[
     "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
-    "history.list", "macro.play", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
+    "history.list", "macro.play", "panel.add_instance", "panel.array", "panel.new", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
     "rules.export", "script.run", "tool.back", "zone.list",
 ];
 
@@ -180,6 +182,7 @@ pub struct Registry {
     language: LanguageHandle,
     vis_presets: VisPresetsHandle,
     workspace: WorkspaceHandle,
+    tour: TourHandle,
     documents: DocumentsHandle,
     generation: u64,
     view: ViewHandle,
@@ -208,6 +211,7 @@ pub struct Registry {
     analysis: crate::commands::analysis::AnalysisHandle,
     generators: crate::commands::lib_gen::GeneratorsHandle,
     console_echo: ConsoleEchoHandle,
+    bug_report: BugReportHandle,
     help: crate::help::HelpHandle,
     recent: RecentHandle,
 }
@@ -234,6 +238,7 @@ impl Default for Registry {
             language: LanguageHandle::default(),
             vis_presets: VisPresetsHandle::default(),
             workspace: WorkspaceHandle::default(),
+            tour: TourHandle::default(),
             documents: DocumentsHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
@@ -262,6 +267,7 @@ impl Default for Registry {
             analysis: Default::default(),
             generators: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            bug_report: BugReportHandle::default(),
             help: crate::help::HelpHandle::default(),
             recent: RecentHandle::default(),
         }
@@ -343,6 +349,16 @@ impl Registry {
         self.prefs = prefs;
     }
 
+    /// The bug-report commands' handle: the front end reports its adapter, UI scale and clipboard.
+    pub fn bug_report(&self) -> BugReportHandle {
+        self.bug_report.clone()
+    }
+
+    /// Keep the front end's bug-report handle across a rebuilt registry. Call before registering.
+    pub(crate) fn set_bug_report(&mut self, bug_report: BugReportHandle) {
+        self.bug_report = bug_report;
+    }
+
     /// The application theme preference; clone the handle into handlers that change the UI theme.
     pub fn theme(&self) -> ThemeHandle {
         self.theme.clone()
@@ -361,6 +377,11 @@ impl Registry {
     /// The workspace handle; clone into handlers that show panels or reset the layout.
     pub fn workspace(&self) -> WorkspaceHandle {
         self.workspace.clone()
+    }
+
+    /// The first-run tour; clone into `help.*` handlers and the tour overlay.
+    pub fn tour(&self) -> TourHandle {
+        self.tour.clone()
     }
 
     /// The document manager handle; clone into handlers that close or switch open boards.
@@ -510,6 +531,11 @@ impl Registry {
 
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
+    }
+
+    /// Keep the tour of an earlier registry; call before the `help.*` commands are registered.
+    pub(crate) fn set_tour(&mut self, handle: TourHandle) {
+        self.tour = handle;
     }
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
@@ -712,7 +738,10 @@ impl Registry {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);
             }
-            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board" | "project.open_recent") {
+            if matches!(
+                e.spec.id.as_str(),
+                "board.open" | "board.new" | "import.board" | "samples.open" | "project.open_recent"
+            ) {
                 self.repeat.clear();
                 self.select_connected.clear();
                 self.select_slots.clear();
