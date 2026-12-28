@@ -40,9 +40,11 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
+    Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
+    Case { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
@@ -57,7 +59,10 @@ const CASES: &[Case] = &[
     Case { id: "edit.undo", pre: &["place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
     Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
+    Case { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
+    Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
+    Case { id: "padstack.apply", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.apply V04 items={V0}") },
     Case { id: "job.add_step", pre: &["job.new release"], line: None },
     Case { id: "job.remove_step", pre: &["job.new release", "job.add_step release gerber"], line: None },
     Case { id: "job.move_step", pre: &["job.new release", "job.add_step release gerber", "job.add_step release excellon"], line: None },
@@ -79,6 +84,7 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: None },
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
+    Case { id: "lib.generate", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.generate stub pins=2 to=Mine") },
     Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
     Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
@@ -129,12 +135,16 @@ const CASES: &[Case] = &[
     Case { id: "query.delete", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
     Case { id: "query.run", pre: &["query.save my_tracks \"Type == 'Track'\""], line: None },
     Case { id: "place.find", pre: &[], line: Some("place.find U1 x=25 y=25") },
+    Case { id: "place.fiducial", pre: &[], line: Some("place.fiducial kind=global x=10 y=10") },
     Case { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     Case { id: "place.pick", pre: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: Some("place.pick UP1 x=25 y=25") },
     Case { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
     Case { id: "place.wire_bond", pre: &["object.set J1.1 Net=GND"], line: Some("place.wire_bond U1:1 J1:1 0.025mm gold standard:0.15mm") },
     Case { id: "edit.wire_bond", pre: &["object.set J1.1 Net=GND", "place.wire_bond U1:1 J1:1"], line: Some("edit.wire_bond 0 diameter=0.03mm material=copper") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
+    Case { id: "reuse.copy_pattern", pre: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2"], line: Some("reuse.copy_pattern RP_A1,RP_A2 RP_B1,RP_B2 RP_A1 map=RP_A1:RP_B1,RP_A2:RP_B2") },
+    Case { id: "reuse.replicate_placement", pre: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: Some("reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2") },
+    Case { id: "reuse.replicate_routing", pre: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: Some("reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}") },
     Case { id: "room.move", pre: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: Some("room.move RF 5,10") },
     Case { id: "text.move", pre: &[], line: Some("text.move U1 reference +2,-3") },
     Case { id: "text.rotate", pre: &[], line: Some("text.rotate U1 reference 90") },
@@ -150,6 +160,7 @@ const CASES: &[Case] = &[
     Case { id: "route.cleanup", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net=GND\""], line: Some("route.cleanup") },
     Case { id: "route.bus", pre: &[], line: Some("route.bus from=R15.1,R16.1 to=RV1.1,RV1.3") },
     Case { id: "route.pair", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)"], line: Some("route.pair R15.1") },
+    Case { id: "route.pair_set", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)", "route.pair R15.1"], line: Some("route.pair_set gap=0.3") },
     Case { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
     Case { id: "route.drag", pre: &[], line: Some("route.drag {T0} 0.05,0.05 mode=ignore") },
     Case { id: "route.bundle_edit", pre: &["route.bundle_add bus \"0,0 10,0\" 3 {NP}"], line: None },
@@ -312,6 +323,11 @@ const CASES: &[Case] = &[
         pre: &[],
         line: Some("check.report {DIR}/drc_report.json json"),
     },
+    Case {
+        id: "report.run",
+        pre: &[],
+        line: Some("report.run statistics csv {DIR}/statistics.csv"),
+    },
 ];
 
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
@@ -320,6 +336,7 @@ const EXEMPT: &[(&str, &str)] = &[
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
     ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
+    ("project.recent", "lists the saved and opened files: the registry leg of a read-only run saves a scratch copy of the board before the command and the other legs do not, so their lists differ by the kit's own save. `ticad-edit/tests/recent.rs` covers the list it replies"),
 ];
 
 /// A stub analysis: `analysis.run` and `analysis.export` need one, and none ships yet.
@@ -344,11 +361,28 @@ impl ticad_signal::analysis::Analysis for StubAnalysis {
     }
 }
 
+/// A stub generator: `lib.generate` needs one, and none ships yet.
+struct StubGenerator;
+
+impl ticad_lib::r#gen::Generator for StubGenerator {
+    fn id(&self) -> &str {
+        "stub"
+    }
+    fn params(&self) -> ticad_lib::r#gen::Schema {
+        use ticad_lib::r#gen::{Param, ParamKind, Schema};
+        Schema::new().with(Param::required("pins", ParamKind::Int))
+    }
+    fn generate(&self, p: &ticad_lib::r#gen::Params) -> Result<ticad_model::Footprint, String> {
+        ticad_lib::r#gen::new_footprint(&format!("STUB{}", p.int("pins").unwrap_or(0)))
+    }
+}
+
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
     r.cursor_click().set_handler(|_| true);
     r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
+    r.generators().register(std::sync::Arc::new(StubGenerator)).expect("register the stub generator");
     r.prefs()
         .register_schema(|schema| {
             schema
@@ -439,7 +473,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     let t0 = b.tracks.iter().find(|t| !t.locked && matches!(t.geom, ticad_model::TrackGeom::Segment { .. })).map(|t| t.uuid.clone()).expect("an unlocked track on the sweep board");
     let z0 = b.zones.iter().next().map(|z| z.uuid.clone()).expect("a zone on the sweep board");
     let v0 = b.vias.iter().next().map(|v| v.uuid.clone()).expect("a via on the sweep board");
-    vec![("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{V0}", v0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
+    let twins = ticad_testkit::channel_twins(b).expect("two alike footprints on the sweep board");
+    vec![("{TWIN_A}", twins.source), ("{TWIN_B}", twins.target), ("{TWIN_TRACK}", twins.track), ("{U1UUID}", uuid("U1")), ("{R3UUID}", uuid("R3")), ("{C9UUID}", uuid("C9")), ("{G0UUID}", g0), ("{T0}", t0), ("{V0}", v0), ("{Z0UUID}", z0), ("{NP}", np), ("{P0}", pads[0].clone()), ("{P1}", pads[1].clone())]
 }
 
 /// The result of the sweep.

@@ -8,6 +8,7 @@
 // Without the `python` feature the interpreter-side state below is never read; that is expected.
 #![cfg_attr(not(feature = "python"), allow(dead_code))]
 
+pub mod pkg;
 pub mod plugin;
 mod interp;
 #[cfg(feature = "python")]

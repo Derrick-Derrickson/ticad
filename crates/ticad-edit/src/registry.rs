@@ -4,6 +4,7 @@
 use crate::appearance::AppearanceHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
+use crate::commands::recent::RecentHandle;
 use crate::console_echo::{ConsoleEchoHandle, ConsoleEchoRecord};
 use crate::documents::DocumentsHandle;
 use crate::highlight::HighlightHandle;
@@ -78,6 +79,8 @@ pub struct CommandSpec {
     pub acts_on_selection: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
+    /// Help page relative to the documentation root; `None` derives it from the ID (`help`).
+    pub help_page: Option<String>,
 }
 
 impl CommandSpec {
@@ -100,7 +103,7 @@ const NOT_EDITS: &[&str] = &[
     "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
-    "history.list", "macro.play", "route.arc_radius", "route.auto_layers", "route.options",
+    "history.list", "macro.play", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
     "rules.export", "script.run", "tool.back", "zone.list",
 ];
 
@@ -203,7 +206,10 @@ pub struct Registry {
     violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
     analysis: crate::commands::analysis::AnalysisHandle,
+    generators: crate::commands::lib_gen::GeneratorsHandle,
     console_echo: ConsoleEchoHandle,
+    help: crate::help::HelpHandle,
+    recent: RecentHandle,
 }
 
 impl Default for Registry {
@@ -254,7 +260,10 @@ impl Default for Registry {
             violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
             analysis: Default::default(),
+            generators: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            help: crate::help::HelpHandle::default(),
+            recent: RecentHandle::default(),
         }
     }
 }
@@ -285,6 +294,11 @@ impl Registry {
     /// The command catalog; clone the handle into handlers that inspect registered commands.
     pub fn catalog(&self) -> CommandCatalogHandle {
         self.catalog.clone()
+    }
+
+    /// The desktop opener of the help commands; a front end sets it.
+    pub fn help(&self) -> crate::help::HelpHandle {
+        self.help.clone()
     }
 
     /// The display unit state; clone the handle into handlers that write lengths.
@@ -484,6 +498,16 @@ impl Registry {
         self.analysis.clone()
     }
 
+    /// The footprint generators `lib.generate` runs; plug-ins register theirs here.
+    pub fn generators(&self) -> crate::commands::lib_gen::GeneratorsHandle {
+        self.generators.clone()
+    }
+
+    /// The recent-projects list; clone into the `project.*` command handlers.
+    pub fn recent(&self) -> RecentHandle {
+        self.recent.clone()
+    }
+
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
     }
@@ -601,6 +625,8 @@ impl Registry {
             });
             return Reply::error(msg);
         };
+        // For crash records (REQ_UI_274): the ID only, and only of a command that exists.
+        ticad_platform::crash::note_command(&e.spec.id);
         let bound = match bind(&e.spec.id, &e.spec.params, &params, &self.units.get()) {
             Ok(b) => b,
             Err(m) => {
@@ -686,7 +712,7 @@ impl Registry {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);
             }
-            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board") {
+            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board" | "project.open_recent") {
                 self.repeat.clear();
                 self.select_connected.clear();
                 self.select_slots.clear();
@@ -715,6 +741,9 @@ impl Dispatch for Registry {
                 macro_rec.truncate(saved_macro_len);
             }
         })
+    }
+    fn project_used(&self, path: &std::path::Path) {
+        self.recent.record(path);
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

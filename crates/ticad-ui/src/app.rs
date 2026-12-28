@@ -1276,6 +1276,8 @@ impl ShellState {
                     self.refresh_unsaved();
                 }
             }
+            // A missing page or missing documentation must be seen with the console closed.
+            "help.open" | "help.contents" => self.status.set_transient(reply.text.clone()),
             _ => {
                 if !reply.is_error {
                     self.refresh_unsaved();
@@ -1471,6 +1473,7 @@ impl ShellState {
         self.status.set_transient(summary.clone());
         self.log.push(summary);
         self.pick_menu.close();
+        crate::panels::violations_actions::open_library_differences(self, key.check, &key.item_uuids);
     }
 
     /// Activate an interactive canvas tool (any id in [`crate::menus::INTERACTIVE_TOOL_IDS`]) via `EditorState::activate_tool`.
@@ -1533,7 +1536,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
@@ -1837,6 +1841,11 @@ impl ShellState {
         };
         self.pending_replies
             .push((id.to_owned(), params, from_hotkey, from_cmdline, rx));
+    }
+
+    /// `true` while a board is being opened, or a command sent to the engine has not been answered.
+    pub(crate) fn has_pending_replies(&self) -> bool {
+        self.pending_open.is_some() || !self.pending_replies.is_empty()
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -2488,6 +2497,8 @@ impl Shell {
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
+        crate::panels::library::LibrariesPanel::register(&mut shell);
+        crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
@@ -4548,6 +4559,7 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
+            shell.palette.preload_glyphs(root.ctx(), &shell.state.ui_tokens);
             let res = shell.draw_ui(root, canvas_tex, &extra_textures);
             want_canvas = res.want_canvas;
             view_for_draw = res.view_for_draw;
@@ -4557,6 +4569,7 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.palette.prepare(&shell.state);
             shell.state.dialog_bounds = shell.regions.dock_area;
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
@@ -4764,6 +4777,10 @@ fn render_egui_to_view(
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
+        // egui's font texture is its first managed texture.
+        if *id == egui::TextureId::default() {
+            crate::latency::record_font_texture_upload();
+        }
         for delta in deltas {
             egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
         }
@@ -5821,16 +5838,19 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
-    /// so the panel does not show them yet.
+    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
+    /// so the panel does not show its content yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
-        use crate::panels::{history, history_versions};
+        use crate::panels::{history, history_versions, library};
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
             .is_some_and(|p| p.is_pending_fetch())
             || workspace
                 .panel_mut::<history_versions::VersionsPanel>(history_versions::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
     }
 

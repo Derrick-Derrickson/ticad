@@ -230,7 +230,7 @@ fn footprint(e: &Engine, p: &Params) -> R<(LibId, PrettyLibrary)> {
 }
 
 /// The `to` argument, `library` or `library:name`; the name stays `name` when it gives none.
-fn to(e: &Engine, p: &Params, name: &str) -> R<(LibId, PrettyLibrary)> {
+pub(super) fn to(e: &Engine, p: &Params, name: &str) -> R<(LibId, PrettyLibrary)> {
     let text = arg(p, "to");
     let id = if text.contains(':') { footprint_id(text)? } else { LibId::new(text, name) };
     let lib = library(e, &id.nickname)?;

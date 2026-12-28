@@ -32,7 +32,7 @@ use ticad_model::numeric::LengthUnit;
 use ticad_model::pad::{FabProperty, MaskPaste, Pad, SideSetting};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::{
-    BackDrill, BackDrillCut, BackDrillStop, Face, IpcType, LayerExtra, LayerShape, Padstack,
+    BackDrill, BackDrillCut, BackDrillStop, Dependent, Face, HoleSlot, IpcType, LayerExtra, LayerShape, Padstack, SlotShape,
     PadstackMode, PostMachining, PostMachiningMode, Protection, SideProtection, TestPoint,
     TestPointKind,
 };
@@ -56,7 +56,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 7;
+pub const CODEC_VERSION: u16 = 10;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -908,6 +908,10 @@ impl Codec for BoardPart {
                 n.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
             BoardPart::Bundles(v) => { enc.u8(20); ticad_model::bundle::to_value(v).encode().encode(enc); }
+            BoardPart::MechanicalOwner(m) => {
+                enc.u8(21);
+                m.iter().cloned().collect::<Vec<String>>().encode(enc);
+            }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -937,6 +941,7 @@ impl Codec for BoardPart {
                 let bundles = ticad_model::ext::Value::decode(&s).as_ref().and_then(ticad_model::bundle::from_value);
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
+            21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -1931,6 +1936,10 @@ impl Codec for Padstack {
         self.post_machining.encode(enc);
         self.protection.encode(enc);
         self.test_point.encode(enc);
+        self.library.encode(enc);
+        self.slot.encode(enc);
+        let sizing: BTreeMap<String, String> = self.sizing.iter().map(|(d, e)| (d.key(), e.clone())).collect();
+        sizing.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Padstack {
@@ -1942,6 +1951,39 @@ impl Codec for Padstack {
             post_machining: Vec::decode(dec)?,
             protection: Protection::decode(dec)?,
             test_point: Option::decode(dec)?,
+            library: String::decode(dec)?,
+            slot: Option::decode(dec)?,
+            sizing: BTreeMap::<String, String>::decode(dec)?
+                .into_iter()
+                .map(|(k, e)| match Dependent::from_key(&k) {
+                    Some(d) => Ok((d, e)),
+                    None => Err(err(format!("invalid padstack dimension {k}"))),
+                })
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl Codec for HoleSlot {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self.shape {
+            SlotShape::Oval => 0,
+            SlotShape::Rect => 1,
+        });
+        self.length.encode(enc);
+        self.width.encode(enc);
+        self.rotation.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(HoleSlot {
+            shape: match u8::decode(dec)? {
+                0 => SlotShape::Oval,
+                1 => SlotShape::Rect,
+                v => return Err(err(format!("invalid SlotShape {v}"))),
+            },
+            length: Nm::decode(dec)?,
+            width: Nm::decode(dec)?,
+            rotation: f64::decode(dec)?,
         })
     }
 }
@@ -3642,6 +3684,10 @@ mod tests {
         let mut bytes = encode_ops(&[Op::RemoveTrack { uuid: "a".into() }]).unwrap();
         bytes[4] = 99;
         assert!(decode_ops(&bytes).is_err());
+
+        // Bytes of the layout before padstacks named their library and slot are not misread.
+        bytes[4] = 7;
+        assert_eq!(decode_ops(&bytes).unwrap_err().0, "unsupported ops_codec version 7");
 
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());

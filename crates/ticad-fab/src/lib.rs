@@ -13,6 +13,7 @@ pub mod bom;
 pub mod bom_formats;
 pub mod compose;
 pub mod drill;
+pub mod drill_cbore;
 pub mod excellon_read;
 pub mod fabmodel;
 pub mod fixture;
@@ -27,7 +28,9 @@ pub mod placement_options;
 pub mod plugin_export;
 pub mod presets;
 pub mod raster_stage;
+pub mod report;
 pub mod stencil;
+pub mod testdata;
 pub mod variant;
 
 pub use drill::excellon::{excellon, excellon_with_allowance, excellon_with_origin};

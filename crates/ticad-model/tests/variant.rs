@@ -125,6 +125,7 @@ fn bom(b: &Board, skip: &[&str]) -> String {
         ],
         group_by: vec!["{value}".into()],
         skip: skip.iter().map(|s| s.to_string()).collect(),
+        only: vec![],
         sort: None,
         separator: ",".into(),
         quote: Quote::Needed,

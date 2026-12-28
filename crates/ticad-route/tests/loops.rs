@@ -334,6 +334,28 @@ fn path_through_zone_or_pad_not_treated_as_redundant() {
     assert_net_connected_clean(&sess.board, net_z);
 }
 
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_loop_removal_keeps_mechanically_owned_tracks() {
+    let mut b = base_board();
+    let net_a = b.intern_net("A");
+    add_pad_fp(&mut b, "U1", vec![("1", Point::mm(0.0, 0.0), net_a), ("2", Point::mm(10.0, 0.0), net_a)]);
+    add_track(&mut b, "old-1", Point::mm(0.0, 0.0), Point::mm(0.0, 5.0), LayerId::F_CU, net_a, false);
+    add_track(&mut b, "old-owned", Point::mm(0.0, 5.0), Point::mm(10.0, 5.0), LayerId::F_CU, net_a, false);
+    add_track(&mut b, "old-3", Point::mm(10.0, 5.0), Point::mm(10.0, 0.0), LayerId::F_CU, net_a, false);
+    b.mechanical_owner.insert("old-owned".into());
+
+    let snap = snap_of(b);
+    let mut sess = Session::from_snapshot(&snap, None);
+    let mut r = Route::begin_on(snap, Start::Pad("U1.1"), None, None, settings_default()).unwrap();
+    r.step(Point::mm(10.0, 0.0));
+    sess.apply(r.commit_ops()).expect("the route commits");
+
+    let after = &sess.board;
+    assert!(after.tracks.iter().any(|t| t.uuid == "old-owned"), "owned track must be kept");
+    assert_net_connected_clean(after, net_a);
+}
+
 #[test]
 fn locked_tracks_are_kept_when_loop_is_removed() {
     let mut b = base_board();

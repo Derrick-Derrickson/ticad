@@ -2,6 +2,8 @@
 //! The public interface is platform neutral; `scripts/platform_lint.py` keeps other crates
 //! from using OS-specific APIs.
 
+pub mod crash;
+
 use std::path::PathBuf;
 
 fn env_dir(name: &str) -> Option<PathBuf> {
@@ -10,6 +12,24 @@ fn env_dir(name: &str) -> Option<PathBuf> {
 
 fn home() -> Option<PathBuf> {
     env_dir("HOME").or_else(|| env_dir("USERPROFILE"))
+}
+
+/// Names of the operating system and CPU architecture this build targets, for reports.
+pub const OS: &str = std::env::consts::OS;
+pub const ARCH: &str = std::env::consts::ARCH;
+
+/// Variables that move a child process's home, data and configuration directories under `home`,
+/// so that it never writes into the real ones.
+pub fn isolated_user_env(home: &std::path::Path) -> [(&'static str, PathBuf); 7] {
+    [
+        ("HOME", home.to_path_buf()),
+        ("XDG_DATA_HOME", home.join("data")),
+        ("XDG_CONFIG_HOME", home.join("config")),
+        ("XDG_STATE_HOME", home.join("state")),
+        ("XDG_CACHE_HOME", home.join("cache")),
+        ("LOCALAPPDATA", home.join("data")),
+        ("APPDATA", home.join("config")),
+    ]
 }
 
 /// Per-user configuration directory of the platform (not specific to ticad).
@@ -45,6 +65,18 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// Per-user state directory of the platform: data that persists between runs but is not the
+/// user's work, such as logs and crash records.
+pub fn state_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|h| h.join("Library/Application Support"))
+    } else {
+        env_dir("XDG_STATE_HOME").or_else(|| home().map(|h| h.join(".local/state")))
+    }
+}
+
 /// System-wide data directories of the platform, most specific first (not checked for existence).
 pub fn system_data_dirs() -> Vec<PathBuf> {
     if cfg!(windows) {
@@ -54,6 +86,32 @@ pub fn system_data_dirs() -> Vec<PathBuf> {
     } else {
         vec!["/usr/local/share".into(), "/usr/share".into()]
     }
+}
+
+/// Asks the desktop to open a local file with the application the user chose for its type. The
+/// path must be absolute, so the opener cannot take it for an option or a URL.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    let mut child = open_command(path)?.spawn()?;
+    // Collect the opener when it exits, without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command> {
+    if !path.is_absolute() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not absolute"));
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = std::process::Command::new(program);
+    // Rebuilt from its parts for native separators: `explorer` does not accept `/`.
+    command.arg(path.components().collect::<PathBuf>()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    Ok(command)
 }
 
 /// Directories searched for system fonts, existing ones only.
@@ -81,6 +139,81 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
     }
     c.retain(|p| p.is_dir());
     c
+}
+
+/// Where an installed KiCad keeps its footprint libraries by default (not checked for existence).
+pub fn kicad_footprint_dir() -> PathBuf {
+    // The Windows directory is named after the version: 10.0, the one this release targets.
+    if cfg!(windows) {
+        env_dir("ProgramFiles")
+            .unwrap_or_else(|| r"C:\Program Files".into())
+            .join(r"KiCad\10.0\share\kicad\footprints")
+    } else if cfg!(target_os = "macos") {
+        "/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints".into()
+    } else {
+        "/usr/share/kicad/footprints".into()
+    }
+}
+
+/// Where the system's OpenCASCADE headers are by default (not checked for existence). Only the
+/// Linux packages have a fixed place; other systems get the same path and set `OCCT_INCLUDE_DIR`.
+pub fn occt_include_dir() -> PathBuf {
+    "/usr/include/opencascade".into()
+}
+
+/// The manifest of the software Vulkan driver (lavapipe) where the system installs one.
+pub fn software_vulkan_icd() -> Option<&'static str> {
+    let path = "/usr/share/vulkan/icd.d/lvp_icd.json";
+    (cfg!(target_os = "linux") && std::path::Path::new(path).exists()).then_some(path)
+}
+
+// The Linux process table. Elsewhere `/proc` does not exist, so the lists are empty and the
+// reads return `None`.
+
+fn numbered_entries(dir: &str) -> Vec<u32> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect()
+}
+
+/// Ids of the running processes.
+pub fn process_ids() -> Vec<u32> {
+    numbered_entries("/proc")
+}
+
+/// Ids of the threads of process `pid`.
+pub fn thread_ids(pid: u32) -> Vec<u32> {
+    numbered_entries(&format!("/proc/{pid}/task"))
+}
+
+/// Status line of process `pid`, in the format of Linux's `/proc/<pid>/stat`.
+pub fn process_stat(pid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()
+}
+
+/// Status line of thread `tid` of process `pid`, in the same format.
+pub fn thread_stat(pid: u32, tid: u32) -> Option<String> {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat")).ok()
+}
+
+/// System-wide CPU counters, in the format of Linux's `/proc/stat`.
+pub fn system_stat() -> Option<String> {
+    std::fs::read_to_string("/proc/stat").ok()
+}
+
+/// The Vulkan version (major, minor, patch) of `adapter`; `None` when it is not a Vulkan adapter.
+#[cfg(all(feature = "gpu", not(target_arch = "wasm32"), not(target_vendor = "apple")))]
+pub fn vulkan_api_version(adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
+    // SAFETY: `as_hal` only borrows the HAL adapter for the duration of the guard;
+    // we only read its immutable physical device properties.
+    let hal_adapter = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+    let v = hal_adapter.physical_device_capabilities().properties().api_version;
+    Some(((v >> 22) & 0x7f, (v >> 12) & 0x3ff, v & 0xfff))
+}
+
+/// Apple systems and the web have no Vulkan back-end in this build.
+#[cfg(all(feature = "gpu", any(target_arch = "wasm32", target_vendor = "apple")))]
+pub fn vulkan_api_version(_adapter: &wgpu::Adapter) -> Option<(u32, u32, u32)> {
+    None
 }
 
 /// Moves a file or directory to the desktop's trash (the freedesktop trash, the Windows recycle
@@ -255,6 +388,13 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
+        // The parent of a bare file name is the empty path, which means the working directory
+        // but cannot be opened.
+        let dir = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
         std::fs::File::open(dir)?.sync_all()
     }
     #[cfg(not(unix))]
@@ -367,6 +507,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn open_command_takes_only_absolute_paths() {
+        let file = std::env::temp_dir().join("page one.html");
+        let command = open_command(&file).expect("absolute path");
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
+        assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
+        assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
+
+    #[test]
     fn cpu_max_parsing() {
         assert_eq!(parse_cpu_max("max 100000"), None);
         assert_eq!(parse_cpu_max("150000 100000"), Some(2));
@@ -374,6 +523,12 @@ mod tests {
         assert_eq!(parse_cpu_max("50000 100000"), Some(1));
         assert_eq!(parse_cpu_max("100000 0"), None);
         assert_eq!(parse_cpu_max(""), None);
+    }
+
+    #[test]
+    fn sync_dir_accepts_the_parent_of_a_bare_file_name() {
+        let parent = std::path::Path::new("board.kicad_pcb").parent().expect("parent");
+        sync_dir(parent).expect("sync the working directory");
     }
 
     #[test]

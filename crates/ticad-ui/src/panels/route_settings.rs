@@ -196,7 +196,8 @@ impl RouteSettingsPanel {
                 ordered_names.push((*name).to_owned());
             }
         }
-        for spec in &tool_specs {
+        // A pair route's dimensions are shown in the tool options bar alone (UIG-012).
+        for spec in tool_specs.iter().filter(|s| !s.name.starts_with("pair_")) {
             if seen.insert(spec.name.clone()) {
                 ordered_names.push(spec.name.clone());
             }

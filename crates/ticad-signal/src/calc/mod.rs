@@ -5,9 +5,11 @@
 //! `Display` writes the value with its unit. Calculator results are estimates for the engineer to
 //! read; none of them decides geometry.
 
+pub mod auxiliary;
 pub mod current;
 pub mod spacing;
 pub mod via;
+pub mod wave;
 
 use std::fmt;
 
