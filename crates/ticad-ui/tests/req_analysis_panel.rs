@@ -144,7 +144,9 @@ impl Analysis for QualityStub {
 }
 
 fn start(analysis: Arc<dyn Analysis>) -> UiTestKit {
-    let mut kit = common::start_with_corpus(BOARD, [1400, 900]);
+    // A scheduler of its own: a running analysis of another test would disable Run.
+    let mut kit = UiTestKit::with_corpus_board_private_jobs(&common::corpus_board(BOARD), [1400, 900])
+        .expect("headless UiTestKit opens a corpus board copy");
     kit.shell_mut()
         .state
         .analysis()
@@ -186,6 +188,10 @@ fn has_name(kit: &UiTestKit, part: &str) -> bool {
 
 /// Run the panel's analysis with its button and wait for its table.
 fn run_from_panel(kit: &mut UiTestKit, id: &str, row: &str) {
+    // A click on a disabled button is dropped.
+    wait_for(kit, "an enabled Run button", |kit| {
+        kit.find_by_name("Run").is_some_and(|n| !n.disabled)
+    });
     kit.click_by_name("Run").expect("the Run button");
     wait_for(kit, "the result table", |kit| {
         kit.shell_mut().state.analysis().unwrap().result(id).is_some() && has_name(kit, row)
