@@ -555,3 +555,6 @@ stack.impedance_list
 stack.impedance_solve
 help.report_bug
 help.version_info
+panel.add_instance
+panel.array
+panel.new
