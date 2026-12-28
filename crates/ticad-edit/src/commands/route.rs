@@ -64,7 +64,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("layer").doc("Starting copper layer (default: the pad's first copper layer, else F.Cu)."),
                 len("width").doc("Track width in mm (default: the netclass width)."),
                 text("net").doc("Net name when starting from a bare point with no copper."),
-                ParamSpec::optional("single", ParamType::Bool, Value::Bool(false))
+                ParamSpec::optional_keep("single", ParamType::Bool)
                     .doc("Route one leg of a differential pair alone, at the pair's width, without moving the other leg."),
             ],
             "Route/Begin",
