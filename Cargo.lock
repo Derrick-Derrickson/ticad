@@ -4035,6 +4035,7 @@ dependencies = [
  "ticad-platform",
  "ticad-project",
  "ticad-sexpr",
+ "toml",
 ]
 
 [[package]]
