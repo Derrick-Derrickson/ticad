@@ -553,6 +553,7 @@ help.version_info
 panel.add_instance
 panel.array
 panel.new
+import.stack
 # Usage data (T5.011).
 usage.show
 usage.reset_id
