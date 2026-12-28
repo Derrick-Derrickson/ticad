@@ -147,6 +147,10 @@ fn pads_on(e: &Engine, net: &str) -> Vec<(String, String)> {
     b.footprints.iter().flat_map(|f| f.pads.iter().filter(move |p| p.net == id && !p.uuid.is_empty()).map(move |p| (f.reference.clone(), p.number.clone()))).collect()
 }
 
+fn impedance_profile_params() -> Params {
+    Params::new().text("name", "SE50").with("target", EValue::Num(50.0)).text("layers", "F.Cu").text("structure", "microstrip")
+}
+
 fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     let t = first_track(e);
     write_inputs(dir);
@@ -575,6 +579,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "stack.remove_layer" => Params::new().text("name", "Core 1"),
                 _ => Params::new().text("name", "Core 1").text("material", "Generic FR-4").text("library", &generic_library()),
             }
+        }
+        "stack.impedance_add" => impedance_profile_params(),
+        "stack.impedance_edit" | "stack.impedance_remove" | "stack.impedance_solve" => {
+            let r = e.invoke("stack.impedance_add", impedance_profile_params());
+            assert!(!r.is_error, "setup stack.impedance_add: {}", r.text);
+            let p = Params::new().text("name", "SE50");
+            if id == "stack.impedance_edit" { p.with("target", EValue::Num(55.0)) } else { p }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
         "stack.set_copper_count" => Params::new().with("count", EValue::Int(4)),

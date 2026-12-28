@@ -548,6 +548,11 @@ markup.circle
 markup.polygon
 markup.text
 markup.toggle
+stack.impedance_add
+stack.impedance_edit
+stack.impedance_remove
+stack.impedance_list
+stack.impedance_solve
 help.report_bug
 help.version_info
 panel.add_instance
