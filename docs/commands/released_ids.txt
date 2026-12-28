@@ -553,3 +553,4 @@ help.version_info
 panel.add_instance
 panel.array
 panel.new
+import.stack
