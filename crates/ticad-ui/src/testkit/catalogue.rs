@@ -165,6 +165,8 @@ impl ScreenCatalogue {
             ("netlist_changes", "Netlist Changes"),
             ("unplaced", "Unplaced Components"),
             ("violations", "Violations"),
+            // Last: its taller bottom dock stays for the screens shown after it.
+            ("analysis", "Analysis"),
         ];
         for &(id, title) in panel_specs {
             entries.push(ScreenEntry {
@@ -172,6 +174,7 @@ impl ScreenCatalogue {
                 kind: ScreenKind::Panel,
                 title,
                 activate: match id {
+                    "analysis" => |s| { s.shell.workspace.show_panel("analysis"); },
                     "console" => |s| { s.shell.workspace.show_panel("console"); },
                     "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
@@ -1029,6 +1032,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "recovery_bar" => ui!("recovery.rs", "T5.058"),
         "file_change_bar" => ui!("live.rs", "T5.058"),
         "message.info" | "message.warning" | "message.error" => ui!("status.rs", "T5.058"),
+        "analysis" => ui!("panels/analysis.rs", "T5.063"),
         "console" => ui!("panels/console.rs", "T5.059"),
         "palette" | "palette.search" => ui!("palette.rs", "T5.059"),
         "properties" => ui!("panels/properties.rs", "T5.060"),

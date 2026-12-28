@@ -487,6 +487,7 @@ fn commands_query_make_no_commit() {
     let calls: Vec<(&str, Params)> = vec![
         ("analysis.run", Params::new().text("id", "stub")),
         ("analysis.export", Params::new().text("id", "stub").text("file", &analysis_str)),
+        ("view.analysis_overlay", Params::new().text("id", "stub")),
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
         ("query.net", Params::new().text("net", &net)),
