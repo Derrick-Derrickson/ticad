@@ -18,7 +18,7 @@ use ticad_lib::padstack_lib::{pad_type_name, parse_copper, parse_pad_type, parse
 use ticad_lib::{Disposal, DrillDef, PadstackDef, PadstackError, PadstackKind, PadstackLibs, PadstackScope, ViaLayers};
 use ticad_model::board::{Board, PadKind, PadShape};
 use ticad_model::layer::LayerId;
-use ticad_model::padstack::{HoleSlot, SlotShape};
+use ticad_model::padstack::{Dependent, HoleSlot, SlotShape};
 use ticad_model::stack::ViaKind;
 use ticad_model::units::{fmt_mm, Nm};
 use ticad_model::{Item, ItemKind};
@@ -182,9 +182,19 @@ fn set_fields(def: &mut PadstackDef, p: &Params) -> R<()> {
             set_via_hole(def, p)?;
         }
     }
-    for (name, field) in [("mask_margin", &mut def.mask_margin), ("paste_margin", &mut def.paste_margin), ("thermal_gap", &mut def.thermal_gap), ("thermal_width", &mut def.thermal_bridge_width)] {
+    let fields = [
+        ("mask_margin", Some(Dependent::Mask), &mut def.mask_margin),
+        ("paste_margin", Some(Dependent::Paste), &mut def.paste_margin),
+        ("thermal_gap", Some(Dependent::ThermalGap), &mut def.thermal_gap),
+        ("thermal_width", None, &mut def.thermal_bridge_width),
+    ];
+    for (name, dependent, field) in fields {
         if let Some(v) = length(p, name) {
             *field = Some(v);
+            // A number given here is fixed (REQ_LIB_035).
+            if let Some(d) = dependent {
+                def.padstack.sizing.remove(&d);
+            }
         }
     }
     Ok(())
@@ -253,6 +263,7 @@ fn store(e: &Engine, p: &Params, create: bool) -> R<String> {
         None => blank(name, p)?,
     };
     set_fields(&mut def, p)?;
+    def.resolve_sizing().map_err(lib_error)?;
     let file = if create { lib.create(&def) } else { lib.save(&def) }.map_err(lib_error)?;
     Ok(format!("saved padstack `{name}` ({}) in the {} library {}", describe(&def), scope.as_str(), file.display()))
 }
