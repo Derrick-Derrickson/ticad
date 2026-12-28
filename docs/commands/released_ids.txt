@@ -538,6 +538,7 @@ lib.generate
 lib.generators
 report.run
 mech.release
+lib.compare
 # Usage data (T5.011).
 usage.show
 usage.reset_id

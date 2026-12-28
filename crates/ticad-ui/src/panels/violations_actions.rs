@@ -120,6 +120,19 @@ pub fn draw_nav_buttons(ui: &mut egui::Ui, tokens: &Tokens, state: &mut ShellSta
     }
 }
 
+/// A library check's marker opens the list of differences (`REQ_BRD_183`): `lib.compare` on its
+/// footprint, shown in the Console. Does nothing for other checks.
+pub(crate) fn open_library_differences(state: &mut ShellState, check: &str, item_uuids: &[String]) {
+    if !matches!(check, "lib_footprint_mismatch" | "lib_footprint_issues") {
+        return;
+    }
+    let Some(uuid) = item_uuids.first() else {
+        return;
+    };
+    state.send_command("panel.show", Params::new().text("id", crate::panels::console::PANEL_ID));
+    state.send_command("lib.compare", Params::new().text("scope", uuid));
+}
+
 /// Draw the violation row context menu (Set Severity: Error/Warning/Ignore, Open Rule).
 pub fn draw_context_menu(
     ctx: &egui::Context,
