@@ -272,6 +272,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     reload.read_only = true;
     let reload_state = state.clone();
     let macro_handle = r.macro_rec();
+    let tour_handle = r.tour();
     let help_handle = r.help();
     let bug_report_handle = r.bug_report();
     let user_libraries = r.user_libraries();
@@ -283,6 +284,7 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
                 &reload_state,
                 project.as_deref(),
                 Some(macro_handle.clone()),
+                Some(tour_handle.clone()),
                 Some(bug_report_handle.clone()),
             );
             reg.help().adopt(&help_handle);
