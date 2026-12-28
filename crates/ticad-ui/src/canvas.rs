@@ -453,6 +453,7 @@ pub(crate) fn canvas_ui(
         );
         let mut assembled = state.overlays.assemble(snap, &state.editor, v);
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
+        ticad_edit::markup::overlay(&snap.board, &appearance, &mut assembled);
         pick_menu::outline_footprints(&snap.board, &state.reuse_highlight, &mut assembled);
         if !assembled.is_empty() {
             let painter = ui.painter().with_clip_rect(rect);
