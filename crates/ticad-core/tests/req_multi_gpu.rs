@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use ticad_core::gpu_queue::{spread, Lane, SpreadError, TileError};
 use ticad_gpu::device::DeviceKind;
@@ -26,26 +26,50 @@ fn two_cards() -> Vec<AdapterDesc> {
     ]
 }
 
-/// A compute device that takes a while per tile, counts its load, and can be lost.
+/// Holds mock tiles back until every one of them is queued, so how they divide over the devices
+/// does not depend on how fast this machine starts threads.
+#[derive(Default)]
+struct Hold {
+    open: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Hold {
+    fn set(&self, open: bool) {
+        *self.open.lock().unwrap() = open;
+        self.changed.notify_all();
+    }
+
+    fn wait(&self) {
+        let _open = self.changed.wait_while(self.open.lock().unwrap(), |open| !*open).unwrap();
+    }
+}
+
+/// A compute device that finishes a tile when its hold opens, counts its load, and can be lost.
 struct Mock {
     load: AtomicUsize,
     lost: AtomicBool,
     ran: Mutex<Vec<usize>>,
-    delay: Duration,
+    hold: Arc<Hold>,
+}
+
+/// `n` mock devices sharing one hold.
+fn mocks(n: usize) -> Vec<Arc<Mock>> {
+    let hold = Arc::new(Hold::default());
+    (0..n)
+        .map(|_| Arc::new(Mock { load: AtomicUsize::new(0), lost: AtomicBool::new(false), ran: Mutex::new(Vec::new()), hold: hold.clone() }))
+        .collect()
 }
 
 impl Mock {
-    fn new(delay_ms: u64) -> Arc<Mock> {
-        Arc::new(Mock { load: AtomicUsize::new(0), lost: AtomicBool::new(false), ran: Mutex::new(Vec::new()), delay: Duration::from_millis(delay_ms) })
-    }
-
-    /// Start a tile on this device; the result (tile * 10) arrives after the delay, or the loss.
+    /// Queue a tile on this device; the result (tile * 10), or the loss, arrives once the hold
+    /// opens.
     fn submit(self: &Arc<Self>, tile: usize) -> Receiver<Result<usize, TileError>> {
         let (tx, rx) = channel();
         self.load.fetch_add(1, Ordering::AcqRel);
         let me = self.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(me.delay);
+            me.hold.wait();
             let out = if me.lost.load(Ordering::Acquire) {
                 Err(TileError::DeviceLost)
             } else {
@@ -75,10 +99,28 @@ impl Lane for Mock {
 
 // The mock lanes are submitted through their own method, not the trait.
 fn run_spread(lanes: &[Arc<Mock>], tiles: usize) -> Result<ticad_core::gpu_queue::Spread<usize>, SpreadError> {
+    run_spread_with(lanes, tiles, || {})
+}
+
+/// [`run_spread`], calling `queued` when all `tiles` are queued and none has finished.
+fn run_spread_with(
+    lanes: &[Arc<Mock>],
+    tiles: usize,
+    queued: impl Fn(),
+) -> Result<ticad_core::gpu_queue::Spread<usize>, SpreadError> {
+    for l in lanes {
+        l.hold.set(false);
+    }
+    let submitted = AtomicUsize::new(0);
     // `spread` hands back the lane as `&Mock`; recover the Arc from the slice by index identity.
     spread(lanes, tiles, |lane, tile| {
         let arc = lanes.iter().find(|l| std::ptr::eq(l.as_ref(), lane)).expect("lane is in the list");
-        arc.submit(tile)
+        let rx = arc.submit(tile);
+        if submitted.fetch_add(1, Ordering::AcqRel) + 1 == tiles {
+            queued();
+            arc.hold.set(true);
+        }
+        rx
     })
 }
 
@@ -142,7 +184,7 @@ fn req_ui_298_two_adapters_render_and_compute_are_separate() {
 // req: REQ_UI_298
 #[test]
 fn req_ui_298_work_spread_over_all_compute_devices() {
-    let lanes = vec![Mock::new(80), Mock::new(80), Mock::new(80)];
+    let lanes = mocks(3);
     let out = run_spread(&lanes, 9).expect("spread");
     assert_eq!(out.results, (0..9).map(|t| t * 10).collect::<Vec<_>>(), "results come back in tile order");
     for (i, l) in lanes.iter().enumerate() {
@@ -151,7 +193,7 @@ fn req_ui_298_work_spread_over_all_compute_devices() {
     }
     assert_eq!(out.reruns, 0);
     // Which device ran a tile never changes its result.
-    let one = vec![Mock::new(1)];
+    let one = mocks(1);
     let alone = run_spread(&one, 9).expect("spread");
     assert_eq!(alone.results, out.results);
     // The least-loaded rule itself: ties go to the earliest device, lost devices are skipped.
@@ -162,15 +204,9 @@ fn req_ui_298_work_spread_over_all_compute_devices() {
 
 #[test]
 fn device_loss_reroutes_work() {
-    let lanes = vec![Mock::new(60), Mock::new(60), Mock::new(60)];
+    let lanes = mocks(3);
     // Device 1 is lost while its tiles are queued: it leaves the pool and they run elsewhere.
-    let victim = lanes[1].clone();
-    let killer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(20));
-        victim.lost.store(true, Ordering::Release);
-    });
-    let out = run_spread(&lanes, 9).expect("spread");
-    killer.join().unwrap();
+    let out = run_spread_with(&lanes, 9, || lanes[1].lost.store(true, Ordering::Release)).expect("spread");
     assert_eq!(out.results, (0..9).map(|t| t * 10).collect::<Vec<_>>(), "every tile still has its result");
     assert_eq!(out.reruns, 3, "the three tiles queued on the lost device ran again");
     assert!(lanes[1].ran.lock().unwrap().is_empty());
@@ -189,8 +225,7 @@ fn device_loss_reroutes_work() {
 
 #[test]
 fn failed_pass_on_a_live_device_is_not_rerouted() {
-    let lane = Mock::new(1);
-    let lanes = vec![lane];
+    let lanes = mocks(1);
     let r = spread(&lanes, 2, |_l, t| {
         let (tx, rx) = channel();
         let _ = tx.send(if t == 1 { Err(TileError::Failed("shader".into())) } else { Ok(t) });
