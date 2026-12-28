@@ -4168,6 +4168,7 @@ dependencies = [
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",
+ "ticad-signal",
  "ticad-testkit",
  "ticad-zone",
 ]
