@@ -3,6 +3,7 @@ name = "ticad-edit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 ticad-core = { path = "../ticad-core" }
