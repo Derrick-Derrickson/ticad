@@ -23,6 +23,7 @@ pub mod grid_types;
 pub mod goto;
 pub mod group_scope;
 pub mod guides;
+pub mod help;
 pub mod highlight;
 pub mod inspect_report;
 pub mod kbd_cursor;

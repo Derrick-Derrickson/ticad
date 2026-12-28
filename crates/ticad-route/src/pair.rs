@@ -56,6 +56,20 @@ fn mm(nm: Nm) -> String {
     format!("{:.3}", to_mm(nm))
 }
 
+/// The track width of the pair `nets` on `layer` at `at`: the pair width rule, else the net
+/// class, never below the board minimum.
+pub(crate) fn pair_width(b: &Board, res: &Resolver, nets: [NetId; 2], layer: LayerId, at: Point) -> Nm {
+    let head = Prim::cap(at, at, 1);
+    let prims = std::slice::from_ref(&head);
+    let subject = |net: NetId| Subject { item: ItemRef::Track(u32::MAX), net, prims };
+    let w = res.pair_value(b, &RuleKind::DiffPairWidth, subject(nets[0]), subject(nets[1]), Some(layer)).unwrap_or_default();
+    w.preferred()
+        .or(w.min)
+        .filter(|v| *v > 0)
+        .unwrap_or_else(|| nets.iter().map(|&n| crate::sizes::resolve_sizes(b, n, layer, at).track_width).max().unwrap_or(0))
+        .max(b.rules.min_track_width)
+}
+
 /// Resolve the width, gap, via gap and uncoupled-length limit of the pair `nets` (positive net
 /// first) on `layer` at `at`: the pair rules that apply there, else the positive net's class.
 /// The via gap is the larger of the two nets' class values, else the gap of the layer (there is
@@ -66,13 +80,7 @@ pub fn pair_dims(b: &Board, nets: [NetId; 2], layer: LayerId, at: Point) -> Resu
     let prims = std::slice::from_ref(&head);
     let subject = |net: NetId| Subject { item: ItemRef::Track(u32::MAX), net, prims };
     let value = |kind: RuleKind| res.pair_value(b, &kind, subject(nets[0]), subject(nets[1]), Some(layer)).unwrap_or_default();
-    let w = value(RuleKind::DiffPairWidth);
-    let width = w
-        .preferred()
-        .or(w.min)
-        .filter(|v| *v > 0)
-        .unwrap_or_else(|| nets.iter().map(|&n| crate::sizes::resolve_sizes(b, n, layer, at).track_width).max().unwrap_or(0))
-        .max(b.rules.min_track_width);
+    let width = pair_width(b, &res, nets, layer, at);
     let clearance = res.clearance(b, subject(nets[0]), subject(nets[1]), Some(layer));
     let g = value(RuleKind::DiffPairGap);
     let gap = g.preferred().or(g.min).filter(|v| *v > 0).unwrap_or(clearance);
