@@ -8,11 +8,12 @@ use crate::rotation::{rotation_step, RotationContext};
 use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use std::collections::HashSet;
+use ticad_core::mech_owner::skip_owned;
 use ticad_engine::command::Value;
 use ticad_engine::place_modes::{parse_place_mode, resolve_move, PlaceMode};
 use ticad_engine::transform::{
-    move_items_with_report, parse_move_target_with_unit, rotate_by_increment, rotate_items,
-    MoveTarget, RotateDirection, RotatePivot,
+    move_items_skipping_owned, parse_move_target_with_unit, rotate_by_increment_skipping_owned,
+    rotate_items_skipping_owned, MoveTarget, RotateDirection, RotatePivot, TransformPlan,
 };
 use ticad_engine::{Engine, EngineError};
 use ticad_route::drag_component::{drag_component, parse_track_move_mode, TrackMoveMode};
@@ -50,6 +51,14 @@ pub(super) fn resolve_uuids(
         }
     }
     Ok(out)
+}
+
+/// The part of a reply that names the mechanically owned objects a group edit left in place.
+pub(super) fn owned_note(owned: &[String]) -> String {
+    if owned.is_empty() {
+        return String::new();
+    }
+    format!("; {} mechanically owned stayed: {}", owned.len(), owned.join(", "))
 }
 
 fn parse_pivot(raw: &str) -> Result<RotatePivot, EngineError> {
@@ -130,8 +139,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let track_mode =
                     parse_track_move_mode(p.str("tracks").unwrap_or("leave")).map_err(EngineError)?;
                 let snap = e.snapshot()?;
-                let (mut ops, partly_outside) = if mode == PlaceMode::Free {
-                    move_items_with_report(&snap, &uuids, target)?
+                let TransformPlan { mut ops, partly_outside, owned } = if mode == PlaceMode::Free {
+                    move_items_skipping_owned(&snap, &uuids, target)?
                 } else {
                     if uuids.len() != 1 {
                         return Err(EngineError(
@@ -147,7 +156,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                         MoveTarget::Absolute(pt) => pt,
                         MoveTarget::Relative(d) => snap.board.footprints[fp_idx].pos + d,
                     };
-                    (resolve_move(&snap, &uuids[0], target_pos, mode)?, Vec::new())
+                    TransformPlan {
+                        ops: resolve_move(&snap, &uuids[0], target_pos, mode)?,
+                        partly_outside: Vec::new(),
+                        owned: Vec::new(),
+                    }
                 };
                 let mut track_warnings = Vec::new();
                 if track_mode != TrackMoveMode::Leave {
@@ -192,6 +205,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                         partly_outside.join(", ")
                     ));
                 }
+                msg.push_str(&owned_note(&owned));
                 if !track_warnings.is_empty() {
                     msg.push_str(&format!("; {}", track_warnings.join("; ")));
                 }
@@ -253,16 +267,19 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let snap = e.snapshot()?;
                 let mut all_ops = Vec::new();
                 let mut partly_outside = Vec::new();
+                // Owned objects take no part, so that the others still move (REQ_LIB_152).
+                let mut moves: Vec<(String, MoveTarget)> = uuids.into_iter().zip(targets).collect();
+                let mut owned = skip_owned(&snap.board, &mut moves, |(uuid, _)| uuid);
                 if mode == PlaceMode::Free {
-                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
-                        let (ops, po) =
-                            move_items_with_report(&snap, std::slice::from_ref(uuid), *target)?;
-                        all_ops.extend(ops);
-                        partly_outside.extend(po);
+                    for (uuid, target) in &moves {
+                        let plan = move_items_skipping_owned(&snap, std::slice::from_ref(uuid), *target)?;
+                        all_ops.extend(plan.ops);
+                        partly_outside.extend(plan.partly_outside);
+                        owned.extend(plan.owned);
                     }
                 } else {
                     let mut working_board = (*snap.board).clone();
-                    for (uuid, target) in uuids.iter().zip(targets.iter()) {
+                    for (uuid, target) in &moves {
                         let working_snap =
                             ticad_core::Snapshot::new(snap.rev, std::sync::Arc::new(working_board.clone()));
                         let Some(fp_idx) = working_snap.board.footprints.by_uuid(uuid) else {
@@ -296,6 +313,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                         partly_outside.join(", ")
                     ));
                 }
+                msg.push_str(&owned_note(&owned));
                 Ok(msg)
             })();
             reply(res)
@@ -337,10 +355,11 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 let place_step = rotation_step(&prefs_rot, RotationContext::Placement);
                 let gfx_step = rotation_step(&prefs_rot, RotationContext::Graphics);
                 let snap = e.snapshot()?;
-                let ops = rotate_by_increment(&snap, &uuids, dir, place_step, gfx_step, pivot)?;
+                let TransformPlan { ops, owned, .. } =
+                    rotate_by_increment_skipping_owned(&snap, &uuids, dir, place_step, gfx_step, pivot)?;
                 let n = ops.len();
                 e.apply(ops)?;
-                Ok(format!("rotated {n} object(s)"))
+                Ok(format!("rotated {n} object(s){}", owned_note(&owned)))
             })();
             reply(res)
         }),
@@ -380,10 +399,10 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                     .ok_or_else(|| EngineError("missing angle".into()))?;
                 let pivot = parse_pivot(p.str("about").unwrap_or("origin"))?;
                 let snap = e.snapshot()?;
-                let ops = rotate_items(&snap, &uuids, angle, pivot)?;
+                let TransformPlan { ops, owned, .. } = rotate_items_skipping_owned(&snap, &uuids, angle, pivot)?;
                 let n = ops.len();
                 e.apply(ops)?;
-                Ok(format!("rotated {n} object(s) by {angle} deg"))
+                Ok(format!("rotated {n} object(s) by {angle} deg{}", owned_note(&owned)))
             })();
             reply(res)
         }),
