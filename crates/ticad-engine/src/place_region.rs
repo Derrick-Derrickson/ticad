@@ -6,7 +6,7 @@ use ticad_core::Op;
 use ticad_model::board::{Board, PadKind};
 use ticad_model::footprint::{EmbedOrientation, Footprint};
 use ticad_model::layer::{LayerId, LayerSet};
-use ticad_model::padstack::PadstackMode;
+use ticad_model::padstack::{Dependent, PadstackMode};
 use ticad_model::stack::{LayerStack, StackKind};
 use ticad_model::units::Point;
 use ticad_model::Item;
@@ -90,6 +90,10 @@ pub(crate) fn remap_footprint_to_region_stack(board: &Board, updated: &mut Footp
                     *l = target_layer;
                 }
             }
+            pad.padstack.map_sizing_layers(|d| match d {
+                Dependent::LayerSize(l) if l == old_layer => Dependent::LayerSize(target_layer),
+                _ => d,
+            });
         }
     }
 
@@ -216,6 +220,10 @@ pub(crate) fn embed_component(
                     *l = layer_id;
                 }
             }
+            pad.padstack.map_sizing_layers(|d| match d {
+                Dependent::LayerSize(l) if l == source_cu => Dependent::LayerSize(layer_id),
+                _ => d,
+            });
         }
     }
 
