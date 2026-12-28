@@ -548,5 +548,7 @@ markup.circle
 markup.polygon
 markup.text
 markup.toggle
+help.report_bug
+help.version_info
 calc.spacing_ipc2221
 calc.creepage_iec60664
