@@ -94,8 +94,8 @@ pub struct ShellState {
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
-    /// The `help.*` handle and the UI scale last reported to it (0 before the first frame).
-    help: Option<(ticad_edit::bug_report::HelpHandle, f32)>,
+    /// The bug-report handle and the UI scale last reported to it (0 before the first frame).
+    bug_report: Option<(ticad_edit::bug_report::BugReportHandle, f32)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -272,9 +272,9 @@ impl ShellState {
             remote.push(Remote::watch(board_path.clone(), wake.clone()));
             status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
-        let help_handle = handle
+        let bug_report_handle = handle
             .dispatcher()
-            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.help()));
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.bug_report()));
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
@@ -441,7 +441,7 @@ impl ShellState {
             scene_cache: None,
             scene_worker: None,
             gpu: None,
-            help: help_handle.map(|h| (h, 0.0)),
+            bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
                 let reg = crate::overlays::OverlayRegistry::with_shell_settings(
@@ -1282,6 +1282,8 @@ impl ShellState {
                     self.refresh_unsaved();
                 }
             }
+            // A missing page or missing documentation must be seen with the console closed.
+            "help.open" | "help.contents" => self.status.set_transient(reply.text.clone()),
             _ => {
                 if !reply.is_error {
                     self.refresh_unsaved();
@@ -1540,7 +1542,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
@@ -4494,14 +4497,14 @@ impl Core {
         // What `help.version_info` reports about this window: the adapter once, the scale when it
         // changes.
         let scale = self.egui_ctx.pixels_per_point();
-        if let Some((help, reported)) = &mut shell.state.help
+        if let Some((bug_report, reported)) = &mut shell.state.bug_report
             && *reported != scale
         {
             if *reported == 0.0 {
-                help.set_gpu(&self.gpu.startup_summary());
-                help.attach_window();
+                bug_report.set_gpu(&self.gpu.startup_summary());
+                bug_report.attach_window();
             }
-            help.set_ui_scale(scale);
+            bug_report.set_ui_scale(scale);
             *reported = scale;
         }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
@@ -4613,7 +4616,7 @@ impl Core {
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
             }
             // `help.report_bug` offers its version block to the clipboard.
-            if let Some(text) = shell.state.help.as_ref().and_then(|(h, _)| h.take_clipboard()) {
+            if let Some(text) = shell.state.bug_report.as_ref().and_then(|(h, _)| h.take_clipboard()) {
                 root.ctx().copy_text(text);
             }
         });

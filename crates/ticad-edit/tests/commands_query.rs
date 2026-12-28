@@ -790,6 +790,8 @@ fn commands_query_make_no_commit() {
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
+        ("help.contents", Params::new()),
+        ("help.open", Params::new().text("id", "route.begin")),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
         ("cursor.up", Params::new()),
@@ -853,7 +855,7 @@ fn commands_query_make_no_commit() {
     }
     r.cursor_click().set_handler(|_| true);
     // help.report_bug must not start a browser from a test.
-    r.help().set_opener(|_| Ok(()));
+    r.bug_report().set_opener(|_| Ok(()));
     struct TempDir(std::path::PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {

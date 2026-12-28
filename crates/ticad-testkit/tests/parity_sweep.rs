@@ -383,7 +383,7 @@ fn plugin_registry() -> Registry {
     r.cursor_click().set_handler(|_| true);
     r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
     // help.report_bug must not start a browser from a test.
-    r.help().set_opener(|_| Ok(()));
+    r.bug_report().set_opener(|_| Ok(()));
     r.generators().register(std::sync::Arc::new(StubGenerator)).expect("register the stub generator");
     r.prefs()
         .register_schema(|schema| {

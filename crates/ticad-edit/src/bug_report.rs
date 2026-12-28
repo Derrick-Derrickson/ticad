@@ -3,7 +3,7 @@
 //! clipboard. ticad sends nothing itself: the desktop browser does.
 //!
 //! The block holds no board content, path, host name or user name. A front end with a window
-//! reports its graphics adapter and UI scale through [`HelpHandle`]; without one the adapter is
+//! reports its graphics adapter and UI scale through [`BugReportHandle`]; without one the adapter is
 //! probed on first use, and `help.report_bug` returns the address and opens no browser, so that
 //! tl, MCP and agent callers cannot open one on the user's desktop.
 //!
@@ -28,7 +28,7 @@ const MAX_PLUGINS: usize = 20;
 type Opener = Arc<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
 #[derive(Default)]
-struct HelpState {
+struct BugReportState {
     opener: Option<Opener>,
     gpu: Option<String>,
     ui_scale: Option<f32>,
@@ -36,12 +36,12 @@ struct HelpState {
     clipboard: Option<String>,
 }
 
-/// What the `help.*` commands and the front end tell each other.
+/// What the bug-report commands and the front end tell each other.
 #[derive(Clone, Default)]
-pub struct HelpHandle(Arc<Mutex<HelpState>>);
+pub struct BugReportHandle(Arc<Mutex<BugReportState>>);
 
-impl HelpHandle {
-    fn state(&self) -> std::sync::MutexGuard<'_, HelpState> {
+impl BugReportHandle {
+    fn state(&self) -> std::sync::MutexGuard<'_, BugReportState> {
         self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -146,11 +146,11 @@ fn built_with(value: Option<&'static str>) -> &'static str {
     value.filter(|v| !v.is_empty()).unwrap_or("unknown")
 }
 
-fn version_block(help: &HelpHandle, plugins: &PluginState) -> String {
+fn version_block(handle: &BugReportHandle, plugins: &PluginState) -> String {
     let private = ticad_platform::private_names();
     let os = ticad_platform::os_info();
-    let gpu = help.gpu_line();
-    let scale = help.state().ui_scale.map_or_else(|| "not available (no window)".into(), |s| format!("{s:.2}"));
+    let gpu = handle.gpu_line();
+    let scale = handle.state().ui_scale.map_or_else(|| "not available (no window)".into(), |s| format!("{s:.2}"));
     let cpus = std::thread::available_parallelism().map_or_else(|_| "unknown".into(), |n| n.to_string());
     format!(
         "ticad {}\ncommit: {}\nbuilt: {}\nos: {} ({} {})\nkernel: {}\n{gpu}\ncpus: {cpus}\nui scale: {scale}\n{}",
@@ -205,7 +205,7 @@ fn spec(id: &str, title: &str, description: &str, keywords: &[&str]) -> CommandS
 
 /// Register `help.report_bug` and `help.version_info`.
 pub fn register(r: &mut Registry, plugins: Arc<PluginState>) -> Result<(), String> {
-    let help = r.help();
+    let handle = r.bug_report();
     let state = Arc::clone(&plugins);
     r.register(
         spec(
@@ -214,10 +214,10 @@ pub fn register(r: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Strin
             "Show the ticad version, build, system, graphics and plugin details as text.",
             &["help", "version", "about", "system", "gpu"],
         ),
-        Box::new(move |_: &mut Engine, _| Reply::text(version_block(&help, &state))),
+        Box::new(move |_: &mut Engine, _| Reply::text(version_block(&handle, &state))),
     )?;
 
-    let help = r.help();
+    let handle = r.bug_report();
     r.register(
         spec(
             "help.report_bug",
@@ -226,10 +226,10 @@ pub fn register(r: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Strin
             &["help", "bug", "report", "issue", "problem"],
         ),
         Box::new(move |_: &mut Engine, _| {
-            let block = version_block(&help, &plugins);
+            let block = version_block(&handle, &plugins);
             let url = issue_url(&block);
             let has_window = {
-                let mut s = help.state();
+                let mut s = handle.state();
                 if s.has_window {
                     s.clipboard = Some(block.clone());
                 }
@@ -238,7 +238,7 @@ pub fn register(r: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Strin
             if !has_window {
                 return Reply::text(format!("Open this address to report the issue:\n{url}\n\nIt is filled in with the text below.\n\n{block}"));
             }
-            match help.open(&url) {
+            match handle.open(&url) {
                 Ok(()) => Reply::text(format!("Opening a new issue in the browser, filled in with the text below and copied to the clipboard.\n\n{block}")),
                 Err(err) => Reply::error(format!(
                     "help.report_bug: cannot start a browser ({}). The version information is copied to the clipboard. Open this address:\n{url}",

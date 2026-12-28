@@ -11,9 +11,9 @@ fn report_bug_in_the_window_copies_the_version_block() {
     kit.step_frames(2);
     let handle = kit.shell().state.handle.clone();
     let dispatcher = handle.dispatcher().expect("registry dispatcher");
-    let help = dispatcher.as_any().downcast_ref::<Registry>().expect("registry").help();
+    let bug_report = dispatcher.as_any().downcast_ref::<Registry>().expect("registry").bug_report();
     // No browser is started from a test.
-    help.set_opener(|_| Ok(()));
+    bug_report.set_opener(|_| Ok(()));
 
     let reply = handle.invoke_wait("help.report_bug", Params::new());
     assert!(!reply.is_error, "{}", reply.text);

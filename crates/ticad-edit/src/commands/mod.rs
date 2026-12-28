@@ -143,6 +143,7 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
 /// the platform configuration directory.
 pub fn registry_from_environment() -> Registry {
     let reg = registry_with(script::PluginState::from_environment());
+    reg.help().set_opener(|page| ticad_platform::open_path(page).map_err(|e| e.to_string()));
     if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
         let _ = reg.theme_store().attach(dir);
     }
@@ -167,11 +168,11 @@ pub(crate) fn build_registry_with_macro(
     plugins: &Arc<script::PluginState>,
     project: Option<&Path>,
     macro_rec: Option<crate::macro_rec::MacroHandle>,
-    help: Option<crate::bug_report::HelpHandle>,
+    bug_report: Option<crate::bug_report::BugReportHandle>,
 ) -> Registry {
     let mut reg = Registry::new();
-    if let Some(handle) = help {
-        reg.set_help(handle);
+    if let Some(handle) = bug_report {
+        reg.set_bug_report(handle);
     }
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
@@ -313,6 +314,7 @@ pub(crate) fn build_registry_with_macro(
     crate::keymap_preset::register(&mut reg).expect("keymap preset command");
     crate::grid::register(&mut reg).expect("grid command family");
     crate::guides::register(&mut reg).expect("guide command family");
+    crate::help::register(&mut reg).expect("help command family");
     crate::origin::register(&mut reg).expect("origin command family");
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");

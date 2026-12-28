@@ -36,7 +36,7 @@ impl Drop for Scratch {
 fn engine(reg: Registry) -> (Engine, Arc<Registry>, Arc<Mutex<Vec<String>>>) {
     let opened = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&opened);
-    reg.help().set_opener(move |url| {
+    reg.bug_report().set_opener(move |url| {
         seen.lock().unwrap().push(url.to_string());
         Ok(())
     });
@@ -73,13 +73,13 @@ fn decode(s: &str) -> String {
 #[test]
 fn req_ui_276_report_bug_opens_form_prefilled_with_version_info() {
     let (mut e, reg, opened) = engine(commands::registry());
-    reg.help().set_gpu("gpu: Test Adapter (Discrete) | driver: test 1.0 | api: Vulkan 1.4");
-    reg.help().set_ui_scale(1.5);
-    reg.help().attach_window();
+    reg.bug_report().set_gpu("gpu: Test Adapter (Discrete) | driver: test 1.0 | api: Vulkan 1.4");
+    reg.bug_report().set_ui_scale(1.5);
+    reg.bug_report().attach_window();
 
     let block = run(&mut e, "help.version_info").text;
     assert!(opened.lock().unwrap().is_empty(), "help.version_info opens nothing");
-    assert_eq!(reg.help().take_clipboard(), None, "help.version_info leaves the clipboard alone");
+    assert_eq!(reg.bug_report().take_clipboard(), None, "help.version_info leaves the clipboard alone");
 
     let reply = run(&mut e, "help.report_bug");
     let urls = opened.lock().unwrap().clone();
@@ -103,7 +103,7 @@ fn req_ui_276_report_bug_opens_form_prefilled_with_version_info() {
     ] {
         assert!(body.contains(&want), "missing {want:?} in {body}");
     }
-    assert_eq!(reg.help().take_clipboard(), Some(block.clone()), "the same text goes to the clipboard");
+    assert_eq!(reg.bug_report().take_clipboard(), Some(block.clone()), "the same text goes to the clipboard");
     assert!(reply.text.contains(&block), "{}", reply.text);
 }
 
@@ -120,7 +120,7 @@ fn version_info_probes_the_adapter_when_no_front_end_reported_one() {
     assert!(opened.lock().unwrap().is_empty(), "no browser without a window");
     assert!(reply.contains(&issue_url(&block)) && reply.contains(&block), "{reply}");
     assert!(!reply.contains("clipboard"), "{reply}");
-    assert_eq!(reg.help().take_clipboard(), None);
+    assert_eq!(reg.bug_report().take_clipboard(), None);
 }
 
 #[test]
@@ -168,23 +168,23 @@ fn issue_url_is_encoded_and_bounded() {
 #[test]
 fn report_bug_gives_the_address_when_no_browser_can_be_started() {
     let (mut e, reg, _) = engine(commands::registry());
-    reg.help().set_gpu("gpu: unavailable");
-    reg.help().attach_window();
-    reg.help().set_opener(|_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
+    reg.bug_report().set_gpu("gpu: unavailable");
+    reg.bug_report().attach_window();
+    reg.bug_report().set_opener(|_| Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
     let r = e.invoke("help.report_bug", Params::new());
     assert!(r.is_error);
     assert!(r.text.contains(ISSUE_URL), "{}", r.text);
     assert!(r.text.contains("copied to the clipboard"), "{}", r.text);
-    assert!(reg.help().take_clipboard().is_some());
+    assert!(reg.bug_report().take_clipboard().is_some());
 }
 
 #[test]
 fn the_window_stays_attached_after_a_plugin_reload() {
     let (mut e, reg, opened) = engine(commands::registry_with(PluginState::new(Vec::new())));
-    reg.help().set_gpu("gpu: unavailable");
-    reg.help().attach_window();
+    reg.bug_report().set_gpu("gpu: unavailable");
+    reg.bug_report().attach_window();
     run(&mut e, "plugin.reload");
     run(&mut e, "help.report_bug");
     assert_eq!(opened.lock().unwrap().len(), 1);
-    assert!(reg.help().take_clipboard().is_some());
+    assert!(reg.bug_report().take_clipboard().is_some());
 }

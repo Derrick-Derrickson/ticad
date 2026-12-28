@@ -2,7 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
-use crate::bug_report::HelpHandle;
+use crate::bug_report::BugReportHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
 use crate::commands::recent::RecentHandle;
@@ -80,6 +80,8 @@ pub struct CommandSpec {
     pub acts_on_selection: bool,
     /// Where the command applies in context menus; `None` means never listed there.
     pub context: Option<crate::context::ContextSpec>,
+    /// Help page relative to the documentation root; `None` derives it from the ID (`help`).
+    pub help_page: Option<String>,
 }
 
 impl CommandSpec {
@@ -207,7 +209,8 @@ pub struct Registry {
     analysis: crate::commands::analysis::AnalysisHandle,
     generators: crate::commands::lib_gen::GeneratorsHandle,
     console_echo: ConsoleEchoHandle,
-    help: HelpHandle,
+    bug_report: BugReportHandle,
+    help: crate::help::HelpHandle,
     recent: RecentHandle,
 }
 
@@ -261,7 +264,8 @@ impl Default for Registry {
             analysis: Default::default(),
             generators: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
-            help: HelpHandle::default(),
+            bug_report: BugReportHandle::default(),
+            help: crate::help::HelpHandle::default(),
             recent: RecentHandle::default(),
         }
     }
@@ -293,6 +297,11 @@ impl Registry {
     /// The command catalog; clone the handle into handlers that inspect registered commands.
     pub fn catalog(&self) -> CommandCatalogHandle {
         self.catalog.clone()
+    }
+
+    /// The desktop opener of the help commands; a front end sets it.
+    pub fn help(&self) -> crate::help::HelpHandle {
+        self.help.clone()
     }
 
     /// The display unit state; clone the handle into handlers that write lengths.
@@ -337,14 +346,14 @@ impl Registry {
         self.prefs = prefs;
     }
 
-    /// The `help.*` commands' handle: the front end reports its adapter, UI scale and clipboard.
-    pub fn help(&self) -> HelpHandle {
-        self.help.clone()
+    /// The bug-report commands' handle: the front end reports its adapter, UI scale and clipboard.
+    pub fn bug_report(&self) -> BugReportHandle {
+        self.bug_report.clone()
     }
 
-    /// Keep the front end's `help.*` handle across a rebuilt registry. Call before registering.
-    pub(crate) fn set_help(&mut self, help: HelpHandle) {
-        self.help = help;
+    /// Keep the front end's bug-report handle across a rebuilt registry. Call before registering.
+    pub(crate) fn set_bug_report(&mut self, bug_report: BugReportHandle) {
+        self.bug_report = bug_report;
     }
 
     /// The application theme preference; clone the handle into handlers that change the UI theme.
