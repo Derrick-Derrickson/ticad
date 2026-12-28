@@ -536,4 +536,5 @@ calc.cable_size
 calc.galvanic
 lib.generate
 lib.generators
+report.run
 model.remap_paths
