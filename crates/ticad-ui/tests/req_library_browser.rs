@@ -14,6 +14,7 @@ use ticad_engine::Engine;
 use ticad_lib::UserLibraries;
 use ticad_ui::panels::library::{LibrariesPanel, PANEL_ID};
 use ticad_ui::panels::DockEdge;
+use ticad_ui::testkit::catalogue::{pump_idle, registry_shell, ScreenCatalogue};
 
 /// The tests change the process environment, so they run one at a time.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -335,6 +336,29 @@ fn empty_library_panel_names_the_command_and_follows_the_table() {
     wait_rows(&mut kit, &["T3139New:X1"]);
 }
 
+// Infrastructure test, no requirement (T3.139: the screen under UIG review shows the tree and a
+// preview whatever libraries the machine has).
+#[test]
+fn catalogue_libraries_screen_shows_the_tree_and_a_preview() {
+    let _project = Project::with_libraries("catalogue", &[]);
+    let mut shell = registry_shell().expect("headless shell starts");
+    let catalogue = ScreenCatalogue::stage2a();
+    let screen = catalogue.entries().iter().find(|e| e.id == PANEL_ID).expect("libraries screen");
+    (screen.activate)(&mut shell);
+    pump_idle(&mut shell, |s| {
+        s.visible_strings().iter().any(|t| t.starts_with("Description: "))
+    });
+    pump_idle(&mut shell, |s| {
+        !s.visible_strings().iter().any(|t| t == "Drawing the preview…")
+    });
+    let shown = shell.visible_strings().to_vec();
+    for text in ["Connectors (1)", "Resistors (2)", "Resistors:R_0603", "R_0603", "Description: Chip resistor 0603"] {
+        assert!(shown.iter().any(|s| s == text), "{text} is not on the screen: {shown:?}");
+    }
+    let undrawn = |s: &String| s.starts_with("No preview") || s.starts_with("Drawing");
+    assert!(!shown.iter().any(undrawn), "{shown:?}");
+}
+
 // req: REQ_LIB_073
 #[test]
 fn req_lib_073_search_field_filters_tree_as_typed() {
@@ -347,11 +371,21 @@ fn req_lib_073_search_field_filters_tree_as_typed() {
     kit.feed_event(egui::Event::Text("chip".into()));
     wait_rows(&mut kit, &["T3139Res:R_0603", "T3139Res:R_0805"]);
     wait_gone(&mut kit, "Library T3139Ics");
-    // A second term, here a wildcard over the description.
+    // A second term, here a wildcard.
     kit.feed_event(egui::Event::Text(" 0*5".into()));
     wait_rows(&mut kit, &["T3139Res:R_0805"]);
 
-    // Keywords are searched, and `?` stands for one character.
+    // Keywords are searched: only the network's say "array".
+    retype(&mut kit, "Search footprints", "array");
+    wait_rows(&mut kit, &["T3139Res:RN_4x0603"]);
+    // Descriptions are searched: only the SOIC packages' say "outline".
+    retype(&mut kit, "Search footprints", "outline");
+    wait_rows(&mut kit, &["T3139Ics:SOIC-16", "T3139Ics:SOIC-8"]);
+    // Footprint names are searched: only a name says "rn_4".
+    retype(&mut kit, "Search footprints", "rn_4");
+    wait_rows(&mut kit, &["T3139Res:RN_4x0603"]);
+
+    // `?` stands for one character.
     retype(&mut kit, "Search footprints", "tss?p");
     wait_rows(&mut kit, &["T3139Ics:TSSOP-14"]);
     wait_gone(&mut kit, "Library T3139Res");

@@ -8,9 +8,10 @@
 //! search; a preview thread loads the selected footprint and draws it with the board renderer.
 //! The UI thread only submits what was typed and lays out the rows that are visible (UIG-107).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -27,7 +28,7 @@ use ticad_lib::{
     DEFAULT_RECENT_LIMIT,
 };
 use ticad_model::par::{NoCtx, TaskCtx};
-use ticad_model::{Board, LayerDef, NetId, Rect as BoardRect};
+use ticad_model::{Board, Footprint, LayerDef, NetId, Rect as BoardRect};
 use ticad_render::{Gpu, LayerFilter, Scene, TokenModel, ViewRequest};
 
 use crate::app::{Shell, ShellState};
@@ -46,6 +47,10 @@ const LISTS_POLL: Duration = Duration::from_millis(500);
 const PARTIAL_EVERY: Duration = Duration::from_millis(100);
 /// Longest stall, each time round, to ask whether the file watcher has had its first look.
 const BASELINE_WAIT: Duration = Duration::from_millis(10);
+/// How often a wait for a first indexing looks whether the panel is closing.
+const STOP_POLL: Duration = Duration::from_millis(20);
+/// Tells the index jobs of one panel from those of another, so that each cancels its own.
+static CATALOGUES: AtomicUsize = AtomicUsize::new(0);
 /// From this width the preview sits beside the tree instead of below it.
 const SIDE_BY_SIDE: f32 = 560.0;
 /// Rows of height the tree and preview keep in a short dock; the panel scrolls to reach them.
@@ -137,6 +142,8 @@ struct Catalogue {
     tx: Sender<Msg>,
     out: Sender<Arc<Listing>>,
     jobs: Arc<Jobs>,
+    /// The key of this catalogue's index jobs.
+    job_key: String,
     user: UserLibraries,
     query: Option<(u64, Query, egui::Context)>,
     new_query: bool,
@@ -158,6 +165,37 @@ struct Catalogue {
 }
 
 impl Catalogue {
+    fn new(
+        rx: Receiver<Msg>,
+        tx: Sender<Msg>,
+        out: Sender<Arc<Listing>>,
+        jobs: Arc<Jobs>,
+        user: UserLibraries,
+    ) -> Self {
+        Self {
+            rx,
+            tx,
+            out,
+            jobs,
+            job_key: format!("lib.index:{}", CATALOGUES.fetch_add(1, Ordering::Relaxed)),
+            user,
+            query: None,
+            new_query: false,
+            files_changed: false,
+            stop: false,
+            cancelled: false,
+            unverified: false,
+            board: None,
+            resolver: None,
+            sources: Vec::new(),
+            table_problems: 0,
+            watcher: None,
+            pinned: Vec::new(),
+            recent_seen: Vec::new(),
+            recent: Vec::new(),
+        }
+    }
+
     fn accept(&mut self, msg: Msg) {
         match msg {
             Msg::Query(seq, query, ctx) => {
@@ -292,7 +330,8 @@ impl Catalogue {
     /// The index of one library, brought up to date with one task per file, only changed files
     /// being parsed. A library indexed for the first time is built by a background job, which
     /// shows its progress and can be cancelled; bringing a known index up to date mostly looks
-    /// at file times, on this thread.
+    /// at file times, on this thread. A panel that closes meanwhile cancels the job and does not
+    /// wait for it.
     fn refresh(
         &mut self,
         nickname: &str,
@@ -316,21 +355,31 @@ impl Catalogue {
         let title = tr!("libraries-indexing", context: "Progress title while a library is indexed");
         let handle = self
             .jobs
-            .spawn_titled(JobClass::Background, "lib.index", title, move |ctx| {
+            .spawn_titled(JobClass::Background, self.job_key.clone(), title, move |ctx| {
                 let mut index = LibraryIndex::new(nick);
                 update(&mut index, &dir, cache.as_deref(), &ctx.tasks());
                 (Arc::new(index), ctx.cancelled())
             });
-        match handle.recv() {
-            Some(Ok((index, cancelled))) => {
-                self.cancelled |= cancelled;
-                index
-            }
-            _ => {
-                self.cancelled = true;
-                Arc::new(LibraryIndex::new(nickname))
+        loop {
+            match handle.recv_timeout(STOP_POLL) {
+                Some(Ok((index, cancelled))) => {
+                    self.cancelled |= cancelled;
+                    return index;
+                }
+                // The job panicked.
+                Some(Err(_)) => break,
+                // Still running: a background job is never superseded.
+                None => {
+                    self.drain();
+                    if self.stop {
+                        self.jobs.cancel(&self.job_key);
+                        break;
+                    }
+                }
             }
         }
+        self.cancelled = true;
+        Arc::new(LibraryIndex::new(nickname))
     }
 
     /// Refresh the named libraries; true when an index changed.
@@ -490,27 +539,7 @@ impl CatalogueWorker {
     fn new(jobs: Arc<Jobs>, user: UserLibraries) -> Self {
         let (tx, requests) = mpsc::channel();
         let (out, rx) = mpsc::channel();
-        let catalogue = Catalogue {
-            rx: requests,
-            tx: tx.clone(),
-            out,
-            jobs,
-            user,
-            query: None,
-            new_query: false,
-            files_changed: false,
-            stop: false,
-            cancelled: false,
-            unverified: false,
-            board: None,
-            resolver: None,
-            sources: Vec::new(),
-            table_problems: 0,
-            watcher: None,
-            pinned: Vec::new(),
-            recent_seen: Vec::new(),
-            recent: Vec::new(),
-        };
+        let catalogue = Catalogue::new(requests, tx.clone(), out, jobs, user);
         let thread = std::thread::Builder::new()
             .name("ticad-lib-catalogue".into())
             .spawn(move || catalogue.run())
@@ -541,15 +570,18 @@ struct PreviewKey {
 
 type PreviewResult = (PreviewKey, Result<egui::ColorImage, String>);
 
+/// A preview to draw: what of, the file's text when it is held in memory, and where to.
+type PreviewRequest = (PreviewKey, Option<&'static str>, Gpu, egui::Context);
+
 struct PreviewWorker {
-    tx: Option<Sender<(PreviewKey, Gpu, egui::Context)>>,
+    tx: Option<Sender<PreviewRequest>>,
     rx: Receiver<PreviewResult>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl PreviewWorker {
     fn new() -> Self {
-        let (tx, requests) = mpsc::channel::<(PreviewKey, Gpu, egui::Context)>();
+        let (tx, requests) = mpsc::channel::<PreviewRequest>();
         let (out, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("ticad-lib-preview".into())
@@ -558,8 +590,8 @@ impl PreviewWorker {
                     while let Ok(newer) = requests.try_recv() {
                         request = newer;
                     }
-                    let (key, gpu, ctx) = request;
-                    let image = render_preview(&gpu, &key.dir, &key.id.name);
+                    let (key, text, gpu, ctx) = request;
+                    let image = load_footprint(&key, text).map(|f| render_preview(&gpu, f));
                     if out.send((key, image)).is_err() {
                         return;
                     }
@@ -584,12 +616,20 @@ impl Drop for PreviewWorker {
     }
 }
 
-/// The footprint `name` of the library in `dir`, alone on an empty board, drawn by the board
-/// renderer.
-fn render_preview(gpu: &Gpu, dir: &Path, name: &str) -> Result<egui::ColorImage, String> {
-    let mut footprint = PrettyLibrary::open(dir)
-        .load(name)
-        .map_err(|e| e.to_string())?;
+/// The footprint to preview, parsed from `text` or else read from its library.
+fn load_footprint(key: &PreviewKey, text: Option<&str>) -> Result<Footprint, String> {
+    match text {
+        Some(text) => ticad_model::read::read_footprint_file(text)
+            .map(|(footprint, _)| footprint)
+            .map_err(|e| e.to_string()),
+        None => PrettyLibrary::open(&key.dir)
+            .load(&key.id.name)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// `footprint` alone on an empty board, drawn by the board renderer.
+fn render_preview(gpu: &Gpu, mut footprint: Footprint) -> egui::ColorImage {
     let mut bounds = BoardRect::EMPTY;
     for pad in &mut footprint.pads {
         pad.net = NetId::NONE;
@@ -633,10 +673,10 @@ fn render_preview(gpu: &Gpu, dir: &Path, name: &str) -> Result<egui::ColorImage,
     .resolve(&board, &TokenModel::default());
     let scene = gpu.upload(&Scene::build(&board, ticad_model::font::FontDb::system()));
     let image = gpu.render(&scene, &view);
-    Ok(egui::ColorImage::from_rgba_unmultiplied(
+    egui::ColorImage::from_rgba_unmultiplied(
         [image.width as usize, image.height as usize],
         &image.rgba,
-    ))
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,6 +1047,31 @@ enum PreviewTab {
 /// The preview shown, or why there is none.
 type Shown = (PreviewKey, Result<egui::TextureHandle, String>);
 
+/// What the 2D tab shows for the selected footprint.
+enum Picture<'a> {
+    Drawn(&'a egui::TextureHandle),
+    Failed(&'a str),
+    NoGpu,
+    Drawing,
+}
+
+/// The picture of `id`. While a changed file is drawn again the old picture stays.
+fn picture<'a>(shown: Option<&'a Shown>, id: &LibId, gpu: bool) -> Picture<'a> {
+    match shown {
+        Some((key, Ok(texture))) if key.id == *id => Picture::Drawn(texture),
+        Some((key, Err(why))) if key.id == *id => Picture::Failed(why),
+        _ if !gpu => Picture::NoGpu,
+        _ => Picture::Drawing,
+    }
+}
+
+/// A library held in memory, for [`LibrariesPanel::show_fixture`].
+pub struct FixtureLibrary {
+    pub nickname: &'static str,
+    /// The names and texts of its `.kicad_mod` files.
+    pub footprints: &'static [(&'static str, &'static str)],
+}
+
 /// The Libraries panel.
 pub struct LibrariesPanel {
     search: String,
@@ -1032,6 +1097,8 @@ pub struct LibrariesPanel {
     tab: PreviewTab,
     requested: Option<PreviewKey>,
     shown: Option<Shown>,
+    /// The footprint texts of fixed libraries, which are shown instead of the library tables'.
+    fixture: Option<HashMap<LibId, &'static str>>,
     catalogue: Option<CatalogueWorker>,
     preview: Option<PreviewWorker>,
 }
@@ -1065,6 +1132,7 @@ impl LibrariesPanel {
             tab: PreviewTab::TwoD,
             requested: None,
             shown: None,
+            fixture: None,
             catalogue: None,
             preview: None,
         }
@@ -1080,9 +1148,58 @@ impl LibrariesPanel {
         shell.add_panel_with_default(Box::new(Self::new()), Self::default_placement());
     }
 
-    /// Set the pad count filter, as if typed in its field.
-    pub fn set_pad_count(&mut self, text: &str) {
-        text.clone_into(&mut self.pads);
+    /// Show `libraries`, held in memory, instead of reading the library tables, so that the
+    /// screen catalogue has the same tree and preview on every machine. `favourite` is pinned;
+    /// `selected` is the recently used footprint, previewed, with its library open. The search
+    /// and filters do not narrow these libraries.
+    pub fn show_fixture(
+        &mut self,
+        libraries: &[FixtureLibrary],
+        favourite: &str,
+        selected: LibId,
+    ) {
+        *self = Self::new();
+        let mut texts = HashMap::new();
+        let listed: Vec<Listed> = libraries
+            .iter()
+            .map(|library| {
+                for (name, text) in library.footprints {
+                    texts.insert(LibId::new(library.nickname, *name), *text);
+                }
+                let index = LibraryIndex::from_texts(library.nickname, library.footprints);
+                Listed {
+                    nickname: library.nickname.to_owned(),
+                    dir: PathBuf::from(format!("{}.pretty", library.nickname)),
+                    hits: (0u32..).take(index.len()).collect(),
+                    index: Arc::new(index),
+                    shown: true,
+                }
+            })
+            .collect();
+        let recent = listed
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.nickname == selected.nickname)
+            .filter_map(|(at, l)| {
+                let entry = l.index.entries().iter().position(|e| e.name == selected.name)?;
+                Some((at, u32::try_from(entry).ok()?))
+            })
+            .collect();
+        self.listing = Some(Arc::new(Listing {
+            seq: 0,
+            loading: false,
+            filtering: false,
+            total: listed.iter().map(|l| l.hits.len()).sum(),
+            libraries: listed,
+            pinned: vec![favourite.to_owned()],
+            recent,
+            problems: 0,
+        }));
+        self.browse_toggled
+            .insert(Node::Library(selected.nickname.clone()));
+        self.selected = Some(selected);
+        self.fixture = Some(texts);
+        self.stale = true;
     }
 
     /// The number of rows of the tree, visible or not.
@@ -1443,9 +1560,10 @@ impl LibrariesPanel {
             && self.requested.as_ref() != Some(&key)
             && let Some(gpu) = state.gpu.clone()
         {
+            let text = self.fixture.as_ref().and_then(|f| f.get(&key.id).copied());
             let worker = self.preview.get_or_insert_with(PreviewWorker::new);
             if let Some(tx) = &worker.tx
-                && tx.send((key.clone(), gpu, ctx.clone())).is_ok()
+                && tx.send((key.clone(), text, gpu, ctx.clone())).is_ok()
             {
                 self.requested = Some(key);
             }
@@ -1463,7 +1581,7 @@ impl LibrariesPanel {
         }
     }
 
-    fn preview(&mut self, ui: &mut egui::Ui, tokens: &Tokens) {
+    fn preview(&mut self, ui: &mut egui::Ui, tokens: &Tokens, gpu: bool) {
         let found = self
             .selected
             .as_ref()
@@ -1495,9 +1613,8 @@ impl LibrariesPanel {
                 match self.tab {
                     // The stage 4 viewer (T4.216) fills this tab.
                     PreviewTab::ThreeD => message(ui, tokens, &tr!("libraries-no-3d", context: "3D preview tab before the 3D viewer exists")),
-                    PreviewTab::TwoD => match &self.shown {
-                        // While a changed file is drawn again the old picture stays.
-                        Some((key, Ok(texture))) if key.id == *id => {
+                    PreviewTab::TwoD => match picture(self.shown.as_ref(), id, gpu) {
+                        Picture::Drawn(texture) => {
                             let aspect = PREVIEW_PX.1 as f32 / PREVIEW_PX.0 as f32;
                             let width = ui.available_width().min(PREVIEW_PX.0 as f32);
                             let size = Vec2::new(width, width * aspect);
@@ -1505,10 +1622,11 @@ impl LibrariesPanel {
                             let name = tr!("libraries-preview", context: "Accessible name of the preview picture", id = id.to_string());
                             crate::a11y::label_response(&image, egui::accesskit::Role::Image, name);
                         }
-                        Some((key, Err(why))) if key.id == *id => {
-                            message(ui, tokens, &tr!("libraries-preview-failed", context: "The footprint cannot be drawn", reason = why.as_str()));
+                        Picture::Failed(why) => {
+                            message(ui, tokens, &tr!("libraries-preview-failed", context: "The footprint cannot be drawn", reason = why));
                         }
-                        _ => message(ui, tokens, &tr!("libraries-preview-drawing", context: "While the preview is drawn")),
+                        Picture::NoGpu => message(ui, tokens, &tr!("libraries-preview-no-gpu", context: "Why there is no preview picture")),
+                        Picture::Drawing => message(ui, tokens, &tr!("libraries-preview-drawing", context: "While the preview is drawn")),
                     },
                 }
                 metadata(ui, tokens, id, &lib.dir, meta);
@@ -1629,7 +1747,8 @@ impl LibrariesPanel {
                 )
             };
             part(ui, tree, &mut |ui| self.tree(ui, state));
-            part(ui, preview, &mut |ui| self.preview(ui, &tokens));
+            let gpu = state.gpu.is_some();
+            part(ui, preview, &mut |ui| self.preview(ui, &tokens, gpu));
         }
         ui.allocate_rect(area, Sense::hover());
     }
@@ -1645,7 +1764,7 @@ impl Panel for LibrariesPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
-        if self.catalogue.is_none() {
+        if self.catalogue.is_none() && self.fixture.is_none() {
             let user = state
                 .handle
                 .dispatcher()
@@ -1661,8 +1780,10 @@ impl Panel for LibrariesPanel {
                 crate::a11y::record_scroll_clip(ui);
                 let top = ui.cursor().top();
                 self.search_fields(ui, state);
-                let query = self.query(state).0;
-                self.exchange(ui.ctx(), query);
+                if self.fixture.is_none() {
+                    let query = self.query(state).0;
+                    self.exchange(ui.ctx(), query);
+                }
                 self.update_preview(ui.ctx(), state);
                 ui.separator();
                 let used = ui.cursor().top() - top;
@@ -1677,5 +1798,72 @@ impl Panel for LibrariesPanel {
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Infrastructure test, no requirement (T3.139: without a GPU the preview says so).
+    #[test]
+    fn preview_without_a_gpu_says_it_cannot_be_drawn() {
+        let id = LibId::new("Lib", "R");
+        assert!(matches!(picture(None, &id, false), Picture::NoGpu));
+        assert!(matches!(picture(None, &id, true), Picture::Drawing));
+        let key = PreviewKey {
+            id: id.clone(),
+            dir: PathBuf::new(),
+            hash: String::new(),
+        };
+        let failed: Shown = (key, Err("broken".to_owned()));
+        assert!(matches!(
+            picture(Some(&failed), &id, false),
+            Picture::Failed("broken")
+        ));
+    }
+
+    // Infrastructure test, no requirement (T3.139: closing the panel does not wait for a first
+    // indexing).
+    #[test]
+    fn closing_does_not_wait_for_a_first_indexing() {
+        let dir = std::env::temp_dir().join(format!("ticad-libclose-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("library dir");
+        std::fs::write(dir.join("R.kicad_mod"), "(footprint \"R\" (layer \"F.Cu\"))")
+            .expect("footprint");
+        let cache = LibraryIndex::cache_file("T3139Close", &dir);
+        // The only worker is busy, so the index job cannot start until it is released.
+        let jobs = Arc::new(Jobs::new(1));
+        let (release, held) = mpsc::channel::<()>();
+        let blocker = jobs.spawn(JobClass::Foreground, "t3139.blocker", move |_| {
+            let _ = held.recv_timeout(Duration::from_secs(60));
+        });
+        let (tx, rx) = mpsc::channel();
+        let mut catalogue = Catalogue::new(
+            rx,
+            tx.clone(),
+            mpsc::channel().0,
+            jobs.clone(),
+            UserLibraries::default(),
+        );
+        tx.send(Msg::Stop).expect("stop");
+        let (done, finished) = mpsc::channel();
+        let library = dir.clone();
+        let thread = std::thread::spawn(move || {
+            let index = catalogue.refresh("T3139Close", &library, None);
+            let _ = done.send(index.len());
+        });
+        let indexed = finished.recv_timeout(Duration::from_secs(20));
+        release.send(()).expect("release");
+        thread.join().expect("refresh");
+        assert_eq!(indexed, Ok(0), "refresh waited for the job");
+        assert!(matches!(blocker.recv(), Some(Ok(()))));
+        let start = Instant::now();
+        while !jobs.list().is_empty() && start.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let cached = cache.is_some_and(|c| c.exists());
+        std::fs::remove_dir_all(&dir).expect("remove");
+        assert!(!cached, "a cancelled indexing is not cached");
     }
 }

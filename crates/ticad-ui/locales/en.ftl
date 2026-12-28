@@ -1562,6 +1562,7 @@ libraries-tab-3d = 3D
 libraries-no-3d = The 3D preview is not available yet.
 libraries-preview = Footprint preview of { $id }
 libraries-preview-drawing = Drawing the preview…
+libraries-preview-no-gpu = No preview: there is no graphics device to draw it.
 libraries-preview-failed = No preview: { $reason }
 libraries-meta-description = Description: { $value }
 libraries-meta-keywords = Keywords: { $value }
