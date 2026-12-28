@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use ticad_core::mech_owner::is_owned;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::index::{pad_prims, track_prims, via_layers, CopperIndex, CopperItem};
 use ticad_geom::net_tie::copper_item_connectable_from;
@@ -108,15 +109,18 @@ pub struct CleanupItem {
     pub summary: String,
 }
 
-/// Result of [`cleanup_with_report`]: preview items, operations to apply, and skipped locked UUIDs.
+/// Result of [`cleanup_with_report`]: preview items, operations to apply, and the skipped locked
+/// and mechanically owned UUIDs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CleanupReport {
     pub items: Vec<CleanupItem>,
     pub ops: Vec<Op>,
     pub skipped_locked: Vec<String>,
+    pub skipped_owned: Vec<String>,
 }
 
-/// Compute the cleanup operations for `scope` on `snapshot`, skipping locked items.
+/// Compute the cleanup operations for `scope` on `snapshot`, skipping locked and mechanically
+/// owned items.
 pub fn cleanup(snapshot: &Snapshot, scope: &CleanupScope, opts: &CleanupOptions) -> Vec<Op> {
     cleanup_with_report(snapshot, scope, opts).ops
 }
@@ -133,6 +137,14 @@ pub fn cleanup_with_report(
     let orig_via_uuids: HashSet<String> = orig.vias.iter().map(|v| v.uuid.clone()).collect();
 
     let mut board = (**orig).clone();
+    // Mechanically owned copper stays as locked copper does. The flag is set on the working
+    // copy only; the operations come from the uuids that went or are new.
+    for t in board.tracks.iter_mut() {
+        t.locked |= is_owned(orig, &t.uuid);
+    }
+    for v in board.vias.iter_mut() {
+        v.locked |= is_owned(orig, &v.uuid);
+    }
     let scope_filter = ScopeFilter::from_scope(scope);
     let mut items: Vec<CleanupItem> = Vec::new();
     let mut skipped_locked_set: HashSet<String> = HashSet::new();
@@ -358,10 +370,23 @@ pub fn cleanup_with_report(
         }
     }
 
+    // An item that is locked itself is reported as locked.
+    let locked: HashSet<&str> = orig
+        .tracks
+        .iter()
+        .filter(|t| t.locked)
+        .map(|t| t.uuid.as_str())
+        .chain(orig.vias.iter().filter(|v| v.locked).map(|v| v.uuid.as_str()))
+        .collect();
+    let (skipped_owned, skipped_locked) = skipped_locked
+        .into_iter()
+        .partition(|u| is_owned(orig, u) && !locked.contains(u.as_str()));
+
     CleanupReport {
         items,
         ops,
         skipped_locked,
+        skipped_owned,
     }
 }
 

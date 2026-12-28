@@ -537,6 +537,7 @@ calc.galvanic
 lib.generate
 lib.generators
 report.run
+mech.release
 # Usage data (T5.011).
 usage.show
 usage.reset_id
