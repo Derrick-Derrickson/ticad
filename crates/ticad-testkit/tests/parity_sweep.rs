@@ -48,6 +48,7 @@ const CASES: &[Case] = &[
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
     Case { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
+    Case { id: "samples.open", pre: &["samples.open blinker {DIR}/samples"], line: Some("samples.open blinker {DIR}/samples") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "file.history_restore", pre: &["board.save", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("file.history_restore id=latest") },

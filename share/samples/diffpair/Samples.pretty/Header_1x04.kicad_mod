@@ -1,0 +1,12 @@
+(footprint "Header_1x04"
+	(version 20260206)
+	(generator "ticad")
+	(layer "F.Cu")
+	(descr "Pin header, 1 x 4, 2.54 mm pitch")
+	(attr through_hole)
+	(fp_rect (start -1.5 -5.4) (end 1.5 5.4) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd") (uuid "df001ed9-2e5f-5616-8ce4-7e051146e714"))
+	(pad "1" thru_hole circle (at 0 -3.81) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask"))
+	(pad "2" thru_hole circle (at 0 -1.27) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask"))
+	(pad "3" thru_hole circle (at 0 1.27) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask"))
+	(pad "4" thru_hole circle (at 0 3.81) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask"))
+)

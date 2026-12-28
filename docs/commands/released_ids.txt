@@ -557,3 +557,6 @@ import.stack
 help.tour
 help.tour_skip
 view.analysis_overlay
+# Stage 5 sample designs (T5.007).
+samples.list
+samples.open
