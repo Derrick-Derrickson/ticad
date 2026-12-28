@@ -109,6 +109,7 @@ impl ScreenCatalogue {
             ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
+            ("libraries", "Libraries"),
             ("library_browser", "Library Browser"),
             ("nets", "Nets"),
             ("object_list", "Object List"),
@@ -135,6 +136,15 @@ impl ScreenCatalogue {
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
+                    "libraries" => |s| {
+                        use crate::panels::library::{LibrariesPanel, PANEL_ID};
+                        s.shell.workspace.show_panel(PANEL_ID);
+                        // The panel lists this machine's libraries. No footprint has so many
+                        // pads, so their names stay off the screen under review.
+                        if let Some(panel) = s.shell.workspace.panel_mut::<LibrariesPanel>(PANEL_ID) {
+                            panel.set_pad_count("100000");
+                        }
+                    },
                     "library_browser" => |s| { s.shell.workspace.show_panel("library_browser"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
                     "object_list" => |s| { s.shell.workspace.show_panel("object_list"); },
@@ -988,6 +998,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "palette" | "palette.search" => ui!("palette.rs", "T5.059"),
         "properties" => ui!("panels/properties.rs", "T5.060"),
         "layers" => ui!("panels/layers.rs", "T5.061"),
+        "libraries" => ui!("panels/library.rs", "T5.066"),
         "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
