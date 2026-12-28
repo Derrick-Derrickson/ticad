@@ -5,6 +5,7 @@
 //! splitting/reassembly, octagonal obstacle hulls, walk-round reshaping, and region DRC
 //! verification.
 
+use ticad_core::mech_owner::is_owned;
 use std::collections::{HashMap, HashSet};
 use ticad_core::{new_uuid, ops, Op, Snapshot};
 use ticad_drc::{DrcOptions, Violation};
@@ -57,8 +58,8 @@ pub struct Line {
 impl Line {
     /// Assemble the line containing `board.tracks[start]` (segments and arcs).
     ///
-    /// Locked tracks, vias, pads, branch points, and free ends are fixed points that terminate
-    /// the line. If `board.tracks[start]` itself is locked, returns an empty `Line`.
+    /// Locked and mechanically owned tracks, vias, pads, branch points, and free ends are fixed points that terminate
+    /// the line. If `board.tracks[start]` itself is locked or owned, returns an empty `Line`.
     pub fn assemble(b: &Board, start: usize) -> Line {
         Self::assemble_inner(b, start, false)
     }
@@ -75,7 +76,8 @@ impl Line {
     fn assemble_inner(b: &Board, start: usize, segments_only: bool) -> Line {
         let t0 = &b.tracks[start];
         let (net, layer) = (t0.net, t0.layer);
-        if t0.locked {
+        let fixed = |i: usize| b.tracks[i].locked || is_owned(b, &b.tracks[i].uuid);
+        if fixed(start) {
             return Line {
                 tracks: Vec::new(),
                 pts: Vec::new(),
@@ -95,9 +97,9 @@ impl Line {
             }
         }
 
-        // A joint stops the line: a pad, via, locked track, or not exactly two tracks.
+        // A joint stops the line: a pad, via, locked or owned track, or not exactly two tracks.
         let joint = |p: Point| {
-            at.get(&p).is_none_or(|v| v.len() != 2 || v.iter().any(|&i| b.tracks[i].locked))
+            at.get(&p).is_none_or(|v| v.len() != 2 || v.iter().any(|&i| fixed(i)))
                 || b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64)
                 || b.footprints
                     .iter()
@@ -127,7 +129,7 @@ impl Line {
                 let Some(&n) = at.get(&next).and_then(|v| v.iter().find(|&&j| j != cur)) else {
                     break;
                 };
-                if ts.contains(&n) || blocked.contains(&n) || b.tracks[n].locked {
+                if ts.contains(&n) || blocked.contains(&n) || fixed(n) {
                     break;
                 }
                 p = next;
@@ -143,7 +145,7 @@ impl Line {
 
         if !joint(a)
             && let Some(&prev) = at.get(&a).and_then(|v| v.iter().find(|&&j| j != start))
-            && !b.tracks[prev].locked
+            && !fixed(prev)
         {
             let (back_pts, back_ts, back_geoms) = walk(a, prev, &fwd_set);
             let mut bp: Vec<Point> = back_pts.into_iter().rev().collect();
