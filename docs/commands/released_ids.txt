@@ -525,5 +525,6 @@ project.add_revision_entry
 project.recent
 project.open_recent
 project.clear_recent
+lib.filter
 help.contents
 help.open
