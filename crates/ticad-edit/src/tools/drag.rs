@@ -20,6 +20,7 @@ use ticad_model::item::{Item, ItemKind};
 use ticad_model::units::{Nm, Point};
 use ticad_model::{Board, LayerId, NetId, Track, TrackGeom, Via};
 use ticad_route::drag::{drag_with_cancel, DragItem, DragMode};
+use ticad_route::LegReadout;
 
 /// Stable tool identifier for the interactive drag tool.
 pub const DRAG_TOOL_ID: &str = "drag";
@@ -121,6 +122,8 @@ struct DragOp {
     preview_tracks: Vec<Track>,
     preview_vias: Vec<Via>,
     preview_error: Option<String>,
+    /// The uncoupled lengths, while one leg of a differential pair is dragged.
+    preview_readout: Option<LegReadout>,
 }
 
 struct DragPreviewResult {
@@ -128,6 +131,7 @@ struct DragPreviewResult {
     tracks: Vec<Track>,
     vias: Vec<Via>,
     error: Option<String>,
+    readout: Option<LegReadout>,
 }
 
 struct PendingDragJob {
@@ -294,6 +298,7 @@ impl DragTool {
             op.preview_tracks.clear();
             op.preview_vias.clear();
             op.preview_error = None;
+            op.preview_readout = None;
             return;
         }
 
@@ -309,19 +314,25 @@ impl DragTool {
             if is_cancelled() {
                 return;
             }
-            let (tracks, vias, error) = match drag_with_cancel(&snap, &[item], delta, mode, &is_cancelled) {
+            let items = [item];
+            // One leg of a pair drags with its partner held, as `route.drag` does it.
+            let leg = ticad_route::dragged_leg(&snap.board, &items);
+            let held = leg.map(|(net, ..)| ticad_route::hold_partner(&snap, net));
+            let (tracks, vias, error, edits) = match drag_with_cancel(held.as_ref().unwrap_or(&snap), &items, delta, mode, &is_cancelled) {
                 Ok(ops) => {
                     let (t, v) = extract_preview_geometry(&ops);
-                    (t, v, None)
+                    (t, v, None, ops)
                 }
-                Err(err) => (Vec::new(), Vec::new(), Some(err)),
+                Err(err) => (Vec::new(), Vec::new(), Some(err), Vec::new()),
             };
+            let readout = leg.and_then(|(net, layer, at)| LegReadout::with_edits(&snap, edits, net, layer, at));
             if !is_cancelled() {
                 let _ = tx.send(DragPreviewResult {
                     gen_id,
                     tracks,
                     vias,
                     error,
+                    readout,
                 });
                 if let Some(w) = wake {
                     w();
@@ -359,6 +370,7 @@ impl DragTool {
             preview_tracks: Vec::new(),
             preview_vias: Vec::new(),
             preview_error: None,
+            preview_readout: None,
         });
         ToolStep::cont()
     }
@@ -509,9 +521,14 @@ impl Tool for DragTool {
         }
 
         if delta != Point::ZERO {
+            let mut text = format_offset_readout(delta, self.units.get());
+            if let Some(readout) = &op.preview_readout {
+                text.push('\n');
+                text.push_str(&super::pair_readout::format_leg_readout(readout, self.units.get()));
+            }
             ov.push(OverlayPrimitive::Text {
                 at: op.current,
-                text: format_offset_readout(delta, self.units.get()),
+                text,
                 color: if op.preview_error.is_some() {
                     PREVIEW_ERROR_COLOR
                 } else {
@@ -593,6 +610,7 @@ impl Tool for DragTool {
                 op.preview_tracks = result.tracks;
                 op.preview_vias = result.vias;
                 op.preview_error = result.error;
+                op.preview_readout = result.readout;
                 true
             }
             Err(mpsc::TryRecvError::Empty) => {
@@ -684,6 +702,7 @@ impl Tool for DragTool {
             preview_tracks: Vec::new(),
             preview_vias: Vec::new(),
             preview_error: None,
+            preview_readout: None,
         });
         Ok(())
     }

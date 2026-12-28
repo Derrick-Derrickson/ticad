@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use ticad_core::lock::{describe_item, is_locked};
+use ticad_core::mech_owner::is_owned;
 use ticad_core::ops::BoardPart;
 use ticad_core::{Op, Snapshot};
 use ticad_model::area::{overlaps, within, RuleArea};
@@ -39,6 +40,8 @@ pub struct RoomMoveOutcome {
     pub moved_tracks: usize,
     pub moved_vias: usize,
     pub partly_outside: Vec<String>,
+    /// Mechanically owned contents of the room, which stay in place.
+    pub owned: Vec<String>,
 }
 
 impl RoomMoveOutcome {
@@ -58,6 +61,13 @@ impl RoomMoveOutcome {
                 "; {} item(s) partly outside stayed: {}",
                 self.partly_outside.len(),
                 self.partly_outside.join(", ")
+            ));
+        }
+        if !self.owned.is_empty() {
+            msg.push_str(&format!(
+                "; {} mechanically owned stayed: {}",
+                self.owned.len(),
+                self.owned.join(", ")
             ));
         }
         msg
@@ -188,6 +198,7 @@ pub fn move_room(
 
     let mut seen = HashSet::new();
     let mut ops = Vec::new();
+    let mut owned = Vec::new();
 
     let mut push_item = |kind: ItemKind, uuid: &str| -> Result<bool, EngineError> {
         if !seen.insert(uuid.to_owned()) {
@@ -198,6 +209,12 @@ pub fn move_room(
                 "{} is locked",
                 describe_item(b, Some(kind), uuid)
             )));
+        }
+        // An owned object stays (REQ_LIB_152). The room itself is not skipped: moving an owned
+        // room is refused by the commit layer.
+        if uuid != room.uuid && is_owned(b, uuid) {
+            owned.push(describe_item(b, Some(kind), uuid));
+            return Ok(false);
         }
         ops.push(move_one(b, kind, uuid, delta));
         Ok(true)
@@ -243,5 +260,6 @@ pub fn move_room(
         moved_tracks,
         moved_vias,
         partly_outside: contents.partly_outside,
+        owned,
     })
 }

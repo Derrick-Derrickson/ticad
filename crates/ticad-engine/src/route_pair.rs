@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use ticad_route::{ConflictMode, Outcome, PairRoute};
+use ticad_route::{ConflictMode, Outcome, PairOverride, PairRoute};
 
 use crate::{mm, Engine, EngineError, Reply, R};
 use ticad_model::{LayerId, Point};
@@ -38,6 +38,26 @@ impl Engine {
         self.discard_route();
         self.pair_route = Some(pair);
         self.route_reply(msg, false)
+    }
+
+    /// Set the dimensions of the active pair route from its next step on, within the ranges of
+    /// its rules; with no value in `change`, report them.
+    pub fn route_pair_set(&mut self, change: PairOverride) -> R<Reply> {
+        let snap = self.route_snapshot()?;
+        let pair = self.pair_route.as_mut().ok_or_else(|| EngineError("no active differential pair route (start one with route.pair)".into()))?;
+        pair.rebase(&snap);
+        pair.set_override(change).map_err(EngineError)?;
+        let (d, l) = (pair.next_dims(), pair.limits());
+        Ok(Reply::text(format!(
+            "pair dimensions on {} from the next step: width {} ({}), gap {} ({}), via gap {} ({})",
+            pair.layer(),
+            mm(d.width),
+            l.width,
+            mm(d.gap),
+            l.gap,
+            mm(d.via_gap),
+            l.via_gap
+        )))
     }
 
     /// Head of the route in progress: the centre line of a pair.

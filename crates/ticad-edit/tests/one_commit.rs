@@ -610,6 +610,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
             Params::new().text("items", "U3")
         }
+        "mech.release" => {
+            let r = e.invoke("object.set", Params::new().text("target", "U3").text("props", "Mechanical_Owner=true"));
+            assert!(!r.is_error, "setup object.set: {}", r.text);
+            Params::new().text("items", "U3")
+        }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
         "array.polar" => Params::new()
             .text("centre", "0,0")
@@ -886,6 +891,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
             Params::new()
         }
+        "markup.arrow" | "markup.line" | "markup.rect" => Params::new().text("start", "0,0").text("end", "20,10"),
+        "markup.circle" => Params::new().text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "markup.polygon" => Params::new().text("points", "0,0 10,0 10,10"),
+        "markup.text" => Params::new().text("text", "check this"),
         "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
         "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
         "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
@@ -1197,7 +1206,7 @@ fn generic_library() -> String {
 /// needs the pads of an unrouted connection. The interactive route test runs the open-route
 /// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
 /// engine's own methods.
-const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pair_set", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
 
 // req: REQ_UI_176
 #[test]

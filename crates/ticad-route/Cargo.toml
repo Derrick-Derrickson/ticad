@@ -14,6 +14,7 @@ ticad-drc = { path = "../ticad-drc" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
+ticad-signal = { path = "../ticad-signal" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-gpu = { path = "../ticad-gpu" }
 
