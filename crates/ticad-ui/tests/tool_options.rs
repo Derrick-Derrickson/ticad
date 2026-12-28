@@ -5,7 +5,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 use ticad_core::Snapshot;
 use ticad_edit::params::{ParamSpec, ParamType};
-use ticad_edit::tool::{Input, Overlay, Schema, Tool, ToolStep};
+use ticad_edit::tool::{Input, OptionRange, Overlay, Schema, Tool, ToolStep};
 use ticad_engine::command::Value;
 use ticad_ui::menus::{ToolEntry, ToolStage};
 use ticad_ui::testkit::UiTestKit;
@@ -18,6 +18,7 @@ struct StubTool {
     hint: Option<&'static str>,
     schema: Schema,
     received: Arc<Mutex<Vec<(String, Value)>>>,
+    ranges: Vec<OptionRange>,
 }
 
 impl StubTool {
@@ -33,6 +34,7 @@ impl StubTool {
             hint,
             schema,
             received: Arc::new(Mutex::new(Vec::new())),
+            ranges: Vec::new(),
         }
     }
 }
@@ -66,6 +68,10 @@ impl Tool for StubTool {
 
     fn status_hint(&self) -> Option<String> {
         self.hint.map(str::to_owned)
+    }
+
+    fn option_ranges(&self) -> Vec<OptionRange> {
+        self.ranges.clone()
     }
 }
 
@@ -341,6 +347,46 @@ fn tool_option_edit_reaches_tool() {
         events.contains(&("enabled".to_owned(), Value::Bool(true))),
         "expected enabled=true in {events:?}"
     );
+}
+
+/// Replace the text of the option field `name` with `text` and press Enter.
+fn enter(kit: &mut UiTestKit, name: &str, text: &str) {
+    let rect = kit.shell().state.tool_options.field_rect(name).expect("field rect recorded");
+    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    kit.click_pos(rect.center());
+    kit.feed_event(key(egui::Key::A, egui::Modifiers::COMMAND));
+    kit.feed_event(egui::Event::Text(text.to_owned()));
+    kit.feed_event(key(egui::Key::Enter, egui::Modifiers::NONE));
+    kit.settle();
+}
+
+// req: REQ_RTE_048
+#[test]
+fn req_rte_048_options_bar_states_range_and_keeps_value_outside_it_unsent() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut kit = common::start_shell(UiTestKit::DEFAULT_SIZE);
+    kit.render_initial();
+
+    let schema = Schema::new().with(ParamSpec::optional("pair_gap", ParamType::Length, Value::Length(250_000)).unit("mm"));
+    let mut tool = StubTool::new("route", "Route", None, schema);
+    tool.ranges = vec![OptionRange { name: "pair_gap".into(), min: 200_000, max: Some(500_000) }];
+    let received = Arc::clone(&tool.received);
+    kit.shell_mut().state.editor.push_tool(Box::new(tool), &snap());
+    redraw(&mut kit);
+
+    let bar = kit.regions().tool_options.expect("tool_options region");
+    assert!(find_in_region(&kit, bar, "Pair Gap (0.2 mm to 0.5 mm)").is_some(), "the label states the rule range");
+
+    enter(&mut kit, "pair_gap", "0.9mm");
+    assert!(received.lock().expect("lock received").is_empty(), "a value outside the range is not sent");
+    let why = "Outside the rule range: 0.2 mm to 0.5 mm";
+    assert_eq!(kit.shell().state.tool_options.field_error("pair_gap"), Some(why));
+    redraw(&mut kit);
+    assert_eq!(kit.shell().state.tool_options.field_error("pair_gap"), Some(why), "the reason stays until corrected");
+
+    enter(&mut kit, "pair_gap", "0.4mm");
+    assert_eq!(*received.lock().expect("lock received"), [("pair_gap".to_owned(), Value::Length(400_000))]);
+    assert_eq!(kit.shell().state.tool_options.field_error("pair_gap"), None);
 }
 
 // Infrastructure test, no requirement (T2.594: no option key appears as visible text in en or qps).

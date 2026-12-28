@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use ticad_core::lock::describe_item;
+use ticad_core::mech_owner::is_owned;
 use ticad_core::{Op, Snapshot};
 use ticad_model::area::RoomBinding;
 use ticad_model::board::{Board, Keepout, NetId, Zone, ZoneConnection};
@@ -41,20 +43,27 @@ pub struct GenerateRoomsOutcome {
     pub ops: Vec<Op>,
     pub created: Vec<String>,
     pub updated: Vec<String>,
+    /// Rooms whose outline was left because the zone is mechanically owned.
+    pub owned: Vec<String>,
 }
 
 impl GenerateRoomsOutcome {
     /// Human-readable summary of generated and updated rooms.
     pub fn describe(&self) -> String {
-        if self.created.is_empty() && self.updated.is_empty() {
-            return "no rooms changed".into();
+        let mut text = if self.created.is_empty() && self.updated.is_empty() {
+            "no rooms changed".to_owned()
+        } else {
+            format!(
+                "generated {} room(s) ({} created, {} updated)",
+                self.created.len() + self.updated.len(),
+                self.created.len(),
+                self.updated.len()
+            )
+        };
+        if !self.owned.is_empty() {
+            text.push_str(&format!("; mechanically owned and left: {}", self.owned.join(", ")));
         }
-        format!(
-            "generated {} room(s) ({} created, {} updated)",
-            self.created.len() + self.updated.len(),
-            self.created.len(),
-            self.updated.len()
-        )
+        text
     }
 }
 
@@ -260,11 +269,13 @@ pub fn generate_rooms(
         footprints: false,
         keep_in: None,
         height: None,
+        stencil: None,
     };
 
     let mut ops = Vec::new();
     let mut created = Vec::new();
     let mut updated = Vec::new();
+    let mut owned = Vec::new();
     let mut rooms = board.rooms.clone();
     let mut rooms_changed = false;
 
@@ -303,7 +314,11 @@ pub fn generate_rooms(
         if let Some(existing) = board.zones.iter().find(|z| z.uuid == uuid) {
             let mut next = existing.clone();
             next.name = key.clone();
-            next.outline = outline;
+            if next.outline != outline && is_owned(board, &uuid) {
+                owned.push(describe_item(board, Some(ItemKind::Zone), &uuid));
+            } else {
+                next.outline = outline;
+            }
             if next.keepout.is_none() {
                 next.keepout = Some(allow_all.clone());
             }
@@ -350,5 +365,6 @@ pub fn generate_rooms(
         ops,
         created,
         updated,
+        owned,
     })
 }

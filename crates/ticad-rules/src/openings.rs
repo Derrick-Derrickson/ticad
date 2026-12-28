@@ -17,7 +17,7 @@ use crate::resolver::Resolver;
 use crate::scope::{Ctx, Subject};
 use crate::stored::{stored_rules, StoredRule};
 use ticad_geom::index::{graphic_prims, pad_prims};
-use ticad_geom::poly::{intersection, offset_ring, stroke, End, Join, Polys, Rule};
+use ticad_geom::poly::{intersection, offset_ring, ring_area, stroke, End, Join, Polys, Rule};
 use ticad_geom::prim::{Prim, P};
 use ticad_geom::ItemRef;
 use ticad_model::geom::pad_polygon;
@@ -164,9 +164,17 @@ pub fn grow_pad_checked(p: &Pad, layer: LayerId, d: Nm) -> Option<Cow<'_, Pad>> 
     Some(Cow::Owned(Pad { shape, size, ..base }))
 }
 
-fn prim_to_polys(prim: &Prim, out: &mut Polys) {
+/// Append the area a geometry primitive covers to `out`. Every outline is added with positive
+/// area, so overlapping ones merge under the non-zero rule however the file winds them.
+pub fn prim_to_polys(prim: &Prim, out: &mut Polys) {
     match prim {
-        Prim::Poly { pts } if pts.len() >= 3 => out.push_ring(pts),
+        Prim::Poly { pts } if pts.len() >= 3 => {
+            if ring_area(pts) < 0.0 {
+                out.push_ring(&pts.iter().rev().copied().collect::<Vec<_>>());
+            } else {
+                out.push_ring(pts);
+            }
+        }
         Prim::Cap { a, b, r } if *r > 0.0 => {
             if (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0 {
                 out.extend(circle_poly(Point::new(a.x.round() as Nm, a.y.round() as Nm), (2.0 * *r).round() as Nm));

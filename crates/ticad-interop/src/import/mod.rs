@@ -3,16 +3,19 @@
 //! Importers read local files only, never a network, and return both a native [`Board`] and
 //! an [`ImportReport`] listing every dropped or approximated object and design rule.
 
+pub mod allegro;
 pub mod altium;
+pub mod eagle;
 pub mod layermap;
 pub mod netlist;
+pub mod pads;
 pub mod report;
 pub mod tiny;
 
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
-use ticad_model::Board;
+use ticad_model::{Board, LayerId};
 
 pub use layermap::{auto_map, ForeignLayer, LayerFunction, LayerMap};
 pub use report::ImportReport;
@@ -47,6 +50,16 @@ impl Default for ImportOptions {
     }
 }
 
+/// One foreign layer of a file, as shown before import so the user can choose its mapping.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerPreview {
+    pub name: String,
+    /// The native layer the importer picks when the layer map does not list `name`.
+    pub matched: Option<LayerId>,
+    /// Number of objects in the file on this layer.
+    pub objects: usize,
+}
+
 /// A board importer for one foreign design tool or format (`ARCH_IO_003`).
 pub trait Importer: Send + Sync {
     /// Short format identifier used by `import.board format=...` (e.g. `"tiny"`).
@@ -60,6 +73,12 @@ pub trait Importer: Send + Sync {
 
     /// Read the local file at `path` and translate it into a native [`Board`] plus an [`ImportReport`].
     fn import(&self, path: &Path, options: &ImportOptions) -> Result<(Board, ImportReport), ImportError>;
+
+    /// The foreign layers of the file at `path`, with their automatic match and object count.
+    /// Empty for a format with no layers to map.
+    fn layers(&self, _path: &Path) -> Result<Vec<LayerPreview>, ImportError> {
+        Ok(Vec::new())
+    }
 }
 
 /// Registry of board importers.
@@ -86,6 +105,8 @@ impl ImporterRegistry {
         let mut reg = Self::new();
         reg.register(Box::new(tiny::TinyImporter));
         reg.register(Box::new(altium::AltiumImporter));
+        reg.register(Box::new(eagle::EagleImporter));
+        reg.register(Box::new(pads::PadsImporter));
         reg
     }
 
@@ -125,6 +146,11 @@ impl ImporterRegistry {
         format: Option<&str>,
         options: &ImportOptions,
     ) -> Result<(Board, ImportReport), ImportError> {
+        self.select(path, format)?.import(path, options)
+    }
+
+    /// The importer named `format`, or the one whose probe accepts the file at `path`.
+    pub fn select(&self, path: &Path, format: Option<&str>) -> Result<&dyn Importer, ImportError> {
         let importer = match format.filter(|s| !s.trim().is_empty()) {
             Some(fmt) => self
                 .get(fmt.trim())
@@ -133,7 +159,7 @@ impl ImporterRegistry {
                 .probe_file(path)?
                 .ok_or_else(|| ImportError(format!("unrecognized board format: {}", path.display())))?,
         };
-        importer.import(path, options)
+        Ok(importer)
     }
 }
 

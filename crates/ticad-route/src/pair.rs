@@ -11,6 +11,8 @@
 //! - [`PairRoute::via`] spreads the legs to the via gap, places a coupled via pair and continues
 //!   on the other layer with that layer's width and gap.
 //! - [`PairRoute::undo`] and [`PairRoute::commit_ops`].
+//! - [`PairRoute::set_override`] sets the width, gap and via gap of the following steps
+//!   (see [`crate::pair_override`]).
 //!
 //! Every step is built on a copy of the session and kept only when every segment of both legs
 //! passed the checker, against the board and against the other leg. The board is the one of the
@@ -30,6 +32,7 @@ use ticad_rules::{Resolver, RuleKind, Subject};
 use crate::corner::plan_waypoints;
 use crate::line::{pt, F};
 use crate::multi::MultiRoute;
+use crate::pair_override::{pair_limits, PairLimits, PairOverride};
 use crate::session::{next_route_rev, Blocker, Outcome, Route, Start};
 use crate::settings::{ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
@@ -53,6 +56,20 @@ fn mm(nm: Nm) -> String {
     format!("{:.3}", to_mm(nm))
 }
 
+/// The track width of the pair `nets` on `layer` at `at`: the pair width rule, else the net
+/// class, never below the board minimum.
+pub(crate) fn pair_width(b: &Board, res: &Resolver, nets: [NetId; 2], layer: LayerId, at: Point) -> Nm {
+    let head = Prim::cap(at, at, 1);
+    let prims = std::slice::from_ref(&head);
+    let subject = |net: NetId| Subject { item: ItemRef::Track(u32::MAX), net, prims };
+    let w = res.pair_value(b, &RuleKind::DiffPairWidth, subject(nets[0]), subject(nets[1]), Some(layer)).unwrap_or_default();
+    w.preferred()
+        .or(w.min)
+        .filter(|v| *v > 0)
+        .unwrap_or_else(|| nets.iter().map(|&n| crate::sizes::resolve_sizes(b, n, layer, at).track_width).max().unwrap_or(0))
+        .max(b.rules.min_track_width)
+}
+
 /// Resolve the width, gap, via gap and uncoupled-length limit of the pair `nets` (positive net
 /// first) on `layer` at `at`: the pair rules that apply there, else the positive net's class.
 /// The via gap is the larger of the two nets' class values, else the gap of the layer (there is
@@ -63,13 +80,7 @@ pub fn pair_dims(b: &Board, nets: [NetId; 2], layer: LayerId, at: Point) -> Resu
     let prims = std::slice::from_ref(&head);
     let subject = |net: NetId| Subject { item: ItemRef::Track(u32::MAX), net, prims };
     let value = |kind: RuleKind| res.pair_value(b, &kind, subject(nets[0]), subject(nets[1]), Some(layer)).unwrap_or_default();
-    let w = value(RuleKind::DiffPairWidth);
-    let width = w
-        .preferred()
-        .or(w.min)
-        .filter(|v| *v > 0)
-        .unwrap_or_else(|| nets.iter().map(|&n| crate::sizes::resolve_sizes(b, n, layer, at).track_width).max().unwrap_or(0))
-        .max(b.rules.min_track_width);
+    let width = pair_width(b, &res, nets, layer, at);
     let clearance = res.clearance(b, subject(nets[0]), subject(nets[1]), Some(layer));
     let g = value(RuleKind::DiffPairGap);
     let gap = g.preferred().or(g.min).filter(|v| *v > 0).unwrap_or(clearance);
@@ -87,7 +98,7 @@ pub fn pair_dims(b: &Board, nets: [NetId; 2], layer: LayerId, at: Point) -> Resu
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
+pub(crate) enum Phase {
     /// The legs end at two separate points (the pads, or a via pair).
     Open,
     /// The legs run side by side at the gap.
@@ -97,7 +108,7 @@ enum Phase {
 }
 
 /// Why an attempt at a step failed. The variants are ordered by how much they tell the user.
-enum Fail {
+pub(crate) enum Fail {
     Geometry(String),
     Uncoupled(Nm, Nm),
     Breakout(Blocker),
@@ -139,21 +150,25 @@ struct Saved {
 /// A differential pair route in progress. Member 0 is the positive net.
 #[derive(Clone)]
 pub struct PairRoute {
-    snap: Arc<Snapshot>,
-    multi: MultiRoute,
+    pub(crate) snap: Arc<Snapshot>,
+    pub(crate) multi: MultiRoute,
     pads: [String; 2],
-    nets: [NetId; 2],
-    dims: PairDims,
-    phase: Phase,
+    pub(crate) nets: [NetId; 2],
+    pub(crate) dims: PairDims,
+    pub(crate) phase: Phase,
     /// Uncoupled length of each leg so far.
     uncoupled: [f64; 2],
     /// Direction of the last coupled run.
-    dir: Option<F>,
+    pub(crate) dir: Option<F>,
+    /// Values set for this route in place of the rule values; undo leaves them.
+    pub(crate) dim_override: PairOverride,
+    /// The ranges of the dimensions at the head.
+    pub(crate) limits: PairLimits,
     /// Shared with the trial copies each preview and step makes, so their cost does not grow
     /// with the steps taken.
     history: Vec<Arc<Saved>>,
     settings: RouteSettings,
-    rev: u64,
+    pub(crate) rev: u64,
 }
 
 /// The breakout from two points onto the coupled centre line.
@@ -175,7 +190,7 @@ fn dot(a: F, b: F) -> f64 {
 fn unit(a: Point, b: Point) -> Option<F> {
     let (dx, dy) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
     let len = (dx * dx + dy * dy).sqrt();
-    (len >= 1.0).then(|| (dx / len, dy / len))
+    (len >= 1.0).then_some((dx / len, dy / len))
 }
 
 fn snap8(v: F) -> F {
@@ -362,7 +377,22 @@ impl PairRoute {
         }
         let centre = midpoint(routes[0].head, routes[1].head);
         let multi = MultiRoute::new(routes, vec![0, 0], centre).map_err(|e| e.0)?;
-        Ok(PairRoute { snap, multi, pads, nets, dims, phase: Phase::Open, uncoupled: [0.0; 2], dir: None, history: Vec::new(), settings, rev: next_route_rev() })
+        let limits = pair_limits(b, nets, layer, centre);
+        Ok(PairRoute {
+            snap,
+            multi,
+            pads,
+            nets,
+            dims,
+            phase: Phase::Open,
+            uncoupled: [0.0; 2],
+            dir: None,
+            dim_override: PairOverride::default(),
+            limits,
+            history: Vec::new(),
+            settings,
+            rev: next_route_rev(),
+        })
     }
 
     /// Route against the board of `snap` from now on: it may have changed since the pair was
@@ -371,6 +401,7 @@ impl PairRoute {
         if !Arc::ptr_eq(&self.snap.board, &snap.board) {
             self.snap = indexed(&Arc::new(snap.clone()));
             self.attach_snapshot();
+            self.refresh_limits();
         }
     }
 
@@ -461,7 +492,8 @@ impl PairRoute {
     }
 
     /// Take the user's current routing settings (conflict mode, corner style, posture, via size)
-    /// for the following steps. The width always comes from the pair rule.
+    /// for the following steps. The width comes from the pair rule, or from
+    /// [`PairRoute::set_override`].
     pub fn set_settings(&mut self, settings: RouteSettings) {
         if self.settings != settings {
             self.rev = next_route_rev();
@@ -473,12 +505,21 @@ impl PairRoute {
         self.settings = settings;
     }
 
+    /// Give both legs `width`, with the settings of a member session.
+    pub(crate) fn set_leg_width(&mut self, width: Nm) {
+        let member = member_settings(&self.settings, width);
+        for r in self.multi.routes_mut() {
+            r.width = width;
+            r.settings = member.clone();
+        }
+    }
+
     fn base(&self) -> (&Board, &CopperIndex) {
         (&self.snap.board, self.snap.index().expect("index attached by indexed"))
     }
 
     /// The board with the shoves of this route applied, when there are any.
-    fn current(&self) -> Option<Arc<(Board, CopperIndex)>> {
+    pub(crate) fn current(&self) -> Option<Arc<(Board, CopperIndex)>> {
         let (b, _) = self.base();
         self.multi.effective_board(b)
     }
@@ -495,6 +536,7 @@ impl PairRoute {
     fn accept(&mut self, mut trial: PairRoute) {
         trial.history.push(Arc::new(self.save()));
         trial.rev = next_route_rev();
+        trial.refresh_limits();
         *self = trial;
     }
 
@@ -515,6 +557,7 @@ impl PairRoute {
         self.set_settings(self.settings.clone());
         self.attach_snapshot();
         if done > 0 {
+            self.refresh_limits();
             self.rev = next_route_rev();
         }
         done
@@ -552,9 +595,10 @@ impl PairRoute {
     pub fn to(&mut self, to: Point) -> Outcome {
         match self.phase {
             Phase::Finished => self.rejected(blocker("the pair has reached its target pads: commit the route", self.head())),
+            Phase::Coupled if to.dist(self.head()) < 2.0 => self.outcome(None),
             Phase::Coupled => {
                 let mut trial = self.clone();
-                match trial.run_centre(to, None) {
+                match trial.retune_towards(to).and_then(|()| trial.run_centre(to, None)) {
                     Ok(()) => {
                         if trial.head() != self.head() {
                             self.accept(trial);
@@ -564,7 +608,7 @@ impl PairRoute {
                     Err(f) => self.refusal(Some(f)),
                 }
             }
-            Phase::Open => match self.open_to(to, None, None) {
+            Phase::Open => match self.retuned().and_then(|p| p.open_to(to, None, None)) {
                 Ok(trial) => {
                     self.accept(trial);
                     self.outcome(None)
@@ -572,6 +616,13 @@ impl PairRoute {
                 Err(f) => self.refusal(Some(f)),
             },
         }
+    }
+
+    /// A copy that has taken up the values set for the route, to try the next step on.
+    fn retuned(&self) -> Result<PairRoute, Fail> {
+        let mut trial = self.clone();
+        trial.retune()?;
+        Ok(trial)
     }
 
     /// Break out from the two separate leg ends and run the coupled pair to `to`, arriving in
@@ -636,7 +687,7 @@ impl PairRoute {
         Err(best.unwrap_or_else(|| Fail::Geometry("the point is on the start of the pair".into())))
     }
 
-    fn add_uncoupled(&mut self, lengths: [f64; 2]) -> Result<(), Fail> {
+    pub(crate) fn add_uncoupled(&mut self, lengths: [f64; 2]) -> Result<(), Fail> {
         for (total, l) in self.uncoupled.iter_mut().zip(lengths) {
             *total += l;
         }
@@ -854,7 +905,7 @@ impl PairRoute {
 
     /// Add the uncoupled segments `paths` (each starting at its leg's head), and check the legs
     /// could take a via to `via` at their ends. In shove mode other copper is pushed aside.
-    fn lay(&mut self, paths: &[Vec<Point>; 2], via: Option<LayerId>) -> Result<(), Blocker> {
+    pub(crate) fn lay(&mut self, paths: &[Vec<Point>; 2], via: Option<LayerId>) -> Result<(), Blocker> {
         let snap = self.snap.clone();
         let base_idx = snap.index().expect("index attached by indexed");
         let layer = self.layer();
@@ -969,6 +1020,7 @@ impl PairRoute {
     }
 
     fn place_vias(&mut self, to: LayerId) -> Result<(), Fail> {
+        self.retune()?;
         let dir = self.dir.expect("a coupled pair has a direction");
         let n = (-dir.1, dir.0);
         let centre = self.head();
@@ -978,7 +1030,7 @@ impl PairRoute {
         if !b.copper_layers().contains(to) || to == self.layer() {
             return Err(Fail::Geometry(format!("cannot place a via pair from {} to {to}", self.layer())));
         }
-        let next = pair_dims(b, self.nets, to, centre).map_err(Fail::Geometry)?;
+        let next = self.dims_on(b, to, centre).map_err(Fail::Geometry)?;
         // The via of each leg as the rules that apply at the head make it.
         let mut sizes = [0; 2];
         for (size, r) in sizes.iter_mut().zip(self.routes()) {
@@ -1013,10 +1065,7 @@ impl PairRoute {
             return Err(Fail::Breakout(blk));
         }
         self.dims = next;
-        for r in self.multi.routes_mut() {
-            r.width = next.width;
-        }
-        self.set_settings(self.settings.clone());
+        self.set_leg_width(next.width);
         self.multi.place(via_centre, None);
         self.phase = Phase::Open;
         Ok(())
@@ -1028,7 +1077,7 @@ impl PairRoute {
             Phase::Finished => return self.rejected(blocker("the pair has reached its target pads: commit the route", self.head())),
             Phase::Open | Phase::Coupled => {}
         }
-        match self.finish_at(pad) {
+        match self.retuned().and_then(|p| p.finish_at(pad)) {
             Ok((trial, reached)) => {
                 self.accept(trial);
                 self.outcome(Some(reached))

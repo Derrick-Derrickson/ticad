@@ -54,7 +54,7 @@ impl Velocity {
 }
 
 /// Permittivity of one dielectric stack layer: the thickness-weighted mean over its parts.
-fn dielectric_er(l: &StackLayer) -> f64 {
+pub(crate) fn dielectric_er(l: &StackLayer) -> f64 {
     let parts = std::iter::once(&l.slab).chain(l.sublayers.iter());
     let (mut num, mut den) = (0.0, 0.0);
     for s in parts {
@@ -93,7 +93,7 @@ fn er_between(stack: &LayerStack, a: usize, b: usize) -> Option<f64> {
         num += t * dielectric_er(l);
         den += t;
     }
-    (den > 0.0).then(|| num / den)
+    (den > 0.0).then_some(num / den)
 }
 
 /// Propagation velocity on a copper layer, from the layer stack.
