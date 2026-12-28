@@ -550,6 +550,9 @@ markup.text
 markup.toggle
 help.report_bug
 help.version_info
+panel.add_instance
+panel.array
+panel.new
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
