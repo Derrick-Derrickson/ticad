@@ -223,6 +223,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "netlist.rule_diff", pre: &[], line: Some("netlist.rule_diff {DIR}/board.net") },
     FixtureCase { id: "pinpair.define", pre: &[], line: Some("pinpair.define clk_pads {NP} {P0} {P1}") },
     FixtureCase { id: "place.find", pre: &[], line: Some("place.find U1 x=25 y=25") },
+    FixtureCase { id: "place.footprint", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("place.footprint Mine:NewPart 25,25 ref=PF1") },
     FixtureCase { id: "place.flip", pre: &[], line: Some("place.flip U1 axis=left-right") },
     FixtureCase { id: "place.pick", pre: &["object.add footprint \"Reference=UP1 Position=500mm 500mm\""], line: Some("place.pick UP1 x=25 y=25") },
     FixtureCase { id: "place.table", pre: &[], line: Some("place.table {DIR}/positions.csv") },
