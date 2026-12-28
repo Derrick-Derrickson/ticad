@@ -7,6 +7,7 @@
 
 pub mod auxiliary;
 pub mod current;
+pub mod spacing;
 pub mod via;
 pub mod wave;
 

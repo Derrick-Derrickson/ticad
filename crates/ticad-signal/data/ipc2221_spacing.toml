@@ -1,0 +1,28 @@
+# Minimum electrical conductor spacing, IPC-2221 table 6-1 (REQ_RUL_212, ARCH_SIG_004).
+#
+# Check the figures against the edition of the standard your product is built to before signing
+# off a design that depends on them. The built-in copy is compiled into ticad; a copy of this file
+# can be given to calc.spacing_ipc2221 with table=.
+#
+# Each row: the highest voltage between conductors (DC or AC peak, volts) it covers, then the
+# minimum spacing in millimetres for
+#   B1  internal conductors
+#   B2  external conductors, uncoated, up to 3050 m
+#   B3  external conductors, uncoated, above 3050 m
+#   B4  external conductors with permanent polymer coating, any elevation
+#   A5  external conductors with conformal coating over the assembly, any elevation
+#   A6  external component lead or termination, uncoated, up to 3050 m
+#   A7  external component lead or termination with conformal coating, any elevation
+rows = [
+    [15, 0.05, 0.1, 0.1, 0.05, 0.13, 0.13, 0.13],
+    [30, 0.05, 0.1, 0.1, 0.05, 0.13, 0.25, 0.13],
+    [50, 0.1, 0.6, 0.6, 0.13, 0.13, 0.4, 0.13],
+    [100, 0.1, 0.6, 1.5, 0.13, 0.13, 0.5, 0.13],
+    [150, 0.2, 0.6, 3.2, 0.4, 0.4, 0.8, 0.4],
+    [170, 0.2, 1.25, 3.2, 0.4, 0.4, 0.8, 0.4],
+    [250, 0.2, 1.25, 6.4, 0.4, 0.4, 0.8, 0.4],
+    [300, 0.2, 1.25, 12.5, 0.4, 0.4, 0.8, 0.8],
+    [500, 0.25, 2.5, 12.5, 0.8, 0.8, 1.5, 0.8],
+]
+# Above the last row: its spacing plus this many millimetres for every volt more, per column.
+per_volt = [0.0025, 0.005, 0.025, 0.00305, 0.00305, 0.00305, 0.00305]

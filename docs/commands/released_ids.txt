@@ -554,3 +554,5 @@ panel.add_instance
 panel.array
 panel.new
 import.stack
+calc.spacing_ipc2221
+calc.creepage_iec60664

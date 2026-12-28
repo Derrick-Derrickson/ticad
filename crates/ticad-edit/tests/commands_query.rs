@@ -839,6 +839,8 @@ fn commands_query_make_no_commit() {
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
+        ("calc.spacing_ipc2221", Params::new().text("voltage", "100")),
+        ("calc.creepage_iec60664", Params::new().text("voltage", "230")),
         ("project.recent", Params::new()),
         ("project.clear_recent", Params::new()),
     ];
