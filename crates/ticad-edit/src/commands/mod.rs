@@ -43,6 +43,7 @@ pub mod import;
 pub mod job;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_gen;
 pub mod lib_ops;
 pub mod lib_recent;
 pub mod lib_search;
@@ -173,6 +174,7 @@ pub(crate) fn build_registry_with_macro(
     lib_table::register(&mut reg).expect("library table command family");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
+    lib_gen::register(&mut reg).expect("footprint generator command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
     padstack::register(&mut reg).expect("padstack library command family");
     git::register(&mut reg).expect("git command family");
