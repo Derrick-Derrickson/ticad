@@ -1731,6 +1731,9 @@ fn build_pad(
         post_machining: Vec::new(),
         protection: Default::default(),
         test_point: None,
+        library: String::new(),
+        slot: None,
+        sizing: Default::default(),
     };
 
     if is_multilayer {
@@ -1836,6 +1839,9 @@ fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
                 bottom: Some(SideProtection { open: via.common.flags & 0x0040 == 0, ..Default::default() }),
             },
             test_point: None,
+            library: String::new(),
+            slot: None,
+            sizing: Default::default(),
         },
         uuid: uuids.next(),
         drill_info: Default::default(),

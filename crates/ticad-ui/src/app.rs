@@ -78,13 +78,17 @@ pub struct RegionRects {
     pub status_bar: Option<egui::Rect>,
 }
 
+/// A command on the commit thread: its ID and parameters, whether a hotkey or the command line
+/// sent it, and where its reply arrives.
+type PendingReply = (String, Params, bool, bool, Receiver<Reply>);
+
 /// UI-thread editor state and latest board snapshot. Holds no `Engine` (ARCH_CORE_005).
 pub struct ShellState {
     pub handle: EngineHandle,
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<(String, bool, bool, Receiver<Reply>)>,
+    pending_replies: Vec<PendingReply>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
@@ -191,6 +195,10 @@ pub struct ShellState {
     pub(crate) import_report_gen: u64,
     show_import_report: bool,
     pub(crate) open_cleanup_requested: bool,
+    /// A reuse command whose partial mapping waits for the mapping dialog.
+    open_reuse_mapping_requested: Option<crate::dialogs::reuse_mapping::ReuseRequest>,
+    /// Footprint UUIDs the mapping dialog marks on the canvas.
+    pub reuse_highlight: Vec<String>,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) last_canvas_rect: Option<egui::Rect>,
@@ -533,6 +541,8 @@ impl ShellState {
             import_report_gen: 0,
             show_import_report: false,
             open_cleanup_requested: false,
+            open_reuse_mapping_requested: None,
+            reuse_highlight: Vec::new(),
             unsaved_cached: false,
             canvas_layer_id: None,
             last_canvas_rect: None,
@@ -1821,12 +1831,17 @@ impl ShellState {
         }
         self.progress.note_pending_command(id);
         let rx = if from_cmdline {
-            self.handle.invoke_tl(id, params)
+            self.handle.invoke_tl(id, params.clone())
         } else {
-            self.handle.invoke(id, params)
+            self.handle.invoke(id, params.clone())
         };
         self.pending_replies
-            .push((id.to_owned(), from_hotkey, from_cmdline, rx));
+            .push((id.to_owned(), params, from_hotkey, from_cmdline, rx));
+    }
+
+    /// `true` while a board is being opened, or a command sent to the engine has not been answered.
+    pub(crate) fn has_pending_replies(&self) -> bool {
+        self.pending_open.is_some() || !self.pending_replies.is_empty()
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -1888,7 +1903,7 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for (cmd, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
+        for (cmd, params, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
@@ -1914,10 +1929,20 @@ impl ShellState {
                         &mut self.status,
                     );
                     self.handle_command_reply(&cmd, &reply);
+                    let partial = ticad_engine::reuse::PartialMapping::from_reply(&reply.text);
+                    if !partial.is_empty() {
+                        self.open_reuse_mapping_requested =
+                            Some(crate::dialogs::reuse_mapping::ReuseRequest {
+                                command: cmd,
+                                params,
+                                from_cmdline,
+                                partial,
+                            });
+                    }
                     changed = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    remaining.push((cmd, from_hotkey, from_cmdline, rx));
+                    remaining.push((cmd, params, from_hotkey, from_cmdline, rx));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if from_cmdline {
@@ -2364,6 +2389,7 @@ pub struct Shell {
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub import_board: crate::dialogs::import_board::ImportBoardDialog,
     pub cleanup: crate::dialogs::cleanup::CleanupDialog,
+    pub reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
     prev_menubar_visible: bool,
@@ -2453,6 +2479,7 @@ impl Shell {
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             import_board: crate::dialogs::import_board::ImportBoardDialog::new(),
             cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
+            reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
             prev_menubar_visible: true,
@@ -2466,6 +2493,8 @@ impl Shell {
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
+        crate::panels::library::LibrariesPanel::register(&mut shell);
+        crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
@@ -3116,6 +3145,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
             self.preferences.open();
         }
         if std::mem::take(&mut self.state.open_shortcuts_requested) {
@@ -3124,6 +3154,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
             self.shortcuts.open();
         }
         if std::mem::take(&mut self.state.open_toolbars_requested) {
@@ -3132,6 +3163,7 @@ impl Shell {
             self.shortcuts.close();
             self.import_board.close();
             self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
             self.toolbars.open();
         }
         if let Some((file, format)) = self.state.open_import_board_requested.take() {
@@ -3140,6 +3172,7 @@ impl Shell {
             self.shortcuts.close();
             self.toolbars.close();
             self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
             self.import_board.open(&self.state, file, format);
         }
         if std::mem::take(&mut self.state.show_import_report) {
@@ -3152,7 +3185,17 @@ impl Shell {
             self.shortcuts.close();
             self.toolbars.close();
             self.import_board.close();
+            self.reuse_mapping.close(&mut self.state);
             self.cleanup.open();
+        }
+        if let Some(request) = self.state.open_reuse_mapping_requested.take() {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.import_board.close();
+            self.cleanup.close();
+            self.reuse_mapping.open(&mut self.state, request);
         }
         self.frame_regions = FrameRegions::default();
         self.state.frame_phases = crate::latency::PhaseTimings::default();
@@ -3180,6 +3223,7 @@ impl Shell {
             || self.board_setup.is_open()
             || self.import_board.is_open()
             || self.cleanup.is_open()
+            || self.reuse_mapping.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
         let t_key = Instant::now();
@@ -4446,6 +4490,7 @@ impl Core {
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
             && !shell.import_board.is_open()
+            && !shell.reuse_mapping.is_open()
         {
             self.focus.preprocess_input(
                 &self.egui_ctx,
@@ -4510,6 +4555,7 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
+            shell.palette.preload_glyphs(root.ctx(), &shell.state.ui_tokens);
             let res = shell.draw_ui(root, canvas_tex, &extra_textures);
             want_canvas = res.want_canvas;
             view_for_draw = res.view_for_draw;
@@ -4519,6 +4565,7 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.palette.prepare(&shell.state);
             shell.state.dialog_bounds = shell.regions.dock_area;
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
@@ -4526,6 +4573,7 @@ impl Core {
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             shell.import_board.draw(root.ctx(), &mut shell.state);
             shell.cleanup.draw(root.ctx(), &mut shell.state);
+            shell.reuse_mapping.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
                 .draw_close_confirmation(root.ctx(), &shell.state.ui_tokens)
@@ -4725,6 +4773,10 @@ fn render_egui_to_view(
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
+        // egui's font texture is its first managed texture.
+        if *id == egui::TextureId::default() {
+            crate::latency::record_font_texture_upload();
+        }
         for delta in deltas {
             egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
         }
@@ -5782,16 +5834,19 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
-    /// so the panel does not show them yet.
+    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
+    /// so the panel does not show its content yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
-        use crate::panels::{history, history_versions};
+        use crate::panels::{history, history_versions, library};
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
             .is_some_and(|p| p.is_pending_fetch())
             || workspace
                 .panel_mut::<history_versions::VersionsPanel>(history_versions::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
     }
 

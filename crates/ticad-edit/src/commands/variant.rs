@@ -1,5 +1,5 @@
-//! Assembly variants: `variant.add`, `variant.remove`, `variant.set` and `variant.select`, over the
-//! engine's variant methods. A variant holds only its differences from the base board (REQ_BRD_193
+//! Assembly variants: `variant.add`, `variant.remove`, `variant.set`, `variant.select` and
+//! `place.alternate`, over the engine's variant methods. A variant holds only its differences from the base board (REQ_BRD_193
 //! to REQ_BRD_195).
 
 use super::reply;
@@ -45,5 +45,16 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     s.menu = Some("Edit/Variants/Select".into());
     s.params = vec![ParamSpec::required("name", ParamType::Text).doc("Variant name, or base.")];
     s.example = Some("variant.select Production".into());
-    r.register(s, Box::new(|e, p| reply(e.variant_select(p.str("name").unwrap_or("")))))
+    r.register(s, Box::new(|e, p| reply(e.variant_select(p.str("name").unwrap_or("")))))?;
+
+    let mut s = CommandSpec::new("place.alternate", "Place as Alternate Component");
+    s.description = "Make component `ref` an alternate of component `of`: move it to the other's position, rotation and side and set the fitted states so that exactly one of the two is fitted on the base board and in each variant (`of`, unless it is already not fitted there or `ref` is already set to fitted), adding a variant `Alternate_REF` when one of the two would be fitted nowhere, so that DRC does not check them against each other.".into();
+    s.keywords = vec!["alternate".into(), "variant".into(), "place".into(), "option".into()];
+    s.menu = Some("Place/Alternate".into());
+    s.params = vec![
+        ParamSpec::required("ref", ParamType::Text).doc("Reference designator of the alternate, e.g. R2."),
+        ParamSpec::required("of", ParamType::Text).doc("Reference designator of the component it replaces, e.g. R1."),
+    ];
+    s.example = Some("place.alternate R2 of=R1".into());
+    r.register(s, Box::new(|e, p| reply(e.place_alternate(p.str("ref").unwrap_or(""), p.str("of").unwrap_or("")))))
 }

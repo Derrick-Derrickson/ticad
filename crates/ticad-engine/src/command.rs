@@ -81,6 +81,8 @@ pub trait Dispatch: Send + Sync {
     fn batch_guard(&self) -> Box<dyn FnOnce(bool) + Send> {
         Box::new(|_| {})
     }
+    /// A project was opened or saved: `path` is its board file (REQ_UI_239).
+    fn project_used(&self, _path: &std::path::Path) {}
     /// For front ends that need the concrete registry (tl reads its specs).
     fn as_any(&self) -> &dyn std::any::Any;
 }
