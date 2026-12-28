@@ -2513,8 +2513,13 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
 - Requirements: REQ_UI_298
 - Architecture: ARCH_REND_006, ARCH_CORE_010
 - Depends on: T3.073, T3.074, T3.079
-- Files: apps/ticad/src/bench_frames.rs (new); apps/ticad/tests/req_gpu_frames.rs (new)
-- Do: `ticad bench frames BOARD --during gpu-compute`: with the latency probe of stage 2, pan and
+- Files: apps/ticad/src/bench_frames.rs (new); apps/ticad/tests/req_gpu_frames.rs (new);
+  crates/ticad-gpu/src/zone_cull.rs, clearance_raster.rs, place_score.rs, layer_raster.rs
+- Do: T3.079 cuts only the capsule broad phase into slices: `zone_cull`, `clearance_raster`,
+  `place_score` and `layer_raster` still submit each pass whole through `submit_flight`, so on a
+  single adapter one pass can exceed the 1 ms bound of ARCH_REND_006. Cut them into
+  `submit_slices` pieces within `slice_budget` before any job running beside the window builds a
+  `Dispatch` for them. Then `ticad bench frames BOARD --during gpu-compute`: with the latency probe of stage 2, pan and
   zoom the largest reference board while a forced-GPU batch DRC and a zone refill loop run, and
   report the input-to-present maximum and frame times with compute on the second adapter, and again
   with one adapter only (sliced submission). The hardware runs go under the stage 1 quiet-machine

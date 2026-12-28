@@ -8,6 +8,10 @@
 //! pool and its tiles are run again on the others; with none left the caller gets
 //! [`SpreadError::NoDevice`] and runs the stage on the CPU.
 //!
+//! No stage calls [`spread`] yet. Until one does, one run of a stage uses one compute device (the
+//! least loaded, chosen by `ticad_gpu::Dispatch::run`), and work divides over the devices only
+//! when several stage runs overlap.
+//!
 //! With one adapter, compute shares the render device; its queue then submits one pass at a time,
 //! between frames ([`ticad_gpu::gate`]), so the spreader needs no rule of its own for that.
 //!

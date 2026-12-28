@@ -22,6 +22,7 @@ use ticad_geom::par::TaskCtx as _;
 use ticad_geom::{ItemIndex, ItemRef};
 use ticad_gpu::{CapsuleBroadphase, Dispatch};
 use ticad_model::{Board, Nm, Point, Rect};
+use crate::device_pool::{DrcCompute, DrcRun};
 
 /// The key of the DRC stage, under which its result is published in the snapshot.
 pub(crate) const KEY: StageKey = "drc";
@@ -148,19 +149,22 @@ pub(crate) struct DrcShared {
     epoch: AtomicU64,
     last: Mutex<Option<Arc<DrcOut>>>,
     markers: Mutex<crate::markers::MarkerStore>,
-    /// Where the online stage's copper search runs, once the engine has built a device pool.
-    dispatch: Mutex<Option<Arc<Dispatch>>>,
+    /// Where the online stage's copper search runs, once a check wanted the GPU.
+    compute: Mutex<Option<DrcCompute>>,
 }
 
 impl DrcShared {
-    /// The dispatch table the online stage uses from now on (`None`: the CPU).
-    pub(crate) fn set_dispatch(&self, dispatch: Option<Arc<Dispatch>>) {
-        *self.dispatch.lock().unwrap() = dispatch;
+    /// Where the online stage searches from now on (`None`: the CPU).
+    pub(crate) fn set_compute(&self, compute: Option<DrcCompute>) {
+        *self.compute.lock().unwrap() = compute;
     }
 
-    /// The online stage's dispatch table: a CPU-only one until the engine set one.
+    /// The online stage's dispatch table: a CPU-only one until the engine set where to search.
+    /// Each run takes it up anew, so it follows a change of the adapter preferences.
     fn dispatch(&self) -> Arc<Dispatch> {
-        self.dispatch.lock().unwrap().clone().unwrap_or_else(|| Arc::new(Dispatch::new(None)))
+        // Not locked while devices open: the engine sets this from the UI thread.
+        let compute = self.compute.lock().unwrap().clone();
+        compute.map_or_else(|| Arc::new(Dispatch::new(None)), |c| c.dispatch(DrcRun::Online))
     }
 
     /// Update the marker store for a DRC run and return the new snapshot-ready store.
@@ -710,7 +714,7 @@ pub(crate) struct Check {
     /// The rules epoch at capture time; the result is only cached while it is still current.
     pub(crate) epoch: u64,
     /// Where the copper search runs (the GPU for a large board, or when asked for).
-    pub(crate) dispatch: Arc<Dispatch>,
+    pub(crate) compute: DrcCompute,
     /// The GPU differential of `TICAD_DRC=both`: the GPU copper search, to compare with the CPU's.
     pub(crate) diff: Option<Arc<CapsuleBroadphase>>,
 }
@@ -738,8 +742,9 @@ impl Check {
         };
         let incremental = matches!(scope, Scope::Incremental(..));
         let mode = ticad_drc::DrcMode::Batch;
-        let local = local_violations(b, idx, &bbox, scope, mode, &self.dispatch, task)?;
-        if !incremental && self.dispatch.stats().gpu_runs > 0 {
+        let dispatch = self.compute.dispatch(DrcRun::Foreground);
+        let local = local_violations(b, idx, &bbox, scope, mode, &dispatch, task)?;
+        if !incremental && dispatch.stats().gpu_runs > 0 {
             note = " | copper search on GPU".into();
         }
         if let Some(bp) = &self.diff {

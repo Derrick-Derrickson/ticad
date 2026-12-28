@@ -63,3 +63,40 @@ fn performance_page_counts_as_pending_until_the_adapters_are_listed() {
         );
     }
 }
+
+// req: REQ_UI_298
+#[test]
+fn req_ui_298_changed_render_adapter_says_restart_until_restored() {
+    let mut shell = ticad_ui::testkit::catalogue::registry_shell().expect("headless shell starts on lavapipe");
+    shell.render_initial();
+    let prefs = shell.shell.state.prefs_handle().expect("preferences").clone();
+    let choose = |name: &str| prefs.set("gpu.render_adapter", ticad_edit::prefs::PrefValue::String(name.into())).expect("set");
+    // Two passes: the first reads the preference, the second draws what it said.
+    let mut time = 0;
+    let mut restart = |shell: &mut ticad_ui::app::HeadlessShell| -> (Vec<String>, bool) {
+        for x in [5.0, 6.0] {
+            time += 100;
+            shell.step_inputs(vec![egui::Event::PointerMoved(egui::pos2(x, x))], std::time::Duration::from_millis(time));
+        }
+        let kept = shell.shell.state.messages.messages();
+        let kept = kept.iter().filter(|m| m.text.contains("next time ticad starts")).map(|m| m.text.clone()).collect();
+        let painted = shell.visible_strings().iter().any(|n| n.contains("next time ticad starts"));
+        (kept, painted)
+    };
+    assert_eq!(restart(&mut shell), (Vec::new(), false), "nothing changed yet");
+
+    choose("Other adapter");
+    let (shown, painted) = restart(&mut shell);
+    assert_eq!(shown.len(), 1, "one restart message: {shown:?}");
+    assert!(shown[0].contains("Other adapter"), "{shown:?}");
+    assert!(painted, "the message bar shows the restart message");
+
+    // Another choice replaces the message.
+    choose("Third adapter");
+    let (shown, _) = restart(&mut shell);
+    assert_eq!(shown.len(), 1, "one restart message: {shown:?}");
+    assert!(shown[0].contains("Third adapter"), "{shown:?}");
+
+    choose("");
+    assert_eq!(restart(&mut shell), (Vec::new(), false), "restoring the old value dismisses the message");
+}

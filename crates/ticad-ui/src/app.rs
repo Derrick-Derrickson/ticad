@@ -801,7 +801,9 @@ impl ShellState {
     /// compute adapters applies at once (the engine rebuilds its pool on next use); the window
     /// keeps the adapter it started on, so a change of the render adapter says that a restart
     /// is needed (REQ_UI_298).
-    pub(crate) fn sync_gpu_prefs(&mut self) {
+    ///
+    /// Returns true when the message was shown or dismissed.
+    pub(crate) fn sync_gpu_prefs(&mut self) -> bool {
         let render = self.read_string_pref(PREF_GPU_RENDER_ADAPTER);
         let compute = self
             .prefs_handle
@@ -811,11 +813,11 @@ impl ShellState {
             .unwrap_or_default();
         ticad_gpu::pool::set_adapter_prefs(ticad_gpu::pool::AdapterPrefs { render: render.clone(), compute });
         let Some(started) = self.render_adapter_at_start.clone() else {
-            return;
+            return false;
         };
         if render.trim() == started.trim() {
             self.render_restart_noted = None;
-            self.messages.dismiss_key(KEY_RENDER_ADAPTER_RESTART);
+            return self.messages.dismiss_key(KEY_RENDER_ADAPTER_RESTART);
         } else if self.render_restart_noted.as_deref() != Some(render.trim()) {
             self.render_restart_noted = Some(render.trim().to_owned());
             let text = crate::tr!(
@@ -824,7 +826,9 @@ impl ShellState {
                 name = render.trim().to_owned()
             );
             self.notify(crate::status::Message::info(text).with_key(KEY_RENDER_ADAPTER_RESTART));
+            return true;
         }
+        false
     }
 
     pub(crate) fn sync_antialiasing(&mut self) -> bool {
@@ -2118,7 +2122,9 @@ impl ShellState {
         if self.sync_antialiasing() {
             changed = true;
         }
-        self.sync_gpu_prefs();
+        if self.sync_gpu_prefs() {
+            changed = true;
+        }
         if self.sync_appearance() {
             changed = true;
         }
@@ -5801,6 +5807,8 @@ impl HeadlessShell {
             },
         };
         crate::sw_notice::apply_gpu_notice(&mut state, notice_kind);
+        // As the window does: the shell's device stays on this adapter until the next start.
+        state.render_adapter_at_start = Some(state.read_string_pref(PREF_GPU_RENDER_ADAPTER).trim().to_owned());
         if state.recovery_state_dir.is_some() {
             state.enable_active_board_tracking();
         }

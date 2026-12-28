@@ -73,6 +73,7 @@ pub mod command;
 pub mod component_text;
 pub mod convert;
 pub mod cutout;
+mod device_pool;
 pub mod duplicate;
 pub mod eco;
 pub mod explode;
@@ -233,10 +234,9 @@ pub struct Engine {
     pub last_view: Option<View>,
     /// GPU compute for DRC (`TICAD_DRC=gpu|both`), created on first use.
     broadphase: Option<Arc<ticad_gpu::CapsuleBroadphase>>,
-    /// Render and compute devices, built once on first GPU compute use.
-    pool: Option<Arc<ticad_gpu::GpuPool>>,
-    /// The adapter preferences generation the pool was built for (`ticad_gpu::pool::prefs_generation`).
-    pool_gen: u64,
+    /// Render and compute devices, built on first GPU compute use and again after the adapter
+    /// preferences changed.
+    devices: Arc<device_pool::DevicePool>,
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
@@ -431,7 +431,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, pool_gen: 0, variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, devices: Default::default(), variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -4063,7 +4063,7 @@ impl Engine {
                 region: None,
                 from: None,
                 epoch: self.drc_shared.epoch(),
-                dispatch: self.drc_dispatch("cpu"),
+                compute: self.drc_compute("cpu", false),
                 diff: None,
             };
             check
@@ -4454,10 +4454,11 @@ impl Engine {
         }
         let full = from.is_none();
         // Copper search on the GPU for a whole-board check of a large board, or when asked for.
-        if full && (mode == "gpu" || mode == "both" || (mode == "auto" && large)) {
-            self.ensure_broadphase();
-            self.drc_shared.set_dispatch(Some(self.drc_dispatch(&mode)));
+        let open = full && (mode == "gpu" || mode == "both" || (mode == "auto" && large));
+        if open {
+            self.drc_shared.set_compute(Some(self.drc_compute(&mode, true)));
         }
+        let diff = if mode == "both" { self.ensure_broadphase() } else { None };
         let board_path = self.s()?.path.clone();
         let check = pipeline::drc::Check {
             snap: snap.clone(),
@@ -4465,8 +4466,8 @@ impl Engine {
             region,
             from,
             epoch: self.drc_shared.epoch(),
-            dispatch: self.drc_dispatch(&mode),
-            diff: if mode == "both" { self.broadphase.clone() } else { None },
+            compute: self.drc_compute(&mode, open),
+            diff,
         };
         let jobs = self.jobs.clone().ok_or_else(|| EngineError("no pipeline for the open board".into()))?;
         let wrap = self.drc_task_wrap.clone();
@@ -4536,20 +4537,18 @@ impl Engine {
         Some(out.all.iter().map(|f| f.key()).collect())
     }
 
-    /// The dispatch table of the DRC copper search for a `TICAD_DRC` mode, over the device pool
-    /// when one has been built. Under `auto` only the search of a large board (or of a re-check
-    /// covering as much) goes to the GPU: on a medium one the CPU pool is as fast.
-    fn drc_dispatch(&self, mode: &str) -> Arc<ticad_gpu::Dispatch> {
-        use ticad_gpu::{ComputeMode, Dispatch, SizeClass};
-        let mut d = Dispatch::new(self.pool.clone());
-        d.set_mode(match mode {
-            "gpu" => ComputeMode::On,
-            "auto" => ComputeMode::Auto,
-            // `cpu`, and `both`, whose GPU search is the separate differential.
-            _ => ComputeMode::Off,
-        });
-        d.set(ticad_drc::broadphase_stage::BROADPHASE_STAGE, SizeClass::Medium, ticad_gpu::Path::Cpu);
-        Arc::new(d)
+    /// Where the DRC copper search of a `TICAD_DRC` mode runs. The device pool is taken up (and
+    /// rebuilt for changed adapter preferences) by the job that searches; `open` lets it build
+    /// the first one.
+    fn drc_compute(&self, mode: &str, open: bool) -> device_pool::DrcCompute {
+        device_pool::DrcCompute::new(self.devices.clone(), self.gpu.clone(), mode, open)
+    }
+
+    /// The adapter preferences generation of the device pool the last foreground DRC check and
+    /// the last online DRC run searched over; `None` for a run without a pool. For tests.
+    #[doc(hidden)]
+    pub fn drc_pool_generations(&self) -> (Option<u64>, Option<u64>) {
+        self.devices.served()
     }
 
     // ------------------------------------------------------------------ view
@@ -4557,61 +4556,30 @@ impl Engine {
     /// explicit `TICAD_COMPUTE_GPU`, compute shares that device (one GPU: one device);
     /// otherwise it takes the compute device from the shared adapter selection.
     pub fn ensure_broadphase(&mut self) -> Option<Arc<ticad_gpu::CapsuleBroadphase>> {
-        // A change of `gpu.compute_adapters` applies at once: the pool is rebuilt for it.
-        if self.pool.is_some() && self.pool_gen != ticad_gpu::pool::prefs_generation() {
-            self.pool = None;
-            self.broadphase = None;
-            // The online stage's table holds the old pool.
-            self.drc_shared.set_dispatch(None);
+        let pool = self.devices.current(self.gpu.as_ref(), true).map(|(_, p)| p);
+        // One whose device was lost, or left the pool with a preference change, is replaced.
+        let gone = self.broadphase.as_ref().is_some_and(|b| {
+            b.queue().is_lost() || !pool.as_ref().is_some_and(|p| p.compute.iter().any(|q| Arc::ptr_eq(q, b.queue())))
+        });
+        if gone && let Some(old) = self.broadphase.take() {
+            device_pool::retire(old);
         }
-        // A lost compute device leaves the pool: the broadphase moves to one that is left.
-        if self.broadphase.as_ref().is_some_and(|b| b.queue().is_lost()) {
-            self.broadphase = None;
-        }
-        if self.broadphase.is_none() {
-            if self.pool.is_none() {
-                self.pool_gen = ticad_gpu::pool::prefs_generation();
-                self.pool = self.build_pool().map(Arc::new);
-            }
-            if let Some(q) = self.pool.as_ref().and_then(|p| p.least_loaded()) {
-                self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
-            }
+        if self.broadphase.is_none()
+            && let Some(q) = pool.as_ref().and_then(|p| p.least_loaded())
+        {
+            self.broadphase = Some(Arc::new(ticad_gpu::CapsuleBroadphase::with_queue(q.clone())));
         }
         self.broadphase.clone()
-    }
-
-    /// The device pool. With a render device already set and no explicit `TICAD_COMPUTE_GPU`,
-    /// compute shares that device; with `TICAD_COMPUTE_GPU` it runs on that adapter; with
-    /// neither, the pool selects the render device and every other hardware GPU computes.
-    fn build_pool(&self) -> Option<ticad_gpu::GpuPool> {
-        use ticad_gpu::{device, GpuPool};
-        let want = std::env::var("TICAD_COMPUTE_GPU").ok().filter(|s| !s.trim().is_empty());
-        let prefs = ticad_gpu::pool::adapter_prefs();
-        match (&self.gpu, want) {
-            (Some(g), None) => {
-                // A device set from outside (the UI's) still leaves the other GPUs to compute,
-                // those `gpu.compute_adapters` names or else every other hardware GPU, as
-                // `GpuPool::open_with_prefs` does; with none, compute shares the render device.
-                let others = match (&g.adapter_info, g.kind()) {
-                    (Some(info), kind) => ticad_gpu::pool::open_compute_others(info, kind, &prefs.compute),
-                    _ => Vec::new(),
-                };
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), others))
-            }
-            (Some(g), Some(w)) => {
-                let other = device::open(Some(&w)).ok()?;
-                Some(GpuPool::from_devices((g.device.clone(), g.queue.clone(), g.device_info.clone()), vec![other]))
-            }
-            (None, _) => GpuPool::open_with_prefs(Some(&prefs.render), &prefs.compute).ok(),
-        }
     }
 
     /// Use an existing GPU device (the UI shares its device with the engine).
     pub fn set_gpu(&mut self, gpu: Gpu) {
         self.gpu = Some(gpu);
-        self.broadphase = None;
-        self.pool = None;
-        self.drc_shared.set_dispatch(None);
+        self.drc_shared.set_compute(None);
+        if let Some(b) = self.broadphase.take() {
+            device_pool::retire(b);
+        }
+        device_pool::retire(std::mem::take(&mut self.devices));
         self.scene = None;
     }
 
