@@ -430,3 +430,68 @@ fn plot_layers_command_lists_and_writes_the_appearance_layers() {
     let unknown = registry.invoke(&mut engine, "plot.layers", ticad_engine::command::Params::new().text("format", "nope"));
     assert!(unknown.is_error);
 }
+
+const MARKED_BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (general (thickness 1.6))
+  (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+  (setup (pad_to_mask_clearance 0))
+  (net 0 "")
+  (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill no) (layer "Edge.Cuts") (uuid "edge-1"))
+  (segment (start 10 10) (end 30 10) (width 0.25) (layer "F.Cu") (net 0) (uuid "seg-1")))
+"#;
+
+#[test]
+fn plot_leaves_out_the_review_markup_layer() {
+    let dir = std::env::temp_dir().join(format!("ticad-plot-markup-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("b.kicad_pcb");
+    std::fs::write(&path, MARKED_BOARD).unwrap();
+    let commands = Arc::new(ticad_edit::commands::registry());
+    let mut engine = ticad_engine::Engine::new();
+    engine.set_dispatch(commands.clone());
+    let opened = engine.open(&path);
+    let _ = std::fs::remove_dir_all(&dir);
+    opened.unwrap();
+    let plain = engine.board().unwrap().clone();
+    let mut run = |line: &str| {
+        let (id, params) = ticad_edit::tl::parse_line(&commands, line).unwrap().expect("a command line");
+        let reply = commands.invoke(&mut engine, &id, params);
+        assert!(!reply.is_error, "{line}: {}", reply.text);
+    };
+    run("markup.line 2,4 12,4");
+    run("markup.text \"check this\" 15mm 15mm");
+    let layer = engine.board().unwrap().review_markup_layer().expect("a markup layer");
+    // Renamed, to show that the function and not the name keeps it out.
+    let (id, params) = ticad_edit::tl::parse_line(&commands, &format!("layer.rename {} Fab-notes", layer.name()))
+        .unwrap()
+        .expect("a command line");
+    assert!(!commands.invoke(&mut engine, &id, params).is_error);
+    let marked = engine.board().unwrap().clone();
+
+    // The fabrication engine's registry, with a test format so that `plot` writes files.
+    let mut registry = Registry::with_defaults();
+    registry.register(PlotGenerator::new(count_formats())).unwrap();
+    let files = |board: &Board, layers: Option<&[LayerId]>, multi_page: bool| {
+        let snapshot = Snapshot::new(Arc::new(board.clone()), "b");
+        let mut settings = Settings::new();
+        settings.set("format", toml::Value::String("count".into()));
+        if let Some(layers) = layers {
+            settings.set("layers", toml::Value::Array(layers.iter().map(|l| l.name().into()).collect()));
+        }
+        settings.set("multi_page", toml::Value::Boolean(multi_page));
+        let defs = [OutputDef { generator: "plot".into(), settings, name: None }];
+        let written = run_outputs(&snapshot, &registry, &defs, None).unwrap();
+        written.into_iter().map(|f| (f.name, f.bytes)).collect::<Vec<_>>()
+    };
+    for multi_page in [false, true] {
+        assert_eq!(files(&marked, None, multi_page), files(&plain, None, multi_page));
+        assert_eq!(files(&marked, Some(&[LayerId::F_CU, layer]), multi_page), files(&plain, Some(&[LayerId::F_CU]), multi_page));
+    }
+    // A run naming only the markup layer has nothing left to plot.
+    let mut settings = Settings::new();
+    settings.set("format", toml::Value::String("count".into()));
+    settings.set("layers", toml::Value::Array(vec![layer.name().into()]));
+    let defs = [OutputDef { generator: "plot".into(), settings, name: None }];
+    let error = run_outputs(&Snapshot::new(Arc::new(marked.clone()), "b"), &registry, &defs, None).unwrap_err();
+    assert!(error.contains("no layer to plot"), "{error}");
+}
