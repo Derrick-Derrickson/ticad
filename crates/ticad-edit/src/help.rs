@@ -32,6 +32,7 @@ pub const PANEL_IDS: &[&str] = &[
     "design_status",
     "history",
     "layers",
+    "library_browser",
     "netlist_changes",
     "nets",
     "object_list",
