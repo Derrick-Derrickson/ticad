@@ -533,5 +533,7 @@ calc.e_series
 calc.colour_code
 calc.cable_size
 calc.galvanic
+lib.generate
+lib.generators
 export.idf
 import.idf

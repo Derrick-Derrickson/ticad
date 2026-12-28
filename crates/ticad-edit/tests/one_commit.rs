@@ -56,6 +56,28 @@ fn state(e: &Engine) -> String {
     e.s().unwrap().to_kicad_string()
 }
 
+/// A generator for `lib.generate`: none ships yet.
+struct StubGenerator;
+
+impl ticad_lib::r#gen::Generator for StubGenerator {
+    fn id(&self) -> &str {
+        "stub"
+    }
+    fn params(&self) -> ticad_lib::r#gen::Schema {
+        ticad_lib::r#gen::Schema::new()
+    }
+    fn generate(&self, _: &ticad_lib::r#gen::Params) -> Result<ticad_model::Footprint, String> {
+        ticad_lib::r#gen::new_footprint("STUB")
+    }
+}
+
+/// The command registry with the stub generator.
+fn stub_registry() -> Registry {
+    let r = ticad_edit::commands::registry();
+    r.generators().register(Arc::new(StubGenerator)).unwrap();
+    r
+}
+
 /// History and meta commands act on the history or re-invoke another command, so they are not operations of their own.
 fn is_history_command(id: &str) -> bool {
     id.starts_with("edit.undo") || id.starts_with("edit.redo") || id == "edit.repeat" || id.starts_with("checkpoint.") || id.starts_with("history.")
@@ -210,6 +232,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
                 "lib.from_board" => Params::new().text("target", "Mine"),
+                "lib.generate" => Params::new().text("id", "stub").text("to", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }
@@ -1196,7 +1219,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "project.open_recent" {
             continue;
         }
-        let (dir, mut e) = engine_with(ticad_edit::commands::registry(), &id.replace('.', "_"));
+        let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));
         let args = prepare(id, &mut e, &dir.0);
         let before = state(&e);
         let before_len = e.s().unwrap().history().len();

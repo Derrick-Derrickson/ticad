@@ -786,6 +786,7 @@ fn commands_query_make_no_commit() {
         ("lib.table_list", Params::new()),
         ("padstack.list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
+        ("lib.generators", Params::new()),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
