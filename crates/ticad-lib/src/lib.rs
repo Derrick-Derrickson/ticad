@@ -1,5 +1,6 @@
 //! Footprint, padstack, and design-block libraries and resolution.
 
+pub mod check;
 pub mod compare;
 pub mod r#gen;
 pub mod harvest;

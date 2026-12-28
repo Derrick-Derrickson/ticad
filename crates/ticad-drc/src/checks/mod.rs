@@ -12,6 +12,7 @@ pub mod drill;
 pub mod edge;
 pub mod flex;
 pub mod footprint;
+pub mod footprint_def;
 pub mod holes;
 pub mod interlayer;
 pub mod library;
@@ -50,6 +51,7 @@ pub fn register(reg: &mut Registry) {
     edge::register(reg);
     flex::register(reg);
     footprint::register(reg);
+    footprint_def::register(reg);
     holes::register(reg);
     interlayer::register(reg);
     library::register(reg);
