@@ -461,19 +461,23 @@ impl UiTestKit {
     }
 
     /// Drain pending egui settle frames (bounded to 16 frames per pass), then keep stepping
-    /// while the scene or an overlay is still being built off the UI thread or the canvas is
-    /// still redrawing its layers, so screenshots show the settled board (bounded to 30 s).
+    /// while the scene, an overlay or a filtered table is still being built off the UI thread or
+    /// the canvas is still redrawing its layers, so screenshots show the settled board (bounded
+    /// to 30 s).
     pub fn settle(&mut self) {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let pending = |shell: &HeadlessShell| {
+            shell.is_async_render_pending() || shell.is_table_filter_pending()
+        };
         loop {
             // Workers wake the shell before they stop counting as pending, so a result that
             // finished before this sample is drawn by the pass below.
-            let was_pending = self.headless.is_async_render_pending();
+            let was_pending = pending(&self.headless);
             let mut frames = 0;
             while frames < 16 && self.step_frame() {
                 frames += 1;
             }
-            let now_pending = self.headless.is_async_render_pending();
+            let now_pending = pending(&self.headless);
             // A layer redraw spread over frames keeps presenting; idle means the canvas is hidden.
             let canvas_busy = frames == 16 && self.headless.is_canvas_rerender_pending();
             if (!was_pending && !now_pending && !canvas_busy)

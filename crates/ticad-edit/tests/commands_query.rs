@@ -817,6 +817,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
+        ("samples.list", Params::new()),
         ("check.waivers", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
         ("highlight.net", Params::new().text("names", "GND")),
@@ -841,6 +842,8 @@ fn commands_query_make_no_commit() {
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
         ("project.recent", Params::new()),
         ("project.clear_recent", Params::new()),
+        ("help.tour", Params::new()),
+        ("help.tour_skip", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
