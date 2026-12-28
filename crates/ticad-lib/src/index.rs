@@ -164,6 +164,18 @@ impl LibraryIndex {
         LibraryIndex { library: library.into(), entries: Vec::new() }
     }
 
+    /// An index of footprint files held in memory, given as (name, text) pairs: the entries
+    /// [`LibraryIndex::build`] makes of files with those contents, without a modification time.
+    pub fn from_texts(library: impl Into<String>, files: &[(&str, &str)]) -> LibraryIndex {
+        let mut entries: Vec<FootprintMeta> = files
+            .iter()
+            .map(|(name, text)| parse_entry(name, text.as_bytes(), &FileStamp { size: text.len() as u64, mtime_ns: 0 }))
+            .collect();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries.dedup_by(|a, b| a.name == b.name);
+        LibraryIndex { library: library.into(), entries }
+    }
+
     /// The entries, in name order.
     pub fn entries(&self) -> &[FootprintMeta] {
         &self.entries
