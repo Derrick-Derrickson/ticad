@@ -3766,20 +3766,26 @@ dependencies = [
  "serde_json",
  "ticad-agent",
  "ticad-api",
+ "ticad-conn",
  "ticad-core",
  "ticad-drc",
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-fab",
+ "ticad-geom",
+ "ticad-gpu",
  "ticad-interop",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
  "ticad-render",
+ "ticad-route",
  "ticad-sexpr",
  "ticad-testkit",
  "ticad-ui",
+ "ticad-zone",
  "tokio",
 ]
 
@@ -3795,6 +3801,7 @@ dependencies = [
  "ticad-core",
  "ticad-geom",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
 ]
 
@@ -4028,6 +4035,7 @@ dependencies = [
  "bytemuck",
  "pollster",
  "rayon",
+ "ticad-platform",
  "wgpu",
 ]
 
@@ -4041,6 +4049,7 @@ dependencies = [
  "serde_json",
  "ticad-core",
  "ticad-drc",
+ "ticad-fab",
  "ticad-geom",
  "ticad-lib",
  "ticad-model",
@@ -4057,6 +4066,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-core",
+ "ticad-fab",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
@@ -4114,6 +4124,7 @@ version = "0.3.0"
 dependencies = [
  "libc",
  "trash",
+ "wgpu",
 ]
 
 [[package]]
@@ -4137,6 +4148,8 @@ version = "0.3.0"
 dependencies = [
  "flate2",
  "git2",
+ "semver",
+ "serde",
  "serde_json",
  "sha2",
  "ticad-edit",
@@ -4145,6 +4158,7 @@ dependencies = [
  "ticad-platform",
  "ticad-sexpr",
  "toml",
+ "toml_edit 0.22.27",
  "uuid",
 ]
 
@@ -4163,6 +4177,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
+ "ticad-platform",
  "ticad-sexpr",
  "wgpu",
 ]
@@ -4206,6 +4221,8 @@ name = "ticad-script"
 version = "0.3.0"
 dependencies = [
  "pyo3",
+ "semver",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-dsl",
@@ -4213,6 +4230,7 @@ dependencies = [
  "ticad-engine",
  "ticad-mcp",
  "ticad-model",
+ "toml",
 ]
 
 [[package]]
@@ -4223,6 +4241,7 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde",
  "serde_json",
  "ticad-conn",
  "ticad-core",
@@ -4246,8 +4265,10 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-geom",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
+ "ticad-platform",
  "ticad-project",
  "ticad-rules",
  "ticad-script",
@@ -4276,6 +4297,7 @@ dependencies = [
  "ticad-engine",
  "ticad-geom",
  "ticad-interop",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",

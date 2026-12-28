@@ -177,7 +177,8 @@ pub(crate) fn build_rows_from_components(
         .filter(|c| !c.exclude_from_bom)
         .map(|c| &c.footprint)
         .filter(|f| !f.reference.is_empty() && !f.reference.starts_with('#'))
-        .filter(|f| !spec.skip.iter().any(|a| f.has_attr(a)))
+        .filter(|f| !spec.skip.iter().any(|a| crate::outputs::matches_filter(f, a)))
+        .filter(|f| spec.only.is_empty() || spec.only.iter().any(|a| crate::outputs::matches_filter(f, a)))
         .collect();
 
     // Columns describing the whole row (vs. each part, which must then agree).

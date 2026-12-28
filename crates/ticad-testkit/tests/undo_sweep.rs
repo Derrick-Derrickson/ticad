@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use ticad_edit::Registry;
 use ticad_engine::Engine;
-use ticad_testkit::{corpus, rules_state};
+use ticad_testkit::{channel_twins, corpus, rules_state};
 
 /// The corpus board the sweep runs on: a 4-layer board, so the stack commands have inner layers.
 const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -38,11 +38,13 @@ const DRAW_LIMIT: usize = 200;
 /// Commands the sweep does not run, each with its reason. A dotted entry covers every ID under it.
 const NOT_SWEPT: &[(&str, &str)] = &[
     ("board.open", "opens a board: it is not an edit of one"),
+    ("project.open_recent", "opens a board: it is not an edit of one"),
     ("board.new", "replaces the open board with a new file"),
     ("import.board", "opens an imported board as a new board: it is not an edit of one"),
     ("board.save", "writes a file outside the board"),
     ("board.save_template", "writes a template directory"),
     ("fab.", "writes fabrication output files"),
+    ("job.", "writes an output job file beside the board: the file is not part of the board or its history"),
     ("rules.export", "writes a rule file"),
     ("lib.table_add", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_edit", "edits a library table file beside the board: the table is not part of the board or its history"),
@@ -63,6 +65,10 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
+    ("lib.generate", "writes a generated footprint into a library: it is not part of the board or its history"),
+    ("padstack.new", "edits padstack library files: they are not part of the board or its history"),
+    ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
+    ("padstack.delete", "edits padstack library files: they are not part of the board or its history"),
     ("git.", "acts on the Git repository of the project, not on the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
@@ -90,9 +96,9 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("netlist.import", "reads board.net from the working directory, which does not exist"),
     ("place.table", "reads positions.csv from the working directory, which does not exist"),
     ("region.bend_line", "names the region flex_tail, which neither board has"),
-    ("route.auto", "needs an active route, or the pad R12.1 which neither board has"),
     ("route.commit", "needs a route with segments, or an active route"),
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.pair_set", "needs an active pair route, which the sweep does not start (route.pair is not swept)"),
     ("route.pick", "needs a route with variants"),
     ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),
@@ -121,7 +127,8 @@ const MATCHED_BUS: &str = "matched.set wf_bus length longest 0.5";
 /// The placeholders in both are filled in per board by `words`: `{U0}` and `{U1}` are the UUIDs of
 /// the first two footprints, `{R0}` the reference of the first, `{N0}` and `{N1}` the first two
 /// named nets, `{NP}` a net with two pads and `{P0}` and `{P1}` those pads (REF.PAD), and
-/// `{MATERIALS}` the materials library. A swept command without a case runs its registry example.
+/// `{MATERIALS}` the materials library; `{TWIN_A}`, `{TWIN_B}` and `{TWIN_TRACK}` are
+/// `channel_twins`. A swept command without a case runs its registry example.
 struct Case {
     id: &'static str,
     setup: &'static [&'static str],
@@ -145,8 +152,10 @@ const CASES: &[Case] = &[
     Case { id: "check.unwaive", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=10mm 10.30mm End=15mm 10.30mm Width=0.25mm Layer=F.Cu Net={N1}\"", "check.waive 0 accepted"], line: "check.unwaive 0", setup_may_refuse: false },
     Case { id: "array.polar", setup: &["object.add footprint Reference=PARR_TEST1"], line: "array.polar 0,0 90 4 items=PARR_TEST1", setup_may_refuse: false },
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
+    Case { id: "padstack.apply", setup: &["padstack.save SWEEP kind=pad size=1.3 height=0.7 mask_margin=0.05"], line: "padstack.apply SWEEP items={R0}", setup_may_refuse: false },
     Case { id: "place.alternate", setup: &[VARIANT, "object.add footprint Reference=ALT_A"], line: "place.alternate ALT_A of={R0}", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
+    Case { id: "place.fiducial", setup: &[], line: "place.fiducial kind=global x=10 y=10", setup_may_refuse: false },
     Case { id: "place.reannotate", setup: &["object.add footprint Reference=PR_2", "object.add footprint Reference=PR_1", "edit.move 10,10 items=PR_2", "edit.move 20,10 items=PR_1"], line: "place.reannotate direction=ltr-ttb side=both start=1 scope=all", setup_may_refuse: false },
     Case { id: "place.rooms_generate", setup: &[], line: "place.rooms_generate by=sheet margin=2mm", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
@@ -189,6 +198,12 @@ const CASES: &[Case] = &[
     Case { id: "snap_point.move", setup: &["snap_point.add P1 10 20"], line: "snap_point.move P1 15 25", setup_may_refuse: false },
     Case { id: "snap_point.delete", setup: &["snap_point.add P1 10 20"], line: "snap_point.delete P1", setup_may_refuse: false },
     Case { id: "group.create", setup: &[], line: "group.create pair {U0} {U1}", setup_may_refuse: false },
+    Case { id: "sim.set_current", setup: &[], line: "sim.set_current {N0} 1.5", setup_may_refuse: false },
+    Case { id: "sim.set_model", setup: &[], line: "sim.set_model {R0} models/fake.ibs", setup_may_refuse: false },
+    Case { id: "sim.set_port", setup: &[], line: "sim.set_port P1 {R0}.1", setup_may_refuse: false },
+    Case { id: "sim.set_power", setup: &[], line: "sim.set_power {R0} 0.5", setup_may_refuse: false },
+    Case { id: "sim.set_sink", setup: &[], line: "sim.set_sink LOAD {R0}.1 0.1", setup_may_refuse: false },
+    Case { id: "sim.set_source", setup: &[], line: "sim.set_source VIN {R0}.1 5", setup_may_refuse: false },
     Case { id: "silk.ref", setup: &[], line: "silk.ref {R0} x=12mm y=30mm rotation=90", setup_may_refuse: false },
     Case { id: "text.move", setup: &[], line: "text.move {R0} reference +2,-3", setup_may_refuse: false },
     Case { id: "text.rotate", setup: &[], line: "text.rotate {R0} reference 90", setup_may_refuse: false },
@@ -211,6 +226,8 @@ const CASES: &[Case] = &[
     Case { id: "route.bus", setup: &[], line: "route.bus from=P303.10,P303.9 to=U301.1,U301.2", setup_may_refuse: false },
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
+    Case { id: "route.auto", setup: &["route.unroute board"], line: "route.auto scope=net:{NP}", setup_may_refuse: false },
+    Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected {P0} {P1}", setup_may_refuse: false },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
     Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },
@@ -222,6 +239,9 @@ const CASES: &[Case] = &[
     Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave", setup_may_refuse: false },
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
+    Case { id: "reuse.copy_pattern", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2"], line: "reuse.copy_pattern RP_A1,RP_A2 RP_B1,RP_B2 RP_A1 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
+    Case { id: "reuse.replicate_placement", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: "reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
+    Case { id: "reuse.replicate_routing", setup: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: "reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}", setup_may_refuse: true },
     Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
@@ -368,6 +388,7 @@ struct Words {
     swap_val: String,
     swap_p1: String,
     swap_p2: String,
+    twins: [String; 3],
 }
 
 /// The names of `e`'s board: the first two footprint UUIDs (the second is empty on a one-footprint
@@ -424,6 +445,7 @@ fn words(e: &Engine) -> Words {
         swap_val,
         swap_p1,
         swap_p2,
+        twins: channel_twins(b).map_or_else(Default::default, |t| [t.source, t.target, t.track]),
     }
 }
 
@@ -448,6 +470,9 @@ fn fill(text: &str, w: &Words, netlist: &str, macro_file: &str, dir: &Path) -> S
         .replace("{SWAP_REF}", &w.swap_ref)
         .replace("{SWAP_P1}", &w.swap_p1)
         .replace("{SWAP_P2}", &w.swap_p2)
+        .replace("{TWIN_A}", &w.twins[0])
+        .replace("{TWIN_B}", &w.twins[1])
+        .replace("{TWIN_TRACK}", &w.twins[2])
         .replace("{DIR}", &dir_str)
 }
 
@@ -528,9 +553,7 @@ fn exec(e: &mut Engine, id: &str, line: &str) -> (bool, String) {
 /// which an undo or a redo may order differently from a fresh read of the saved text, so the items
 /// are described by what they are (kind without its index, box and layers), never by their id:
 /// clusters, dangling items and index tiles are compared as sorted lists of those descriptions.
-/// The ratsnest is compared as the net and length of each line of `unrouted`, without the pads it
-/// joins: equal lengths (a grid of stitching vias) tie in the spanning tree, and the tie is broken
-/// by item order. Every minimum spanning tree over the same clusters has the same nets and lengths.
+/// The ratsnest is compared as the sorted lines of `unrouted`, which name the pads and nets.
 fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     let conn = e.connectivity().unwrap_or_else(|err| panic!("connectivity: {}", err.0));
     let idx = e.item_index().unwrap_or_else(|err| panic!("item index: {}", err.0));
@@ -550,15 +573,7 @@ fn derived(e: &Engine) -> Vec<(&'static str, String)> {
     clusters.sort();
     let mut dangling: Vec<String> = conn.dangling.iter().map(|i| describe(*i)).collect();
     dangling.sort();
-    let mut ratsnest: Vec<String> = e
-        .unrouted(usize::MAX)
-        .unwrap_or_else(|err| panic!("unrouted: {}", err.0))
-        .lines()
-        .map(|line| match (line.split_once("] "), line.rsplit_once(" (")) {
-            (Some((net, _)), Some((_, length))) => format!("{net}] ({length}"),
-            _ => line.to_owned(),
-        })
-        .collect();
+    let mut ratsnest: Vec<String> = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0)).lines().map(str::to_owned).collect();
     ratsnest.sort();
     let mut items: Vec<String> = (0..idx.len() as u32).map(describe).collect();
     items.sort();
@@ -675,13 +690,18 @@ fn sweep(e: &mut Engine, dir: &Scratch, label: &str, steps: &[Step]) -> Vec<(Str
     outcomes
 }
 
+/// Swept commands the random sequence cannot run: their step needs a file that only their case's
+/// setup writes, and the sequence runs no setups. Every draw of one would be refused.
+const NOT_IN_SEQUENCE: &[&str] = &["padstack.apply"];
+
 /// The commands the random sequence draws from: the steps' lines, without the ones the sweep
-/// cannot run. A draw that is refused or changes nothing is skipped, so a command whose
+/// cannot run (see also `NOT_IN_SEQUENCE`). A draw that is refused or changes nothing is skipped, so a command whose
 /// precondition the sequence has not made yet is drawn again later.
 fn sequence_pool(steps: &[Step]) -> Vec<(String, String)> {
     steps
         .iter()
         .filter(|s| !NOT_EXERCISED.iter().any(|(x, _)| *x == s.id))
+        .filter(|s| !NOT_IN_SEQUENCE.contains(&s.id.as_str()))
         .map(|s| (s.id.clone(), s.line.clone()))
         .collect()
 }
@@ -833,4 +853,26 @@ fn req_ui_176_every_command_is_exactly_one_step() {
     let pool = sequence_pool(&steps(&reg, &e, &dir));
     let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x176);
     assert_eq!(steps_run, SEQUENCE_LEN);
+}
+
+/// Stitching vias sit on a grid, so many ratsnest edges are equally long. The live board holds the
+/// new vias in another order than the reopened one; both must still join the same anchors.
+// req: REQ_UI_174
+#[test]
+fn req_ui_174_stitched_ratsnest_matches_a_reopened_board() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = Arc::new(ticad_edit::commands::registry());
+    let dir = Scratch::new("stitched_ties");
+    let mut e = open_corpus(&dir, &reg);
+    for (id, line) in [("board.outline", "board.outline rect=0,0,60,45 radius=2"), ("via.stitch", "via.stitch board +3.3V 5.0mm")] {
+        let (is_error, text) = exec(&mut e, id, line);
+        assert!(!is_error, "{line}: {text}");
+    }
+    let lines = |e: &Engine| {
+        let text = e.unrouted(usize::MAX).unwrap_or_else(|err| panic!("unrouted: {}", err.0));
+        let mut v: Vec<String> = text.lines().map(str::to_owned).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(lines(&e), lines(&fresh(&e, &dir)));
 }
