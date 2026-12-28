@@ -1,7 +1,8 @@
 //! Dockable Nets panel (net inspector): per-net statistics with off-UI-thread row
 //! computation, virtualised sorting, filtering, and grouping by any column, net class,
 //! design rule constraint, or user-defined name-pattern groups (T2.114, REQ_RUL_177,
-//! ARCH_UI_010; groundwork for REQ_UI_103).
+//! ARCH_UI_010, REQ_UI_103). The counts, lengths and delay come from the net metrics (see
+//! [`crate::panels::net_stats`], T3.053, REQ_UI_102).
 
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,16 +17,18 @@ use ticad_edit::net_rows::{
     build_net_rows, match_user_group, NetColumn, NetRow, UserNetGroup, NET_CONSTRAINT_KINDS,
 };
 use ticad_model::numeric::LengthUnit;
-use ticad_model::NetId;
+use ticad_model::{LayerId, NetId};
 use ticad_rules::model::RuleKind;
+use ticad_signal::NetMetrics;
 
 use crate::app::{Shell, ShellState};
+use crate::panels::net_stats::{self, NetStat, NetStatsCache};
 use crate::panels::{DefaultPlacement, DockEdge, Panel};
 use crate::tokens::Tokens;
 use crate::tr;
 use crate::widgets::{
-    CellValue, ColumnKind, ItemTable, ItemTableState, RowId, TableColumn, TableModel, TableRow,
-    TableRowTarget, TableSync,
+    CellValue, ColumnKind, ItemTable, ItemTableState, RowId, SortSpec, TableColumn, TableModel,
+    TableRow, TableRowTarget, TableSync,
 };
 
 /// Stable panel identifier used in saved layouts and `panel.show nets` (UIG-021).
@@ -40,6 +43,32 @@ pub enum NetsGroupMode {
     NetClass,
     Constraint(RuleKind),
     UserGroups,
+    /// By one of the net statistics columns.
+    Stat(NetStat),
+}
+
+impl NetsGroupMode {
+    /// Identifier of the table column whose values form the groups.
+    fn column_id(&self) -> Option<String> {
+        let id = match self {
+            Self::None => return None,
+            Self::Column(NetColumn::Name) => "name",
+            Self::Column(NetColumn::NetClass) | Self::NetClass => "net_class",
+            Self::Column(NetColumn::PadCount) => "pads",
+            Self::Column(NetColumn::ViaCount) => "vias",
+            Self::Column(NetColumn::RoutedLength) => "routed_length",
+            Self::Column(NetColumn::UnroutedCount) => "unrouted",
+            Self::Constraint(_) | Self::UserGroups => "group_key",
+            Self::Stat(stat) => return Some(stat.column_id()),
+        };
+        Some(id.to_owned())
+    }
+
+    /// Index of that column in `model`, if the model holds it.
+    fn column_in(&self, model: &TableModel) -> Option<usize> {
+        let id = self.column_id()?;
+        model.columns.iter().position(|c| c.id == id)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -52,6 +81,7 @@ struct NetsKey {
     user_groups: Vec<UserNetGroup>,
     net_class_filter: Option<String>,
     user_group_filter: Option<String>,
+    shown_layers: BTreeSet<LayerId>,
     locale: String,
 }
 
@@ -59,6 +89,7 @@ struct NetsKey {
 struct ComputedNets {
     model: Arc<TableModel>,
     available_classes: Vec<String>,
+    copper_layers: Vec<(LayerId, String)>,
 }
 
 struct ComputeRequest {
@@ -69,6 +100,7 @@ struct ComputeRequest {
     user_groups: Vec<UserNetGroup>,
     net_class_filter: Option<String>,
     user_group_filter: Option<String>,
+    shown_layers: BTreeSet<LayerId>,
     version: u64,
     ctx: egui::Context,
 }
@@ -101,6 +133,7 @@ impl NetsWorker {
         let gen_ref = Arc::clone(&active_gen);
         let thread = std::thread::spawn(move || {
             let (lock, cvar) = &*q;
+            let mut stats = NetStatsCache::default();
             loop {
                 let req = {
                     let mut guard = lock.lock().unwrap();
@@ -118,7 +151,7 @@ impl NetsWorker {
                 if gen_ref.load(Ordering::Relaxed) != req.request_gen {
                     continue;
                 }
-                let computed = build_nets_table(&req);
+                let computed = build_nets_table(&req, &mut stats);
                 if gen_ref.load(Ordering::Relaxed) != req.request_gen {
                     continue;
                 }
@@ -147,6 +180,7 @@ impl NetsWorker {
         user_groups: Vec<UserNetGroup>,
         net_class_filter: Option<String>,
         user_group_filter: Option<String>,
+        shown_layers: BTreeSet<LayerId>,
         version: u64,
         ctx: egui::Context,
     ) -> u64 {
@@ -162,6 +196,7 @@ impl NetsWorker {
                 user_groups,
                 net_class_filter,
                 user_group_filter,
+                shown_layers,
                 version,
                 ctx,
             });
@@ -197,7 +232,7 @@ impl Drop for NetsWorker {
     }
 }
 
-fn unit_label(unit: LengthUnit) -> &'static str {
+pub(crate) fn unit_label(unit: LengthUnit) -> &'static str {
     match unit {
         LengthUnit::Mm => "mm",
         LengthUnit::Mil => "mil",
@@ -206,7 +241,7 @@ fn unit_label(unit: LengthUnit) -> &'static str {
     }
 }
 
-fn nm_to_unit_f64(nm: i64, unit: LengthUnit) -> f64 {
+pub(crate) fn nm_to_unit_f64(nm: i64, unit: LengthUnit) -> f64 {
     match unit {
         LengthUnit::Mm => nm as f64 / 1_000_000.0,
         LengthUnit::Mil => nm as f64 / 25_400.0,
@@ -215,17 +250,25 @@ fn nm_to_unit_f64(nm: i64, unit: LengthUnit) -> f64 {
     }
 }
 
-fn build_nets_table(req: &ComputeRequest) -> ComputedNets {
+fn build_nets_table(req: &ComputeRequest, stats: &mut NetStatsCache) -> ComputedNets {
     let constraint = match &req.group_mode {
         NetsGroupMode::Constraint(kind) => Some(kind),
         _ => None,
     };
-    let net_rows = build_net_rows(
+    let mut net_rows = build_net_rows(
         &req.snapshot.board,
         req.snapshot.resolved_connectivity(),
         constraint,
         req.unit,
     );
+    let metrics = stats.metrics(&req.snapshot);
+    for r in &mut net_rows {
+        if let Some(m) = metrics.get(r.net_id) {
+            net_stats::apply_metrics(r, m);
+        }
+    }
+    let copper_layers = net_stats::copper_layers(&req.snapshot.board);
+    let stat_columns = net_stats::stat_columns(&copper_layers, &req.shown_layers);
 
     let mut class_set = BTreeSet::new();
     for r in &net_rows {
@@ -283,6 +326,11 @@ fn build_nets_table(req: &ComputeRequest) -> ComputedNets {
             default_width: 80.0,
         },
     ];
+    columns.extend(
+        stat_columns
+            .iter()
+            .map(|stat| stat.table_column(&copper_layers, req.unit)),
+    );
 
     let has_extra_group_col = matches!(
         req.group_mode,
@@ -321,7 +369,12 @@ fn build_nets_table(req: &ComputeRequest) -> ComputedNets {
             }
             true
         })
-        .map(|r| row_to_table_row(r, req.unit, &req.group_mode, &req.user_groups))
+        .map(|r| {
+            let no_metrics = NetMetrics::default();
+            let m = metrics.get(r.net_id).unwrap_or(&no_metrics);
+            let stat_cells = stat_columns.iter().map(|stat| stat.cell(m, req.unit));
+            row_to_table_row(r, stat_cells, req.unit, &req.group_mode, &req.user_groups)
+        })
         .collect();
 
     let empty_message = if net_rows.is_empty() {
@@ -338,11 +391,13 @@ fn build_nets_table(req: &ComputeRequest) -> ComputedNets {
             empty_message,
         }),
         available_classes,
+        copper_layers,
     }
 }
 
 fn row_to_table_row(
     r: &NetRow,
+    stat_cells: impl Iterator<Item = CellValue>,
     unit: LengthUnit,
     group_mode: &NetsGroupMode,
     user_groups: &[UserNetGroup],
@@ -367,6 +422,7 @@ fn row_to_table_row(
             display: r.unrouted_count.to_string(),
         },
     ];
+    cells.extend(stat_cells);
     match group_mode {
         NetsGroupMode::Constraint(_) => {
             let text = r
@@ -390,17 +446,6 @@ fn row_to_table_row(
         id: RowId::from(r.net_id.0),
         cells,
         editable_cells: None,
-    }
-}
-
-fn column_index(col: NetColumn) -> usize {
-    match col {
-        NetColumn::Name => 0,
-        NetColumn::NetClass => 1,
-        NetColumn::PadCount => 2,
-        NetColumn::ViaCount => 3,
-        NetColumn::RoutedLength => 4,
-        NetColumn::UnroutedCount => 5,
     }
 }
 
@@ -434,6 +479,8 @@ pub struct NetsPanel {
     user_groups: Vec<UserNetGroup>,
     net_class_filter: Option<String>,
     user_group_filter: Option<String>,
+    /// Copper layers whose length column the user has shown.
+    shown_layers: BTreeSet<LayerId>,
     show_group_editor: bool,
     draft_group_name: String,
     draft_group_patterns: String,
@@ -462,6 +509,7 @@ impl NetsPanel {
             user_groups: Vec::new(),
             net_class_filter: None,
             user_group_filter: None,
+            shown_layers: BTreeSet::new(),
             show_group_editor: false,
             draft_group_name: String::new(),
             draft_group_patterns: String::new(),
@@ -485,12 +533,10 @@ impl NetsPanel {
 
     /// Set the active grouping mode and sync `ItemTableState::group_by`.
     pub fn set_group_mode(&mut self, mode: NetsGroupMode) {
-        self.table_state.group_by = match &mode {
-            NetsGroupMode::None => None,
-            NetsGroupMode::Column(col) => Some(column_index(*col)),
-            NetsGroupMode::NetClass => Some(1),
-            NetsGroupMode::Constraint(_) | NetsGroupMode::UserGroups => Some(6),
-        };
+        self.table_state.group_by = self
+            .computed
+            .as_ref()
+            .and_then(|c| mode.column_in(&c.model));
         if let NetsGroupMode::Constraint(kind) = &mode {
             self.selected_constraint = kind.clone();
         }
@@ -505,6 +551,32 @@ impl NetsPanel {
     /// Replace the user-defined net groups.
     pub fn set_user_groups(&mut self, groups: Vec<UserNetGroup>) {
         self.user_groups = groups;
+    }
+
+    /// Show or hide the routed length column of one copper layer (hidden by default). Hiding
+    /// the column the rows are grouped by ends the grouping.
+    pub fn set_layer_column_shown(&mut self, layer: LayerId, shown: bool) {
+        if shown {
+            self.shown_layers.insert(layer);
+        } else {
+            self.shown_layers.remove(&layer);
+            if self.group_mode == NetsGroupMode::Stat(NetStat::LayerLength(layer)) {
+                self.set_group_mode(NetsGroupMode::None);
+            }
+        }
+    }
+
+    /// Put a newly computed table in place, keeping the sort and the grouping on their columns
+    /// when columns were added or removed.
+    fn adopt(&mut self, computed: ComputedNets) {
+        if let (Some(old), Some(sort)) = (&self.computed, self.table_state.sort) {
+            let id = old.model.columns.get(sort.col).map(|c| c.id.as_str());
+            self.table_state.sort = id
+                .and_then(|id| computed.model.columns.iter().position(|c| c.id == id))
+                .map(|col| SortSpec { col, ..sort });
+        }
+        self.table_state.group_by = self.group_mode.column_in(&computed.model);
+        self.computed = Some(computed);
     }
 
     /// Set the table filter text (used by tests and programmatic filtering).
@@ -567,7 +639,14 @@ impl NetsPanel {
             NetsGroupMode::UserGroups => {
                 tr!("nets-group-user", context: "Group by user-defined name pattern groups")
             }
+            NetsGroupMode::Stat(stat) => stat.title(self.copper_layers()),
         }
+    }
+
+    fn copper_layers(&self) -> &[(LayerId, String)] {
+        self.computed
+            .as_ref()
+            .map_or(&[], |c| c.copper_layers.as_slice())
     }
 
     fn draw_controls(&mut self, ui: &mut egui::Ui, tokens: &Tokens, available_classes: &[String], net_count: usize) {
@@ -598,7 +677,7 @@ impl NetsPanel {
             let group_combo = egui::ComboBox::from_id_salt(self.table_state.id.with("group_mode"))
                 .selected_text(current_label)
                 .show_ui(ui, |ui| {
-                    let candidates = [
+                    let mut candidates = vec![
                         NetsGroupMode::None,
                         NetsGroupMode::NetClass,
                         NetsGroupMode::Constraint(self.selected_constraint.clone()),
@@ -609,6 +688,11 @@ impl NetsPanel {
                         NetsGroupMode::Column(NetColumn::RoutedLength),
                         NetsGroupMode::Column(NetColumn::UnroutedCount),
                     ];
+                    candidates.extend(
+                        net_stats::stat_columns(self.copper_layers(), &self.shown_layers)
+                            .into_iter()
+                            .map(NetsGroupMode::Stat),
+                    );
                     for cand in candidates {
                         let lbl = self.group_mode_label(&cand);
                         let selected = self.group_mode == cand;
@@ -733,6 +817,12 @@ impl NetsPanel {
             {
                 self.show_group_editor = !self.show_group_editor;
             }
+
+            if let Some((layer, shown)) =
+                net_stats::layer_columns_menu(ui, self.copper_layers(), &self.shown_layers)
+            {
+                self.set_layer_column_shown(layer, shown);
+            }
         });
 
         if self.show_group_editor {
@@ -847,6 +937,7 @@ impl Panel for NetsPanel {
             user_groups: self.user_groups.clone(),
             net_class_filter: self.net_class_filter.clone(),
             user_group_filter: self.user_group_filter.clone(),
+            shown_layers: self.shown_layers.clone(),
             locale: crate::i18n::locale(),
         };
 
@@ -860,6 +951,7 @@ impl Panel for NetsPanel {
                 self.user_groups.clone(),
                 self.net_class_filter.clone(),
                 self.user_group_filter.clone(),
+                self.shown_layers.clone(),
                 self.model_version,
                 ui.ctx().clone(),
             );
@@ -870,7 +962,7 @@ impl Panel for NetsPanel {
         if let (Some(worker), Some(expected)) = (&self.worker, self.pending_gen)
             && let Some(computed) = worker.poll(expected)
         {
-            self.computed = Some(computed);
+            self.adopt(computed);
             self.pending_gen = None;
         }
 
