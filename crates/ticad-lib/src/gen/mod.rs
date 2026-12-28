@@ -7,6 +7,8 @@
 //! `lib_id`. The helpers are pure and give items without uuids, so the same parameters give the
 //! same file.
 
+pub mod ipc7351;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
