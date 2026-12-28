@@ -7,7 +7,7 @@ use ticad_engine::{ConflictMode, Reply};
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("route.drag", "Drag Segment or Corner");
-    s.description = "Drag a track segment or corner by (dx, dy) mm while keeping 45/90-degree neighbours attached with shove or walkaround, or freely in free-angle mode.".into();
+    s.description = "Drag a track segment or corner by (dx, dy) mm while keeping 45/90-degree neighbours attached with shove or walkaround, or freely in free-angle mode; a coupled segment or via of a differential pair takes its partner along at the same gap unless coupled=false.".into();
     s.keywords = vec!["route".into(), "drag".into(), "shove".into(), "slide".into(), "corner".into()];
     s.menu = Some("Route/Drag".into());
     s.aliases = vec!["drag".into(), "route_drag".into()];
@@ -28,6 +28,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             .doc("Move the corner freely without enforcing 45-degree geometry (pass free=true)."),
         ParamSpec::optional("mode", ParamType::Text, Value::Text(String::new()))
             .doc("Optional conflict mode override: reject, stop, ignore, walkaround, or shove."),
+        ParamSpec::optional("coupled", ParamType::Bool, Value::Bool(true))
+            .doc("Drag both legs of a differential pair together (coupled=false drags one leg)."),
     ];
 
     r.register(
@@ -43,7 +45,8 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
                 },
                 None => None,
             };
-            e.route_drag_reply(item, delta, free, mode)
+            let coupled = p.bool("coupled").unwrap_or(true);
+            e.route_drag_coupled_reply(item, delta, free, mode, coupled)
         }),
     )?;
 
