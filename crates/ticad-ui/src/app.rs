@@ -2499,6 +2499,7 @@ impl Shell {
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
+        crate::panels::library::LibrariesPanel::register(&mut shell);
         crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
@@ -5856,16 +5857,19 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
-    /// so the panel does not show them yet.
+    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
+    /// so the panel does not show its content yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
-        use crate::panels::{history, history_versions};
+        use crate::panels::{history, history_versions, library};
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
             .is_some_and(|p| p.is_pending_fetch())
             || workspace
                 .panel_mut::<history_versions::VersionsPanel>(history_versions::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
     }
 
