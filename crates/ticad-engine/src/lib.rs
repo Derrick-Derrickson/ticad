@@ -2816,13 +2816,26 @@ impl Engine {
     }
 
     /// Drag one track segment or corner by `delta` (`"dx,dy"` in mm), applying all moved and
-    /// shoved items as one undoable commit.
+    /// shoved items as one undoable commit. A coupled differential pair drags both legs.
     pub fn route_drag_reply(
         &mut self,
         item: &str,
         delta: &str,
         free_angle: bool,
         conflict_override: Option<ticad_route::ConflictMode>,
+    ) -> Reply {
+        self.route_drag_coupled_reply(item, delta, free_angle, conflict_override, true)
+    }
+
+    /// [`Engine::route_drag_reply`]; with `coupled` false one leg of a differential pair is
+    /// dragged alone.
+    pub fn route_drag_coupled_reply(
+        &mut self,
+        item: &str,
+        delta: &str,
+        free_angle: bool,
+        conflict_override: Option<ticad_route::ConflictMode>,
+        coupled: bool,
     ) -> Reply {
         if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
@@ -2854,13 +2867,10 @@ impl Engine {
                 .collect()
         };
         let rev = snap.rev;
-        // A drag of one leg of a differential pair holds the other (REQ_RTE_049) and reports the
-        // uncoupled lengths (REQ_RTE_050).
+        // A drag on one leg of a differential pair reports the uncoupled lengths (REQ_RTE_050).
+        // It takes the other leg along where the two are coupled (REQ_RTE_051), else holds it
+        // (REQ_RTE_049).
         let leg = ticad_route::dragged_leg(&snap.board, &drag_items);
-        let snap = match leg {
-            Some((net, ..)) => Arc::new(ticad_route::hold_partner(&snap, net)),
-            None => snap,
-        };
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
         let drag_mode = ticad_route::drag::DragMode::new(conflict, free_angle);
         let delta_pt = Point::mm(dx, dy);
@@ -2868,7 +2878,7 @@ impl Engine {
         self.run_or_defer(
             move || {
                 route_job_uuids(caller, rev, || {
-                    ticad_route::drag::drag(&snap, &drag_items, delta_pt, drag_mode)
+                    ticad_route::drag_pair(&snap, &drag_items, delta_pt, drag_mode, coupled)
                 })
             },
             move |e, ops| {
