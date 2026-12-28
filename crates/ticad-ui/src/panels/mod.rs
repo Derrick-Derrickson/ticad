@@ -8,6 +8,7 @@ pub mod console;
 pub mod constraints;
 pub mod design_status;
 pub mod eco_review;
+pub mod generator;
 
 use crate::app::ShellState;
 

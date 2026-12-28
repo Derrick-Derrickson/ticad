@@ -1693,3 +1693,33 @@ reuse-mapping-refused-split = Net { $net } would be split over { $nets }.
 reuse-mapping-refused-merged = Nets { $nets } would be merged into { $net }.
 reuse-mapping-incomplete = Choose a target for every component.
 reuse-mapping-cancel = Cancel
+
+# Footprint Generator panel (T3.154)
+panel-footprint-generator-title = Footprint Generator
+generator-label = Generator:
+generator-choice = Generator: { $name }
+generator-none = There are no footprint generators. Add a plug-in, then reload the plug-ins.
+generator-no-parameters = This generator has no parameters.
+generator-parameters = Parameters
+generator-job = Previewing a footprint
+generator-drawing = Drawing the preview…
+generator-cancelled = The preview was stopped.
+generator-crashed = The generator stopped unexpectedly. Change the values, or reload the plug-ins.
+generator-failed = The preview could not be generated. { $reason }
+generator-reload = Reload Plugins
+generator-preview = Preview of { $name }
+generator-no-gpu = The preview picture needs a graphics adapter.
+generator-summary = { $name }, pads: { $count }
+generator-destination = Save to library
+generator-library = Library
+generator-library-hint = The nickname of the library to save the footprint into
+generator-name = Name
+generator-name-hint = The footprint's name; empty keeps the generated name
+generator-needs-library = Enter the library to save to.
+generator-save = Save to Library
+generator-saving = Saving the footprint…
+generator-saved = Saved { $name }.
+generator-save-failed = The footprint was not saved. { $reason }
+generator-save-stopped = The footprint was not saved: the command thread stopped. Restart ticad and save again.
+generator-unsaveable = The footprint was not saved: the value of { $name } cannot be written in a command. Remove "=" and repeated spaces from it.
+generator-replace = Replace Footprint

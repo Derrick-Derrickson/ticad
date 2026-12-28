@@ -4203,8 +4203,10 @@ dependencies = [
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
+ "ticad-sexpr",
  "toml",
 ]
 
@@ -4279,6 +4281,7 @@ dependencies = [
  "ticad-project",
  "ticad-render",
  "ticad-rules",
+ "ticad-script",
  "ticad-signal",
  "ticad-testkit",
  "ticad-ui",

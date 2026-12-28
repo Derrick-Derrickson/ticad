@@ -2186,6 +2186,9 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
             t,
             "Resistors" | "Resistors (2)" | "Connectors (1)" | "Resistors:R_0603" | "R_0603" | "R_0805"
         ),
+        // The fixture generator of the Footprint Generator screen: its name, its parameters and
+        // the footprint it makes, as a plug-in gives them.
+        "footprint_generator" => matches!(t, "Chip" | "CHIP" | "Pins" | "Pins:" | "Pitch" | "Pitch:" | "1.5 mm"),
         // The bonding tool's default material name and loop profile, stored in the board as typed.
         "wire_bond" => matches!(t, "gold" | "standard:0.15mm"),
         _ => false,

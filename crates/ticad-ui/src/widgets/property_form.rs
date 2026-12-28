@@ -451,6 +451,14 @@ impl PropertyForm {
         self.states.get(name).map(FieldState::draft)
     }
 
+    /// Show the named field's committed text as invalid, saying why below it (UIG-098), for a
+    /// value the caller refused; Escape goes back to `valid`.
+    pub(crate) fn reject(&mut self, name: &str, valid: String, why: String) {
+        if let Some(state) = self.states.get_mut(name) {
+            state.reject(valid, why);
+        }
+    }
+
     /// Replace the draft text of a field (for headless tests driving text input).
     pub fn set_draft_for_test(&mut self, name: &str, text: &str) {
         let state = self.states.entry(name.to_owned()).or_default();

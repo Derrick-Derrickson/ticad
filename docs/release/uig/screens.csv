@@ -30,6 +30,7 @@ draw.rejected,Tool,crates/ticad-edit/src/tools/draw.rs,T5.075
 drc_prefill,Dialog,crates/ticad-ui/src/drc_prefill.rs,T5.063
 empty_window,Placeholder,crates/ticad-ui/src/app.rs,T5.056
 file_change_bar,MessageBar,crates/ticad-ui/src/live.rs,T5.058
+footprint_generator,Panel,crates/ticad-ui/src/panels/generator.rs,T5.066
 history,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
 history.rows,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
 import_board,Dialog,crates/ticad-ui/src/dialogs/import_board.rs,T5.070

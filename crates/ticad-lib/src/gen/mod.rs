@@ -228,6 +228,10 @@ impl Params {
 pub trait Generator: Send + Sync {
     /// Unique ID, one word.
     fn id(&self) -> &str;
+    /// The title a form shows.
+    fn name(&self) -> &str {
+        self.id()
+    }
     /// One line saying what it makes.
     fn description(&self) -> &str {
         ""
@@ -235,6 +239,11 @@ pub trait Generator: Send + Sync {
     fn params(&self) -> Schema;
     /// Build the footprint from parameters that [`Schema::resolve`] has checked and completed.
     fn generate(&self, params: &Params) -> Result<Footprint, String>;
+    /// [`Self::generate`] that gives up once `cancelled` returns true, for a preview that newer
+    /// values have overtaken. A generator that may run long overrides it.
+    fn generate_cancellable(&self, params: &Params, _cancelled: &dyn Fn() -> bool) -> Result<Footprint, String> {
+        self.generate(params)
+    }
 }
 
 /// The available generators, in ID order.

@@ -30,6 +30,7 @@ pub const PANEL_IDS: &[&str] = &[
     "console",
     "constraints",
     "design_status",
+    "footprint_generator",
     "history",
     "layers",
     "libraries",
