@@ -44,6 +44,7 @@ pub mod import;
 pub mod job;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_compare;
 pub mod lib_filter;
 pub mod lib_gen;
 pub mod lib_ops;
@@ -51,6 +52,7 @@ pub mod lib_recent;
 pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
+mod mech;
 pub mod markers;
 pub mod menus_part_b;
 pub mod paste;
@@ -122,6 +124,7 @@ pub mod zone_fill;
 pub mod zone_order;
 
 pub mod query;
+pub mod report;
 
 /// The registry of the core commands, with the plugin commands (`plugin.list`, `plugin.reload`,
 /// `script.run`) and no plugins. It reads nothing from the environment, so it is the same on every
@@ -175,6 +178,7 @@ pub(crate) fn build_registry_with_macro(
     recent::register(&mut reg).expect("recent projects command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_filter::register(&mut reg).expect("library filter command");
+    lib_compare::register(&mut reg).expect("library comparison command");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_gen::register(&mut reg).expect("footprint generator command family");
@@ -235,6 +239,7 @@ pub(crate) fn build_registry_with_macro(
     job::register(&mut reg, Arc::clone(plugins)).expect("output job command family");
     check_config::register(&mut reg).expect("check config command family");
     check_report::register(&mut reg).expect("check report command family");
+    report::register(&mut reg).expect("report command");
     waiver::register(&mut reg).expect("waiver command family");
     waiver_review::register(&mut reg).expect("waiver_review command family");
     wire_bond::register(&mut reg).expect("wire bond command family");
@@ -295,6 +300,7 @@ pub(crate) fn build_registry_with_macro(
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
+    mech::register(&mut reg).expect("mechanical ownership command family");
     unused_pads::register(&mut reg).expect("unused_pads command family");
     rules::register(&mut reg).expect("rules exchange command family");
     sim::register(&mut reg).expect("simulation setup command family");

@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use ticad_core::ops::ItemRef;
 use ticad_core::Op;
 use ticad_engine::reuse::replicate::{replicate_placement, Replication, ReplicationRequest, ReplicationSource};
 use ticad_engine::reuse::PartialMapping;
 use ticad_engine::Engine;
 use ticad_model::board::Board;
 use ticad_model::footprint::Footprint;
+use ticad_model::ItemKind;
 use ticad_model::layer::LayerId;
 use ticad_model::units::{mm_f64, Point};
 
@@ -409,4 +411,23 @@ fn replicate_placement_refuses_bad_requests() {
     assert!(twice.contains("U11"), "{twice}");
     let shared = fails(items(), "U1", Some("U11,R11,R12"), "R1:R11,R2:R11");
     assert!(shared.contains("R11"), "{shared}");
+}
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_replication_leaves_mechanically_owned_targets() {
+    let (_dir, mut e) = open("owned", &channels());
+    let b = e.board().expect("board");
+    let item = ItemRef::new(ItemKind::Footprint, fp(b, "R21").uuid.clone());
+    let flag = ticad_core::mech_owner::set_owned_op(b, &[item], true).expect("flag").expect("a change");
+    e.apply(vec![flag]).expect("apply flag");
+
+    let done = run(&e, ReplicationSource::Sheet("/A/"), "U1", None, "");
+    assert_eq!(done.owned, ["R21"], "{}", done.text);
+    assert!(done.text.contains("mechanically owned and left: R21"), "{}", done.text);
+    e.apply(done.ops).expect("the others are placed");
+    let b = e.board().expect("board");
+    assert_pose(b, "R21", 110.0, 80.0, 0.0, LayerId::F_CU);
+    assert_pose(b, "C21", 100.0, 16.0, 0.0, LayerId::F_CU);
+    assert_pose(b, "R11", 60.0, 45.0, 180.0, LayerId::F_CU);
 }
