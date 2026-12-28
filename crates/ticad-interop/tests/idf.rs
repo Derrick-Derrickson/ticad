@@ -523,9 +523,14 @@ fn idf_import_moves_mechanically_owned_objects() {
     assert_eq!(b.footprint("J1").unwrap().pos, Point::mm(115.0, 110.0));
     let after = idf::from_board(b, "out", Units::Mm).unwrap().0;
     assert!(after.outline[0].iter().any(|v| v.pos.x == 45_000_000));
+    // The new outline is owned as the old one was, and no removed graphic is left in the set.
+    let edges: Vec<&String> = b.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| &g.uuid).collect();
+    assert!(edges.iter().all(|u| b.mechanical_owner.contains(*u)), "{:?}", b.mechanical_owner);
+    assert_eq!(b.mechanical_owner.len(), edges.len() + 1, "{:?}", b.mechanical_owner);
 
     e.undo().unwrap();
     assert_eq!(idf::write(e.board().unwrap()).unwrap(), idf::write(&original).unwrap());
+    assert_eq!(e.board().unwrap().mechanical_owner, original.mechanical_owner);
 
     // A lock still holds an owned part where it is.
     let mut locked = e.board().unwrap().footprint("J1").unwrap().clone();

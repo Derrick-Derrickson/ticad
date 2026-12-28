@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ticad_core::ops::{flip_footprint_in_place, place_footprint_in_place, FlipAxis, ItemRef};
+use ticad_core::ops::BoardPart;
 use ticad_core::Op;
 use ticad_fab::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
 use ticad_interop::idf::{self, Edge, Units};
@@ -127,20 +128,30 @@ impl Engine {
         for uuid in &outline.remove {
             ops.push(Op::Remove(ItemRef::new(ItemKind::Graphic, uuid.clone())));
         }
+        let mut added = Vec::new();
         for e in &outline.add {
             let shape = match *e {
                 Edge::Line(a, b) => Shape::Segment { a, b },
                 Edge::Arc(start, mid, end) => Shape::Arc { start, mid, end },
                 Edge::Circle(center, radius) => Shape::Circle { center, radius },
             };
+            let uuid = ticad_core::new_uuid();
+            added.push(uuid.clone());
             ops.push(Op::Add(Item::Graphic(Graphic {
                 geom: GraphicGeom::Simple(shape),
                 layer: LayerId::EDGE_CUTS,
                 width,
                 filled: false,
                 net: NetId::NONE,
-                uuid: ticad_core::new_uuid(),
+                uuid,
             })));
+        }
+        // New outline graphics take over the ownership of the ones they replace (REQ_LIB_152).
+        if outline.remove.iter().any(|u| board.mechanical_owner.contains(u)) {
+            let mut next = board.mechanical_owner.clone();
+            next.retain(|u| !outline.remove.contains(u));
+            next.extend(added);
+            ops.push(Op::SetBoardPart(BoardPart::MechanicalOwner(next)));
         }
 
         let outline_changed = !outline.remove.is_empty() || !outline.add.is_empty();
