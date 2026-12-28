@@ -554,6 +554,8 @@ panel.add_instance
 panel.array
 panel.new
 import.stack
+help.tour
+help.tour_skip
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
