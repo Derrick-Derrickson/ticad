@@ -791,6 +791,8 @@ fn commands_query_make_no_commit() {
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("project.templates", Params::new()),
         ("guide.list", Params::new()),
+        ("help.contents", Params::new()),
+        ("help.open", Params::new().text("id", "route.begin")),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
         ("cursor.up", Params::new()),
