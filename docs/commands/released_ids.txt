@@ -537,5 +537,6 @@ calc.galvanic
 lib.generate
 lib.generators
 report.run
+mech.release
 help.tour
 help.tour_skip

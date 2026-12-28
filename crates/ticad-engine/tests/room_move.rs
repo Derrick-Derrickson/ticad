@@ -311,3 +311,24 @@ fn undo_restores_all() {
     e.save(None).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_room_move_leaves_mechanically_owned_contents() {
+    let (_dir, _path, mut e) = new_engine("owned");
+    add_class_room(&mut e, "Power", "PowerClass", 10.0, 10.0, 30.0, 30.0);
+    let fixed = add_footprint(&mut e, "J1", Point::mm(15.0, 15.0), Some("PowerClass"));
+    add_footprint(&mut e, "U1", Point::mm(20.0, 20.0), Some("PowerClass"));
+    let item = ticad_core::ops::ItemRef::new(ticad_model::item::ItemKind::Footprint, &fixed);
+    let op = ticad_core::mech_owner::set_owned_op(e.board().unwrap(), &[item], true).unwrap().unwrap();
+    e.apply(vec![op]).unwrap();
+
+    let outcome = move_room(&e.snapshot().unwrap(), "Power", Point::mm(5.0, 0.0)).unwrap();
+    assert_eq!(outcome.moved_components, 1);
+    assert_eq!(outcome.owned.len(), 1);
+    assert!(outcome.describe().contains("mechanically owned stayed: footprint J1"), "{}", outcome.describe());
+    e.apply(outcome.ops).unwrap();
+    let b = e.board().unwrap();
+    assert_eq!(b.footprint("J1").unwrap().pos, Point::mm(15.0, 15.0));
+    assert_eq!(b.footprint("U1").unwrap().pos, Point::mm(25.0, 20.0));
+}
