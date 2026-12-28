@@ -1,0 +1,62 @@
+# IPC-7351 solder fillet goals and courtyard excesses, for the land pattern calculator
+# (src/gen/ipc7351.rs). All lengths in mm.
+#
+# Source: IPC-7351B, "Generic Requirements for Surface Mount Design and Land Pattern Standard"
+# (2010), the tables named with each family. Density levels: most = level A, nominal = level B,
+# least = level C.
+#
+# The values were entered without a copy of the standard at hand: check them against it before
+# relying on an edge case. The nominal gull-wing and no-lead goals reproduce the pads of the
+# KiCad library footprints for SOIC-8 and QFN-32.
+#
+# toe, heel, side: solder fillet goal at that edge of the terminal (negative pulls the pad in).
+# courtyard: the courtyard excess around the larger of the body, the lead span and the pads.
+
+# Default fabrication (F) and placement (P) tolerances.
+fabrication_tolerance = 0.10
+placement_tolerance = 0.05
+
+# Rounding: the outer span Z, inner span G and pad width X are each rounded to the nearest
+# multiple of round_off (a half goes up).
+round_off = 0.05
+# The courtyard's sides are rounded outward to a multiple of this.
+courtyard_grid = 0.05
+
+# Silkscreen: distance of the outline outside the nominal body, and clearance from pads.
+silk_offset = 0.11
+silk_clearance = 0.20
+
+# Gull-wing leads with a pitch of this or less use gull_wing_fine_pitch.
+fine_pitch_max = 0.625
+# Chips with a nominal length under this (smaller than 1608 metric) use chip_small.
+chip_small_below = 1.6
+
+[gull_wing]
+source = "IPC-7351B Table 3-2, flat ribbon L and gull-wing leads, pitch over 0.625 mm"
+most = { toe = 0.55, heel = 0.45, side = 0.05, courtyard = 0.50 }
+nominal = { toe = 0.35, heel = 0.35, side = 0.03, courtyard = 0.25 }
+least = { toe = 0.15, heel = 0.25, side = 0.01, courtyard = 0.10 }
+
+[gull_wing_fine_pitch]
+source = "IPC-7351B Table 3-3, flat ribbon L and gull-wing leads, pitch 0.625 mm or less"
+most = { toe = 0.55, heel = 0.45, side = 0.01, courtyard = 0.50 }
+nominal = { toe = 0.35, heel = 0.35, side = -0.02, courtyard = 0.25 }
+least = { toe = 0.15, heel = 0.25, side = -0.04, courtyard = 0.10 }
+
+[chip]
+source = "IPC-7351B Table 3-5, rectangular or square-end components, 1608 metric and larger"
+most = { toe = 0.55, heel = 0.00, side = 0.05, courtyard = 0.50 }
+nominal = { toe = 0.35, heel = 0.00, side = 0.00, courtyard = 0.25 }
+least = { toe = 0.15, heel = 0.00, side = -0.05, courtyard = 0.10 }
+
+[chip_small]
+source = "IPC-7351B Table 3-6, rectangular or square-end components, smaller than 1608 metric"
+most = { toe = 0.30, heel = 0.00, side = 0.05, courtyard = 0.20 }
+nominal = { toe = 0.20, heel = 0.00, side = 0.00, courtyard = 0.15 }
+least = { toe = 0.10, heel = 0.00, side = -0.05, courtyard = 0.10 }
+
+[no_lead]
+source = "IPC-7351B Table 3-15, flat no-lead (QFN, DFN, SON)"
+most = { toe = 0.40, heel = 0.00, side = -0.04, courtyard = 0.50 }
+nominal = { toe = 0.30, heel = 0.00, side = -0.04, courtyard = 0.25 }
+least = { toe = 0.20, heel = 0.00, side = -0.04, courtyard = 0.10 }
