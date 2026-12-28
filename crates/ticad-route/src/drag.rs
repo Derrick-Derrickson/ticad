@@ -1,6 +1,7 @@
 //! Segment and corner drag with push-and-shove, walkaround, and free-angle modes
 //! (ARCH_ROUTE_002, REQ_RTE_078, REQ_RTE_079).
 
+use ticad_core::mech_owner::is_owned;
 use std::collections::HashSet;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::{CopperIndex, ItemRef};
@@ -258,6 +259,9 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             if t.locked {
                 return Err(format!("cannot drag locked track '{uuid}'"));
             }
+            if is_owned(b, uuid) {
+                return Err(format!("cannot drag mechanically owned track '{uuid}'"));
+            }
             if !matches!(t.geom, TrackGeom::Segment { .. }) {
                 return Err(format!(
                     "cannot drag arc track '{uuid}' directly; drag a straight segment or corner"
@@ -273,7 +277,9 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                 let at = tracks_at_point(b, net, layer, p);
                 if at.len() != 2
                     || at.iter().any(|&i| {
-                        b.tracks[i].locked || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
+                        b.tracks[i].locked
+                            || is_owned(b, &b.tracks[i].uuid)
+                            || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
                     })
                 {
                     return (None, at.len() > 1);
@@ -303,6 +309,9 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             if via.locked {
                 return Err(format!("cannot drag locked via '{uuid}'"));
             }
+            if is_owned(b, uuid) {
+                return Err(format!("cannot drag mechanically owned via '{uuid}'"));
+            }
             let stack = b.copper_stack();
             let span = ticad_geom::index::via_layers(&stack, via);
             let track_indices: Vec<usize> = b
@@ -320,6 +329,12 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                 if b.tracks[i].locked {
                     return Err(format!(
                         "cannot drag via '{uuid}': attached track '{}' is locked",
+                        b.tracks[i].uuid
+                    ));
+                }
+                if is_owned(b, &b.tracks[i].uuid) {
+                    return Err(format!(
+                        "cannot drag via '{uuid}': attached track '{}' is mechanically owned",
                         b.tracks[i].uuid
                     ));
                 }
@@ -369,6 +384,12 @@ fn resolve_corner(
         if b.tracks[i].locked {
             return Err(format!(
                 "cannot drag corner: attached track '{}' is locked",
+                b.tracks[i].uuid
+            ));
+        }
+        if is_owned(b, &b.tracks[i].uuid) {
+            return Err(format!(
+                "cannot drag corner: attached track '{}' is mechanically owned",
                 b.tracks[i].uuid
             ));
         }

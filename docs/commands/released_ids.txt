@@ -537,4 +537,5 @@ calc.galvanic
 lib.generate
 lib.generators
 report.run
+mech.release
 import.stack

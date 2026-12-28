@@ -1,5 +1,6 @@
 //! Interactive route session on an immutable board [`Snapshot`] plus pending items.
 
+use ticad_core::mech_owner::is_owned;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use ticad_core::{new_uuid, snapshot::Part, Op, Snapshot};
@@ -767,7 +768,7 @@ impl Route {
             let g = idx.gap_prims_item(std::slice::from_ref(prim), l, j, req as f64);
             if g < req as f64 - ticad_drc::DRC_EPSILON {
                 match it.item {
-                    ItemRef::Track(t) if !b.tracks[t as usize].locked => out.push(t),
+                    ItemRef::Track(t) if !b.tracks[t as usize].locked && !is_owned(b, &b.tracks[t as usize].uuid) => out.push(t),
                     _ => return None,
                 }
             }
