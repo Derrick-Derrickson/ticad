@@ -577,5 +577,47 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    // view.density_map
+    let mut density_cmd = CommandSpec::new("view.density_map", "Density Map Overlay");
+    density_cmd.description =
+        "Show placement density or connection congestion overlay, or turn it off.".into();
+    density_cmd.keywords = vec![
+        "density".into(),
+        "congestion".into(),
+        "heatmap".into(),
+        "placement".into(),
+        "view".into(),
+    ];
+    density_cmd.menu = Some("View/Density Map".into());
+    density_cmd.example = Some("view.density_map placement".into());
+    density_cmd.read_only = true;
+    density_cmd.params = vec![
+        ParamSpec::optional_keep("mode", ParamType::Text)
+            .doc("Density map mode: off, placement, or congestion (omit to cycle)."),
+    ];
+
+    let v_density = r.view();
+    r.register(
+        density_cmd,
+        Box::new(move |_: &mut Engine, p| {
+            use ticad_engine::place_auto::density::DensityMode;
+            let arg = p.str("mode").map(str::trim).filter(|s| !s.is_empty());
+            let mode = match arg {
+                Some(raw) => match DensityMode::parse(raw) {
+                    Some(m) => v_density.set_density_map(m),
+                    None => {
+                        return Reply::error(format!(
+                            "view.density_map: mode must be off, placement, or congestion, got '{raw}'"
+                        ));
+                    }
+                },
+                None => v_density.cycle_density_map(),
+            };
+            let msg = format!("view density_map {}", mode.as_str());
+            v_density.set_status_message(&msg);
+            Reply::text(msg)
+        }),
+    )?;
+
     Ok(())
 }

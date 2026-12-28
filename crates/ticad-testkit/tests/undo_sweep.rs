@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -283,6 +283,8 @@ const CASES: &[Case] = &[
     Case { id: "zone.set_priority", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zp1"], line: "zone.set_priority zp1 3", setup_may_refuse: true },
     Case { id: "zone.unfill", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zu1"], line: "zone.unfill zu1", setup_may_refuse: true },
     Case { id: "zone.unfill_all", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zua1"], line: "zone.unfill_all", setup_may_refuse: true },
+    Case { id: "stack.impedance_edit", setup: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: "stack.impedance_edit SE50 target=55", setup_may_refuse: false },
+    Case { id: "stack.impedance_remove", setup: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: "stack.impedance_remove SE50", setup_may_refuse: false },
     Case { id: "import.stack", setup: &[], line: "import.stack {DIR}/stack.xml", setup_may_refuse: false },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },
