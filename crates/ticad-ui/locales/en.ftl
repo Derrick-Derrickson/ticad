@@ -1135,6 +1135,7 @@ drc-check-text-on-edge-cuts = Text on Edge.Cuts
 drc-check-unresolved-variable = Unresolved Variable
 drc-check-footprint-net = Footprint Net
 drc-check-footprint-type-mismatch = Footprint Type Mismatch
+drc-check-footprint-definition = Footprint Definition
 drc-check-lib-footprint-issues = Library Footprint Issues
 drc-check-lib-footprint-mismatch = Library Footprint Mismatch
 drc-check-item-on-disabled-layer = Item on Disabled Layer
@@ -1469,6 +1470,17 @@ object-list-item-label = { $kind } { $id }
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = via is not connected or connected on only one layer
 drc-rule-track-dangling = track has unconnected end
+drc-rule-footprint-missing-courtyard = footprint has no courtyard
+drc-rule-footprint-malformed-courtyard = footprint courtyard is not a simple closed outline
+drc-rule-footprint-shorting-pads = footprint shorts pads with different numbers
+drc-rule-footprint-drill-larger-than-pad = drill is larger than its pad
+drc-rule-footprint-pad-without-hole = through-hole pad has no hole
+drc-rule-footprint-missing-mask = footprint SMD pad has no mask opening
+drc-rule-footprint-missing-paste = footprint SMD pad has no paste
+drc-rule-footprint-smd-on-inner-layer = SMD pad on an inner layer
+drc-rule-footprint-silk-over-pad = silkscreen over a pad or mask opening
+drc-rule-footprint-invalid-net-tie = invalid net-tie pad group
+drc-rule-footprint-attribute-mismatch = footprint attribute does not match its pads
 
 # Constraints panel (T3.038)
 panel-constraints-title = Constraints

@@ -98,6 +98,7 @@ KICAD_LACKS = {
     "component_outside_board": "KiCad lacks a component-outside-board check",
     "component_over_cutout": "KiCad lacks a component-over-cut-out check",
     "component_outside_room": "KiCad lacks a component-outside-room check",
+    "footprint_definition": "KiCad runs most footprint checks only in the footprint editor, not in board DRC",
     "via_style": "KiCad lacks a via-style DRC check",
     "via_span": "KiCad lacks a via-span DRC check",
     "microvia_stack": "KiCad lacks a microvia-stack DRC check",
