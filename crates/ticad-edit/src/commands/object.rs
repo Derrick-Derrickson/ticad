@@ -11,6 +11,7 @@ use ticad_engine::bulk_edit::parse_literal_value;
 use ticad_engine::command::Value as EValue;
 use ticad_engine::setup::{plan_design_set, setting_get, unknown_setting, SETTINGS};
 use ticad_engine::{Engine, Reply};
+use ticad_lib::padstack_expr;
 use ticad_model::annot::{Barcode, DimStyle, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, GraphicGeom, NetId, Pad, Shape, Track, TrackGeom, UnusedLayers, Via, Zone, ZoneConnection};
@@ -741,8 +742,15 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
         Target::Object(r) => {
             let mut item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             for (name, text) in list {
-                set_item_prop(e, &mut item, "object.set", name, text)?;
+                // A dependent padstack dimension may be given as an expression (REQ_LIB_035).
+                let change = padstack_expr::change_for(&item, name, text);
+                set_item_prop(e, &mut item, "object.set", name, change.as_ref().map_or(text.as_str(), |c| c.plain()))?;
+                if let Some(c) = &change {
+                    padstack_expr::record_item(&mut item, c);
+                }
             }
+            // After all of them, so the order of a new size and a new expression does not matter.
+            padstack_expr::resolve_item(&mut item).map_err(|er| format!("object.set: {er}"))?;
             Ok(vec![Op::Replace(item)])
         }
         Target::Rule(r) => rule_ops(e, &r, list),
@@ -884,7 +892,7 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     r.register(s, Box::new(|e, p| done(add(e, p.str("kind").unwrap_or(""), p.str("props").unwrap_or("")))))?;
 
     let mut s = CommandSpec::new("object.set", "Set Properties of an Object");
-    s.description = "Set one or more properties of an object, of the design settings with the target design, or of a stack layer with the target stack:<layer> (weight, roughness_model, roughness, thickness, color, epsilon_r, loss_tangent, cavity_height).".into();
+    s.description = "Set one or more properties of an object, of the design settings with the target design, or of a stack layer with the target stack:<layer> (weight, roughness_model, roughness, thickness, color, epsilon_r, loss_tangent, cavity_height), where on a pad or via Mask_Margin, Paste_Margin, Thermal_Gap and the sizes in Anti_Pad and Layer_Size may be expressions over size, width, height and drill that are recomputed when the size changes.".into();
     s.menu = Some("Edit/Objects/Set properties".into());
     s.keywords = vec!["set".into(), "object".into(), "property".into(), "change".into()];
     s.example = Some("object.set U3.7 Number=A1 Size=0.5mm 0.6mm".into());

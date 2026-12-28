@@ -6,8 +6,12 @@
 //! A definition holds the stage 1 [`Padstack`] unchanged, plus what a pad or via keeps outside
 //! it (size, drill, expansions) and, for a via, its type and start and end layers. Applying one
 //! writes its name into `Padstack::library`.
+//!
+//! The sizing expressions (REQ_LIB_035) are part of the definition: applying one replaces the
+//! pad's or via's expressions with the definition's, and recomputes their dimensions.
 
 use crate::ops::{self, Disposal};
+use crate::padstack_expr::{self, PadstackOwner};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -17,7 +21,7 @@ use ticad_model::footprint::Footprint;
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::pad::Pad;
 use ticad_model::padstack::{
-    BackDrillCut, BackDrillStop, Face, HoleSlot, LayerExtra, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, SideProtection, SlotShape,
+    BackDrillCut, BackDrillStop, Dependent, Face, HoleSlot, LayerExtra, LayerShape, Padstack, PadstackMode, PostMachining, PostMachiningMode, SideProtection, SlotShape,
 };
 use ticad_model::stack::{LayerStack, LayerUid, StackKind, ViaKind};
 use ticad_model::units::{fmt_mm, parse_mm, Nm, Point};
@@ -119,6 +123,37 @@ pub struct PadstackDef {
     pub thermal_bridge_width: Option<Nm>,
 }
 
+impl PadstackOwner for PadstackDef {
+    fn padstack(&self) -> &Padstack {
+        &self.padstack
+    }
+    fn padstack_mut(&mut self) -> &mut Padstack {
+        &mut self.padstack
+    }
+    fn base_size(&self) -> (Nm, Nm) {
+        self.size
+    }
+    fn hole(&self) -> Option<(Nm, Nm)> {
+        self.drill.as_ref().map(|d| d.size).filter(|s| s.0 > 0 && s.1 > 0)
+    }
+    fn single(&mut self, d: Dependent) -> Option<&mut Option<Nm>> {
+        if matches!(self.kind, PadstackKind::Via(_)) {
+            return None;
+        }
+        match d {
+            Dependent::Mask => Some(&mut self.mask_margin),
+            Dependent::Paste => Some(&mut self.paste_margin),
+            Dependent::ThermalGap => Some(&mut self.thermal_gap),
+            Dependent::AntiPad(_) | Dependent::LayerSize(_) => None,
+        }
+    }
+}
+
+/// [`padstack_expr::resolve`] for the padstack named `name` or what takes it.
+fn resized<T: PadstackOwner>(name: &str, owner: &T) -> R<T> {
+    padstack_expr::resolve(owner).or_else(|e| invalid(format!("padstack `{name}`: {e}")))
+}
+
 fn is_outer(l: LayerId) -> bool {
     l == LayerId::F_CU || l == LayerId::B_CU
 }
@@ -187,6 +222,12 @@ impl PadstackDef {
         let tolerance = self.drill.as_ref().and_then(|d| d.tolerance);
         self.drill = Some(DrillDef { tolerance, ..DrillDef::round(slot.width) });
         self.padstack.slot = Some(slot);
+    }
+
+    /// Recompute the definition's own dimensions from its expressions, after a change to it.
+    pub fn resolve_sizing(&mut self) -> R<()> {
+        *self = resized(&self.name, self)?;
+        Ok(())
     }
 
     /// Check the definition on its own. Whether a via's span exists is a matter of the board it
@@ -315,8 +356,16 @@ impl PadstackDef {
         Ok(p)
     }
 
-    /// Apply a via definition: size, drill, layers and padstack. The via stays where it is.
+    /// Apply a via definition: size, drill, layers and padstack. The via stays where it is, and
+    /// is unchanged on an error.
     pub fn apply_to_via(&self, via: &mut Via, board: &Board) -> R<()> {
+        let mut next = via.clone();
+        self.place_on_via(&mut next, board)?;
+        *via = resized(&self.name, &next)?;
+        Ok(())
+    }
+
+    fn place_on_via(&self, via: &mut Via, board: &Board) -> R<()> {
         self.validate()?;
         let PadstackKind::Via(v) = self.kind else { return invalid(format!("padstack `{}` is for pads, not vias", self.name)) };
         self.check_span(board)?;
@@ -333,8 +382,16 @@ impl PadstackDef {
 
     /// Apply a pad definition to a pad in the footprint's front-side view. The hole, when the pad
     /// has one, stays where it is. A change of pad type also sets the pad's layers, on the side
-    /// the pad is on; `stack` gives the copper layers and the back-drill stops.
+    /// the pad is on; `stack` gives the copper layers and the back-drill stops. The pad is
+    /// unchanged on an error.
     pub fn apply_to_pad(&self, pad: &mut Pad, stack: &LayerStack) -> R<()> {
+        let mut next = pad.clone();
+        self.place_on_pad(&mut next, stack)?;
+        *pad = resized(&self.name, &next)?;
+        Ok(())
+    }
+
+    fn place_on_pad(&self, pad: &mut Pad, stack: &LayerStack) -> R<()> {
         self.validate()?;
         let PadstackKind::Pad(kind) = self.kind else { return invalid(format!("padstack `{}` is for vias, not pads", self.name)) };
         let placed = self.placed(stack, &pad.padstack)?;
@@ -492,6 +549,9 @@ impl PadstackDef {
             v.extend(flags.into_iter().filter(|f| f.1).map(|f| atom(f.0)));
             items.push(node("protect", v));
         }
+        for (d, e) in &p.sizing {
+            items.push(node("sizing", vec![text(&d.key()), text(e)]));
+        }
         if let Some(s) = p.slot {
             items.push(node("slot", vec![atom(s.shape.name()), mm(s.length), mm(s.width), num(s.rotation)]));
         }
@@ -594,6 +654,10 @@ impl PadstackDef {
                         Face::Top => def.padstack.protection.top = Some(s),
                         Face::Bottom => def.padstack.protection.bottom = Some(s),
                     }
+                }
+                Some("sizing") => {
+                    let d = Dependent::from_key(a.word(0)?).ok_or_else(|| a.bad())?;
+                    def.padstack.sizing.insert(d, a.word(1)?.to_owned());
                 }
                 Some("slot") => {
                     let shape = SlotShape::from_name(a.word(0)?).ok_or_else(|| a.bad())?;
