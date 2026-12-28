@@ -538,5 +538,6 @@ lib.generate
 lib.generators
 report.run
 mech.release
+lib.compare
 help.tour
 help.tour_skip
