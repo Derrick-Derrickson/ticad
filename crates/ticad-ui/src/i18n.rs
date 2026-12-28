@@ -268,6 +268,31 @@ pub fn overlay_label(label: &str) -> String {
     command_lookup(&key, label)
 }
 
+/// Translate the text a tool draws on the canvas, line by line: the uncoupled-length readout of a
+/// differential pair leg has words in it; other lines (offsets, measurements) pass unchanged.
+pub fn overlay_text(text: &str) -> String {
+    text.split('\n').map(overlay_text_line).collect::<Vec<_>>().join("\n")
+}
+
+fn overlay_text_line(line: &str) -> String {
+    let Some((lengths, max)) = line.strip_prefix("Uncoupled ").and_then(|rest| rest.rsplit_once(" · ")) else {
+        return line.to_owned();
+    };
+    match max.strip_prefix("max ") {
+        Some(max) => crate::tr!(
+            "overlay-uncoupled-max",
+            context: "Readout while routing one leg of a differential pair: uncoupled lengths and the rule maximum",
+            lengths = lengths,
+            max = max
+        ),
+        None => crate::tr!(
+            "overlay-uncoupled",
+            context: "Readout while routing one leg of a differential pair: uncoupled lengths, no rule maximum",
+            lengths = lengths
+        ),
+    }
+}
+
 /// Translate a preferences page/section name.
 pub fn setting_page(page: &str) -> String {
     let key = format!("prefs-page-{}", slug(page));

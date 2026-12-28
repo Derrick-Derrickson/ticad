@@ -120,6 +120,7 @@ route.next_mode
 route.optimise
 route.options
 route.pair
+route.pair_set
 route.pick
 route.shove
 route.teardrops_add
@@ -535,4 +536,16 @@ calc.cable_size
 calc.galvanic
 lib.generate
 lib.generators
+report.run
+mech.release
+lib.compare
+help.contents
+help.open
+markup.arrow
+markup.line
+markup.rect
+markup.circle
+markup.polygon
+markup.text
+markup.toggle
 place.footprint
