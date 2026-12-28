@@ -582,6 +582,12 @@ impl ShellState {
         self.messages.notify(msg)
     }
 
+    /// Wake callback for a worker whose result replaces what is on show: it asks for a frame
+    /// when the result is ready (UIG-108).
+    pub(crate) fn async_wake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.async_wake)
+    }
+
     /// The background job scheduler used by the attached engine.
     pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
         self.handle.jobs()
@@ -5875,6 +5881,17 @@ impl HeadlessShell {
             || workspace
                 .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
+            || self.is_table_filter_pending()
+    }
+
+    /// `true` while the Search panel's table or filter is still being computed off the UI thread,
+    /// so the panel still shows the previous rows (UIG-108).
+    pub fn is_table_filter_pending(&self) -> bool {
+        use crate::panels::search;
+        self.shell
+            .workspace
+            .panel::<search::SearchPanel>(search::PANEL_ID)
+            .is_some_and(search::SearchPanel::is_pending)
     }
 
     /// `true` while the scene or an overlay is still being built off the UI thread, so the
