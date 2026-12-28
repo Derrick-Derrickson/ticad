@@ -67,6 +67,8 @@ pub struct Route {
     shove_cache: ShoveCache,
     pub opts: RouteOptions,
     pub settings: RouteSettings,
+    /// Set on a route of one leg of a differential pair alone (see [`crate::pair_leg`]).
+    pub(crate) leg: Option<crate::pair_leg::Leg>,
     snapshot: Option<Arc<Snapshot>>,
     pub(crate) edges: Vec<Prim>,
     pub(crate) bodies: Vec<Body>,
@@ -142,6 +144,7 @@ impl std::fmt::Display for RouteError {
 impl std::error::Error for RouteError {}
 
 /// Where to start a route.
+#[derive(Clone, Copy, Debug)]
 pub enum Start<'a> {
     Pad(&'a str),
     Point { at: Point, layer: LayerId, net: Option<&'a str> },
@@ -387,6 +390,7 @@ impl Route {
             shove_cache: ShoveCache::default(),
             opts: RouteOptions::default(),
             settings,
+            leg: None,
             snapshot: None,
             edges: ticad_drc::edge_prims(b),
             bodies: board_bodies(b),
@@ -445,7 +449,7 @@ impl Route {
         self.diff_pair_gap = resolved.diff_pair_gap;
         self.diff_pair_via_gap = resolved.diff_pair_via_gap;
         if matches!(self.settings.width_choice, WidthChoice::Rule) {
-            self.width = resolved.track_width;
+            self.width = self.leg_width(b).unwrap_or(resolved.track_width);
         }
         if matches!(self.settings.via_choice, ViaChoice::Rule) {
             self.via_size = resolved.via_size;
@@ -467,7 +471,7 @@ impl Route {
     pub fn use_rule_width(&mut self, b: &Board) -> Nm {
         let resolved = self.resolved_sizes(b);
         self.settings.width_choice = WidthChoice::Rule;
-        self.width = resolved.track_width;
+        self.width = self.leg_width(b).unwrap_or(resolved.track_width);
         self.bump_rev();
         self.width
     }
@@ -1062,11 +1066,13 @@ impl Route {
         hug_settings.posture = self.effective_posture();
         let pending = crate::walk::Pending::from_route(self);
         if use_snapshot
+            && self.leg.is_none()
             && let Some(snap) = &self.snapshot
         {
             crate::hug::around_or_push(snap, &pending, self.head, to, &hug_settings)
         } else {
-            crate::hug::around_or_push_board(b, idx, &pending, self.head, to, &hug_settings)
+            // Holding the partner only locks it: the copper index of `b` still fits.
+            crate::hug::around_or_push_board(&self.held_board(b), idx, &pending, self.head, to, &hug_settings)
         }
     }
 
@@ -1331,7 +1337,7 @@ impl Route {
                                     locked: false,
                                     uuid: String::new(),
                                 };
-                                match crate::shove::push_with_options(cb, &sim_tracks, &self.vias, &tr, shove_opts) {
+                                match self.push_aside(cb, &sim_tracks, &self.vias, &tr, shove_opts) {
                                     Ok(pushed) => {
                                         if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
                                             Self::update_shove_board(&mut sim_board, b, &pushed);
@@ -1555,7 +1561,7 @@ impl Route {
                                     locked: false,
                                     uuid: new_uuid(),
                                 };
-                                match crate::shove::push_with_options(cb, &self.tracks, &self.vias, &seg, shove_opts) {
+                                match self.push_aside(cb, &self.tracks, &self.vias, &seg, shove_opts) {
                                     Ok(pushed) => {
                                         if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
                                             Self::update_shove_board(&mut work_board, b, &pushed);
@@ -1874,7 +1880,7 @@ impl Route {
                         locked: false,
                         uuid: new_uuid(),
                     };
-                    match crate::shove::push_with_options(b, &self.tracks, &self.vias, &seg, self.shove_options()) {
+                    match self.push_aside(b, &self.tracks, &self.vias, &seg, self.shove_options()) {
                         Ok(pushed) => {
                             let reached = if !pushed.removed.is_empty() || !pushed.removed_vias.is_empty() {
                                 let mut eb = b.clone();
@@ -2277,6 +2283,13 @@ impl Route {
         if self.step_shoves.len() != prev_shoves {
             self.shove_cache.invalidate();
         }
+        // The pair width of a single leg is per layer, which the undone steps may have changed.
+        if k > 0
+            && self.leg.is_some()
+            && let Some(snap) = self.snapshot.clone()
+        {
+            self.refresh_sizes(&snap.board);
+        }
         k
     }
 
@@ -2556,6 +2569,7 @@ impl Route {
                 })
                 .collect(),
             settings: RouteSettingsState::from_settings(&self.settings, &self.opts),
+            single_leg: self.is_single_leg(),
         }
     }
 
@@ -2623,6 +2637,9 @@ impl Route {
             }
         };
 
+        if state.single_leg {
+            route.hold_partner(&snap.board);
+        }
         route.layer = layer;
         route.head = Point::new(state.head[0], state.head[1]);
         route.width = state.width;

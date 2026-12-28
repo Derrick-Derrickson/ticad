@@ -1276,6 +1276,8 @@ impl ShellState {
                     self.refresh_unsaved();
                 }
             }
+            // A missing page or missing documentation must be seen with the console closed.
+            "help.open" | "help.contents" => self.status.set_transient(reply.text.clone()),
             _ => {
                 if !reply.is_error {
                     self.refresh_unsaved();
@@ -1471,6 +1473,7 @@ impl ShellState {
         self.status.set_transient(summary.clone());
         self.log.push(summary);
         self.pick_menu.close();
+        crate::panels::violations_actions::open_library_differences(self, key.check, &key.item_uuids);
     }
 
     /// Activate an interactive canvas tool (any id in [`crate::menus::INTERACTIVE_TOOL_IDS`]) via `EditorState::activate_tool`.
@@ -1533,7 +1536,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));

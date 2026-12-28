@@ -538,6 +538,9 @@ lib.generate
 lib.generators
 report.run
 mech.release
+lib.compare
+help.contents
+help.open
 panel.add_instance
 panel.array
 panel.new
