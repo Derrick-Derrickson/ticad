@@ -40,6 +40,7 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
+    Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
