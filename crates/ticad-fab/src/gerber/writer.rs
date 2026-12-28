@@ -874,6 +874,9 @@ pub(crate) fn layers_gerber_with_settings(
     conn: Option<&ticad_conn::Connectivity>,
     settings: &GerberSettings,
 ) -> Result<String, String> {
+    // Review markup is not manufacturing data: no file plots it, even when asked (REQ_RUL_202).
+    let layers: Vec<LayerId> = layers.iter().copied().filter(|&l| !b.is_review_markup(l)).collect();
+    let layers = layers.as_slice();
     let fmt = GerberFormat::from_settings(settings)?;
     let stack = b.copper_stack();
     let layer_fn = |l: LayerId| -> String {
@@ -1246,6 +1249,7 @@ mod grow_tests {
             test_point: None,
             library: String::new(),
             slot: None,
+            sizing: Default::default(),
         };
         let front = grow_pad(&pad, copper_of(LayerId::F_MASK), 0);
         assert_eq!((front.shape.clone(), front.size), (PadShape::Circle, (2 * MM, 2 * MM)));

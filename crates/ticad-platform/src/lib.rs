@@ -88,6 +88,32 @@ pub fn system_data_dirs() -> Vec<PathBuf> {
     }
 }
 
+/// Asks the desktop to open a local file with the application the user chose for its type. The
+/// path must be absolute, so the opener cannot take it for an option or a URL.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    let mut child = open_command(path)?.spawn()?;
+    // Collect the opener when it exits, without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command> {
+    if !path.is_absolute() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not absolute"));
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = std::process::Command::new(program);
+    // Rebuilt from its parts for native separators: `explorer` does not accept `/`.
+    command.arg(path.components().collect::<PathBuf>()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    Ok(command)
+}
+
 /// Directories searched for system fonts, existing ones only.
 pub fn system_font_dirs() -> Vec<PathBuf> {
     let mut c: Vec<PathBuf> = Vec::new();
@@ -396,6 +422,70 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
     }
 }
 
+/// Opens `url` in the user's desktop browser and returns without waiting for it.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    let mut child = cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    // Reaped off the calling thread, so no zombie is left behind.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The operating system's product name and kernel release, `unknown` where not readable.
+pub struct OsInfo {
+    pub name: String,
+    pub kernel: String,
+}
+
+fn output_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// The operating system ticad runs on.
+pub fn os_info() -> OsInfo {
+    let (name, kernel) = if cfg!(windows) {
+        (Some("Windows".to_string()), output_line("cmd", &["/C", "ver"]))
+    } else if cfg!(target_os = "macos") {
+        (output_line("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")), output_line("uname", &["-r"]))
+    } else {
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string());
+        (name, std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string()))
+    };
+    let unknown = || "unknown".to_string();
+    OsInfo { name: name.unwrap_or_else(unknown), kernel: kernel.unwrap_or_else(unknown) }
+}
+
+/// The names of this user and this host, so that text leaving the machine can be cleared of them.
+pub fn private_names() -> Vec<String> {
+    let mut names: Vec<String> = ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"].iter().filter_map(|v| std::env::var(v).ok()).collect();
+    names.extend(home().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())));
+    // macOS has no `/proc` and does not export `HOSTNAME`, so ask `hostname` there.
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).or_else(|| output_line("hostname", &[]));
+    if let Some(host) = host {
+        // Also the short form of `name.domain`.
+        names.extend(host.split_once('.').map(|(short, _)| short.to_string()));
+        names.push(host);
+    }
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Makes `link` a symbolic link to the directory `target`, for tests of what follows links.
 /// Returns `Ok(false)` where that needs a privilege (Windows), so the caller can skip the check.
 pub fn symlink_dir(target: &std::path::Path, link: &std::path::Path) -> std::io::Result<bool> {
@@ -479,6 +569,15 @@ fn format_utc_fallback(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_command_takes_only_absolute_paths() {
+        let file = std::env::temp_dir().join("page one.html");
+        let command = open_command(&file).expect("absolute path");
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
+        assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
+        assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
 
     #[test]
     fn cpu_max_parsing() {

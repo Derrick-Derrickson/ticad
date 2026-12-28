@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -65,6 +65,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
+    ("lib.generate", "writes a generated footprint into a library: it is not part of the board or its history"),
     ("padstack.new", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.delete", "edits padstack library files: they are not part of the board or its history"),
@@ -97,6 +98,7 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("region.bend_line", "names the region flex_tail, which neither board has"),
     ("route.commit", "needs a route with segments, or an active route"),
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.pair_set", "needs an active pair route, which the sweep does not start (route.pair is not swept)"),
     ("route.pick", "needs a route with variants"),
     ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),
@@ -241,6 +243,7 @@ const CASES: &[Case] = &[
     Case { id: "reuse.replicate_placement", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: "reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
     Case { id: "reuse.replicate_routing", setup: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: "reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}", setup_may_refuse: true },
     Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
+    Case { id: "mech.release", setup: &["object.set {R0} Mechanical_Owner=true"], line: "mech.release {R0}", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
