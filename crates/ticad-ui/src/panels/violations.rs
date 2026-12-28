@@ -22,8 +22,8 @@ use ticad_model::units::Nm;
 use crate::app::{Shell, ShellState};
 use crate::icons::{IconCache, IconSize};
 use crate::panels::violations_actions::{
-    draw_context_menu, draw_nav_buttons, sync_violation_nav_bridge, ViolationContextMenu,
-    ViolationNavCacheKey,
+    draw_context_menu, draw_nav_buttons, open_library_differences, sync_violation_nav_bridge,
+    ViolationContextMenu, ViolationNavCacheKey,
 };
 use crate::panels::{DefaultPlacement, DockEdge, Panel};
 use crate::tokens::Tokens;
@@ -471,6 +471,10 @@ impl Panel for ViolationsPanel {
             let mut sel = HashSet::new();
             sel.insert(activated);
             self.apply_selection_to_shell(state, &snapshot, sel);
+        }
+
+        if let Some(row) = output.activated_row.and_then(|id| self.rows.get(id as usize)) {
+            open_library_differences(state, &row.kind, &row.object_uuids);
         }
 
         if let Some((row_id, pos)) = output.context_menu_row
