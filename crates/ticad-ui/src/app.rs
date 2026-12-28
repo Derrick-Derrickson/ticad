@@ -1477,6 +1477,7 @@ impl ShellState {
         self.status.set_transient(summary.clone());
         self.log.push(summary);
         self.pick_menu.close();
+        crate::panels::violations_actions::open_library_differences(self, key.check, &key.item_uuids);
     }
 
     /// Activate an interactive canvas tool (any id in [`crate::menus::INTERACTIVE_TOOL_IDS`]) via `EditorState::activate_tool`.
