@@ -6,6 +6,7 @@ pub mod history;
 pub mod jobs;
 pub mod latency;
 pub mod lock;
+pub mod mech_owner;
 pub mod netfile;
 pub mod ops;
 pub mod ops_codec;

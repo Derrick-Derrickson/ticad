@@ -537,6 +537,7 @@ calc.galvanic
 lib.generate
 lib.generators
 report.run
+mech.release
 panel.add_instance
 panel.array
 panel.new
