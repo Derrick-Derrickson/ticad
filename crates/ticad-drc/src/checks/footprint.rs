@@ -62,7 +62,7 @@ pub fn register(reg: &mut Registry) {
     reg.register(FootprintTypeMismatchCheck);
 }
 
-fn is_net_tie_pair(fp: &Footprint, a: &str, b: &str) -> bool {
+pub(crate) fn is_net_tie_pair(fp: &Footprint, a: &str, b: &str) -> bool {
     fp.net_tie_groups
         .iter()
         .any(|g| g.iter().any(|n| n == a) && g.iter().any(|n| n == b))
@@ -81,7 +81,7 @@ fn same_logical_pad(b: &Board, p1: &Pad, p2: &Pad) -> bool {
         || (n1.starts_with("unconnected-(") && n2.starts_with("unconnected-("))
 }
 
-fn first_overlapping_copper_layer(b: &Board, p1: &Pad, p2: &Pad) -> Option<LayerId> {
+pub(crate) fn first_overlapping_copper_layer(b: &Board, p1: &Pad, p2: &Pad) -> Option<LayerId> {
     for l in b.copper_layers().iter() {
         if !(p1.layers.contains(l) && p2.layers.contains(l)) {
             continue;
@@ -171,7 +171,7 @@ fn skips_mount_type(p: &Pad) -> bool {
 /// - Any remaining `ThruHole` pad expects `MountType::ThroughHole` (including mixed SMD + through-hole).
 /// - Otherwise, at least one remaining copper `Smd` pad expects `MountType::Smd`.
 /// - Footprints with `MountType::Other` (unspecified) are not flagged.
-fn expected_mount_type(b: &Board, fp: &Footprint) -> Option<MountType> {
+pub(crate) fn expected_mount_type(b: &Board, fp: &Footprint) -> Option<MountType> {
     let has_pth = fp
         .pads
         .iter()

@@ -538,5 +538,8 @@ lib.generate
 lib.generators
 report.run
 mech.release
+lib.compare
+help.contents
+help.open
 project.files
 project.open_file
