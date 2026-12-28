@@ -829,6 +829,7 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("markup.toggle", Params::new()),
         ("calc.delay_wavelength", Params::new().text("er", "4.5").text("length", "100mm")),
         ("calc.attenuator", Params::new().text("attenuation", "10")),
         ("calc.regulator", Params::new().text("vref", "0.8").text("vout", "3.3")),

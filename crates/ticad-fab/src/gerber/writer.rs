@@ -874,6 +874,9 @@ pub(crate) fn layers_gerber_with_settings(
     conn: Option<&ticad_conn::Connectivity>,
     settings: &GerberSettings,
 ) -> Result<String, String> {
+    // Review markup is not manufacturing data: no file plots it, even when asked (REQ_RUL_202).
+    let layers: Vec<LayerId> = layers.iter().copied().filter(|&l| !b.is_review_markup(l)).collect();
+    let layers = layers.as_slice();
     let fmt = GerberFormat::from_settings(settings)?;
     let stack = b.copper_stack();
     let layer_fn = |l: LayerId| -> String {
