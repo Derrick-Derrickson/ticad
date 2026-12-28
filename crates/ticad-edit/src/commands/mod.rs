@@ -97,6 +97,7 @@ pub mod shape;
 pub mod silk;
 pub mod sim;
 pub mod stack;
+pub mod stack_impedance;
 pub mod stack_symmetry;
 pub mod stack_template;
 pub mod stack_thickness;
@@ -289,6 +290,7 @@ pub(crate) fn build_registry_with_macro(
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
     stack_template::register(&mut reg).expect("stack template command family");
     stack_thickness::register(&mut reg).expect("stack thickness command family");
+    stack_impedance::register(&mut reg).expect("stack impedance command family");
     layers::register(&mut reg).expect("layer and origin command family");
     layer_content::register(&mut reg).expect("layer content command family");
     calc::register(&mut reg).expect("calculator command family");
