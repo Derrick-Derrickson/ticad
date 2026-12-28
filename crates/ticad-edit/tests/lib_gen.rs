@@ -2,8 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use ticad_edit::commands::registry;
 use ticad_edit::Registry;
+use ticad_edit::commands::registry;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_lib::r#gen::{self, Generator, PadStyle, Param, ParamKind, ParamValue, Schema};
@@ -73,13 +73,29 @@ fn params(pairs: &[(&str, &str)]) -> Params {
 #[test]
 fn lib_generators_lists_each_schema() {
     let mut e = Engine::new();
-    let none = registry().invoke(&mut e, "lib.generators", Params::new());
-    assert!(!none.is_error && none.text == "no footprint generators", "{}", none.text);
+    let built_in = registry().invoke(&mut e, "lib.generators", Params::new());
+    assert!(!built_in.is_error && !built_in.text.contains("row: "), "{}", built_in.text);
+    for line in ["chip: Chip resistor", "qfn: QFN", "  pitch (length, default 0.5mm): Pin pitch."] {
+        assert!(built_in.text.lines().any(|l| l.starts_with(line)), "{line}: {}", built_in.text);
+    }
     let r = row_registry().invoke(&mut e, "lib.generators", Params::new());
-    assert_eq!(
-        r.text,
-        "row: A row of pads\n  pins (int, default 2): Pad count.\n  pitch (length, default 2mm)\n  points (list of points, optional)"
-    );
+    let row = "\nrow: A row of pads\n  pins (int, default 2): Pad count.\n  pitch (length, default 2mm)\n  points (list of points, optional)\n";
+    assert!(r.text.contains(row), "{}", r.text);
+}
+
+#[test]
+fn lib_generate_runs_a_built_in_generator() {
+    let (dir, mut e) = project("builtin");
+    let reg = registry();
+    let p = params(&[
+        ("id", "qfn"),
+        ("params", "pins=16 body_x_min=2.9mm body_x_max=3.1 ep_x=1.7 via_rows=2 via_columns=2"),
+        ("to", "Mine"),
+    ]);
+    let r = reg.invoke(&mut e, "lib.generate", p);
+    // 16 pins, the exposed pad, 4 paste windows and 4 vias.
+    assert_eq!(r.text, "generated footprint Mine:QFN50P300X300X80-17N (25 pads)");
+    assert!(dir.0.join("Mine.pretty/QFN50P300X300X80-17N.kicad_mod").is_file());
 }
 
 #[test]
@@ -123,7 +139,7 @@ fn lib_generate_command_writes_the_named_library() {
     assert_eq!(count(), files);
 
     for (p, why) in [
-        (params(&[("id", "nope")]), "unknown generator 'nope' (known: row)"),
+        (params(&[("id", "nope")]), "unknown generator 'nope' (known: chip, dfn, qfn, qfp, row, "),
         (params(&[("id", "row"), ("params", "pin=3")]), "unknown parameter 'pin'"),
         (params(&[("id", "row"), ("params", "pins=many")]), "expects int"),
         (params(&[("id", "row"), ("params", "pins=2 3")]), "'3' is not name=value"),

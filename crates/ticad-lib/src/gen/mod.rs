@@ -8,6 +8,7 @@
 //! same file.
 
 pub mod ipc7351;
+mod smd;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -255,7 +256,9 @@ impl GeneratorRegistry {
 
     /// The registry of the built-in generators; the package families register here.
     pub fn builtin() -> GeneratorRegistry {
-        GeneratorRegistry::new()
+        let mut registry = GeneratorRegistry::new();
+        smd::register(&mut registry).expect("the built-in generators have distinct IDs and parameters");
+        registry
     }
 
     /// Add a generator; a taken ID or an unusable parameter name is refused.
