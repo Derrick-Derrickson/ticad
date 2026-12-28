@@ -416,6 +416,15 @@ fn commands_query_make_no_commit() {
                 .text("reference", "longest")
                 .text("tolerance", "0.5"),
         ),
+        // Read by stack.impedance_list and stack.impedance_solve.
+        (
+            "stack.impedance_add",
+            Params::new()
+                .text("name", "SE50")
+                .text("target", "50")
+                .text("layers", "F.Cu")
+                .text("structure", "microstrip"),
+        ),
     ];
     for (id, p) in setup {
         let reply = r.invoke(&mut e, id, p);
@@ -560,6 +569,8 @@ fn commands_query_make_no_commit() {
         ("view.rulers", Params::new().text("state", "on")),
         ("view.sheet", Params::new().text("state", "on")),
         ("view.grid", Params::new().text("state", "on")),
+        ("view.density_map", Params::new().text("mode", "placement")),
+        ("place.density_map", Params::new().text("mode", "congestion")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
@@ -705,6 +716,8 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &stack_template_str),
         ),
         ("stack.thickness", Params::new()),
+        ("stack.impedance_list", Params::new()),
+        ("stack.impedance_solve", Params::new().text("name", "SE50")),
         ("drc.online_mode", Params::new().text("mode", "block")),
         ("drc.under_cursor", Params::new()),
         ("drc.next", Params::new()),

@@ -10,6 +10,7 @@
 //! [`ticad_signal::pair_profile`], the profile the pair checks read, of the board as it would be
 //! with the pending copper.
 
+use crate::locked::is_protected;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -50,8 +51,8 @@ impl Leg {
 /// `b` with the copper of `net` locked, so that the router leaves it where it is.
 fn locked(b: &Board, net: NetId) -> Board {
     let mut out = b.clone();
-    let tracks: Vec<usize> = b.tracks.iter().enumerate().filter(|(_, t)| t.net == net && !t.locked).map(|(i, _)| i).collect();
-    let vias: Vec<usize> = b.vias.iter().enumerate().filter(|(_, v)| v.net == net && !v.locked).map(|(i, _)| i).collect();
+    let tracks: Vec<usize> = b.tracks.iter().enumerate().filter(|(_, t)| t.net == net && !is_protected(b, *t)).map(|(i, _)| i).collect();
+    let vias: Vec<usize> = b.vias.iter().enumerate().filter(|(_, v)| v.net == net && !is_protected(b, *v)).map(|(i, _)| i).collect();
     for i in tracks {
         out.tracks[i].locked = true;
     }
