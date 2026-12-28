@@ -4276,6 +4276,7 @@ dependencies = [
  "ticad-project",
  "ticad-render",
  "ticad-rules",
+ "ticad-signal",
  "ticad-testkit",
  "ticad-ui",
  "ticad-zone",

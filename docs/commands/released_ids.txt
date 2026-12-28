@@ -548,6 +548,8 @@ markup.circle
 markup.polygon
 markup.text
 markup.toggle
+help.report_bug
+help.version_info
 # Usage data (T5.011).
 usage.show
 usage.reset_id
