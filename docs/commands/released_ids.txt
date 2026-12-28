@@ -536,5 +536,6 @@ calc.cable_size
 calc.galvanic
 lib.generate
 lib.generators
+report.run
 help.contents
 help.open
