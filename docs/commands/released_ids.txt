@@ -550,5 +550,8 @@ markup.text
 markup.toggle
 help.report_bug
 help.version_info
+panel.add_instance
+panel.array
+panel.new
 project.new
 project.templates
