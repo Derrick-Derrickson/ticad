@@ -553,3 +553,5 @@ stack.impedance_edit
 stack.impedance_remove
 stack.impedance_list
 stack.impedance_solve
+help.report_bug
+help.version_info
