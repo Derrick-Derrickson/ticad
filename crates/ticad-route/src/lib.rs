@@ -34,6 +34,7 @@ pub mod net_tie;
 pub mod optimise;
 pub mod pad_entry;
 pub mod pair;
+pub mod pair_drag;
 pub mod pair_leg;
 pub mod pair_override;
 pub mod posture;
@@ -54,6 +55,7 @@ pub use bus::{route_bus, BusConnection, BusParams, BusResult, BusRoute, BusWaypo
 pub use microvia::{chain_members, microvia_chain, remove_chain_ops, MicroviaChain, MicroviaStyle};
 pub use multi::{drag_set, MultiRoute};
 pub use pair::{pad_spec, pair_dims, PairDims, PairRoute};
+pub use pair_drag::{drag_pair, drag_pair_with_cancel, partner_of};
 pub use pair_leg::{dragged_leg, hold_partner, LegReadout};
 pub use pair_override::{pair_limits, DimRange, PairLimits, PairOverride};
 pub use posture::infer_posture;
