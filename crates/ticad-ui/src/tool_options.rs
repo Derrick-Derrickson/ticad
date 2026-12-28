@@ -9,7 +9,7 @@ use std::sync::Arc;
 use egui::{Rect, RichText, Ui};
 use ticad_core::Snapshot;
 use ticad_edit::params::{ParamSpec, ParamType, bind};
-use ticad_edit::tool::Input;
+use ticad_edit::tool::{Input, OptionRange};
 use ticad_edit::units::DisplayUnits;
 use ticad_engine::command::{Params, Value};
 use ticad_model::numeric::{LengthUnit, UDEG_PER_DEG};
@@ -18,7 +18,7 @@ use crate::app::ShellState;
 use crate::tokens::Tokens;
 use crate::tr;
 use crate::widgets::FormField;
-use crate::widgets::fields::{FieldKind, FieldState, FieldValue, render_field};
+use crate::widgets::fields::{FieldKind, FieldState, FieldValue, format_length_field, render_field};
 
 /// Per-frame state for the active tool's option controls in the tool options bar.
 #[derive(Clone, Debug, Default)]
@@ -27,6 +27,7 @@ pub struct ToolOptionsState {
     fields: BTreeMap<String, FieldState>,
     values: BTreeMap<String, Value>,
     last_defaults: BTreeMap<String, Option<Value>>,
+    ranges: Vec<OptionRange>,
 }
 
 impl ToolOptionsState {
@@ -59,8 +60,31 @@ impl ToolOptionsState {
         self.fields.get(name).and_then(FieldState::rect)
     }
 
+    /// Why the field `name` shows no valid value, if it does not.
+    pub fn field_error(&self, name: &str) -> Option<&str> {
+        self.fields.get(name).and_then(FieldState::error)
+    }
+
+    /// The label of an option, with its range when it has one.
+    fn title(&self, tool_id: &str, name: &str, unit: LengthUnit) -> String {
+        let title = option_label(tool_id, name);
+        match self.ranges.iter().find(|r| r.name == name) {
+            Some(r) => tr!(
+                "tool-opt-with-range",
+                label = title.as_str(),
+                range = range_text(r, unit).as_str()
+            ),
+            None => title,
+        }
+    }
+
     /// Sync cached defaults for all `specs` so overflowed options retain valid values.
     fn sync_defaults(&mut self, specs: &[ParamSpec]) {
+        // An option that has gone takes its draft and error with it.
+        let listed = |name: &String| specs.iter().any(|s| &s.name == name);
+        self.fields.retain(|name, _| listed(name));
+        self.values.retain(|name, _| listed(name));
+        self.last_defaults.retain(|name, _| listed(name));
         for spec in specs {
             let default_changed = self.last_defaults.get(&spec.name) != Some(&spec.default);
             if default_changed {
@@ -90,8 +114,12 @@ impl ToolOptionsState {
         display_units: &DisplayUnits,
     ) -> Option<(String, Value)> {
         let current = self.values.get(&spec.name).or(spec.default.as_ref());
+        let current_length = match current {
+            Some(Value::Length(nm)) => Some(*nm),
+            _ => None,
+        };
         let (kind, value) = field_from_spec(spec, current, unit, snapshot);
-        let title = option_label(tool_id, &spec.name);
+        let title = self.title(tool_id, &spec.name, unit);
 
         let label_resp = ui.label(
             RichText::new(&title)
@@ -128,6 +156,25 @@ impl ToolOptionsState {
                 display_units,
             ) && let Some(val) = bound.0.get(&spec.name).cloned()
             {
+                // UIG-098: a value outside the range stays in the field with the reason, and
+                // nothing is sent.
+                if let (Value::Length(nm), Some(range)) =
+                    (&val, self.ranges.iter().find(|r| r.name == spec.name))
+                    && (*nm < range.min || range.max.is_some_and(|max| *nm > max))
+                    && let Some(field) = self.fields.get_mut(&spec.name)
+                {
+                    let valid = match current_length {
+                        Some(valid) => format_length_field(valid, unit),
+                        None => String::new(),
+                    };
+                    let why = tr!(
+                        "tool-opt-out-of-range",
+                        range = range_text(range, unit).as_str()
+                    );
+                    field.reject(valid, why);
+                    ui.ctx().request_repaint();
+                    return None;
+                }
                 self.values.insert(spec.name.clone(), val.clone());
                 return Some((spec.name.clone(), val));
             }
@@ -163,7 +210,7 @@ impl ToolOptionsState {
                 .map(|spec| {
                     let current = self.values.get(&spec.name).or(spec.default.as_ref());
                     let (kind, _) = field_from_spec(spec, current, unit, snapshot);
-                    let title = option_label(tool_id, &spec.name);
+                    let title = self.title(tool_id, &spec.name, unit);
                     let label_w = ui.fonts_mut(|f| {
                         f.layout_no_wrap(title, tokens.text_body.clone(), tokens.fg_text)
                             .size()
@@ -294,6 +341,8 @@ pub fn show(ui: &mut Ui, state: &mut ShellState) {
     };
     let tool_id = tool.id().to_owned();
     let schema = tool.options();
+    let ranges = tool.option_ranges();
+    state.tool_options.ranges = ranges;
     if schema.is_empty() {
         state.tool_options.sync_tool(&tool_id);
         return;
@@ -341,6 +390,7 @@ fn option_label(tool_id: &str, name: &str) -> String {
     match (tool_id, name) {
         ("route", "width") => tr!("tool-opt-route-width", context: "Tool option: Track width"),
         ("route", "pair") => tr!("tool-opt-route-pair", context: "Tool option: route a differential pair"),
+        ("route", "single_leg") => tr!("tool-opt-route-single-leg", context: "Tool option: route one leg of a differential pair alone"),
         (_, "width") => tr!("tool-opt-width", context: "Tool option: Width"),
         ("wire_bond", "diameter") => {
             tr!("tool-opt-bond-diameter", context: "Tool option: bond wire diameter")
@@ -350,6 +400,11 @@ fn option_label(tool_id: &str, name: &str) -> String {
         }
         ("wire_bond", "loop") => {
             tr!("tool-opt-bond-loop", context: "Tool option: bond wire loop profile")
+        }
+        (_, "pair_width") => tr!("tool-opt-pair-width", context: "Tool option: pair track width"),
+        (_, "pair_gap") => tr!("tool-opt-pair-gap", context: "Tool option: pair gap"),
+        (_, "pair_via_gap") => {
+            tr!("tool-opt-pair-via-gap", context: "Tool option: gap between the vias of a pair")
         }
         (_, "via_size") => tr!("tool-opt-via-size", context: "Tool option: Via size"),
         (_, "layer_pair") => tr!("tool-opt-layer-pair", context: "Tool option: Layer pair"),
@@ -373,6 +428,19 @@ fn option_label(tool_id: &str, name: &str) -> String {
         (_, "layers") => tr!("tool-opt-layers", context: "Tool option: Layers"),
         (_, "settings") => tr!("tool-opt-settings", context: "Tool option: Settings"),
         _ => title_case_key(name),
+    }
+}
+
+/// A range as the options bar states it, in the display unit.
+fn range_text(range: &OptionRange, unit: LengthUnit) -> String {
+    let min = format_length_field(range.min, unit);
+    match range.max {
+        Some(max) => tr!(
+            "tool-opt-range",
+            min = min.as_str(),
+            max = format_length_field(max, unit).as_str()
+        ),
+        None => tr!("tool-opt-range-min", min = min.as_str()),
     }
 }
 

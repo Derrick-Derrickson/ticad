@@ -398,6 +398,7 @@ impl ViaStructure {
                     footprints: flag("footprints"),
                     keep_in: None,
                     height: None,
+                    stencil: None,
                 };
                 voids.push(VoidTemplate {
                     outline,

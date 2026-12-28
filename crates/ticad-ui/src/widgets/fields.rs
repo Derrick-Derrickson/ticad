@@ -127,6 +127,13 @@ impl FieldState {
         }
     }
 
+    /// Keep the committed draft on show as invalid, saying why: Escape goes back to `valid`.
+    pub(crate) fn reject(&mut self, valid: String, why: String) {
+        self.last_committed = valid;
+        self.dirty = true;
+        self.error = Some(why);
+    }
+
     fn revert(&mut self) {
         self.draft = self.last_committed.clone();
         self.draft2 = self.last_committed2.clone();

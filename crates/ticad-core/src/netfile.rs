@@ -66,6 +66,18 @@ pub fn with_auto_refill(mut doc: Value, auto_refill: bool) -> Result<Value, Stri
     Ok(doc)
 }
 
+/// `doc` with `board.design_settings.teardrop_auto_update` (REQ_RTE_100) set to false when `off`.
+/// Updating is the default, so otherwise the key is removed; every other key is kept.
+pub fn with_teardrop_update_off(mut doc: Value, off: bool) -> Result<Value, String> {
+    let ds = design_settings_mut(&mut doc)?;
+    if off {
+        ds.insert("teardrop_auto_update".into(), json!(false));
+    } else {
+        ds.remove("teardrop_auto_update");
+    }
+    Ok(doc)
+}
+
 /// `doc` with `board.design_settings.rule_severities` (REQ_RUL_014) set to `severities`.
 /// An empty map removes the key; every other key is kept.
 pub fn with_rule_severities(mut doc: Value, severities: &BTreeMap<String, String>) -> Result<Value, String> {

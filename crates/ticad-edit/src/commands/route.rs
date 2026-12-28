@@ -64,11 +64,16 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("layer").doc("Starting copper layer (default: the pad's first copper layer, else F.Cu)."),
                 len("width").doc("Track width in mm (default: the netclass width)."),
                 text("net").doc("Net name when starting from a bare point with no copper."),
+                ParamSpec::optional_keep("single", ParamType::Bool)
+                    .doc("Route one leg of a differential pair alone, at the pair's width, without moving the other leg."),
             ],
             "Route/Begin",
             "route.begin U1.5 layer=F.Cu width=0.25",
         ),
-        Box::new(|e, p| rp(e.route_begin(p.str("from").unwrap(), opt(p, "layer"), p.length("width").map(to_mm), opt(p, "net")))),
+        Box::new(|e, p| {
+            let single = p.bool("single").unwrap_or(false);
+            rp(e.route_begin_on(p.str("from").unwrap(), opt(p, "layer"), p.length("width").map(to_mm), opt(p, "net"), single))
+        }),
     )?;
     reg.register(
         spec(
@@ -181,20 +186,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ),
         Box::new(|e, p| rp(e.route_via_with_structure(opt(p, "layer"), opt(p, "structure")))),
     )?;
-    reg.register(
-        spec(
-            "route.auto",
-            "Auto-Route to Target",
-            "Auto-route from the head of the active route to a pad (\"R12.1\") or a point (\"x,y\") with a walkaround router (A*, vias allowed); every segment is verified by the exact rule checker.",
-            ">>",
-            "route_auto",
-            &[">>"],
-            vec![ParamSpec::required("target", ParamType::Text).doc("Target pad \"R12.1\" or point \"x,y\" in mm.")],
-            "Route/Auto-route to target",
-            "route.auto R12.1",
-        ),
-        Box::new(|e, p| rp(e.route_auto(p.str("target").unwrap()))),
-    )?;
+    crate::commands::route_scope::register_auto(reg)?;
     reg.register(
         spec(
             "route.variants",

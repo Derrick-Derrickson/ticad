@@ -184,6 +184,49 @@ fn req_ui_213_reload_offered_when_board_file_changes_on_disk() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// On a slow runner a pipeline job from opening the board is still listed at the first frame.
+#[test]
+fn watch_indicator_stays_while_a_background_job_is_listed() {
+    let dir = temp_board_dir("job-indicator");
+    let pcb = create_saved_board(&dir, "demo.kicad_pcb");
+
+    let mut shell = HeadlessShell::new_with_live_and_private_jobs(
+        Some(pcb),
+        [1280, 720],
+        Live {
+            watch: true,
+            ..Default::default()
+        },
+    )
+    .expect("headless shell starts");
+
+    // Hold a job live across the frame instead of relying on the machine being slow.
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let job = shell.shell.state.jobs().spawn_titled(
+        ticad_core::jobs::JobClass::Foreground,
+        "test.held",
+        "zones.stale",
+        move |_| {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv_timeout(Duration::from_secs(20));
+        },
+    );
+    started_rx.recv_timeout(Duration::from_secs(10)).expect("job starts");
+    shell.render_initial();
+
+    let texts = shell.visible_strings().join("\n");
+    let _ = release_tx.send(());
+    let _ = job.recv_timeout(Duration::from_secs(10));
+    assert!(texts.contains("zones.stale"), "job progress missing from status bar: {texts}");
+    assert!(
+        texts.contains("Watching") && texts.contains("demo.kicad_pcb"),
+        "watch-mode indicator missing from status bar: {texts}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn own_save_does_not_trigger_offer() {
     let dir = temp_board_dir("own-save");

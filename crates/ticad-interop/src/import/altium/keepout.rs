@@ -33,6 +33,7 @@ pub fn keepout_from_restrictions(r: u8) -> Keepout {
         footprints: false,
         keep_in: None,
         height: None,
+        stencil: None,
     }
 }
 

@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE eagle SYSTEM "eagle.dtd">
+<eagle version="9.6.2">
+<drawing>
+<settings><setting alwaysvectorfont="no"/></settings>
+<grid distance="0.1" unitdist="inch" unit="inch"/>
+<layers>
+<layer number="1" name="Top" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="2" name="Route2" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="15" name="Route15" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="16" name="Bottom" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="17" name="Pads" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="18" name="Vias" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="19" name="Unrouted" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="20" name="Dimension" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="21" name="tPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="22" name="bPlace" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="25" name="tNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="26" name="bNames" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="27" name="tValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="28" name="bValues" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="29" name="tStop" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="30" name="bStop" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="31" name="tCream" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="32" name="bCream" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="39" name="tKeepout" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="41" name="tRestrict" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="42" name="bRestrict" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="43" name="vRestrict" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="47" name="Measures" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="48" name="Document" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="51" name="tDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="52" name="bDocu" color="7" fill="1" visible="yes" active="yes"/>
+<layer number="100" name="Muster" color="7" fill="1" visible="yes" active="yes"/>
+</layers>
+<board>
+<plain>
+<wire x1="0" y1="0" x2="30" y2="0" width="0" layer="20"/>
+<wire x1="30" y1="0" x2="30" y2="20" width="0" layer="20"/>
+<wire x1="30" y1="20" x2="0" y2="20" width="0" layer="20"/>
+<wire x1="0" y1="20" x2="0" y2="0" width="0" layer="20"/>
+<rectangle x1="2" y1="2" x2="6" y2="5" layer="41"/>
+<circle x="25" y="5" radius="2" width="0" layer="43"/>
+<polygon width="0.1" layer="42">
+<vertex x="2" y="15"/><vertex x="8" y="15"/><vertex x="8" y="18"/>
+</polygon>
+<frame x1="0" y1="0" x2="100" y2="80" columns="4" rows="4" layer="47"/>
+<text x="15" y="18" size="1" layer="48" align="center">four layers</text>
+</plain>
+<libraries>
+<library name="ic" urn="urn:adsk.eagle:library:1"><packages>
+<package name="SOIC8">
+<smd name="1" x="-1.905" y="-2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="2" x="-0.635" y="-2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="3" x="0.635" y="-2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="4" x="1.905" y="-2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="5" x="1.905" y="2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="6" x="0.635" y="2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="7" x="-0.635" y="2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<smd name="8" x="-1.905" y="2.7" dx="0.6" dy="1.5" layer="1" roundness="25"/>
+<circle x="-2.5" y="-1.2" radius="0.2" width="0" layer="21"/>
+<text x="0" y="0" size="0.8" layer="25" align="center">&gt;NAME</text>
+<text x="0" y="-1.2" size="0.8" layer="27" align="center">&gt;VALUE</text>
+</package>
+</packages></library>
+<library name="ic" urn="urn:adsk.eagle:library:2"><packages>
+<package name="SOIC8">
+<smd name="A" x="0" y="0" dx="2" dy="2" layer="16"/>
+</package>
+</packages></library>
+</libraries>
+<classes>
+<class number="0" name="default" width="0" drill="0"></class>
+<class number="2" name="fast" width="0.15" drill="0"><clearance class="0" value="0.2"/><clearance class="2" value="0.25"/></class>
+</classes>
+<designrules name="four">
+<param name="layerSetup" value="[2:1+(2*15)+16]"/>
+<param name="mtCopper" value="0.035mm 0.018mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.035mm 0.018mm 0.035mm"/>
+<param name="mtIsolate" value="0.2mm 0.8mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm 0.2mm"/>
+<param name="mdWireWire" value="0.15mm"/>
+<param name="mdWirePad" value="0.15mm"/>
+<param name="mdWireVia" value="0.15mm"/>
+<param name="mdPadPad" value="0.15mm"/>
+<param name="mdPadVia" value="0.15mm"/>
+<param name="mdViaVia" value="0.15mm"/>
+<param name="mdSmdPad" value="0.15mm"/>
+<param name="mdSmdVia" value="0.15mm"/>
+<param name="mdSmdSmd" value="0.15mm"/>
+<param name="msWidth" value="0.15mm"/>
+<param name="msDrill" value="0.2mm"/>
+<param name="rvViaOuter" value="0.25"/>
+<param name="rlMinViaOuter" value="0.1mm"/>
+<param name="rlMaxViaOuter" value="0.3mm"/>
+<param name="mlMinStopFrame" value="0.05mm"/>
+<param name="mlMaxStopFrame" value="0.1mm"/>
+</designrules>
+<elements>
+<element name="U1" library="ic" library_urn="urn:adsk.eagle:library:1" package="SOIC8" value="OPA" x="10" y="10" rot="R270"/>
+<element name="U2" library="ic" library_urn="urn:adsk.eagle:library:2" package="SOIC8" value="" x="22" y="10"/>
+</elements>
+<signals>
+<signal name="CLK" class="2">
+<contactref element="U1" pad="1"/>
+<contactref element="U2" pad="A"/>
+<wire x1="7.3" y1="11.905" x2="7.3" y2="14" width="0.15" layer="1"/>
+<via x="7.3" y="14" extent="1-2" drill="0.2"/>
+<wire x1="7.3" y1="14" x2="15" y2="14" width="0.15" layer="2"/>
+<via x="15" y="14" extent="2-15" drill="0.2"/>
+<wire x1="15" y1="14" x2="22" y2="10" width="0.15" layer="15"/>
+<via x="22" y="10" extent="1-16" drill="0.3" alwaysstop="yes"/>
+</signal>
+<signal name="GND">
+<contactref element="U1" pad="4"/>
+<polygon width="0.25" layer="2" rank="1">
+<vertex x="1" y="1"/><vertex x="29" y="1"/><vertex x="29" y="19" curve="-90"/><vertex x="1" y="19"/>
+</polygon>
+<polygon width="0.25" layer="2" pour="cutout">
+<vertex x="12" y="12"/><vertex x="14" y="12"/><vertex x="14" y="13"/>
+</polygon>
+<polygon width="0.25" layer="15" rank="3" pour="hatch" orphans="yes">
+<vertex x="1" y="1"/><vertex x="29" y="1"/><vertex x="29" y="19"/>
+</polygon>
+</signal>
+</signals>
+</board>
+</drawing>
+</eagle>
