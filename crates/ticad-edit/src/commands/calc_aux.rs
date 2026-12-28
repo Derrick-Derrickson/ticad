@@ -346,7 +346,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         reg,
         spec(
             "calc.e_series",
-            "Find Nearest E-series Value",
+            "Find Nearest E-Series Value",
             "Find the values of an E-series nearest to a value.",
             vec![
                 ParamSpec::required("value", ParamType::Num).doc("Value to look up, in any unit."),
