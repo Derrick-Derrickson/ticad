@@ -93,7 +93,8 @@ fn sorted_lines(v: &[Violation]) -> Vec<String> {
 /// Format only the original six `Violation` fields (`kind`, `items`, `pos`, `layer`, `required`,
 /// `actual`) in the legacy `#[derive(Debug)]` layout so `drc_parity_with_kicad_unchanged` keeps
 /// its pre-T2.412 KiCad-parity baseline meaning. Excludes post-baseline checks (`mask_web`,
-/// `solder_mask_bridge`, `missing_mask_opening`, `missing_paste_opening`, `through_hole_paste`, the `component_*` placement checks).
+/// `solder_mask_bridge`, `missing_mask_opening`, `missing_paste_opening`, `through_hole_paste`, the `component_*` placement checks,
+/// `footprint_definition`).
 fn legacy_sorted_lines(v: &[Violation]) -> Vec<String> {
     let mut lines: Vec<String> = v
         .iter()
@@ -110,6 +111,7 @@ fn legacy_sorted_lines(v: &[Violation]) -> Vec<String> {
                     | "component_in_keepout"
                     | "component_outside_keepin"
                     | "component_outside_room"
+                    | "footprint_definition"
             )
         })
         .map(|x| {

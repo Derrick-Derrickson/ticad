@@ -541,6 +541,13 @@ mech.release
 lib.compare
 help.contents
 help.open
+markup.arrow
+markup.line
+markup.rect
+markup.circle
+markup.polygon
+markup.text
+markup.toggle
 # Usage data (T5.011).
 usage.show
 usage.reset_id

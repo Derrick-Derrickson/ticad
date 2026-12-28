@@ -31,6 +31,12 @@ fn req_ui_003_pref_switches_canvas_antialiasing_at_runtime() {
     exec(&shell, &format!("board.new path=\"{}\"", pcb.0.display()));
     exec(&shell, "outline 0,0 20,20");
     exec(&shell, "track F.Cu 2,2 18,18 w1.5");
+    // The status bar shows the size of the recovery journal, which a thread of its own writes
+    // behind the commands. Wait for it, so that every frame here shows the same size.
+    let state = &mut shell.shell.state;
+    state.handle.flush_journal();
+    state.journal_size = state.handle.journal_size();
+    state.status.journal_bytes = state.journal_size;
     shell.render_initial();
 
     // Default schema value is high.
