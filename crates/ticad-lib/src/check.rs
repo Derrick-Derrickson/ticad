@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use ticad_drc::checks::footprint_def::{run_definitions, FootprintDefect};
+use ticad_drc::checks::footprint_def::{run_definitions, FootprintDefect, RunAs};
 use ticad_drc::{DrcMode, Severity, Violation};
 use ticad_geom::par::NoCtx;
 use ticad_model::{Board, Footprint, LayerDef, LayerId, NetId};
@@ -40,7 +40,7 @@ fn footprint_board(footprint: &Footprint) -> Board {
 /// the footprint as footprint 0.
 pub fn check_footprint(footprint: &Footprint, rules: &LibRules) -> Vec<Violation> {
     let b = footprint_board(footprint);
-    let run = run_definitions(&b, DrcMode::Batch, FootprintDefect::default_severity, &NoCtx);
+    let run = run_definitions(&b, DrcMode::Batch, RunAs::FootprintChecker, &NoCtx);
     let mut out = run.expect("no cancellation").violations;
     out.retain_mut(|v| {
         if let Some(s) = FootprintDefect::of(v).and_then(|d| rules.severities.get(&d)) {

@@ -7,11 +7,18 @@
 //! definition when their pads, graphics and attributes agree in the footprint's own frame
 //! (position, angle and side taken out).
 //!
+//! Board DRC ([`RunAs::BoardDrc`]) gives each defect one marker: what a board check already
+//! reports is left to that check and its settings. That is shorting pads (`shorting_items`,
+//! `clearance` and `overlapping_pads`, which know that pads of one net are meant to touch), missing
+//! mask and paste (`missing_mask_opening`, `missing_paste_opening`), silkscreen over a pad
+//! (`silk_over_copper`), the attribute (`footprint_type_mismatch`) and the pads `padstack` flags.
+//! The footprint checker ([`RunAs::FootprintChecker`]) runs alone and reports every defect.
+//!
 //! A severity is chosen per defect: `rules.rule_severities` under [`FootprintDefect::id`], else
-//! under KiCad's name for the same defect (so a project's settings apply), else
-//! [`FootprintDefect::board_severity`]. A severity set for `footprint_definition` overrides
-//! them all, and `check.enable` takes either name. A missing courtyard is off in board DRC by
-//! default, as in KiCad; the footprint checker reports it.
+//! under KiCad's name for the same defect (so a project's settings apply), else the default for
+//! whoever asks. A severity set for `footprint_definition` overrides them all, and `check.enable`
+//! takes either name. A missing courtyard is off in board DRC by default, as in KiCad; the
+//! footprint checker reports it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -28,6 +35,7 @@ use ticad_model::{
 };
 
 use super::footprint::{expected_mount_type, first_overlapping_copper_layer, is_net_tie_pair};
+use super::validity::padstack_defect;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::config::{parse_severity, DrcConfig, DrcMode};
 use crate::{par_chunks, Severity, Violation};
@@ -43,6 +51,15 @@ const SAME_NM: i64 = 10;
 const DRILL_SLACK: Nm = 1_000;
 /// Courtyard line ends this close are joined, as KiCad chains them (0.02 mm).
 const COURTYARD_CHAIN_NM: i64 = 20_000;
+
+/// Who asks for a definition check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunAs {
+    /// Board DRC, beside the board checks: defects they report are left to them.
+    BoardDrc,
+    /// The footprint checker, on its own.
+    FootprintChecker,
+}
 
 /// One kind of footprint definition defect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -128,14 +145,12 @@ impl FootprintDefect {
         }
     }
 
-    /// KiCad's `rule_severities` key for the same defect, where it has one.
+    /// KiCad's `rule_severities` key for the same defect, where it has one and board DRC reports
+    /// the defect here.
     fn kicad_key(self) -> Option<&'static str> {
         Some(match self {
             Self::MissingCourtyard => "missing_courtyard",
             Self::MalformedCourtyard => "malformed_courtyard",
-            Self::PadWithoutHole => "through_hole_pad_without_hole",
-            Self::SilkOverPad => "silk_over_copper",
-            Self::AttributeMismatch => "footprint_type_mismatch",
             _ => return None,
         })
     }
@@ -173,7 +188,7 @@ impl Check for FootprintDefinitionCheck {
 
     fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
         let mode = ctx.options.mode;
-        let mut v = run_definitions(ctx.board, mode, FootprintDefect::board_severity, ctx.task)?.violations;
+        let mut v = run_definitions(ctx.board, mode, RunAs::BoardDrc, ctx.task)?.violations;
         if let Some(r) = scope {
             v.retain(|v| r.contains(v.pos));
         }
@@ -186,9 +201,10 @@ pub fn register(reg: &mut Registry) {
     reg.register(FootprintDefinitionCheck);
 }
 
-/// Checks every distinct footprint definition of `b` once and flags all its instances.
+/// Checks every distinct footprint definition of `b` once and flags all its instances, as board
+/// DRC does.
 pub fn check_definitions(b: &Board, ctx: &dyn TaskCtx) -> Result<DefinitionRun, Cancelled> {
-    run_definitions(b, DrcMode::Batch, FootprintDefect::board_severity, ctx)
+    run_definitions(b, DrcMode::Batch, RunAs::BoardDrc, ctx)
 }
 
 /// A footprint in its own frame: what makes two instances the same definition.
@@ -376,11 +392,11 @@ fn definition_of(b: &Board, f: &Footprint) -> Definition {
     s
 }
 
-/// [`check_definitions`] with `default` giving the severity of a defect the board sets none for.
+/// [`check_definitions`] for either audience and in either DRC mode.
 pub fn run_definitions(
     b: &Board,
     mode: DrcMode,
-    default: fn(FootprintDefect) -> Severity,
+    run_as: RunAs,
     ctx: &dyn TaskCtx,
 ) -> Result<DefinitionRun, Cancelled> {
     let definitions: Vec<Definition> = par_chunks(b.footprints.len(), FOOTPRINT_CHUNK, ctx, |r| {
@@ -400,7 +416,7 @@ pub fn run_definitions(
         group.push(g);
     }
     let findings: Vec<Vec<Finding>> = par_chunks(reps.len(), DEFINITION_CHUNK, ctx, |r| {
-        r.map(|g| check_one(b, &b.footprints[reps[g]])).collect()
+        r.map(|g| check_one(b, &b.footprints[reps[g]], run_as)).collect()
     })?;
 
     let cfg = DrcConfig::from_board(b);
@@ -409,7 +425,10 @@ pub fn run_definitions(
             return None;
         }
         let set = b.rules.rule_severities.get(d.id()).or_else(|| d.kicad_key().and_then(|k| b.rules.rule_severities.get(k)));
-        let s = set.and_then(|s| parse_severity(s)).unwrap_or_else(|| default(d));
+        let s = set.and_then(|s| parse_severity(s)).unwrap_or_else(|| match run_as {
+            RunAs::BoardDrc => d.board_severity(),
+            RunAs::FootprintChecker => d.default_severity(),
+        });
         (s != Severity::Ignore).then_some(s)
     };
     let violations = par_chunks(b.footprints.len(), FOOTPRINT_CHUNK, ctx, |r| {
@@ -442,19 +461,22 @@ pub fn run_definitions(
     Ok(DefinitionRun { violations, checked: reps.len() })
 }
 
-/// Every defect of one footprint.
-fn check_one(b: &Board, f: &Footprint) -> Vec<Finding> {
+/// The defects of one footprint that `run_as` reports.
+fn check_one(b: &Board, f: &Footprint, run_as: RunAs) -> Vec<Finding> {
     let mut out = Vec::new();
     courtyard(f, &mut out);
-    let pads: Vec<PadGeom> = f.pads.iter().map(PadGeom::new).collect();
-    shorting_pads(b, f, &pads, &mut out);
-    let drawn = outlines(b, f);
-    shorting_graphics(f, &pads, &drawn, &mut out);
-    holes(f, &mut out);
-    openings(f, &pads, &drawn, &mut out);
-    silk(f, &pads, &drawn, &mut out);
+    holes(f, run_as, &mut out);
     net_ties(f, &mut out);
-    attributes(b, f, &mut out);
+    // Each of these has a board check of its own (see the module documentation).
+    if run_as == RunAs::FootprintChecker {
+        let pads: Vec<PadGeom> = f.pads.iter().map(PadGeom::new).collect();
+        shorting_pads(b, f, &pads, &mut out);
+        let drawn = outlines(b, f);
+        shorting_graphics(f, &pads, &drawn, &mut out);
+        openings(f, &pads, &drawn, &mut out);
+        silk(f, &pads, &drawn, &mut out);
+        attributes(b, f, &mut out);
+    }
     out
 }
 
@@ -704,8 +726,11 @@ fn shorting_graphics(f: &Footprint, pads: &[PadGeom], drawn: &BTreeMap<LayerId, 
 }
 
 /// Drill size, missing holes and SMD pads on inner layers.
-fn holes(f: &Footprint, out: &mut Vec<Finding>) {
+fn holes(f: &Footprint, run_as: RunAs, out: &mut Vec<Finding>) {
     for (i, p) in f.pads.iter().enumerate() {
+        if run_as == RunAs::BoardDrc && padstack_defect(p).is_some() {
+            continue;
+        }
         let drilled = p.drill.as_ref().filter(|d| d.size.0 > 0 && d.size.1 > 0);
         if matches!(p.kind, PadKind::ThruHole | PadKind::NpThruHole) && drilled.is_none() {
             out.push(Finding::new(FootprintDefect::PadWithoutHole, p.pos, None).pads([i]));

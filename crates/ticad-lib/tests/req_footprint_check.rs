@@ -236,6 +236,7 @@ fn library_style_footprints() -> Vec<(&'static str, Footprint)> {
 }
 
 /// Footprints sampled from an installed KiCad, when there is one (CI installs no libraries).
+/// Some library footprints do not pass, see [`KICAD_KNOWN_FINDINGS`].
 const KICAD_SAMPLE: &[(&str, &str)] = &[
     ("Resistor_SMD", "R_0402_1005Metric"),
     ("Resistor_SMD", "R_0603_1608Metric"),
@@ -282,6 +283,36 @@ fn req_lib_056_clean_kicad_library_footprints_pass() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// KiCad library footprints the checker is expected to report, with what it reports. Their pads
+/// of different numbers really do overlap, and a footprint alone has no nets to say that this is
+/// meant:
+/// - USB-C receptacles stack the two pins sharing a land (A1/B12, A4/B9, A9/B4, A12/B1). Board DRC
+///   sees that both carry one net.
+/// - Some thermal-via parts number the vias unlike the exposed pad under them. This one also has
+///   through-hole vias not marked as heatsink pads in an SMD footprint, which KiCad's rule for
+///   `footprint_type_mismatch` counts as through-hole.
+const KICAD_KNOWN_FINDINGS: &[(&str, &str, &[FootprintDefect])] = &[
+    ("Connector_USB", "USB_C_Receptacle_HRO_TYPE-C-31-M-12", &[FootprintDefect::ShortingPads]),
+    (
+        "Package_SO",
+        "Infineon_PG-DSO-20-85_ThermalVias",
+        &[FootprintDefect::ShortingPads, FootprintDefect::AttributeMismatch],
+    ),
+];
+
+// req: REQ_LIB_056
+#[test]
+fn req_lib_056_kicad_library_footprints_with_overlapping_pads_are_reported() {
+    let root = ticad_platform::kicad_footprint_dir();
+    for &(lib, name, defects) in KICAD_KNOWN_FINDINGS {
+        let path = root.join(format!("{lib}.pretty")).join(format!("{name}.kicad_mod"));
+        let Ok(src) = std::fs::read_to_string(&path) else { continue };
+        let fp = ticad_model::read::read_footprint_file(&src).expect("KiCad footprint parses").0;
+        let got: std::collections::BTreeSet<_> = found(&fp).into_iter().map(|(d, _)| d).collect();
+        assert_eq!(got, defects.iter().copied().collect(), "{lib}:{name}");
+    }
+}
+
 /// A board holding `n` copies of `fp` at assorted positions, angles and sides.
 fn place_copies(b: &mut Board, fp: &Footprint, tag: &str, n: usize, y: f64) {
     const ANGLES: [f64; 6] = [0.0, 90.0, 180.0, 270.0, 33.3, 145.0];
@@ -306,8 +337,12 @@ fn definition_violations(b: &Board) -> Vec<Violation> {
     ticad_drc::run_board(b, &DrcOptions::default()).into_iter().filter(|v| v.kind == FOOTPRINT_DEFINITION).collect()
 }
 
+/// A hole set off centre so that it breaks out of its pad.
 fn bad_drill() -> Footprint {
-    parse(&format!("(attr through_hole) {} {}", courtyard(3.0, 2.0), tht("1", 1.0, 0.5, 1.0, 1.2)))
+    parse(&format!(
+        "(attr through_hole) {} (pad \"1\" thru_hole circle (at 1 0.5) (size 1.6 1.6) (drill 0.8 (offset 0.6 0)) (layers \"*.Cu\" \"*.Mask\"))",
+        courtyard(3.0, 2.0)
+    ))
 }
 
 // req: REQ_RUL_111
@@ -333,24 +368,36 @@ fn req_rul_111_board_flags_instances_of_bad_footprint() {
 fn req_rul_111_checked_once_per_distinct_footprint() {
     let mut b = Board::new();
     place_copies(&mut b, &bad_drill(), "H", 12, 0.0);
-    // Silkscreen on a pad: graphics and pads of every copy, whatever its side and angle, match.
-    let silk = parse(&format!("{} {}", good_body(), line((0.0, 0.0), (1.0, 0.0), "F.SilkS", 0.12)));
-    place_copies(&mut b, &silk, "R", 12, 20.0);
+    // An open courtyard: graphics and pads of every copy, whatever its side and angle, match.
+    let open = parse(&format!(
+        "(attr smd) {} {} {} {}",
+        smd("1", -1.0, 0.0, 0.8, 1.0),
+        smd("2", 1.0, 0.0, 0.8, 1.0),
+        line((-3.0, -2.0), (3.0, -2.0), "F.CrtYd", 0.05),
+        line((3.0, -2.0), (3.0, 2.0), "F.CrtYd", 0.05),
+    ));
+    place_copies(&mut b, &open, "R", 12, 20.0);
 
     let run = check_definitions(&b, &NoCtx).unwrap();
     assert_eq!(run.checked, 2, "one check per distinct footprint");
     assert_eq!(run.violations.len(), 24, "every instance is flagged");
-    for v in run.violations.iter().filter(|v| FootprintDefect::of(v) == Some(FootprintDefect::SilkOverPad)) {
+    let open: Vec<_> = run.violations.iter().filter(|v| FootprintDefect::of(v) == Some(FootprintDefect::MalformedCourtyard)).collect();
+    assert_eq!(open.len(), 12);
+    for v in open {
         let graphic = v.items.iter().find_map(|i| match *i {
             ticad_geom::ItemRef::FpGraphic { fp, idx } => Some((fp, idx)),
             _ => None,
         });
-        let (fp, idx) = graphic.expect("the silkscreen drawing is named");
+        let (fp, idx) = graphic.expect("the courtyard drawing is named");
         let f = &b.footprints[fp as usize];
         let back = f.layer == LayerId::B_CU;
-        assert_eq!(f.graphics[idx as usize].layer, if back { LayerId::B_SILKS } else { LayerId::F_SILKS });
+        assert_eq!(f.graphics[idx as usize].layer, if back { LayerId::B_CRTYD } else { LayerId::F_CRTYD });
         assert_eq!(v.layer, Some(f.graphics[idx as usize].layer));
-        assert!(near(v.pos, f.pads[1].pos), "{}: {:?} vs {:?}", f.reference, v.pos, f.pads[1].pos);
+        let ends = f.graphics.iter().flat_map(|g| match g.geom {
+            ticad_model::GraphicGeom::Simple(ticad_model::Shape::Segment { a, b }) => vec![a, b],
+            _ => Vec::new(),
+        });
+        assert!(ends.into_iter().any(|e| near(v.pos, e)), "{}: marker at {:?}, not on an end", f.reference, v.pos);
     }
 
     // An instance edited on the board is a definition of its own.
@@ -360,6 +407,55 @@ fn req_rul_111_checked_once_per_distinct_footprint() {
     let run = check_definitions(&b, &NoCtx).unwrap();
     assert_eq!(run.checked, 3);
     assert_eq!(run.violations.len(), 24, "the repaired copy is not flagged");
+}
+
+/// The kinds board DRC reports for one footprint whose pads are on `nets`, in pad order.
+fn board_kinds(body: &str, nets: &[&str]) -> std::collections::BTreeSet<String> {
+    let mut b = Board::new();
+    b.layers = [LayerId::F_CU, LayerId::inner(1), LayerId::B_CU]
+        .map(|id| ticad_model::LayerDef { id, kind: "signal".into(), user_name: None, function: None })
+        .into();
+    let mut f = parse(body);
+    for (p, net) in f.pads.iter_mut().zip(nets) {
+        p.net = b.intern_net(net);
+    }
+    place_copies(&mut b, &f, "U", 1, 0.0);
+    ticad_drc::run_board(&b, &DrcOptions::default()).into_iter().map(|v| v.kind.to_string()).collect()
+}
+
+// req: REQ_RUL_111
+#[test]
+fn req_rul_111_board_reports_each_defect_once() {
+    let crt = courtyard(3.0, 2.0);
+    let pads = format!("{} {}", smd("1", -1.0, 0.0, 0.8, 1.0), smd("2", 1.0, 0.0, 0.8, 1.0));
+    let overlap = format!("(attr smd) {crt} {} {}", smd("1", -0.3, 0.0, 0.8, 1.0), smd("2", 0.3, 0.0, 0.8, 1.0));
+    let second = |layers: &str| {
+        format!("(attr smd) {crt} {} (pad \"2\" smd rect (at 1 0) (size 0.8 1) (layers {layers}))", smd("1", -1.0, 0.0, 0.8, 1.0))
+    };
+    // What a board check reports, footprint_definition leaves to it.
+    let cases: [(&str, String, &[&str], &str); 10] = [
+        ("overlap without nets", overlap.clone(), &[], "clearance"),
+        ("overlap of two nets", overlap.clone(), &["A", "B"], "overlapping_pads"),
+        ("copper graphic short", format!("(attr smd) {crt} {pads} {}", line((-1.0, 0.0), (1.0, 0.0), "F.Cu", 0.2)), &["A", "B"], "shorting_items"),
+        ("no mask", second("\"F.Cu\" \"F.Paste\""), &[], "missing_mask_opening"),
+        ("no paste", second("\"F.Cu\" \"F.Mask\""), &[], "missing_paste_opening"),
+        ("silk over pad", format!("(attr smd) {crt} {pads} {}", line((0.0, 0.0), (1.0, 0.0), "F.SilkS", 0.12)), &[], "silk_over_copper"),
+        ("attribute", format!("(attr through_hole) {crt} {pads}"), &[], "footprint_type_mismatch"),
+        ("drill over the whole pad", format!("(attr through_hole) {crt} {}", tht("1", 0.0, 0.0, 1.0, 1.2)), &[], "padstack"),
+        ("no hole", format!("(attr through_hole) {crt} (pad \"1\" thru_hole circle (at 0 0) (size 1.5 1.5) (layers \"*.Cu\" \"*.Mask\"))"), &[], "padstack"),
+        ("SMD on inner layer", second("\"In1.Cu\""), &[], "padstack"),
+    ];
+    for (name, body, nets, check) in cases {
+        let kinds = board_kinds(&body, nets);
+        assert!(kinds.contains(check), "{name}: no {check} in {kinds:?}");
+        assert!(!kinds.contains(FOOTPRINT_DEFINITION), "{name}: reported twice, {kinds:?}");
+        assert!(!found(&parse(&body)).is_empty(), "{name}: the footprint checker reports it");
+    }
+    // Pads of one net may overlap on purpose, as stacked connector pins do.
+    let kinds = board_kinds(&overlap, &["GND", "GND"]);
+    for check in [FOOTPRINT_DEFINITION, "shorting_items", "clearance", "overlapping_pads"] {
+        assert!(!kinds.contains(check), "one net: {kinds:?}");
+    }
 }
 
 #[test]
