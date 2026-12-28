@@ -169,7 +169,7 @@ impl Engine {
         }
         drop(snap);
         if !ops.is_empty() {
-            self.apply(ops)?;
+            self.apply_mechanical_exchange("Import IDF", ops)?;
             self.scene = None;
             self.discard_route();
             self.invalidate_drc();

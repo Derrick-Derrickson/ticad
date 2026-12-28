@@ -498,6 +498,44 @@ fn req_lib_142_idf_import_updates_outline_and_placements() {
     assert_eq!(e.board().unwrap().footprint("J1").unwrap().pos, Point::mm(110.0, 110.0));
 }
 
+// An IDF import is a mechanical exchange: it moves what mechanical CAD owns (REQ_LIB_152).
+#[test]
+fn idf_import_moves_mechanically_owned_objects() {
+    use ticad_core::ops::ItemRef;
+    let dir = TempDir::new("owned");
+    let mut e = sample_engine(&dir);
+    let board = e.board().unwrap();
+    let mut owned: Vec<ItemRef> = board.graphics.iter().filter(|g| g.layer == LayerId::EDGE_CUTS).map(|g| ItemRef::new(ticad_model::ItemKind::Graphic, g.uuid.clone())).collect();
+    owned.push(ItemRef::new(ticad_model::ItemKind::Footprint, board.footprint("J1").unwrap().uuid.clone()));
+    let op = ticad_core::mech_owner::set_owned_op(board, &owned, true).unwrap().expect("a change");
+    e.apply(vec![op]).unwrap();
+    let original = e.board().unwrap().clone();
+
+    let mut data = idf::from_board(&original, "out", Units::Mm).unwrap().0;
+    data.outline[0].iter_mut().filter(|v| v.pos.x == 40_000_000).for_each(|v| v.pos.x = 45_000_000);
+    data.placements.iter_mut().filter(|p| p.refdes == "J1").for_each(|p| p.pos.x += 5_000_000);
+    let file = dir.0.join("owned.emn");
+    std::fs::write(&file, idf::format(&data).0).unwrap();
+
+    let reply = e.import_idf(&file).unwrap();
+    assert!(reply.contains("1 component(s) moved, outline updated"), "{reply}");
+    let b = e.board().unwrap();
+    assert_eq!(b.footprint("J1").unwrap().pos, Point::mm(115.0, 110.0));
+    let after = idf::from_board(b, "out", Units::Mm).unwrap().0;
+    assert!(after.outline[0].iter().any(|v| v.pos.x == 45_000_000));
+
+    e.undo().unwrap();
+    assert_eq!(idf::write(e.board().unwrap()).unwrap(), idf::write(&original).unwrap());
+
+    // A lock still holds an owned part where it is.
+    let mut locked = e.board().unwrap().footprint("J1").unwrap().clone();
+    locked.locked = true;
+    e.apply(vec![ticad_core::Op::Replace(ticad_model::Item::Footprint(locked))]).unwrap();
+    let reply = e.import_idf(&file).unwrap();
+    assert!(reply.contains("locked, not moved: J1"), "{reply}");
+    assert_eq!(e.board().unwrap().footprint("J1").unwrap().pos, Point::mm(110.0, 110.0));
+}
+
 #[test]
 fn idf_round_trip_is_stable() {
     let dir = TempDir::new("round");
