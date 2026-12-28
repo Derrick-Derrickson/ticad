@@ -65,6 +65,29 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// The user's documents folder. On Linux it is the one `xdg-user-dirs` names, else `~/Documents`.
+pub fn documents_dir() -> Option<PathBuf> {
+    let home = home()?;
+    if cfg!(any(windows, target_os = "macos")) {
+        return Some(home.join("Documents"));
+    }
+    let named = env_dir("XDG_DOCUMENTS_DIR").or_else(|| {
+        let text = std::fs::read_to_string(config_dir()?.join("user-dirs.dirs")).ok()?;
+        parse_user_dir(&text, "XDG_DOCUMENTS_DIR", &home)
+    });
+    Some(named.unwrap_or_else(|| home.join("Documents")))
+}
+
+/// The folder `key` names in the text of `user-dirs.dirs` (`KEY="$HOME/..."` or an absolute path).
+fn parse_user_dir(text: &str, key: &str, home: &std::path::Path) -> Option<PathBuf> {
+    let value = text.lines().filter_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')).next_back()?;
+    let value = value.trim().trim_matches('"');
+    match value.strip_prefix("$HOME") {
+        Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+        None => Some(PathBuf::from(value)).filter(|p| p.is_absolute()),
+    }
+}
+
 /// Per-user state directory of the platform: data that persists between runs but is not the
 /// user's work, such as logs and crash records.
 pub fn state_dir() -> Option<PathBuf> {
@@ -577,6 +600,15 @@ mod tests {
         assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
         assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
         assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
+
+    #[test]
+    fn user_dirs_file_names_the_documents_folder() {
+        let home = std::path::Path::new("/h");
+        let text = "# comment\nXDG_MUSIC_DIR=\"$HOME/Music\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+        assert_eq!(parse_user_dir(text, "XDG_DOCUMENTS_DIR", home), Some(home.join("Dokumente")));
+        assert_eq!(parse_user_dir("XDG_DOCUMENTS_DIR=\"rel\"", "XDG_DOCUMENTS_DIR", home), None);
+        assert_eq!(parse_user_dir("", "XDG_DOCUMENTS_DIR", home), None);
     }
 
     #[test]
