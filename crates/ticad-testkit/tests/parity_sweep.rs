@@ -83,6 +83,7 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: None },
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
+    Case { id: "lib.generate", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.generate stub pins=2 to=Mine") },
     Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
     Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
@@ -353,11 +354,28 @@ impl ticad_signal::analysis::Analysis for StubAnalysis {
     }
 }
 
+/// A stub generator: `lib.generate` needs one, and none ships yet.
+struct StubGenerator;
+
+impl ticad_lib::r#gen::Generator for StubGenerator {
+    fn id(&self) -> &str {
+        "stub"
+    }
+    fn params(&self) -> ticad_lib::r#gen::Schema {
+        use ticad_lib::r#gen::{Param, ParamKind, Schema};
+        Schema::new().with(Param::required("pins", ParamKind::Int))
+    }
+    fn generate(&self, p: &ticad_lib::r#gen::Params) -> Result<ticad_model::Footprint, String> {
+        ticad_lib::r#gen::new_footprint(&format!("STUB{}", p.int("pins").unwrap_or(0)))
+    }
+}
+
 /// The command a test plugin registers: swept like the core commands.
 fn plugin_registry() -> Registry {
     let mut r = standard_registry();
     r.cursor_click().set_handler(|_| true);
     r.analysis().register(std::sync::Arc::new(StubAnalysis)).expect("register the stub analysis");
+    r.generators().register(std::sync::Arc::new(StubGenerator)).expect("register the stub generator");
     r.prefs()
         .register_schema(|schema| {
             schema
