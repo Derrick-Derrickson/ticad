@@ -541,6 +541,13 @@ mech.release
 lib.compare
 help.contents
 help.open
+markup.arrow
+markup.line
+markup.rect
+markup.circle
+markup.polygon
+markup.text
+markup.toggle
 panel.add_instance
 panel.array
 panel.new
