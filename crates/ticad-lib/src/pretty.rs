@@ -147,6 +147,12 @@ fn render_footprint_sexpr(orig: Option<(&Sexpr, &Footprint)>, name: &str, item: 
     Ok(fp_tree)
 }
 
+/// The file text of a footprint that has no earlier file: what `save` writes for a new one.
+pub(crate) fn new_footprint_text(name: &str, item: &Footprint) -> Result<String, LibError> {
+    let tree = render_footprint_sexpr(None, name, item)?;
+    Ok(ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal))
+}
+
 impl Library<Footprint> for PrettyLibrary {
     fn list(&self) -> Result<Vec<String>, LibError> {
         let entries = match std::fs::read_dir(&self.dir) {
