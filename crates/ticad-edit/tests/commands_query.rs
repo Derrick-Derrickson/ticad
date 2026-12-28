@@ -843,6 +843,8 @@ fn commands_query_make_no_commit() {
         ("usage.reset_id", Params::new()),
         ("project.recent", Params::new()),
         ("project.clear_recent", Params::new()),
+        ("help.tour", Params::new()),
+        ("help.tour_skip", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
