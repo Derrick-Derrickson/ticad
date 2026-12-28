@@ -18,6 +18,7 @@ use crate::app::{Shell, ShellState};
 use crate::panels::{DefaultPlacement, DockEdge, Panel};
 use crate::tokens::Tokens;
 use crate::tr;
+use crate::widgets::item_table::{Projection, ProjectionSpec};
 use crate::widgets::{
     CellValue, ColumnKind, ItemTable, ItemTableState, RowId, TableColumn, TableModel, TableRow,
     TableRowTarget, TableSync,
@@ -119,18 +120,32 @@ impl ComputedSearch {
     }
 }
 
+/// What the worker does for one request. Either way it answers with a table and its display
+/// list, so the UI thread neither builds nor filters rows.
+enum Work {
+    /// Build the table of `tab` from the board.
+    Build {
+        snapshot: Arc<Snapshot>,
+        tab: SearchTab,
+        unit: LengthUnit,
+        version: u64,
+    },
+    /// Filter and sort a table already built.
+    Project(Arc<ComputedSearch>),
+}
+
 struct ComputeRequest {
     request_gen: u64,
-    snapshot: Arc<Snapshot>,
-    tab: SearchTab,
-    unit: LengthUnit,
-    version: u64,
+    work: Work,
+    spec: ProjectionSpec,
     ctx: egui::Context,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 struct ComputeResult {
     request_gen: u64,
-    computed: ComputedSearch,
+    computed: Arc<ComputedSearch>,
+    projection: Projection,
 }
 
 #[derive(Default)]
@@ -142,6 +157,8 @@ struct WorkerQueue {
 struct SearchWorker {
     queue: Arc<(Mutex<WorkerQueue>, Condvar)>,
     active_gen: Arc<AtomicU64>,
+    /// Generation of the last request answered.
+    done_gen: Arc<AtomicU64>,
     rx: Receiver<ComputeResult>,
     thread: Option<JoinHandle<()>>,
 }
@@ -150,10 +167,12 @@ impl SearchWorker {
     fn new() -> Self {
         let queue = Arc::new((Mutex::new(WorkerQueue::default()), Condvar::new()));
         let active_gen = Arc::new(AtomicU64::new(0));
+        let done_gen = Arc::new(AtomicU64::new(0));
         let (tx, rx) = mpsc::channel();
 
         let q = Arc::clone(&queue);
         let gen_ref = Arc::clone(&active_gen);
+        let done_ref = Arc::clone(&done_gen);
         let thread = std::thread::spawn(move || {
             let (lock, cvar) = &*q;
             loop {
@@ -173,56 +192,73 @@ impl SearchWorker {
                 if gen_ref.load(Ordering::Relaxed) != req.request_gen {
                     continue;
                 }
-                let computed =
-                    build_search_table(&req.snapshot, req.tab, req.unit, req.version);
+                let computed = match req.work {
+                    Work::Build {
+                        snapshot,
+                        tab,
+                        unit,
+                        version,
+                    } => Arc::new(build_search_table(&snapshot, tab, unit, version)),
+                    Work::Project(computed) => computed,
+                };
                 if gen_ref.load(Ordering::Relaxed) != req.request_gen {
                     continue;
                 }
+                let projection = Projection::build(&computed.model, req.spec);
                 let _ = tx.send(ComputeResult {
                     request_gen: req.request_gen,
                     computed,
+                    projection,
                 });
                 req.ctx.request_repaint();
+                (req.wake)();
+                // After the wake, so whoever sees the request answered also sees the wake.
+                done_ref.store(req.request_gen, Ordering::Release);
             }
         });
 
         Self {
             queue,
             active_gen,
+            done_gen,
             rx,
             thread: Some(thread),
         }
     }
 
+    /// Queue `work`, replacing any request not yet started, and return its generation.
     fn submit(
         &self,
-        snapshot: Arc<Snapshot>,
-        tab: SearchTab,
-        unit: LengthUnit,
-        version: u64,
+        work: Work,
+        spec: ProjectionSpec,
         ctx: egui::Context,
+        wake: Arc<dyn Fn() + Send + Sync>,
     ) -> u64 {
         let request_gen = self.active_gen.fetch_add(1, Ordering::Relaxed) + 1;
         let (lock, cvar) = &*self.queue;
         let mut guard = lock.lock().unwrap();
         guard.pending = Some(ComputeRequest {
             request_gen,
-            snapshot,
-            tab,
-            unit,
-            version,
+            work,
+            spec,
             ctx,
+            wake,
         });
         cvar.notify_one();
         request_gen
     }
 
-    fn poll(&self, expected_gen: u64) -> Option<ComputedSearch> {
+    /// Whether the newest request is still unanswered.
+    fn is_busy(&self) -> bool {
+        self.done_gen.load(Ordering::Acquire) != self.active_gen.load(Ordering::Relaxed)
+    }
+
+    fn poll(&self, expected_gen: u64) -> Option<ComputeResult> {
         let mut latest = None;
         loop {
             match self.rx.try_recv() {
                 Ok(res) if res.request_gen == expected_gen => {
-                    latest = Some(res.computed);
+                    latest = Some(res);
                 }
                 Ok(_) => {}
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
@@ -762,9 +798,18 @@ pub struct SearchPanel {
     table_sync: TableSync,
     worker: Option<SearchWorker>,
     cached_key: Option<SearchKey>,
-    pending_gen: Option<u64>,
+    pending: Option<Pending>,
     model_version: u64,
-    computed: Option<ComputedSearch>,
+    computed: Option<Arc<ComputedSearch>>,
+}
+
+/// The request the panel is waiting for.
+struct Pending {
+    generation: u64,
+    /// The filter and sort it was asked to apply.
+    spec: ProjectionSpec,
+    /// It builds a new table, so a later filter change waits for it rather than replacing it.
+    builds: bool,
 }
 
 impl Default for SearchPanel {
@@ -775,8 +820,11 @@ impl Default for SearchPanel {
 
 impl SearchPanel {
     pub fn new() -> Self {
-        let table_states = SearchTab::ALL
-            .map(|tab| ItemTableState::new(egui::Id::unique(tab.table_id_suffix())));
+        let table_states = SearchTab::ALL.map(|tab| {
+            let mut state = ItemTableState::new(egui::Id::unique(tab.table_id_suffix()));
+            state.off_thread_projection = true;
+            state
+        });
         Self {
             active_tab: SearchTab::Footprints,
             table_states,
@@ -784,7 +832,7 @@ impl SearchPanel {
             table_sync: TableSync::new(),
             worker: None,
             cached_key: None,
-            pending_gen: None,
+            pending: None,
             model_version: 0,
             computed: None,
         }
@@ -805,6 +853,20 @@ impl SearchPanel {
         self.computed
             .as_ref()
             .is_some_and(|c| c.tab == self.active_tab)
+    }
+
+    /// True while a table or a filtered view of it is still being computed off the UI thread; the
+    /// previous rows stay on show meanwhile (UIG-108).
+    pub fn is_pending(&self) -> bool {
+        self.worker.as_ref().is_some_and(SearchWorker::is_busy)
+    }
+
+    /// Rows in the active tab's table as last filtered.
+    pub fn shown_rows(&self) -> usize {
+        if !self.is_loaded() {
+            return 0;
+        }
+        self.table_states[self.active_tab as usize].entries().len()
     }
 
     /// Current filter text in the active tab's table.
@@ -833,6 +895,35 @@ impl SearchPanel {
             );
             crate::a11y::label_response(&resp, egui::accesskit::Role::Label, msg);
         });
+    }
+
+    fn submit(&mut self, work: Work, ctx: &egui::Context, state: &ShellState) {
+        let spec = self.table_states[self.active_tab as usize].projection_spec();
+        let builds = matches!(work, Work::Build { .. });
+        let worker = self.worker.get_or_insert_with(SearchWorker::new);
+        let generation = worker.submit(work, spec.clone(), ctx.clone(), state.async_wake());
+        self.pending = Some(Pending {
+            generation,
+            spec,
+            builds,
+        });
+    }
+
+    /// Ask the worker to filter or sort again when the table's controls no longer match its rows.
+    fn request_projection(&mut self, ctx: &egui::Context, state: &ShellState) {
+        let table_state = &self.table_states[self.active_tab as usize];
+        let asked_for = match &self.pending {
+            Some(pending) => pending.builds || pending.spec == table_state.projection_spec(),
+            None => table_state.projection_is_current(),
+        };
+        if asked_for {
+            return;
+        }
+        let Some(computed) = self.computed.as_ref().filter(|c| c.tab == self.active_tab) else {
+            return;
+        };
+        let work = Work::Project(Arc::clone(computed));
+        self.submit(work, ctx, state);
     }
 
     fn target_for_row(computed: &ComputedSearch, row_id: RowId) -> Option<TableRowTarget> {
@@ -907,23 +998,24 @@ impl Panel for SearchPanel {
 
         if self.cached_key.as_ref() != Some(&key) {
             self.model_version += 1;
-            let worker = self.worker.get_or_insert_with(SearchWorker::new);
-            let req_gen = worker.submit(
+            let work = Work::Build {
                 snapshot,
-                self.active_tab,
+                tab: self.active_tab,
                 unit,
-                self.model_version,
-                ui.ctx().clone(),
-            );
+                version: self.model_version,
+            };
+            self.submit(work, ui.ctx(), state);
             self.cached_key = Some(key);
-            self.pending_gen = Some(req_gen);
         }
 
-        if let (Some(worker), Some(expected)) = (&self.worker, self.pending_gen)
-            && let Some(computed) = worker.poll(expected)
+        if let (Some(worker), Some(pending)) = (&self.worker, &self.pending)
+            && let Some(result) = worker.poll(pending.generation)
         {
-            self.computed = Some(computed);
-            self.pending_gen = None;
+            // The table and its display list change together, so the rows on show always belong
+            // to the table on show.
+            self.table_states[result.computed.tab as usize].install_projection(result.projection);
+            self.computed = Some(result.computed);
+            self.pending = None;
         }
 
         let Some(computed) = self.computed.as_ref().filter(|c| c.tab == self.active_tab) else {
@@ -963,6 +1055,9 @@ impl Panel for SearchPanel {
                 |row_id| Self::target_for_row(computed, row_id),
             );
         }
+
+        // The filter box or a header click may have changed what the table should show.
+        self.request_projection(ui.ctx(), state);
     }
 }
 

@@ -1012,12 +1012,13 @@ impl QueryBuilderPanel {
                     .selected_text("")
                     .width(24.0)
                     .show_ui(ui, |ui| {
-                        for net in board.nets.iter().filter(|n| !n.is_empty()) {
-                            if ui.selectable_label(value == net, net).clicked() {
-                                *value = net.clone();
-                                changed = true;
-                            }
-                        }
+                        let nets: Vec<&str> = board
+                            .nets
+                            .iter()
+                            .map(String::as_str)
+                            .filter(|n| !n.is_empty())
+                            .collect();
+                        changed |= net_pick_rows(ui, &nets, value);
                     });
                 crate::a11y::label_response(
                     &menu.response,
@@ -1088,6 +1089,25 @@ impl QueryBuilderPanel {
         }
         changed
     }
+}
+
+/// The net names of a picker's popup, laying out only the rows in view (T3.201): the list grows
+/// with the board. `true` when a net was picked into `value`.
+fn net_pick_rows(ui: &mut Ui, nets: &[&str], value: &mut String) -> bool {
+    let mut changed = false;
+    let row_height = ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical()
+        .id_salt("qb_net_pick_rows")
+        .max_height(ui.spacing().combo_height)
+        .show_rows(ui, row_height, nets.len(), |ui, range| {
+            for &net in &nets[range] {
+                if ui.selectable_label(value == net, net).clicked() {
+                    *value = net.to_owned();
+                    changed = true;
+                }
+            }
+        });
+    changed
 }
 
 fn validate_numeric_value(kind: QueryPropKind, raw: &str) -> Option<String> {
@@ -1378,5 +1398,26 @@ impl Panel for QueryBuilderPanel {
                     }
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Infrastructure test, no requirement (T3.201: the net picker of a large board lays out only
+    // the rows in view).
+    #[test]
+    fn net_picker_lays_out_visible_rows_only() {
+        let names: Vec<String> = (0..20_000).map(|i| format!("N{i}")).collect();
+        let nets: Vec<&str> = names.iter().map(String::as_str).collect();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut value = String::new();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            net_pick_rows(ui, &nets, &mut value);
+        });
+        let nodes = out.platform_output.accesskit_update.expect("accesskit").nodes.len();
+        assert!((3..100).contains(&nodes), "the net picker laid out {nodes} widgets");
     }
 }
