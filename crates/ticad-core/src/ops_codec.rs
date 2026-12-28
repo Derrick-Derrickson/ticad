@@ -3671,6 +3671,8 @@ mod tests {
                 items: vec![ItemRef::new(ItemKind::Track, "t1")],
                 locked: true,
             },
+            Op::SetBoardPart(BoardPart::MechanicalOwner(["u1".to_string()].into())),
+            Op::SetBoardPart(BoardPart::ModelPaths([("u1".to_string(), vec!["a.step".to_string()])].into())),
         ];
 
         let encoded1 = encode_ops(&ops).unwrap();
