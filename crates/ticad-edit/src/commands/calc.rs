@@ -40,7 +40,8 @@ fn ambient_param() -> ParamSpec {
         .doc("Temperature of the surroundings.")
 }
 
-fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
+/// A read-only command of the calculator menu.
+pub(super) fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
     let mut s = CommandSpec::new(id, title);
     s.description = description.into();
     s.menu = Some("Tools/Calculators".into());

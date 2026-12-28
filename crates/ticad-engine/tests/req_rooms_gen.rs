@@ -446,3 +446,31 @@ fn req_brd_143_unplaced_components_room_beside_board() {
         &[rbox.min, rbox.max],
     ));
 }
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_rooms_rerun_leaves_mechanically_owned_outline() {
+    let (_dir, mut e) = new_engine("owned_room");
+    let fp = |r: &str, uuid: &str, sheet: &str, x: f64| {
+        let at = Point::new(mm_f64(x), mm_f64(10.0));
+        Op::Add(Item::Footprint(make_footprint(r, uuid, sheet, vec![], at, mm_f64(2.0), mm_f64(1.0))))
+    };
+    e.apply(vec![fp("R1", "fp-r1", "/Ch1/", 10.0), fp("R2", "fp-r2", "/Ch2/", 40.0)]).unwrap();
+    let options = GenerateRoomsOptions { by: RoomGroupBy::Sheet, margin: mm_f64(1.0) };
+    let out = generate_rooms(&e.snapshot().unwrap(), options.clone()).unwrap();
+    e.apply(out.ops).unwrap();
+
+    let room = |e: &Engine, name: &str| e.board().unwrap().zones.iter().find(|z| z.name == name).unwrap().clone();
+    let owned = room(&e, "/Ch1/");
+    let other = room(&e, "/Ch2/");
+    let item = ticad_core::ops::ItemRef::new(ticad_model::item::ItemKind::Zone, owned.uuid.clone());
+    let flag = ticad_core::mech_owner::set_owned_op(e.board().unwrap(), &[item], true).unwrap().unwrap();
+    // A part added to each sheet makes both rooms want a larger outline.
+    e.apply(vec![flag, fp("R3", "fp-r3", "/Ch1/", 20.0), fp("R4", "fp-r4", "/Ch2/", 50.0)]).unwrap();
+
+    let out = generate_rooms(&e.snapshot().unwrap(), options.clone()).unwrap();
+    assert!(out.describe().contains("mechanically owned and left: zone"), "{}", out.describe());
+    e.apply(out.ops).unwrap();
+    assert_eq!(room(&e, "/Ch1/").outline, owned.outline);
+    assert_ne!(room(&e, "/Ch2/").outline, other.outline);
+}

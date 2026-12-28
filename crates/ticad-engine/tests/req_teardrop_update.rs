@@ -277,3 +277,26 @@ fn req_rte_100_off_setting_leaves_teardrops() {
     drag(&mut e, VIA, "-2,0");
     assert_ne!(teardrop(&board(&e), VIA).unwrap().1.outline, via0.1.outline);
 }
+
+// req: REQ_LIB_152
+#[test]
+fn req_lib_152_automatic_update_leaves_mechanically_owned_teardrops() {
+    let dir = Scratch::new("owned");
+    let mut e = dir.engine();
+    let via0 = teardrop(&board(&e), VIA).unwrap();
+    let pad0 = teardrop(&board(&e), PAD).unwrap();
+    let zones = [&via0, &pad0].map(|(_, z)| ItemRef::new(ItemKind::Zone, z.uuid.clone()));
+    let flag = ticad_core::mech_owner::set_owned_op(&board(&e), &zones, true).unwrap().unwrap();
+    e.apply(vec![flag]).unwrap();
+
+    // The drag goes through and the owned teardrop stays as it was.
+    let tracks0 = board(&e).tracks.iter().map(|t| t.geom.clone()).collect::<Vec<_>>();
+    drag(&mut e, "20,10", "0,6");
+    assert_ne!(board(&e).tracks.iter().map(|t| t.geom.clone()).collect::<Vec<_>>(), tracks0);
+    assert_eq!(teardrop(&board(&e), VIA).unwrap(), via0);
+
+    // So does removing the track, which would otherwise remove its teardrop.
+    e.delete_track_at(Point::mm(15.0, 30.0), None).unwrap();
+    assert!(!board(&e).tracks.iter().any(|t| t.uuid == PAD_TRACK));
+    assert_eq!(teardrop(&board(&e), PAD).expect("the owned teardrop stays"), pad0);
+}

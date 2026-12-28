@@ -776,6 +776,7 @@ fn commands_query_make_no_commit() {
             "check.report",
             Params::new().text("file", &report_str).text("format", "json"),
         ),
+        ("report.run", Params::new().text("kind", "statistics")),
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("plot.layers", Params::new()),
@@ -784,8 +785,13 @@ fn commands_query_make_no_commit() {
         ("lib.table_list", Params::new()),
         ("padstack.list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
+        ("lib.generators", Params::new()),
+        ("lib.compare", Params::new()),
+        ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
+        ("help.contents", Params::new()),
+        ("help.open", Params::new().text("id", "route.begin")),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
         ("cursor.up", Params::new()),
@@ -820,6 +826,16 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("markup.toggle", Params::new()),
+        ("calc.delay_wavelength", Params::new().text("er", "4.5").text("length", "100mm")),
+        ("calc.attenuator", Params::new().text("attenuation", "10")),
+        ("calc.regulator", Params::new().text("vref", "0.8").text("vout", "3.3")),
+        ("calc.e_series", Params::new().text("value", "5000")),
+        ("calc.colour_code", Params::new().text("value", "4700")),
+        ("calc.cable_size", Params::new().text("gauge", "14")),
+        ("calc.galvanic", Params::new().text("metal", "copper").text("other", "tin")),
+        ("help.version_info", Params::new()),
+        ("help.report_bug", Params::new()),
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
@@ -839,6 +855,8 @@ fn commands_query_make_no_commit() {
         }
     }
     r.cursor_click().set_handler(|_| true);
+    // help.report_bug must not start a browser from a test.
+    r.bug_report().set_opener(|_| Ok(()));
     struct TempDir(std::path::PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {

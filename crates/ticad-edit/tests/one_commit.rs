@@ -56,6 +56,28 @@ fn state(e: &Engine) -> String {
     e.s().unwrap().to_kicad_string()
 }
 
+/// A generator for `lib.generate`: none ships yet.
+struct StubGenerator;
+
+impl ticad_lib::r#gen::Generator for StubGenerator {
+    fn id(&self) -> &str {
+        "stub"
+    }
+    fn params(&self) -> ticad_lib::r#gen::Schema {
+        ticad_lib::r#gen::Schema::new()
+    }
+    fn generate(&self, _: &ticad_lib::r#gen::Params) -> Result<ticad_model::Footprint, String> {
+        ticad_lib::r#gen::new_footprint("STUB")
+    }
+}
+
+/// The command registry with the stub generator.
+fn stub_registry() -> Registry {
+    let r = ticad_edit::commands::registry();
+    r.generators().register(Arc::new(StubGenerator)).unwrap();
+    r
+}
+
 /// History and meta commands act on the history or re-invoke another command, so they are not operations of their own.
 fn is_history_command(id: &str) -> bool {
     id.starts_with("edit.undo") || id.starts_with("edit.redo") || id == "edit.repeat" || id.starts_with("checkpoint.") || id.starts_with("history.")
@@ -179,6 +201,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "panel.new" => Params::new().text("file", "one.ticad_panel"),
+        "panel.array" | "panel.add_instance" => {
+            let r = e.invoke("panel.new", Params::new().text("file", "one.ticad_panel"));
+            assert!(!r.is_error, "setup panel.new: {}", r.text);
+            let board = e.board_path().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+            let p = Params::new().text("file", "one.ticad_panel").text("board", &board);
+            if id == "panel.array" { p.with("rows", EValue::Int(1)).with("columns", EValue::Int(2)) } else { p }
+        }
         "lib.pin" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
             assert!(!r.is_error, "setup lib.table_add: {}", r.text);
@@ -210,6 +240,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
                 "lib.from_board" => Params::new().text("target", "Mine"),
+                "lib.generate" => Params::new().text("id", "stub").text("to", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }
@@ -587,6 +618,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
             Params::new().text("items", "U3")
         }
+        "mech.release" => {
+            let r = e.invoke("object.set", Params::new().text("target", "U3").text("props", "Mechanical_Owner=true"));
+            assert!(!r.is_error, "setup object.set: {}", r.text);
+            Params::new().text("items", "U3")
+        }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
         "array.polar" => Params::new()
             .text("centre", "0,0")
@@ -824,6 +860,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "project.set_revision" => Params::new().text("revision", "B2"),
         "project.add_revision_entry" => Params::new().text("revision", "B2").text("date", "2026-03-09").text("author", "designer"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
+        "import.stack" => {
+            let src = dir.join("stack.xml");
+            std::fs::write(&src, r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#).unwrap();
+            Params::new().text("file", src.to_str().unwrap())
+        }
         "setup.import" => {
             let src = dir.join("import_src.kicad_pcb");
             std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)) (setup (pad_to_mask_clearance 0.12)) (net 0 \"\"))").unwrap();
@@ -863,6 +904,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
             Params::new()
         }
+        "markup.arrow" | "markup.line" | "markup.rect" => Params::new().text("start", "0,0").text("end", "20,10"),
+        "markup.circle" => Params::new().text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "markup.polygon" => Params::new().text("points", "0,0 10,0 10,10"),
+        "markup.text" => Params::new().text("text", "check this"),
         "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
         "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
         "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
@@ -1174,7 +1219,7 @@ fn generic_library() -> String {
 /// needs the pads of an unrouted connection. The interactive route test runs the open-route
 /// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
 /// engine's own methods.
-const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pair_set", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
 
 // req: REQ_UI_176
 #[test]
@@ -1187,7 +1232,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "project.open_recent" {
             continue;
         }
-        let (dir, mut e) = engine_with(ticad_edit::commands::registry(), &id.replace('.', "_"));
+        let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));
         let args = prepare(id, &mut e, &dir.0);
         let before = state(&e);
         let before_len = e.s().unwrap().history().len();

@@ -122,6 +122,16 @@ impl Overlay {
     }
 }
 
+/// The range a length option accepts, in nanometres.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OptionRange {
+    /// The name of the option in the [`Schema`].
+    pub name: String,
+    pub min: ticad_model::Nm,
+    /// `None` when nothing limits the value from above.
+    pub max: Option<ticad_model::Nm>,
+}
+
 /// Per-tool options schema used to build the tool options bar.
 #[derive(Clone, Debug, Default)]
 pub struct Schema {
@@ -257,6 +267,11 @@ pub trait Tool: Send + Sync {
     /// Declared per-tool options.
     fn options(&self) -> Schema {
         Schema::default()
+    }
+
+    /// The ranges of those length options that the rules bound at present.
+    fn option_ranges(&self) -> Vec<OptionRange> {
+        Vec::new()
     }
 
     /// Remove the last point or segment without cancelling the tool.

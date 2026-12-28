@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -65,10 +65,12 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
+    ("lib.generate", "writes a generated footprint into a library: it is not part of the board or its history"),
     ("padstack.new", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.delete", "edits padstack library files: they are not part of the board or its history"),
     ("git.", "acts on the Git repository of the project, not on the board or its history"),
+    ("panel.", "writes a panel file beside the board: the panel is not part of the board or its history"),
     ("script.", "runs a script file"),
     ("plugin.", "loads code from plugin files"),
     ("rules.reload", "re-reads the project files from disk: it adopts an outside edit, not a ticad change"),
@@ -97,6 +99,7 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("region.bend_line", "names the region flex_tail, which neither board has"),
     ("route.commit", "needs a route with segments, or an active route"),
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.pair_set", "needs an active pair route, which the sweep does not start (route.pair is not swept)"),
     ("route.pick", "needs a route with variants"),
     ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),
@@ -241,6 +244,7 @@ const CASES: &[Case] = &[
     Case { id: "reuse.replicate_placement", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: "reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
     Case { id: "reuse.replicate_routing", setup: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: "reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}", setup_may_refuse: true },
     Case { id: "room.move", setup: &["area.add room F.Cu 2,2 8,8 name=RF class=Analog"], line: "room.move RF 5,10", setup_may_refuse: false },
+    Case { id: "mech.release", setup: &["object.set {R0} Mechanical_Owner=true"], line: "mech.release {R0}", setup_may_refuse: false },
     Case { id: "netgroup.define", setup: &[], line: "netgroup.define DDR_DQ {N0},{N1}", setup_may_refuse: false },
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
@@ -278,6 +282,7 @@ const CASES: &[Case] = &[
     Case { id: "zone.set_priority", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zp1"], line: "zone.set_priority zp1 3", setup_may_refuse: true },
     Case { id: "zone.unfill", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zu1"], line: "zone.unfill zu1", setup_may_refuse: true },
     Case { id: "zone.unfill_all", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zua1"], line: "zone.unfill_all", setup_may_refuse: true },
+    Case { id: "import.stack", setup: &[], line: "import.stack {DIR}/stack.xml", setup_may_refuse: false },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },
     Case { id: "stack.set_material", setup: &[], line: "stack.set_material \"dielectric 1\" \"Generic FR-4\" {MATERIALS}", setup_may_refuse: false },
@@ -491,6 +496,8 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     );
     let netlist_path = dir.0.join("sweep.net");
     std::fs::write(&netlist_path, netlist_src).expect("write netlist");
+    let stack_xml = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
+    std::fs::write(dir.0.join("stack.xml"), stack_xml).expect("write IPC-2581 stack");
     let swap_netlist_src = format!(
         "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components\n    (comp (ref \"{}\") (value \"{}\")\n      (swap_groups (pins \"{}\" \"{}\") (gate \"A\" \"{}\") (gate \"B\" \"{}\"))))\n  (nets\n    (net (code \"1\") (name \"SWEEP_SWAP_A\") (node (ref \"{}\") (pin \"{}\")))\n    (net (code \"2\") (name \"SWEEP_SWAP_B\") (node (ref \"{}\") (pin \"{}\")))))\n",
         w.swap_ref, w.swap_val, w.swap_p1, w.swap_p2, w.swap_p1, w.swap_p2, w.swap_ref, w.swap_p1, w.swap_ref, w.swap_p2

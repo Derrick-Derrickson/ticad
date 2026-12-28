@@ -314,3 +314,23 @@ fn search_10k_footprints_under_10_ms() {
         assert_eq!(n == 0, label == "miss", "{label}: {n}");
     }
 }
+
+// Infrastructure test, no requirement (T3.139: footprints held in memory index like files).
+#[test]
+fn index_from_texts_matches_index_of_files() {
+    let t = TmpDir::new("texts");
+    let dir = t.dir("L.pretty");
+    let b = footprint("B", "Second", "two", 2, "smd");
+    let a = footprint("A", "First", "one", 1, "");
+    std::fs::write(dir.join("B.kicad_mod"), &b).unwrap();
+    std::fs::write(dir.join("A.kicad_mod"), &a).unwrap();
+    let built = LibraryIndex::build("L", &dir, &NoCtx).unwrap().0;
+    let held = LibraryIndex::from_texts("L", &[("B", &b), ("A", &a)]);
+    let what = |ix: &LibraryIndex| {
+        ix.entries()
+            .iter()
+            .map(|e| (e.name.clone(), e.description.clone(), e.keywords.clone(), e.pad_count, e.attributes.clone(), e.hash.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(what(&held), what(&built));
+}

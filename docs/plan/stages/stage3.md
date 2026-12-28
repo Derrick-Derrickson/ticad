@@ -1698,7 +1698,10 @@ and the end-to-end scenario of the Gate section runs clean by GUI test, tl and M
   graphic is absent from the board canvas, DRC and Gerber, and present again when the placed
   footprint is opened in the editor).
 - Review focus: no parallel editor code: this adds a document kind and nothing else; UIG-008
-  (disabled, not hidden), UIG-016 (document tabs); saving is lossless for untouched content.
+  (disabled, not hidden), UIG-016 (document tabs); saving is lossless for untouched content. From
+  T3.099: the document's DRC must run `footprint_definition` as `RunAs::FootprintChecker` and leave
+  out the board checks for the same defects. Run as board DRC it does not report a missing
+  courtyard, which REQ_LIB_056 asks of the footprint editor.
 
 #### T3.094 Padstack libraries with blind, buried and micro via padstacks [M]
 - Requirements: REQ_LIB_032, REQ_LIB_037, REQ_LIB_038
