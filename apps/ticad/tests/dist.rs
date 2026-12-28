@@ -119,11 +119,16 @@ fn dist_tree_matches_layout() {
     assert!(!out.status.success(), "dist.sh wrote over a tree");
 }
 
-/// `ticad run BOARD keys.preset name=NAME` with the staged binary, with nothing that points at the
-/// source tree and a fresh user profile.
+/// `ticad run BOARD keys.preset name=NAME` with the staged binary.
 fn switch_preset(tmp: &Path, prefix: &Path, board: &Path, name: &str, data_dir: Option<&Path>) -> Output {
+    run_staged(tmp, prefix, board, &["keys.preset", &format!("name={name}")], data_dir)
+}
+
+/// `ticad run BOARD COMMAND...` with the staged binary, with nothing that points at the source tree
+/// and a fresh user profile.
+fn run_staged(tmp: &Path, prefix: &Path, board: &Path, command: &[&str], data_dir: Option<&Path>) -> Output {
     let mut c = Command::new(prefix.join("bin").join(format!("ticad{}", std::env::consts::EXE_SUFFIX)));
-    c.arg("run").arg(board).arg("keys.preset").arg(format!("name={name}")).current_dir(tmp);
+    c.arg("run").arg(board).args(command).current_dir(tmp);
     c.env_remove("CARGO_MANIFEST_DIR").env_remove("TICAD_DATA_DIR");
     for var in ["HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"] {
         c.env(var, tmp.join("profile"));
@@ -166,9 +171,18 @@ fn ticad_finds_data_relative_to_binary() {
     let out = switch_preset(&tmp.0, &prefix, &board, "dist-probe", Some(&other));
     assert!(!out.status.success() && text(&out).contains("dist-probe"), "TICAD_DATA_DIR was not used instead: {}", text(&out));
 
+    // The samples are found the same way: one that exists only in this tree is listed.
+    let probe = prefix.join("share/ticad/samples/dist-probe");
+    std::fs::create_dir_all(&probe).unwrap();
+    std::fs::write(probe.join("sample.toml"), "description = \"only in the staged tree\"\n").unwrap();
+    let out = run_staged(&tmp.0, &prefix, &board, &["samples.list"], None);
+    assert!(out.status.success() && text(&out).contains("dist-probe"), "samples beside the binary: {}", text(&out));
+
     // No path into the source tree's data is compiled into the binary.
     let binary = std::fs::read(env!("CARGO_BIN_EXE_ticad")).unwrap();
-    let baked = repository().join("crates/ticad-edit");
-    let needle = baked.to_str().unwrap().as_bytes();
-    assert!(!binary.windows(needle.len()).any(|w| w == needle), "{} is in the binary", baked.display());
+    for part in ["crates/ticad-edit", "crates/ticad-project"] {
+        let baked = repository().join(part);
+        let needle = baked.to_str().unwrap().as_bytes();
+        assert!(!binary.windows(needle.len()).any(|w| w == needle), "{} is in the binary", baked.display());
+    }
 }
