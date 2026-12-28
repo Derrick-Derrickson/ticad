@@ -24,6 +24,7 @@ pub mod overlays;
 pub mod palette;
 pub mod palette_goto;
 pub mod panels;
+mod place_footprint;
 pub mod present;
 pub mod progress;
 pub mod recovery;

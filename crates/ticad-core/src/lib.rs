@@ -13,6 +13,7 @@ pub mod pipeline;
 pub mod repair;
 pub mod save;
 mod save_fields;
+pub use save_fields::derived_uuid as field_uuid;
 pub mod session;
 pub mod snapshot;
 

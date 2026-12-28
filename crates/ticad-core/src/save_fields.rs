@@ -195,7 +195,7 @@ pub fn patch_fields(node: &Sexpr, fields: &[Field], origs: &[Field]) -> Sexpr {
 
 /// The uuid of a new field node: derived from its footprint and the field's index, not drawn at
 /// random, so that saving the same board twice gives the same bytes (FNV-1a, 128 bit).
-fn derived_uuid(owner: &str, index: usize) -> String {
+pub fn derived_uuid(owner: &str, index: usize) -> String {
     let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
     for byte in format!("{owner}\u{0}field {index}").bytes() {
         h ^= u128::from(byte);

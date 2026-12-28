@@ -6,6 +6,7 @@ pub mod measure;
 pub mod move_collision;
 pub mod move_tool;
 pub mod place;
+pub mod place_footprint;
 pub mod place_mode;
 pub mod route;
 mod route_live;
@@ -27,6 +28,7 @@ pub use place::{
     consume_place_attach, is_unplaced_on_board, unplaced_components, PlaceAttachHandle,
     PlaceAttachRequest, UnplacedEntry, UnplacedKind,
 };
+pub use place_footprint::{PlaceFootprintTool, PLACE_FOOTPRINT_TOOL_ID};
 pub use place_mode::{PlaceModeTool, PLACE_MODE_TOOL_ID};
 pub use route::{RouteTool, ROUTE_TOOL_ID};
 pub use select::{
@@ -55,6 +57,7 @@ pub const ALL_TOOL_TITLES: &[&str] = &[
     "Select by Line",
     "Select Outside Area",
     "Placement Mode",
+    "Place Footprint",
     "Pick targets",
     "Zoom to Rectangle",
 ];

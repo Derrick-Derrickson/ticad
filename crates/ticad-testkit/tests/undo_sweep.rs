@@ -23,8 +23,11 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 /// The materials library the stack.set_material example reads.
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
+/// The footprint `place.footprint` places.
+const SWEEP_FOOTPRINT: &str = "(footprint \"Part\" (layer \"F.Cu\") (pad \"1\" smd rect (at -0.8 0) (size 0.8 0.9) (layers \"F.Cu\")) (pad \"2\" smd rect (at 0.8 0) (size 0.8 0.9) (layers \"F.Cu\")))\n";
+
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "place.footprint"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -154,6 +157,7 @@ const CASES: &[Case] = &[
     Case { id: "place.alternate", setup: &[VARIANT, "object.add footprint Reference=ALT_A"], line: "place.alternate ALT_A of={R0}", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
     Case { id: "place.fiducial", setup: &[], line: "place.fiducial kind=global x=10 y=10", setup_may_refuse: false },
+    Case { id: "place.footprint", setup: &[], line: "place.footprint Sweep:Part 25,25", setup_may_refuse: false },
     Case { id: "place.reannotate", setup: &["object.add footprint Reference=PR_2", "object.add footprint Reference=PR_1", "edit.move 10,10 items=PR_2", "edit.move 20,10 items=PR_1"], line: "place.reannotate direction=ltr-ttb side=both start=1 scope=all", setup_may_refuse: false },
     Case { id: "place.rooms_generate", setup: &[], line: "place.rooms_generate by=sheet margin=2mm", setup_may_refuse: false },
     Case { id: "distribute.horizontal", setup: &["object.add footprint Reference=AL_A", "object.add footprint Reference=AL_B", "object.add footprint Reference=AL_C", "edit.move 10,10 items=AL_A", "edit.move 18,12 items=AL_B", "edit.move 40,14 items=AL_C"], line: "distribute.horizontal mode=centres items=AL_A,AL_B,AL_C", setup_may_refuse: false },
@@ -489,6 +493,9 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
         "(export (version \"E\")\n  (design (source \"sweep\") (date \"\") (tool \"sweep\"))\n  (components)\n  (nets (net (code \"1\") (name \"SWEEP_NET\") (node (ref \"{}\") (pin \"{}\")))))\n",
         w.r0, w.r0_pad
     );
+    // The library of place.footprint, found beside the board without a table entry.
+    std::fs::create_dir_all(dir.0.join("Sweep.pretty")).expect("library dir");
+    std::fs::write(dir.0.join("Sweep.pretty/Part.kicad_mod"), SWEEP_FOOTPRINT).expect("write footprint");
     let netlist_path = dir.0.join("sweep.net");
     std::fs::write(&netlist_path, netlist_src).expect("write netlist");
     let swap_netlist_src = format!(

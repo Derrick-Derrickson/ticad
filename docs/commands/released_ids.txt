@@ -533,3 +533,4 @@ calc.e_series
 calc.colour_code
 calc.cable_size
 calc.galvanic
+place.footprint

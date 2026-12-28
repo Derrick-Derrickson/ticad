@@ -954,7 +954,12 @@ fn draw_row(
     focused: bool,
 ) -> egui::Response {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, tokens.row), Sense::click());
+    // A footprint can also be dragged onto the board (T3.140).
+    let sense = match row.kind {
+        RowKind::Footprint(_) => Sense::click_and_drag(),
+        _ => Sense::click(),
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, tokens.row), sense);
     let painter = ui.painter_at(rect);
     if selected {
         painter.rect_filled(rect, 0.0, tokens.sel_bg);
@@ -1510,6 +1515,8 @@ impl LibrariesPanel {
             scroll = scroll.vertical_scroll_offset(offset.max(0.0));
         }
         let mut clicked = None;
+        let mut double_clicked = None;
+        let mut dragged = None;
         scroll.show_rows(ui, tokens.row, self.layout.rows, |ui, range| {
             crate::a11y::record_scroll_clip(ui);
             self.visible = range.clone();
@@ -1528,6 +1535,14 @@ impl LibrariesPanel {
                     let pinned = listing.pinned.contains(name);
                     response.context_menu(|ui| pin_menu(ui, state, name, pinned));
                 }
+                if let RowKind::Footprint(id) = &row.kind {
+                    if response.double_clicked() {
+                        double_clicked = Some(id.to_string());
+                    }
+                    if response.drag_started_by(egui::PointerButton::Primary) {
+                        dragged = Some(id.to_string());
+                    }
+                }
                 if response.clicked() {
                     clicked = Some((at, row.kind));
                 }
@@ -1541,6 +1556,16 @@ impl LibrariesPanel {
                 RowKind::Node { node, open: Some(_) } => self.toggle(node),
                 RowKind::Node { .. } | RowKind::Note => {}
             }
+            ui.ctx().request_repaint();
+        }
+        // Choosing a footprint to place puts it on the cursor; the keys then go to the canvas.
+        if double_clicked.is_some() || dragged.is_some() {
+            if let Some(id) = double_clicked {
+                state.send_command("place.footprint", Params::new().text("footprint", &id));
+            } else if let Some(id) = dragged {
+                state.drag_footprint(&id);
+            }
+            ui.memory_mut(|m| m.surrender_focus(body));
             ui.ctx().request_repaint();
         }
     }
@@ -1727,28 +1752,29 @@ impl LibrariesPanel {
                 add(ui);
             });
         };
-        if !previewable {
-            part(ui, area, &mut |ui| {
-                message(ui, &tokens, &tr!("libraries-select", context: "Placeholder of the preview"));
-                self.tree(ui, state);
-            });
+        // The tree stays where it is whether or not a footprint is selected: a row that moved
+        // on the first click could not be double clicked (T3.140).
+        let (tree, preview) = if area.width() >= SIDE_BY_SIDE {
+            let at = area.left() + area.width() * 0.45;
+            (
+                Rect::from_min_max(area.min, egui::pos2(at - tokens.space_s, area.bottom())),
+                Rect::from_min_max(egui::pos2(at + tokens.space_s, area.top()), area.max),
+            )
         } else {
-            let (tree, preview) = if area.width() >= SIDE_BY_SIDE {
-                let at = area.left() + area.width() * 0.45;
-                (
-                    Rect::from_min_max(area.min, egui::pos2(at - tokens.space_s, area.bottom())),
-                    Rect::from_min_max(egui::pos2(at + tokens.space_s, area.top()), area.max),
-                )
-            } else {
-                let at = area.top() + area.height() * 0.45;
-                (
-                    Rect::from_min_max(area.min, egui::pos2(area.right(), at - tokens.space_s)),
-                    Rect::from_min_max(egui::pos2(area.left(), at + tokens.space_s), area.max),
-                )
-            };
-            part(ui, tree, &mut |ui| self.tree(ui, state));
+            let at = area.top() + area.height() * 0.45;
+            (
+                Rect::from_min_max(area.min, egui::pos2(area.right(), at - tokens.space_s)),
+                Rect::from_min_max(egui::pos2(area.left(), at + tokens.space_s), area.max),
+            )
+        };
+        part(ui, tree, &mut |ui| self.tree(ui, state));
+        if previewable {
             let gpu = state.gpu.is_some();
             part(ui, preview, &mut |ui| self.preview(ui, &tokens, gpu));
+        } else {
+            part(ui, preview, &mut |ui| {
+                message(ui, &tokens, &tr!("libraries-select", context: "Placeholder of the preview"));
+            });
         }
         ui.allocate_rect(area, Sense::hover());
     }
