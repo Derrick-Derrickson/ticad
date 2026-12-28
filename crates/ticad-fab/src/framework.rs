@@ -331,6 +331,8 @@ impl Registry {
         for kind in crate::report::ReportKind::ALL {
             r.register(crate::report::ReportGenerator(kind)).expect("unique built-in id");
         }
+        r.register(crate::testdata::TestPointReportGenerator).expect("unique built-in id");
+        r.register(crate::testdata::ProbeLocationGenerator).expect("unique built-in id");
         r
     }
 
