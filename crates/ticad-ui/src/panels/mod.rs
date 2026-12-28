@@ -14,6 +14,7 @@ use crate::app::ShellState;
 pub mod history;
 pub mod history_versions;
 pub mod layers;
+pub mod library;
 pub mod library_filter;
 pub mod net_stats;
 pub mod nets;
