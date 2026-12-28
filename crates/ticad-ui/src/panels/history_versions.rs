@@ -44,7 +44,8 @@ pub struct DiffEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VersionDiff {
     Initial,
-    Items(Vec<DiffEntry>),
+    /// Shared: the panel copies its rows every frame, and a diff can list the whole board.
+    Items(Arc<[DiffEntry]>),
 }
 
 /// One loaded row in the Versions panel.
@@ -57,6 +58,53 @@ pub struct VersionRow {
     pub size_bytes: u64,
     pub summary: String,
     pub diff: VersionDiff,
+}
+
+/// The changed items of one version, laying out only the rows in view (T3.201).
+fn draw_diff(ui: &mut egui::Ui, diff: &VersionDiff) {
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt("versions_diff_scroll")
+        .max_height(160.0);
+    let message = match diff {
+        VersionDiff::Initial => tr!(
+            "versions-diff-initial",
+            context: "Message shown when comparing the oldest history version"
+        ),
+        VersionDiff::Items(items) if items.is_empty() => tr!(
+            "versions-diff-none",
+            context: "Message shown when a history version has no item changes"
+        ),
+        VersionDiff::Items(items) => {
+            let row_height = ui.spacing().interact_size.y;
+            scroll.show_rows(ui, row_height, items.len(), |ui, range| {
+                crate::a11y::record_scroll_clip(ui);
+                for item in &items[range] {
+                    let tag = match item.kind {
+                        ChangeKind::Added => tr!(
+                            "versions-diff-added",
+                            context: "Diff label for an added board item"
+                        ),
+                        ChangeKind::Modified => tr!(
+                            "versions-diff-modified",
+                            context: "Diff label for a modified board item"
+                        ),
+                        ChangeKind::Removed => tr!(
+                            "versions-diff-removed",
+                            context: "Diff label for a removed board item"
+                        ),
+                    };
+                    let line = format!("{tag}: {}", item.description);
+                    // One line per item, so every row has the height the list assumes.
+                    let _ = ui.add(egui::Button::selectable(false, line).truncate());
+                }
+            });
+            return;
+        }
+    };
+    scroll.show(ui, |ui| {
+        crate::a11y::record_scroll_clip(ui);
+        ui.label(message);
+    });
 }
 
 /// Stable `RowId` derived from a [`HistoryEntry::id`] so selection survives reloads and pruning.
@@ -397,46 +445,7 @@ impl Panel for VersionsPanel {
                 context: "Heading above the list of changed items for a history version",
                 time = row.formatted_time.as_str()
             ));
-            egui::ScrollArea::vertical()
-                .id_salt("versions_diff_scroll")
-                .max_height(160.0)
-                .show(ui, |ui| {
-                    crate::a11y::record_scroll_clip(ui);
-                    match &row.diff {
-                    VersionDiff::Initial => {
-                        ui.label(tr!(
-                            "versions-diff-initial",
-                            context: "Message shown when comparing the oldest history version"
-                        ));
-                    }
-                    VersionDiff::Items(items) if items.is_empty() => {
-                        ui.label(tr!(
-                            "versions-diff-none",
-                            context: "Message shown when a history version has no item changes"
-                        ));
-                    }
-                    VersionDiff::Items(items) => {
-                        for item in items {
-                            let tag = match item.kind {
-                                ChangeKind::Added => tr!(
-                                    "versions-diff-added",
-                                    context: "Diff label for an added board item"
-                                ),
-                                ChangeKind::Modified => tr!(
-                                    "versions-diff-modified",
-                                    context: "Diff label for a modified board item"
-                                ),
-                                ChangeKind::Removed => tr!(
-                                    "versions-diff-removed",
-                                    context: "Diff label for a removed board item"
-                                ),
-                            };
-                            let line = format!("{tag}: {}", item.description);
-                            let _ = ui.selectable_label(false, &line);
-                        }
-                    }
-                    }
-                });
+            draw_diff(ui, &row.diff);
             ui.separator();
             ui.add_space(state.ui_tokens.space_s);
         }
@@ -650,7 +659,7 @@ fn summarize_pair(
                 "versions-summary-none",
                 context: "Summary when a version has no changes from the previous version"
             ),
-            VersionDiff::Items(Vec::new()),
+            VersionDiff::Items(Vec::new().into()),
         ));
     }
 
@@ -679,14 +688,14 @@ fn summarize_pair(
             } else {
                 format_diff_summary(&items)
             };
-            (summary, VersionDiff::Items(items))
+            (summary, VersionDiff::Items(items.into()))
         }
         _ => (
             tr!(
                 "versions-summary-unavailable",
                 context: "Summary when a history version could not be parsed for comparison"
             ),
-            VersionDiff::Items(Vec::new()),
+            VersionDiff::Items(Vec::new().into()),
         ),
     };
     diff_cache.insert(cache_key, result.clone());
@@ -883,6 +892,24 @@ fn diff_store<'a, T: PartialEq + 'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Infrastructure test, no requirement (T3.201: a version that changed the whole board lays
+    // out only the diff rows in view).
+    #[test]
+    fn diff_list_lays_out_visible_rows_only() {
+        let items: Vec<DiffEntry> = (0..20_000)
+            .map(|i| DiffEntry {
+                kind: ChangeKind::Modified,
+                description: format!("R{i}"),
+            })
+            .collect();
+        let diff = VersionDiff::Items(items.into());
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| draw_diff(ui, &diff));
+        let nodes = out.platform_output.accesskit_update.expect("accesskit").nodes.len();
+        assert!((3..100).contains(&nodes), "the diff list laid out {nodes} widgets");
+    }
 
     // Infrastructure test, no requirement (screenshots wait for the panel's background load).
     #[test]
