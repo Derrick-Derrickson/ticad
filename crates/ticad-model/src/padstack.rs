@@ -94,8 +94,8 @@ fn write_map(e: &mut Sexpr, key: &str, m: BTreeMap<String, Value>) -> Result<(),
     ext::set_value(e, key, &Value::Map(m))
 }
 
-/// True if the shapes, the protection, the test point, the library name or the slot of the vias
-/// differ between `a` and `b`.
+/// True if the shapes, the protection, the test point, the library name, the slot or the sizing
+/// expressions of the vias differ between `a` and `b`.
 pub fn vias_changed(a: &Board, b: &Board) -> bool {
     let of = |v: &Via| {
         let p = &v.padstack;
@@ -462,6 +462,57 @@ impl TestPoint {
     }
 }
 
+/// A dimension of a pad or via that may follow an expression over the base size and drill
+/// (REQ_LIB_035).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Dependent {
+    /// The solder mask expansion.
+    Mask,
+    /// The paste margin.
+    Paste,
+    ThermalGap,
+    /// The anti-pad size on a layer.
+    AntiPad(LayerId),
+    /// The copper size on a layer, such as an inner pad's.
+    LayerSize(LayerId),
+}
+
+impl Dependent {
+    /// The name it is stored under: `mask`, `anti_pad:In1.Cu`.
+    pub fn key(self) -> String {
+        match self {
+            Dependent::Mask => "mask".to_owned(),
+            Dependent::Paste => "paste".to_owned(),
+            Dependent::ThermalGap => "thermal_gap".to_owned(),
+            Dependent::AntiPad(l) => format!("anti_pad:{}", l.name()),
+            Dependent::LayerSize(l) => format!("layer_size:{}", l.name()),
+        }
+    }
+
+    /// The same dimension with its layer, when it has one, mapped by `f`.
+    pub fn on_layer(self, f: impl Fn(LayerId) -> LayerId) -> Self {
+        match self {
+            Dependent::AntiPad(l) => Dependent::AntiPad(f(l)),
+            Dependent::LayerSize(l) => Dependent::LayerSize(f(l)),
+            other => other,
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        Some(match s.split_once(':') {
+            Some(("anti_pad", l)) => Dependent::AntiPad(LayerId::from_name(l)?),
+            Some(("layer_size", l)) => Dependent::LayerSize(LayerId::from_name(l)?),
+            Some(_) => return None,
+            None => match s {
+                "mask" => Dependent::Mask,
+                "paste" => Dependent::Paste,
+                "thermal_gap" => Dependent::ThermalGap,
+                _ => return None,
+            },
+        })
+    }
+}
+
 /// The outline of a slotted hole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlotShape {
@@ -547,9 +598,17 @@ pub struct Padstack {
     pub library: String,
     /// A via's hole when it is a slot (REQ_LIB_038). A pad's slot is its drill size instead.
     pub slot: Option<HoleSlot>,
+    /// The dimensions that follow an expression, as the text typed. The number each gives is
+    /// held where a fixed number would be; `ticad_lib::padstack_expr` recomputes it.
+    pub sizing: BTreeMap<Dependent, String>,
 }
 
 impl Padstack {
+    /// Move the per-layer expressions with their shapes when layers are remapped.
+    pub fn map_sizing_layers(&mut self, f: impl Fn(Dependent) -> Dependent) {
+        self.sizing = std::mem::take(&mut self.sizing).into_iter().map(|(d, e)| (f(d), e)).collect();
+    }
+
     /// The per-layer entry that applies on `layer`, or `None` when the owner's own shape does.
     pub fn layer_shape(&self, layer: LayerId) -> Option<&LayerShape> {
         let key = match self.mode {
@@ -625,8 +684,8 @@ impl Padstack {
 
     /// The extension value holding what KiCad's nodes cannot express: the protection when it is
     /// not `is_native` (a map with `top` and `bottom`, each the list of its set flags, absent when
-    /// unset), `test_point` when given, the `library` name and the hole `slot`. `None` when none
-    /// of them is needed.
+    /// unset), `test_point` when given, the `library` name, the hole `slot` and the `sizing`
+    /// expressions. `None` when none of them is needed.
     pub fn protection_to_value(&self, test_point: Option<TestPoint>) -> Option<Value> {
         let mut m = BTreeMap::new();
         if !self.protection.is_native() {
@@ -645,6 +704,10 @@ impl Padstack {
         }
         if let Some(s) = self.slot {
             m.insert("slot".to_owned(), s.to_value());
+        }
+        if !self.sizing.is_empty() {
+            let exprs = self.sizing.iter().map(|(d, e)| (d.key(), Value::Str(e.clone()))).collect();
+            m.insert("sizing".to_owned(), Value::Map(exprs));
         }
         (!m.is_empty()).then_some(Value::Map(m))
     }
@@ -665,6 +728,16 @@ impl Padstack {
             _ => String::new(),
         };
         self.slot = m.get("slot").and_then(HoleSlot::from_value);
+        self.sizing = match m.get("sizing") {
+            Some(Value::Map(exprs)) => exprs
+                .iter()
+                .filter_map(|(k, v)| match v {
+                    Value::Str(e) => Some((Dependent::from_key(k)?, e.clone())),
+                    _ => None,
+                })
+                .collect(),
+            _ => BTreeMap::new(),
+        };
     }
 
     /// Is this a non-normal padstack with entries (so the owner's own shape is not used on
