@@ -762,7 +762,7 @@ fn paint_overlay(
                 painter.text(
                     p,
                     egui::Align2::LEFT_TOP,
-                    text,
+                    crate::i18n::overlay_text(text),
                     egui::FontId::proportional(12.0),
                     overlay_color(*color),
                 );

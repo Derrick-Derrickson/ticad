@@ -539,6 +539,8 @@ lib.generators
 report.run
 mech.release
 lib.compare
+help.contents
+help.open
 markup.arrow
 markup.line
 markup.rect
