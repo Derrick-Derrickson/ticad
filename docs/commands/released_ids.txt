@@ -120,6 +120,7 @@ route.next_mode
 route.optimise
 route.options
 route.pair
+route.pair_set
 route.pick
 route.shove
 route.teardrops_add
@@ -533,5 +534,7 @@ calc.e_series
 calc.colour_code
 calc.cable_size
 calc.galvanic
+lib.generate
+lib.generators
 help.report_bug
 help.version_info

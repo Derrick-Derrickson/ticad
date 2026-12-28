@@ -205,6 +205,7 @@ pub struct Registry {
     violation_nav: ViolationNavHandle,
     next_unrouted: NextUnroutedHandle,
     analysis: crate::commands::analysis::AnalysisHandle,
+    generators: crate::commands::lib_gen::GeneratorsHandle,
     console_echo: ConsoleEchoHandle,
     help: HelpHandle,
     recent: RecentHandle,
@@ -258,6 +259,7 @@ impl Default for Registry {
             violation_nav: ViolationNavHandle::default(),
             next_unrouted: NextUnroutedHandle::default(),
             analysis: Default::default(),
+            generators: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
             help: HelpHandle::default(),
             recent: RecentHandle::default(),
@@ -498,6 +500,11 @@ impl Registry {
     /// The screening analyses and their latest results.
     pub fn analysis(&self) -> crate::commands::analysis::AnalysisHandle {
         self.analysis.clone()
+    }
+
+    /// The footprint generators `lib.generate` runs; plug-ins register theirs here.
+    pub fn generators(&self) -> crate::commands::lib_gen::GeneratorsHandle {
+        self.generators.clone()
     }
 
     /// The recent-projects list; clone into the `project.*` command handlers.
