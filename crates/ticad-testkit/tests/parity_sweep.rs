@@ -73,6 +73,7 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_copy", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: None },
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
+    Case { id: "lib.import", pre: &[], line: Some("lib.import {DIR}/vendor.lbr to=${KIPRJMOD}/Vendor.pretty") },
     Case { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },
     Case { id: "find.next", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
     Case { id: "find.previous", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
@@ -378,6 +379,9 @@ const SWAP_NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\"
 /// A tiny test board for `import.board` to read.
 const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet GND\ntrack TopLayer 0 0 10 0 0.25 GND\n";
 
+/// An Eagle library of one package, for `lib.import` to read.
+const EAGLE_LBR: &str = "<?xml version=\"1.0\"?>\n<eagle version=\"9.6.2\"><drawing><library><packages><package name=\"CHIP\"><smd name=\"1\" x=\"-0.8\" y=\"0\" dx=\"0.8\" dy=\"0.9\" layer=\"1\"/></package></packages></library></drawing></eagle>\n";
+
 /// The input files the examples read, written into `dir`, and the placeholders that name the
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
@@ -386,6 +390,7 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
+    std::fs::write(dir.join("vendor.lbr"), EAGLE_LBR).expect("write library");
     let mut e = Engine::new();
     e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
     let b = e.board().expect("a board is open");

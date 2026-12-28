@@ -572,6 +572,16 @@ pub(crate) fn q(s: &str) -> String {
     o
 }
 
+/// The head of the node of a footprint text: the reference and the value are properties, which
+/// the native writer keeps (it drops the legacy `fp_text reference` and `fp_text value` forms).
+pub(crate) fn text_head(kind: &str, content: &str) -> String {
+    match kind {
+        "reference" => format!("(property \"Reference\" {}", q(content)),
+        "value" => format!("(property \"Value\" {}", q(content)),
+        _ => format!("(fp_text {kind} {}", q(content)),
+    }
+}
+
 /// A number in millimetres with at most nanometre resolution and no trailing zeros.
 pub(crate) fn n(v: f64) -> String {
     let s = format!("{v:.6}");
@@ -641,7 +651,7 @@ impl Ctx<'_> {
 /// Build the `.kicad_mod` text of one package, and the log of what it could not hold.
 pub fn package_to_kicad_mod(pkg: &EaglePackage, layers: &BTreeMap<u32, String>, file: &str) -> (String, LossLog) {
     let mut c = Ctx { file, package: &pkg.name, layers, log: LossLog::new() };
-    let mut body = String::new();
+    let (mut fields, mut body) = (String::new(), String::new());
     let mut has_smd = false;
     let mut has_thru = false;
     let mut reference_done = false;
@@ -799,10 +809,12 @@ pub fn package_to_kicad_mod(pkg: &EaglePackage, layers: &BTreeMap<u32, String>, 
                     c.log.approx_object("text", loc, "mirror flag of the text rotation not applied");
                 }
                 let angle = if rot.angle.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(rot.angle)) };
+                // The fields go ahead of the drawing, where the native writer puts them.
+                let sink = if kind == "user" { &mut body } else { &mut fields };
                 let _ = writeln!(
-                    body,
-                    "\t(fp_text {kind} {} (at {}{angle}) (layer {}) (effects (font (size {} {}) (thickness {})){just}))",
-                    q(&content),
+                    sink,
+                    "\t{} (at {}{angle}) (layer {}) (effects (font (size {} {}) (thickness {})){just}))",
+                    text_head(kind, &content),
                     at(*x, *y),
                     q(kl),
                     n(*size),
@@ -921,8 +933,9 @@ pub fn package_to_kicad_mod(pkg: &EaglePackage, layers: &BTreeMap<u32, String>, 
         let _ = writeln!(out, "\t(attr smd)");
     }
     if !reference_done {
-        let _ = writeln!(out, "\t(fp_text reference \"REF**\" (at 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))) hide)");
+        let _ = writeln!(out, "\t(property \"Reference\" \"REF**\" (at 0 0) (layer \"F.SilkS\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))");
     }
+    out.push_str(&fields);
     out.push_str(&body);
     out.push_str(")\n");
     (out, c.log)

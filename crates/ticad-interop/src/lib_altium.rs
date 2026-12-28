@@ -32,7 +32,7 @@ use crate::import::altium::binary::{
 use crate::import::altium::records::{
     get_prop, parse_property_list, AltiumArc, AltiumError, AltiumFill, AltiumPad, AltiumRegion, AltiumText, AltiumTrack,
 };
-use crate::lib_eagle::{at, is_bottom, is_multiple_of_90, n, q, rotate_about, xy};
+use crate::lib_eagle::{at, is_bottom, is_multiple_of_90, n, q, rotate_about, text_head, xy};
 use crate::loss::{LossLog, SourceLocation};
 
 /// The largest library file that is read; a larger one is an error, not an allocation.
@@ -380,7 +380,7 @@ fn arc_text(a: &AltiumArc, layer: &str) -> Option<String> {
 /// The `.kicad_mod` text of one footprint, and the log of what it could not hold.
 fn records_to_kicad_mod(name: &str, params: &[(String, String)], recs: &Records, file: &str) -> (String, LossLog) {
     let mut c = Ctx { file, footprint: name, log: LossLog::new() };
-    let mut body = String::new();
+    let (mut fields, mut body) = (String::new(), String::new());
     let (mut has_smd, mut has_thru) = (false, false);
     let (mut reference_done, mut value_done) = (false, false);
     for prim in &recs.prims {
@@ -546,10 +546,12 @@ fn records_to_kicad_mod(name: &str, params: &[(String, String)], recs: &Records,
                 let thick = if t.stroke_width_nm > 0 { mm(t.stroke_width_nm) } else { height / 8.0 };
                 let just = if t.is_mirrored || is_bottom(layer) { " (justify left bottom mirror)" } else { " (justify left bottom)" };
                 let angle = if t.rotation_deg.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(t.rotation_deg)) };
+                // The fields go ahead of the drawing, where the native writer puts them.
+                let sink = if kind == "user" { &mut body } else { &mut fields };
                 let _ = writeln!(
-                    body,
-                    "\t(fp_text {kind} {} (at {}{angle}) (layer {}) (effects (font (size {} {}) (thickness {})){just}))",
-                    q(&content),
+                    sink,
+                    "\t{} (at {}{angle}) (layer {}) (effects (font (size {} {}) (thickness {})){just}))",
+                    text_head(kind, &content),
                     at(mm(t.x_nm), mm(t.y_nm)),
                     q(layer),
                     n(height),
@@ -585,8 +587,9 @@ fn records_to_kicad_mod(name: &str, params: &[(String, String)], recs: &Records,
         let _ = writeln!(out, "\t(attr smd)");
     }
     if !reference_done {
-        let _ = writeln!(out, "\t(fp_text reference \"REF**\" (at 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))) hide)");
+        let _ = writeln!(out, "\t(property \"Reference\" \"REF**\" (at 0 0) (layer \"F.SilkS\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))");
     }
+    out.push_str(&fields);
     out.push_str(&body);
     out.push_str(")\n");
     (out, c.log)

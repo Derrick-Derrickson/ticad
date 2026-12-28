@@ -49,7 +49,7 @@ use std::time::SystemTime;
 use ticad_lib::{LibError, Library};
 use ticad_model::Footprint;
 
-use crate::lib_eagle::{at, n, q};
+use crate::lib_eagle::{at, n, q, text_head};
 use crate::lib_pads::{MAX_FILE_BYTES, decode_text, num};
 use crate::loss::{LossLog, SourceLocation};
 
@@ -290,7 +290,7 @@ impl Ctx<'_> {
 /// Build the `.kicad_mod` text of one symbol, and the log of what it could not hold.
 pub fn symbol_to_kicad_mod(s: &AllegroSymbol, file: &str) -> (String, LossLog) {
     let mut c = Ctx { file, symbol: &s.name, log: LossLog::new() };
-    let mut body = String::new();
+    let (mut fields, mut body) = (String::new(), String::new());
     let mut has_smd = false;
     let mut has_thru = false;
     let mut reference_done = false;
@@ -400,10 +400,12 @@ pub fn symbol_to_kicad_mod(s: &AllegroSymbol, file: &str) -> (String, LossLog) {
                     "COMPONENT VALUE" => ("user", "${VALUE}".to_owned()),
                     _ => ("user", g.data[4].clone()),
                 };
+                // The fields go ahead of the drawing, where the native writer puts them.
+                let sink = if tkind == "user" { &mut body } else { &mut fields };
                 let _ = writeln!(
-                    body,
-                    "\t(fp_text {tkind} {} (at {}{rot_s}) (layer {}) (effects (font (size {} {}) (thickness {})){mirror}))",
-                    q(&content),
+                    sink,
+                    "\t{} (at {}{rot_s}) (layer {}) (effects (font (size {} {}) (thickness {})){mirror}))",
+                    text_head(tkind, &content),
                     at(x, y),
                     q(kl),
                     n(size),
@@ -481,8 +483,9 @@ pub fn symbol_to_kicad_mod(s: &AllegroSymbol, file: &str) -> (String, LossLog) {
         let _ = writeln!(out, "\t(attr smd)");
     }
     if !reference_done {
-        let _ = writeln!(out, "\t(fp_text reference \"REF**\" (at 0 0) (layer \"F.SilkS\") (effects (font (size 1 1) (thickness 0.15))) hide)");
+        let _ = writeln!(out, "\t(property \"Reference\" \"REF**\" (at 0 0) (layer \"F.SilkS\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))");
     }
+    out.push_str(&fields);
     out.push_str(&body);
     out.push_str(")\n");
     (out, c.log)
