@@ -275,74 +275,12 @@ impl OverlayProvider for LabelsProvider {
         };
 
         let ui_scale = self.ui_scale();
-        let query_small = (bounds.2 - bounds.0) <= 50.0 && (bounds.3 - bounds.1) <= 50.0;
         let board_items = snapshot.board.tracks.len()
             + snapshot.board.footprints.len()
             + snapshot.board.vias.len();
 
-        if query_small && let Some(idx) = snapshot.index() {
-            let start_len = out.len();
-            let mut emitted = 0usize;
-            let (track_indices, pad_indices, via_indices) =
-                query_view_items(idx, &snapshot.board, view, bounds, settings);
-            if settings.track_nets {
-                let tracks = track_indices
-                    .into_iter()
-                    .filter_map(|i| snapshot.board.tracks.nth(i as usize));
-                emitted = emit_tracks_from_iter(
-                    tracks,
-                    snapshot,
-                    view,
-                    bounds,
-                    self.max_labels,
-                    ui_scale,
-                    emitted,
-                    out,
-                    true,
-                );
-            }
-            if (settings.pad_numbers || settings.pad_nets) && emitted < self.max_labels {
-                let pads = pad_indices.into_iter().filter_map(|(fi, pi)| {
-                    let fp = snapshot.board.footprints.nth(fi as usize)?;
-                    fp.pads.get(pi as usize)
-                });
-                emitted = emit_pads_from_iter(
-                    pads,
-                    snapshot,
-                    view,
-                    bounds,
-                    settings,
-                    self.max_labels,
-                    ui_scale,
-                    emitted,
-                    out,
-                    true,
-                );
-            }
-            if (settings.via_nets || settings.via_spans) && emitted < self.max_labels {
-                let vias = via_indices
-                    .into_iter()
-                    .filter_map(|i| snapshot.board.vias.nth(i as usize));
-                let _ = emit_vias_from_iter(
-                    vias,
-                    snapshot,
-                    view,
-                    bounds,
-                    settings,
-                    self.max_labels,
-                    ui_scale,
-                    emitted,
-                    out,
-                    true,
-                );
-            }
-            deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
-            return;
-        }
-
         if board_items <= 1024 {
-            let start_len = out.len();
-            emit_all_labels_sync(
+            emit_view_labels(
                 snapshot,
                 view,
                 bounds,
@@ -352,10 +290,12 @@ impl OverlayProvider for LabelsProvider {
                 out,
                 true,
             );
-            deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
             return;
         }
 
+        // Larger boards are labelled on the worker, however far the view is zoomed in: what is
+        // near a view is board-sized on a dense board. Until it answers, the previous result is
+        // shown, or nothing (UIG-108).
         let key = LabelsWorkerKey {
             rev: snapshot.rev,
             board_ptr: Arc::as_ptr(&snapshot.board) as usize,
@@ -372,7 +312,7 @@ impl OverlayProvider for LabelsProvider {
         let max_labels = self.max_labels;
         if let Some(cached) = self.worker.get_or_request(key, move || {
             let mut list = OverlayList::new();
-            emit_all_labels_sync(
+            emit_view_labels(
                 &snap_clone,
                 &view_clone,
                 bounds,
@@ -382,12 +322,96 @@ impl OverlayProvider for LabelsProvider {
                 &mut list,
                 false,
             );
-            deoverlap_labels(&mut list.primitives, &view_clone, ui_scale);
             list
         }) {
             out.primitives.extend(cached.primitives);
         }
     }
+}
+
+/// Append the de-overlapped labels of `view` to `out`: through the copper index when the view is
+/// zoomed in, else from the whole board.
+#[allow(clippy::too_many_arguments)]
+fn emit_view_labels(
+    snapshot: &Snapshot,
+    view: &View,
+    bounds: (f64, f64, f64, f64),
+    settings: LabelSettings,
+    max_labels: usize,
+    ui_scale: f32,
+    out: &mut OverlayList,
+    record_ui_visits: bool,
+) {
+    let start_len = out.len();
+    let query_small = (bounds.2 - bounds.0) <= 50.0 && (bounds.3 - bounds.1) <= 50.0;
+    if query_small && let Some(idx) = snapshot.index() {
+        let mut emitted = 0usize;
+        let (track_indices, pad_indices, via_indices) =
+            query_view_items(idx, &snapshot.board, view, bounds, settings);
+        if settings.track_nets {
+            let tracks = track_indices
+                .into_iter()
+                .filter_map(|i| snapshot.board.tracks.nth(i as usize));
+            emitted = emit_tracks_from_iter(
+                tracks,
+                snapshot,
+                view,
+                bounds,
+                max_labels,
+                ui_scale,
+                emitted,
+                out,
+                record_ui_visits,
+            );
+        }
+        if (settings.pad_numbers || settings.pad_nets) && emitted < max_labels {
+            let pads = pad_indices.into_iter().filter_map(|(fi, pi)| {
+                let fp = snapshot.board.footprints.nth(fi as usize)?;
+                fp.pads.get(pi as usize)
+            });
+            emitted = emit_pads_from_iter(
+                pads,
+                snapshot,
+                view,
+                bounds,
+                settings,
+                max_labels,
+                ui_scale,
+                emitted,
+                out,
+                record_ui_visits,
+            );
+        }
+        if (settings.via_nets || settings.via_spans) && emitted < max_labels {
+            let vias = via_indices
+                .into_iter()
+                .filter_map(|i| snapshot.board.vias.nth(i as usize));
+            let _ = emit_vias_from_iter(
+                vias,
+                snapshot,
+                view,
+                bounds,
+                settings,
+                max_labels,
+                ui_scale,
+                emitted,
+                out,
+                record_ui_visits,
+            );
+        }
+    } else {
+        emit_all_labels_sync(
+            snapshot,
+            view,
+            bounds,
+            settings,
+            max_labels,
+            ui_scale,
+            out,
+            record_ui_visits,
+        );
+    }
+    deoverlap_labels(&mut out.primitives[start_len..], view, ui_scale);
 }
 
 fn deoverlap_labels(

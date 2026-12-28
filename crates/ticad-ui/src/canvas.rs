@@ -453,6 +453,8 @@ pub(crate) fn canvas_ui(
         );
         let mut assembled = state.overlays.assemble(snap, &state.editor, v);
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
+        ticad_edit::markup::overlay(&snap.board, &appearance, &mut assembled);
+        pick_menu::outline_footprints(&snap.board, &state.reuse_highlight, &mut assembled);
         if !assembled.is_empty() {
             let painter = ui.painter().with_clip_rect(rect);
             paint_overlay_list(
@@ -760,7 +762,7 @@ fn paint_overlay(
                 painter.text(
                     p,
                     egui::Align2::LEFT_TOP,
-                    text,
+                    crate::i18n::overlay_text(text),
                     egui::FontId::proportional(12.0),
                     overlay_color(*color),
                 );

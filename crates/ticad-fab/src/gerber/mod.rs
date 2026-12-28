@@ -66,7 +66,13 @@ impl Generator for GerberGenerator {
                 });
             }
         }
-        let comp = layer_comp.compose();
+        let mut comp = layer_comp.compose();
+        // A file that held only review markup is not written at all (REQ_RUL_202).
+        comp.retain_mut(|f| {
+            let before = f.layers.len();
+            f.layers.retain(|&l| !b.is_review_markup(l));
+            before == 0 || !f.layers.is_empty()
+        });
         let filenames = resolve_layer_filenames(&parsed.naming, name, &comp)?;
         let file_jobs: Vec<(&FileLayers, &String)> = comp.iter().zip(filenames.iter()).collect();
 

@@ -32,13 +32,17 @@ const BASELINE: [(&str, usize, u64); 19] = [
     ("kit-dev-coldfire-xilinx_5213/kit-dev-coldfire-xilinx_5213", 0, 14695981039346656037),
     ("microwave/microwave", 8, 4496032253123373756),
     // T2.517 text-mirroring check adds 1 violation (nonmirrored_text_on_back_layer on R3 Reference); matches KiCad.
-    ("multichannel/multichannel_mixer-unrouted", 363, 2345062032427270661),
+    // Tracks that end at one point are told apart by their geometry: four unconnected_items lines
+    // name another of the tracks there, at the same places and lengths.
+    ("multichannel/multichannel_mixer-unrouted", 363, 3623165775208466816),
     ("multichannel/multichannel_mixer", 30, 13718704242308060182),
     ("openair-max/One-Air-Max", 479, 3919272411335225695),
     ("pic_programmer/pic_programmer", 0, 14695981039346656037),
     ("sonde_xilinx/sonde xilinx", 0, 14695981039346656037),
     ("stickhub/StickHub", 0, 14695981039346656037),
-    ("tiny_tapeout/tinytapeout-demo", 462, 2202047165855094123),
+    // Ratsnest ties are broken by position: one unconnected_items line names another of two equally
+    // long connections.
+    ("tiny_tapeout/tinytapeout-demo", 462, 4077405680370758201),
     ("video/video", 0, 14695981039346656037),
     // T2.517 text-mirroring check adds 10 violations; matches KiCad.
     ("vme-wren/vme-wren", 556, 3476477710820702186),
@@ -89,7 +93,8 @@ fn sorted_lines(v: &[Violation]) -> Vec<String> {
 /// Format only the original six `Violation` fields (`kind`, `items`, `pos`, `layer`, `required`,
 /// `actual`) in the legacy `#[derive(Debug)]` layout so `drc_parity_with_kicad_unchanged` keeps
 /// its pre-T2.412 KiCad-parity baseline meaning. Excludes post-baseline checks (`mask_web`,
-/// `solder_mask_bridge`, `missing_mask_opening`, `missing_paste_opening`, `through_hole_paste`, the `component_*` placement checks).
+/// `solder_mask_bridge`, `missing_mask_opening`, `missing_paste_opening`, `through_hole_paste`, the `component_*` placement checks,
+/// `footprint_definition`).
 fn legacy_sorted_lines(v: &[Violation]) -> Vec<String> {
     let mut lines: Vec<String> = v
         .iter()
@@ -106,6 +111,7 @@ fn legacy_sorted_lines(v: &[Violation]) -> Vec<String> {
                     | "component_in_keepout"
                     | "component_outside_keepin"
                     | "component_outside_room"
+                    | "footprint_definition"
             )
         })
         .map(|x| {

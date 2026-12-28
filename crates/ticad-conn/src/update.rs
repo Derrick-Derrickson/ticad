@@ -9,10 +9,10 @@
 //! follows the tie classes exactly.
 
 use crate::{pair, run, Connectivity, Scope, PAR_NET_MIN, SPLIT_MIN_ITEMS};
+use rayon::prelude::*;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
-use ticad_geom::par::{par_items, NoCtx};
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::{Board, NetId};
 
@@ -28,9 +28,14 @@ pub(crate) struct Memo {
 impl Memo {
     /// The memo of a value computed from `idx` (the board `b`) with the joins `ties`.
     pub(crate) fn of(b: &Board, idx: &CopperIndex, ties: BTreeSet<(NetId, NetId)>) -> Memo {
-        // One hash per item: each is its own task (T1.153: a serial pass over every item).
-        let keys = par_items(&idx.items, &NoCtx, |_, it, _| (item_key(b, it.item), it.net)).expect("no job to cancel");
-        Memo { keys, refs: idx.items.iter().map(|it| it.item).collect(), ties }
+        // Chunked parallel pass over every index item (T1.153, T3.197).
+        let (keys, refs): (Vec<(u64, NetId)>, Vec<ItemRef>) = idx
+            .items
+            .par_iter()
+            .with_min_len(1024)
+            .map(|it| ((item_key(b, it.item), it.net), it.item))
+            .unzip();
+        Memo { keys, refs, ties }
     }
 }
 

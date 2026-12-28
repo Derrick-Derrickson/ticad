@@ -204,7 +204,7 @@ impl OverlayProvider for ToolPreviewProvider {
                         if editor.active_tool_id() == Some("wire_bond") {
                             crate::i18n::tool_hint(&text)
                         } else {
-                            text
+                            crate::i18n::overlay_text(&text)
                         }
                     } else {
                         crate::i18n::overlay_label(&text)

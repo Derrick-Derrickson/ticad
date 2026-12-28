@@ -16,6 +16,7 @@ pub mod courtyard;
 pub mod findings;
 pub mod report;
 pub mod rules;
+pub mod variant_filter;
 pub mod violation;
 pub mod waiver;
 pub mod waiver_state;

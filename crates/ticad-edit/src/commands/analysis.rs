@@ -1,0 +1,217 @@
+//! `analysis.run` and `analysis.export` (T3.048, ARCH_SIG_003): run a screening analysis of
+//! `ticad_signal::analysis` as a foreground job and write its result table. Neither changes the
+//! board. The latest result of each analysis is kept in the registry's [`AnalysisHandle`].
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::params::{bind, ParamSpec, ParamType};
+use crate::registry::{CommandSpec, Registry};
+use crate::units::DisplayUnits;
+use ticad_engine::command::{Params, Value};
+use ticad_engine::{Engine, Reply};
+use ticad_signal::analysis::{self, Analyses, Analysis, AnalysisResult, ParamValue, Schema};
+
+/// Most rows of the table a reply carries; `analysis.export` writes them all.
+const REPLY_ROWS: usize = 100;
+
+struct Stored {
+    result: Arc<AnalysisResult>,
+    board: Option<PathBuf>,
+}
+
+struct State {
+    analyses: Analyses,
+    results: BTreeMap<String, Stored>,
+    /// Bumped by [`AnalysisHandle::clear_results`], so a run that began before is not kept.
+    generation: u64,
+}
+
+/// The analyses and their latest results, shared with the commands and the panels.
+#[derive(Clone)]
+pub struct AnalysisHandle(Arc<Mutex<State>>);
+
+impl Default for AnalysisHandle {
+    fn default() -> Self {
+        let state = State { analyses: Analyses::builtin(), results: BTreeMap::new(), generation: 0 };
+        AnalysisHandle(Arc::new(Mutex::new(state)))
+    }
+}
+
+impl AnalysisHandle {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn register(&self, analysis: Arc<dyn Analysis>) -> Result<(), String> {
+        self.state().analyses.register(analysis)
+    }
+
+    /// The latest result of analysis `id`; its `revision` says which board state it describes.
+    pub fn result(&self, id: &str) -> Option<Arc<AnalysisResult>> {
+        self.state().results.get(id).map(|s| s.result.clone())
+    }
+
+    /// Forget every result (another board was opened).
+    pub(crate) fn clear_results(&self) {
+        let mut s = self.state();
+        s.results.clear();
+        s.generation += 1;
+    }
+
+    fn find(&self, id: &str) -> Result<Arc<dyn Analysis>, String> {
+        let s = self.state();
+        s.analyses.get(id).ok_or_else(|| {
+            let known = s.analyses.ids();
+            let known = if known.is_empty() { "none".to_owned() } else { known.join(", ") };
+            format!("unknown analysis '{id}' (known: {known})")
+        })
+    }
+}
+
+/// Type the `name=value` words of `text` against the analysis's schema.
+fn bind_args(cmd: &str, schema: &Schema, text: &str, units: &DisplayUnits) -> Result<analysis::Params, String> {
+    let mut given = Params::new();
+    for word in text.split_whitespace() {
+        let (name, value) = word.split_once('=').ok_or_else(|| format!("{cmd}: '{word}' is not name=value"))?;
+        if given.get(name).is_some() {
+            return Err(format!("{cmd}: parameter '{name}' given twice"));
+        }
+        given = given.text(name, value);
+    }
+    let specs: Vec<ParamSpec> = schema
+        .iter()
+        .map(|p| {
+            let (ty, default) = match &p.default {
+                ParamValue::Text(v) => (ParamType::Text, Value::Text(v.clone())),
+                ParamValue::Int(v) => (ParamType::Int, Value::Int(*v)),
+                ParamValue::Num(v) => (ParamType::Num, Value::Num(*v)),
+                ParamValue::Bool(v) => (ParamType::Bool, Value::Bool(*v)),
+                ParamValue::Length(v) => (ParamType::Length, Value::Length(*v)),
+            };
+            ParamSpec::optional(p.name, ty, default)
+        })
+        .collect();
+    let bound = bind(cmd, &specs, &given, units)?;
+    let typed = bound.0.into_iter().map(|(name, v)| {
+        let v = match v {
+            Value::Text(v) => ParamValue::Text(v),
+            Value::Int(v) => ParamValue::Int(v),
+            Value::Num(v) | Value::Angle(v) => ParamValue::Num(v),
+            Value::Bool(v) => ParamValue::Bool(v),
+            Value::Length(v) => ParamValue::Length(v),
+        };
+        (name, v)
+    });
+    Ok(analysis::Params(typed.collect()))
+}
+
+/// The reply to a run: the row count and the head of the table.
+fn summary(id: &str, result: &AnalysisResult) -> String {
+    let n = result.rows.len();
+    if n <= REPLY_ROWS {
+        return format!("{id}: {n} rows\n{}", result.to_csv());
+    }
+    let head = AnalysisResult { rows: result.rows[..REPLY_ROWS].to_vec(), columns: result.columns.clone(), ..Default::default() };
+    format!("{id}: {n} rows\n{}... {} more (analysis.export {id} FILE)\n", head.to_csv(), n - REPLY_ROWS)
+}
+
+fn run(handle: &AnalysisHandle, units: &DisplayUnits, e: &mut Engine, p: &Params) -> Reply {
+    let id = p.str("id").unwrap_or_default().to_owned();
+    let analysis = match handle.find(&id) {
+        Ok(a) => a,
+        Err(m) => return Reply::error(format!("analysis.run: {m}")),
+    };
+    let cmd = format!("analysis.run {id}");
+    let args = match bind_args(&cmd, &analysis.params(), p.str("params").unwrap_or_default(), units) {
+        Ok(a) => a,
+        Err(m) => return Reply::error(m),
+    };
+    let snapshot = match e.snapshot() {
+        Ok(s) => s,
+        Err(err) => return Reply::error(err.0),
+    };
+    let jobs = e.jobs();
+    let board = e.board_path();
+    let generation = handle.state().generation;
+    let handle = handle.clone();
+    // Under the commit thread the wait is on a helper thread, so edits go on while it runs.
+    e.run_or_defer_uninstalled(
+        move || analysis::spawn(&jobs, analysis, snapshot, args).recv(),
+        move |_, out| match out {
+            Some(Ok(Some(result))) => {
+                let text = summary(&id, &result);
+                let mut s = handle.state();
+                if s.generation == generation {
+                    s.results.insert(id, Stored { result: Arc::new(result), board });
+                }
+                Reply::text(text)
+            }
+            Some(Err(_)) => Reply::error(format!("analysis.run: {id} panicked")),
+            Some(Ok(None)) | None => Reply::error(format!("analysis.run: {id} was cancelled")),
+        },
+    )
+}
+
+fn export(handle: &AnalysisHandle, e: &mut Engine, p: &Params) -> Reply {
+    let id = p.str("id").unwrap_or_default();
+    let file = Path::new(p.str("file").unwrap_or_default());
+    let stored = handle.state().results.get(id).map(|s| (s.result.clone(), s.board.clone()));
+    let Some((result, board)) = stored else {
+        return Reply::error(format!("analysis.export: no result for '{id}'; run analysis.run {id} first"));
+    };
+    if e.board_path() != board || !e.s().is_ok_and(|s| s.rev() == result.revision) {
+        return Reply::error(format!("analysis.export: the board changed since '{id}' ran; run analysis.run {id} again"));
+    }
+    let extension = file.extension().and_then(|x| x.to_str()).unwrap_or_default();
+    let text = match extension.to_ascii_lowercase().as_str() {
+        "csv" => result.to_csv(),
+        "json" => result.to_json(),
+        _ => return Reply::error("analysis.export: the file name must end in .csv or .json"),
+    };
+    match std::fs::write(file, text) {
+        Ok(()) => Reply::text(format!("{id}: wrote {} rows to {}", result.rows.len(), file.display())),
+        Err(err) => Reply::error(format!("analysis.export: {}: {err}", file.display())),
+    }
+}
+
+fn spec(id: &str, title: &str, description: &str, example: &str) -> CommandSpec {
+    let mut s = CommandSpec::new(id, title);
+    s.description = description.into();
+    s.keywords = ["analysis", "screening", "signal", "report", "csv", "json"].map(String::from).to_vec();
+    s.menu = Some("Tools/Analysis".into());
+    s.example = Some(example.into());
+    s.read_only = true;
+    s
+}
+
+pub fn register(reg: &mut Registry) -> Result<(), String> {
+    let id_param = ParamSpec::required("id", ParamType::Text).doc("Analysis ID; an unknown one lists the known IDs.");
+
+    let mut s = spec(
+        "analysis.run",
+        "Run Analysis",
+        "Run a screening analysis (a geometric estimate, not a simulation) on the board as a cancellable job and list its result table.",
+        "analysis.run coupling",
+    );
+    s.long = true;
+    s.params = vec![
+        id_param.clone(),
+        ParamSpec::optional_keep("params", ParamType::Text)
+            .rest()
+            .doc("The analysis's parameters as space-separated name=value words (default: the analysis's defaults)."),
+    ];
+    let (handle, units) = (reg.analysis(), reg.units());
+    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| run(&handle, &units.get(), e, p)))?;
+
+    let mut s = spec(
+        "analysis.export",
+        "Export Analysis Table",
+        "Write the result table of the latest analysis.run of an analysis to a CSV or JSON file.",
+        "analysis.export coupling coupling.csv",
+    );
+    s.params = vec![id_param, ParamSpec::required("file", ParamType::Text).doc("Output file; `.csv` or `.json` picks the format.")];
+    let handle = reg.analysis();
+    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| export(&handle, e, p)))
+}

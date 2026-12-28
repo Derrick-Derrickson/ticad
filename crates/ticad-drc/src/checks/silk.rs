@@ -1,6 +1,7 @@
 //! Silkscreen checks, after KiCad: silk over a solder mask opening or exposed copper
 //! (`silk_over_copper`, REQ_RUL_086) and silk-to-silk clearance (`silk_overlap`, REQ_RUL_087).
 
+use crate::variant_filter::items_of_alternates;
 use crate::check::{Check, Ctx, Region, Registry, Unit};
 use crate::{par_chunks, Violation};
 use ticad_geom::contour::{pt_in_bodies, Body};
@@ -280,7 +281,7 @@ pub fn silk_over_copper_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Violation
         for s in &items[r] {
             for k in grid.near(s.layer, &s.bbox) {
                 let (pad, side, prims, bb) = &openings[k as usize];
-                if *side != s.layer || !bb.inflate(req as Nm + 1).intersects(&s.bbox) {
+                if *side != s.layer || !bb.inflate(req as Nm + 1).intersects(&s.bbox) || items_of_alternates(b, s.item, *pad) {
                     continue;
                 }
                 let g = min_gap(&s.prims, prims);
@@ -330,7 +331,7 @@ pub(crate) fn silk_clearance_in(b: &Board, ctx: &dyn TaskCtx) -> Result<Vec<Viol
                 if s.parent == other.parent && !s.is_text && !other.is_text {
                     continue;
                 }
-                if !other.bbox.inflate(req as Nm + 1).intersects(&s.bbox) {
+                if !other.bbox.inflate(req as Nm + 1).intersects(&s.bbox) || items_of_alternates(b, s.item, other.item) {
                     continue;
                 }
                 let g = min_gap(&s.prims, &other.prims);
