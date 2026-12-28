@@ -536,6 +536,7 @@ calc.cable_size
 calc.galvanic
 lib.generate
 lib.generators
+report.run
 # Usage data (T5.011).
 usage.show
 usage.reset_id
