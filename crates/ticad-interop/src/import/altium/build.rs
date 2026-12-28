@@ -1733,6 +1733,7 @@ fn build_pad(
         test_point: None,
         library: String::new(),
         slot: None,
+        sizing: Default::default(),
     };
 
     if is_multilayer {
@@ -1840,6 +1841,7 @@ fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
             test_point: None,
             library: String::new(),
             slot: None,
+            sizing: Default::default(),
         },
         uuid: uuids.next(),
         drill_info: Default::default(),
