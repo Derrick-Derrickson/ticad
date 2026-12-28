@@ -299,7 +299,7 @@ fn req_rul_179_net_list_export() {
     let mut csv_lines = actual_csv.lines();
     let header_line = csv_lines.next().expect("CSV header line");
     let expected_headers: Vec<&str> = header_line.split(',').collect();
-    assert_eq!(expected_headers.len(), 6);
+    assert_eq!(expected_headers.len(), 8);
     for h in &expected_headers {
         assert!(
             tree_names.iter().any(|n| n.contains(h)),
@@ -310,10 +310,10 @@ fn req_rul_179_net_list_export() {
     let mut csv_rendered_rows = Vec::new();
     for line in csv_lines {
         let cols: Vec<&str> = line.split(',').collect();
-        if cols.len() == 6 && cols[1..].iter().all(|c| c.is_empty()) {
+        if cols.len() == 8 && cols[1..].iter().all(|c| c.is_empty()) {
             csv_group_lines += 1;
         } else {
-            assert_eq!(cols.len(), 6);
+            assert_eq!(cols.len(), 8);
             assert!(
                 cols[0].to_ascii_uppercase().contains("GND"),
                 "CSV row name '{}' must match filter",
