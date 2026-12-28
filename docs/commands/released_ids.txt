@@ -566,3 +566,6 @@ help.tour_skip
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
+# Usage data (T5.011).
+usage.show
+usage.reset_id

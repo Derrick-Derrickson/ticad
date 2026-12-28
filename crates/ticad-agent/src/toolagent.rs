@@ -12,6 +12,7 @@ use crate::model::{Event, Model};
 use crate::{on_branch, AgentConfig, RunStats};
 use serde_json::{json, Value};
 use ticad_edit::Registry;
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::Engine;
 
 pub const SYSTEM: &str = "You are laying out a printed circuit board in ticad using tools. Coordinates are mm, +x right, +y DOWN. Layers F.Cu/B.Cu/In1.Cu or L1..Ln. Route one connection at a time: route_begin at a pad, route_to points (each checked against clearance rules; a rejection names the blocker and the furthest legal point), route_via to change layers, route_to with a pad to finish, then route_commit. Use net/footprint for exact pad positions and view (choose a vision-token budget) to look. drc checks the design rules, zones_fill refills copper zones (do this after routing, before drc), rip_net rips up a net. Stop calling tools when the goal is met.";
@@ -80,7 +81,7 @@ pub fn run<M: Model>(model: &mut M, cfg: &AgentConfig, e: &mut Engine, goal: &st
         let Some(reg) = d.as_any().downcast_ref::<Registry>() else {
             return RunStats { stop: "no command registry".into(), ..Default::default() };
         };
-        run_turns(model, cfg, work, reg, goal, log)
+        with_origin(Origin::Agent, || run_turns(model, cfg, work, reg, goal, log))
     })
 }
 
