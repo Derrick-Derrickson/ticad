@@ -553,6 +553,7 @@ help.version_info
 panel.add_instance
 panel.array
 panel.new
+import.stack
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
