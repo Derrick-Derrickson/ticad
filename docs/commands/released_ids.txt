@@ -120,6 +120,7 @@ route.next_mode
 route.optimise
 route.options
 route.pair
+route.pair_set
 route.pick
 route.shove
 route.teardrops_add
