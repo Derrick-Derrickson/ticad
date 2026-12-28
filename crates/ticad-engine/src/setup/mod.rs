@@ -7,6 +7,7 @@ pub mod import;
 pub mod layer_content;
 pub mod mask;
 pub mod stack;
+pub mod stack_import;
 pub mod symmetry;
 pub mod template;
 pub mod thickness;
