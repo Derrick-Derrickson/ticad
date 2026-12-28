@@ -1533,7 +1533,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));

@@ -392,6 +392,14 @@ pub fn mm(nm: Nm) -> String {
     fmt_mm(nm)
 }
 
+/// Add `line` to the notes that go with `reply`.
+fn add_note(reply: &mut Reply, line: String) {
+    reply.warning = Some(match reply.warning.take() {
+        Some(existing) => format!("{existing}\n{line}"),
+        None => line,
+    });
+}
+
 /// A netclass parameter: its value, or "-" when the class leaves it unset.
 pub(crate) fn opt_mm(nm: Option<Nm>) -> String {
     nm.map_or("-".to_owned(), fmt_mm)
@@ -2912,6 +2920,13 @@ impl Engine {
                 .collect()
         };
         let rev = snap.rev;
+        // A drag of one leg of a differential pair holds the other (REQ_RTE_049) and reports the
+        // uncoupled lengths (REQ_RTE_050).
+        let leg = ticad_route::dragged_leg(&snap.board, &drag_items);
+        let snap = match leg {
+            Some((net, ..)) => Arc::new(ticad_route::hold_partner(&snap, net)),
+            None => snap,
+        };
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
         let drag_mode = ticad_route::drag::DragMode::new(conflict, free_angle);
         let delta_pt = Point::mm(dx, dy);
@@ -2935,10 +2950,17 @@ impl Engine {
                     return Reply::text("dragged: no change");
                 }
                 let n = ops.len();
-                match e.apply(ops) {
-                    Ok(()) => Reply::text(format!("dragged: {n} operation(s) applied")),
-                    Err(err) => Reply::error(err.0),
+                if let Err(err) = e.apply(ops) {
+                    return Reply::error(err.0);
                 }
+                let mut reply = Reply::text(format!("dragged: {n} operation(s) applied"));
+                if let Some((net, layer, at)) = leg
+                    && let Ok(now) = e.snapshot()
+                    && let Some(readout) = ticad_route::LegReadout::of(&now, net, layer, at)
+                {
+                    add_note(&mut reply, readout.reply_line());
+                }
+                reply
             },
         )
     }
@@ -4760,6 +4782,12 @@ impl Engine {
 
     // ------------------------------------------------------------------ route mode
     pub fn route_begin(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>) -> R<Reply> {
+        self.route_begin_on(from, layer, width, net, false)
+    }
+
+    /// [`Engine::route_begin`]; `single` routes one leg of a differential pair alone, at the
+    /// pair's width and with the partner held (REQ_RTE_049).
+    pub fn route_begin_on(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>, single: bool) -> R<Reply> {
         let layer = match layer {
             Some(l) => Some(self.layer(l)?),
             None => None,
@@ -4773,12 +4801,16 @@ impl Engine {
         } else {
             Start::Pad(from.trim_start_matches('@'))
         };
-        let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
+        let begin = if single { Route::begin_leg } else { Route::begin_on };
+        let mut r = begin(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
         if layer.is_none() && r.start_pad.is_some() {
             let conn = self.connectivity()?;
             r.prefer_shared_start_layer(&conn);
+            if r.is_single_leg() {
+                r.refresh_sizes(b);
+            }
         }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
@@ -4814,7 +4846,20 @@ impl Engine {
         Ok(format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", ")))
     }
 
+    /// The reply of a route step, with the uncoupled lengths when the routed net is a leg of a
+    /// differential pair (REQ_RTE_050). They travel beside the reply text, which stays as it is
+    /// (empty for an accepted terse step).
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        let mut reply = self.route_view_reply(msg, is_error)?;
+        if let Some(r) = &self.route
+            && let Some(readout) = r.leg_readout(&*self.snapshot()?, &[])
+        {
+            add_note(&mut reply, readout.reply_line());
+        }
+        Ok(reply)
+    }
+
+    fn route_view_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
         if !is_error {
             self.persist_route_to_journal();
         }
@@ -4930,8 +4975,9 @@ impl Engine {
         }
         let ix = self.item_index()?;
         let idx = ix.copper();
-        let b = self.session.as_ref().unwrap().board.clone();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
+        // A single leg never moves its partner, whether pushed or ripped up.
+        let b = r.held_board(&self.session.as_ref().unwrap().board).into_owned();
         let first = r.to(&b, idx, target);
         if matches!(first, Outcome::Accepted { .. }) {
             return self.outcome_reply(first);
