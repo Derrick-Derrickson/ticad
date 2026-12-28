@@ -539,4 +539,6 @@ lib.generators
 report.run
 mech.release
 lib.compare
+help.contents
+help.open
 model.remap_paths
