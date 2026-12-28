@@ -14,6 +14,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use ticad_sexpr::Sexpr;
 
+/// The function of a Review Markup layer (REQ_RUL_202). Such a layer is not manufacturing data:
+/// no output generator plots it.
+pub const REVIEW_MARKUP_FUNCTION: &str = "review_markup";
+
 /// The front/back pairs a new board starts with.
 pub const DEFAULT_PAIRS: [(u8, u8); 7] = [(0, 2), (1, 3), (5, 7), (9, 11), (13, 15), (31, 29), (35, 33)];
 
@@ -147,6 +151,18 @@ impl Board {
     /// Name of a layer for replies and outputs: the user name if set.
     pub fn layer_name(&self, id: LayerId) -> String {
         self.layer_def(id).map_or_else(|| id.name(), LayerDef::name)
+    }
+
+    /// Whether `id` is a Review Markup layer. It is decided by the layer's function, not its
+    /// name, and only a user layer can be one, so no copper or technical layer is ever left out
+    /// of the outputs.
+    pub fn is_review_markup(&self, id: LayerId) -> bool {
+        id.0 > LayerId::RESCUE.0 && !id.is_copper() && self.layer_def(id).is_some_and(|d| d.function.as_deref() == Some(REVIEW_MARKUP_FUNCTION))
+    }
+
+    /// The Review Markup layer that markup is drawn on, if the board has one.
+    pub fn review_markup_layer(&self) -> Option<LayerId> {
+        self.layers.iter().map(|d| d.id).find(|&id| self.is_review_markup(id))
     }
 
     /// Find a layer by user name or canonical name.
