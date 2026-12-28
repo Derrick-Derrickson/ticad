@@ -526,4 +526,11 @@ project.recent
 project.open_recent
 project.clear_recent
 lib.filter
+calc.delay_wavelength
+calc.attenuator
+calc.regulator
+calc.e_series
+calc.colour_code
+calc.cable_size
+calc.galvanic
 report.run
