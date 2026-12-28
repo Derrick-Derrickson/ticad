@@ -3,14 +3,17 @@
 //! `scripts/uishots.sh` writes the screenshots with the ignored test `write_screenshots`.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
+use ticad_project::{JournalFile, JournalFs, RealJournalFs};
 use ticad_ui::i18n::set_locale;
 use ticad_ui::testkit::catalogue::{
-    capture, is_plugin_screen, missing_screens, pump_idle, registry_shell, screens, screens_csv,
-    Screen, ScreenKind, SCALES, THEMES,
+    capture, capture_paced, capture_with_engine, is_plugin_screen, missing_screens, pump_idle,
+    registry_shell, screens,
+    screens_csv, Screen, ScreenKind, SCALES, THEMES,
 };
-use ticad_ui::testkit::Screenshot;
+use ticad_ui::testkit::{compare_screenshots, CompareTolerance, Screenshot};
 use ticad_ui::tokens::ThemeMode;
 use ticad_ui::panels::Panel;
 
@@ -93,6 +96,28 @@ fn file_name(screen: &Screen, theme: ThemeMode, scale: u32) -> String {
         ThemeMode::Light => "light",
     };
     format!("{}_{theme}_{scale}.png", screen.id)
+}
+
+/// How many pixels two screenshots differ in and the box round them, for a failure that only a
+/// CI log records.
+fn difference(a: &Screenshot, b: &Screenshot) -> String {
+    let result = compare_screenshots(a, b, &CompareTolerance::strict());
+    if let Some((a, b)) = result.size_mismatch {
+        return format!("sizes {a:?} and {b:?}");
+    }
+    let (mut min, mut max) = ([u32::MAX; 2], [0; 2]);
+    for y in 0..a.height {
+        for x in 0..a.width {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                min = [min[0].min(x), min[1].min(y)];
+                max = [max[0].max(x), max[1].max(y)];
+            }
+        }
+    }
+    format!(
+        "{} pixels from {min:?} to {max:?}, channels by up to {}",
+        result.differing_pixels, result.max_channel_delta
+    )
 }
 
 /// The screens to capture: all of them, or those whose ID contains `TICAD_SHOTS_FILTER`.
@@ -210,7 +235,11 @@ fn screenshots_are_deterministic_on_lavapipe() {
             let first = sample.capture(screen, theme, scale);
             let second = sample.capture(screen, theme, scale);
             if first != second {
-                differing.push(file_name(screen, theme, scale));
+                differing.push(format!(
+                    "{} ({})",
+                    file_name(screen, theme, scale),
+                    difference(&first, &second)
+                ));
             }
             if (theme, scale) == (ThemeMode::Dark, 100) {
                 for (other, shot) in &seen {
@@ -227,6 +256,95 @@ fn screenshots_are_deterministic_on_lavapipe() {
     assert!(
         differing.is_empty(),
         "screenshots differ between two runs: {differing:?}"
+    );
+}
+
+// Infrastructure test, no requirement (T5.018: a slow machine takes the same screenshot).
+#[test]
+fn slow_frames_do_not_change_a_screenshot() {
+    let _guard = lock();
+    let shell = registry_shell().expect("headless shell starts on lavapipe");
+    // The pointer rests on a pad here, so a hover card is due once its delay has passed.
+    let screen = screens(&shell)
+        .into_iter()
+        .find(|s| s.id == "route.rejected")
+        .expect("route.rejected screen");
+    let sample = Sample::new();
+    let quick = sample.capture(&screen, ThemeMode::Light, 100);
+    sample.restore_board();
+    let slow = capture_paced(
+        &screen,
+        Path::new("board.kicad_pcb"),
+        ThemeMode::Light,
+        100,
+        std::time::Duration::from_millis(600),
+    )
+    .expect("capture with slow frames");
+    assert!(quick == slow, "a slow frame changed the screenshot");
+}
+
+/// The real filesystem, except that the recovery journal takes seconds to create, as on a loaded
+/// disk: its writer thread is then still at work after the screen has been brought up.
+struct SlowJournal;
+
+impl JournalFs for SlowJournal {
+    fn create_new(&self, path: &Path) -> std::io::Result<Box<dyn JournalFile>> {
+        std::thread::sleep(Duration::from_secs(3));
+        RealJournalFs.create_new(path)
+    }
+    fn open_append(&self, path: &Path) -> std::io::Result<Box<dyn JournalFile>> {
+        RealJournalFs.open_append(path)
+    }
+    fn read_all(&self, path: &Path) -> std::io::Result<Vec<u8>> {
+        RealJournalFs.read_all(path)
+    }
+    fn exists(&self, path: &Path) -> bool {
+        RealJournalFs.exists(path)
+    }
+    fn rename_and_sync(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        RealJournalFs.rename_and_sync(from, to)
+    }
+    fn sync_dir(&self, dir: &Path) -> std::io::Result<()> {
+        RealJournalFs.sync_dir(dir)
+    }
+    fn remove_file(&self, path: &Path) -> std::io::Result<()> {
+        RealJournalFs.remove_file(path)
+    }
+    fn metadata_len(&self, path: &Path) -> std::io::Result<u64> {
+        RealJournalFs.metadata_len(path)
+    }
+}
+
+// Infrastructure test, no requirement (T5.018: a slow disk takes the same screenshot).
+#[test]
+fn slow_journal_does_not_change_a_screenshot() {
+    let _guard = lock();
+    let shell = registry_shell().expect("headless shell starts on lavapipe");
+    let all = screens(&shell);
+    let sample = Sample::new();
+    let mut differing = Vec::new();
+    // The route tool writes its session to the recovery journal, whose size the status bar shows.
+    for id in ["route.busy", "route.rejected"] {
+        let screen = all.iter().find(|s| s.id == id).expect("route screen");
+        let quick = sample.capture(screen, ThemeMode::Light, 100);
+        sample.restore_board();
+        let mut engine = ticad_dsl::front_end_engine();
+        engine.set_journal_fs(Arc::new(SlowJournal));
+        let slow = capture_with_engine(
+            screen,
+            Path::new("board.kicad_pcb"),
+            ThemeMode::Light,
+            100,
+            engine,
+        )
+        .expect("capture with a slow journal");
+        if quick != slow {
+            differing.push(format!("{id} ({})", difference(&quick, &slow)));
+        }
+    }
+    assert!(
+        differing.is_empty(),
+        "a slow journal changed the screenshots: {differing:?}"
     );
 }
 

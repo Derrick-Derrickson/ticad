@@ -19,7 +19,7 @@
 //!   side, and the shape is not wholly inside any one of them.
 //!
 //! The rule areas are the board's and those of the other footprints; a footprint's own areas
-//! never apply to it. A component whose shape does not meet the scope is not examined.
+//! never apply to it, and neither do the keep-outs of its alternates (REQ_BRD_200). A component whose shape does not meet the scope is not examined.
 
 use ticad_geom::par::{one_task, Cancelled};
 use ticad_geom::prim::P;
@@ -29,6 +29,7 @@ use ticad_model::geom::pad_polygon;
 use ticad_model::{Board, Footprint, LayerId, Nm, Point, Rect};
 
 use crate::check::{Check, Ctx, Region, Registry, Unit};
+use crate::variant_filter::alternates;
 use crate::{fan_vecs, Violation};
 
 /// Arc flattening error of pad shapes, nm.
@@ -260,6 +261,7 @@ pub fn in_keepout(board: &Board, scope: Region) -> Vec<Violation> {
         areas
             .iter()
             .filter(|a| a.owner != Some(*i) && a.area.layers.contains(f.layer))
+            .filter(|a| !a.owner.is_some_and(|o| alternates(board, o, *i)))
             .filter(|a| s.rings.iter().any(|r| interior_overlaps(&a.area.outline, r)))
             .map(|a| violation(board, "component_in_keepout", format!("component ({}) in keep-out {}", s.basis, label(&a.area)), *i))
             .collect()
