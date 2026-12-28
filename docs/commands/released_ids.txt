@@ -554,3 +554,5 @@ panel.add_instance
 panel.array
 panel.new
 import.stack
+help.tour
+help.tour_skip
