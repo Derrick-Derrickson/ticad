@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
+use ticad_script::generators::PythonGenerator;
 use ticad_script::plugin::{self, PluginCommand, PluginInfo, PluginParam};
 use ticad_script::{run_serving, Request, ScriptResult};
 
@@ -210,7 +211,7 @@ pub fn register_plugins(state: &PluginState, reg: &mut Registry, project: Option
     let generation = NEXT_SCAN.fetch_add(1, Ordering::Relaxed);
     let mut infos = plugin::scan(&state.search_dirs(project), generation);
     for info in &mut infos {
-        let PluginInfo { name, commands, errors, .. } = info;
+        let PluginInfo { name, dir, commands, generators, errors, .. } = info;
         for c in commands.iter() {
             let taken: BTreeSet<String> = reg.iter().flat_map(|s| s.bindings.clone()).collect();
             let attempt = command_spec(c).and_then(|spec| {
@@ -221,6 +222,12 @@ pub fn register_plugins(state: &PluginState, reg: &mut Registry, project: Option
             });
             if let Err(e) = attempt {
                 errors.push(format!("{}: {e}", c.id));
+            }
+        }
+        for decl in generators.iter() {
+            let generator = PythonGenerator::new(generation, name, dir.join(plugin::MAIN_FILE), decl.clone());
+            if let Err(e) = reg.generators().register(Arc::new(generator)) {
+                errors.push(e);
             }
         }
     }
@@ -238,7 +245,8 @@ fn list_text(state: &PluginState) -> String {
     for p in last.iter() {
         let status = if p.errors.is_empty() { "loaded" } else { "failed" };
         let detail = if p.errors.is_empty() {
-            p.commands.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", ")
+            let generators = p.generators.iter().map(|g| g.id.as_str());
+            p.commands.iter().map(|c| c.id.as_str()).chain(generators).collect::<Vec<_>>().join(", ")
         } else {
             p.errors.join("; ")
         };

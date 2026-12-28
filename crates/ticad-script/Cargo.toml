@@ -14,7 +14,9 @@ python = ["dep:pyo3"]
 
 [dependencies]
 ticad-engine = { path = "../ticad-engine" }
+ticad-lib = { path = "../ticad-lib" }
 ticad-model = { path = "../ticad-model" }
+ticad-sexpr = { path = "../ticad-sexpr" }
 pyo3 = { version = "0.29", features = ["auto-initialize"], optional = true }
 semver = "1"
 serde = { version = "1", features = ["derive"] }

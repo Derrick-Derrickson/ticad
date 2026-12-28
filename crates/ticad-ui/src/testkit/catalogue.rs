@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 
 use ticad_edit::tool::Input;
 use ticad_engine::command::{Params, Value};
+use ticad_lib::r#gen::{self as fpgen, Generator, PadStyle, Param, ParamKind, ParamValue, Schema};
+use ticad_model::{Footprint, PadShape, Point};
 
 use super::Screenshot;
 use crate::app::{HeadlessShell, Shell};
@@ -118,6 +120,58 @@ fn show_fixture_libraries(s: &mut HeadlessShell) {
     }
 }
 
+/// A generator for the Footprint Generator screen: the machine's plug-ins differ from one
+/// reviewer to the next.
+struct FixtureGenerator;
+
+impl Generator for FixtureGenerator {
+    fn id(&self) -> &str {
+        "chip"
+    }
+
+    fn name(&self) -> &str {
+        "Chip"
+    }
+
+    fn params(&self) -> Schema {
+        Schema::new()
+            .with(Param::with_default("pins", ParamKind::Int, ParamValue::Int(2)))
+            .with(Param::with_default("pitch", ParamKind::Length, ParamValue::Length(1_500_000)))
+    }
+
+    fn generate(&self, params: &fpgen::Params) -> Result<Footprint, String> {
+        let pins = params.int("pins").unwrap_or(2).clamp(1, 100);
+        let pitch = params.length("pitch").unwrap_or(1_500_000);
+        let mut footprint = fpgen::new_footprint("CHIP")?;
+        let style = PadStyle::smd(PadShape::Rect, (900_000, 950_000));
+        let numbers: Vec<String> = (1..=pins).map(|n| n.to_string()).collect();
+        footprint.pads = fpgen::pad_row(&style, Point::ZERO, Point::new(pitch, 0), &numbers);
+        Ok(footprint)
+    }
+}
+
+/// Show the Footprint Generator panel on a fixed generator and wait for its preview.
+fn show_fixture_generator(s: &mut HeadlessShell) {
+    use crate::panels::generator::{GeneratorPanel, PANEL_ID};
+    s.shell.workspace.show_panel(PANEL_ID);
+    if let Some(panel) = s.shell.workspace.panel_mut::<GeneratorPanel>(PANEL_ID) {
+        panel.show_fixture(Arc::new(FixtureGenerator));
+    }
+    for i in 0..1000 {
+        let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        let pending = s
+            .shell
+            .workspace
+            .panel_mut::<GeneratorPanel>(PANEL_ID)
+            .is_some_and(|p| p.is_pending_fetch());
+        // The first frames may come before the panel has drawn and asked for its preview.
+        if i > 3 && !pending {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Extensible catalogue of all application screens checked by the conformance harness.
 pub struct ScreenCatalogue {
     entries: Vec<ScreenEntry>,
@@ -148,6 +202,7 @@ impl ScreenCatalogue {
             ("console", "Console"),
             ("constraints", "Constraints"),
             ("design_status", "Design Status"),
+            ("footprint_generator", "Footprint Generator"),
             ("history", "History"),
             ("import_report", "Import Report"),
             ("versions", "Versions"),
@@ -175,6 +230,7 @@ impl ScreenCatalogue {
                     "console" => |s| { s.shell.workspace.show_panel("console"); },
                     "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
+                    "footprint_generator" => show_fixture_generator,
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
@@ -1033,6 +1089,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "palette" | "palette.search" => ui!("palette.rs", "T5.059"),
         "properties" => ui!("panels/properties.rs", "T5.060"),
         "layers" => ui!("panels/layers.rs", "T5.061"),
+        "footprint_generator" => ui!("panels/generator.rs", "T5.066"),
         "libraries" => ui!("panels/library.rs", "T5.066"),
         "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),

@@ -166,3 +166,31 @@ fn lib_generate_parity_registry_tl_mcp() {
     assert_eq!(written(&by_registry), written(&by_tl));
     assert_eq!(written(&by_registry), written(&by_mcp));
 }
+
+// Infrastructure test, no requirement (T3.154: the words a form saves with read back as the
+// values it previewed, or are refused).
+#[test]
+fn params_text_reads_back_as_the_values_or_names_the_one_it_cannot_carry() {
+    use ticad_edit::commands::lib_gen::{bind_values, params_text};
+    use ticad_edit::units::DisplayUnits;
+    let units = DisplayUnits::default();
+    let schema = Schema::new()
+        .with(Param::with_default("label", ParamKind::Text, ParamValue::Text("x".into())))
+        .with(Param::with_default("pitch", ParamKind::Length, ParamValue::Length(2_000_000)))
+        .with(Param::with_default("tilt", ParamKind::Angle, ParamValue::Angle(0.0)))
+        .with(Param::with_default("scale", ParamKind::Num, ParamValue::Num(1.0)))
+        .with(Param::with_default("thermal", ParamKind::Bool, ParamValue::Bool(true)));
+    let given = params(&[("label", "two words"), ("pitch", "100mil"), ("tilt", "30"), ("scale", "1/3"), ("thermal", "false")]);
+    let values = bind_values("lib.generate", &schema, &given, &units).unwrap();
+    assert_eq!(values.length("pitch"), Some(2_540_000));
+    let text = params_text(&schema, &values, &units).unwrap();
+    assert!(text.starts_with("label=two words pitch=2.54mm tilt=30deg"), "{text}");
+
+    // Values that were not set stay out, and an emptied text is still carried.
+    let label = |t: &str| r#gen::Params::new().with("label", ParamValue::Text(t.into()));
+    assert_eq!(params_text(&schema, &label("V=5"), &units).unwrap(), "label=V=5");
+    assert_eq!(params_text(&schema, &label(""), &units).unwrap(), "label=");
+    for lost in ["a b=c", "two  spaces", "led "] {
+        assert_eq!(params_text(&schema, &label(lost), &units), Err("label".to_owned()), "{lost:?}");
+    }
+}

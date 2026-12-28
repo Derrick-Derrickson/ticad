@@ -40,7 +40,7 @@ use crate::tr;
 pub const PANEL_ID: &str = "libraries";
 
 /// Pixel size of the rendered preview; it is scaled to the space the panel has.
-const PREVIEW_PX: (u32, u32) = (480, 360);
+pub(crate) const PREVIEW_PX: (u32, u32) = (480, 360);
 /// How often the catalogue thread looks for changes of the favourite and recent lists.
 const LISTS_POLL: Duration = Duration::from_millis(500);
 /// Shortest time between two partial listings while the libraries are first read.
@@ -629,7 +629,7 @@ fn load_footprint(key: &PreviewKey, text: Option<&str>) -> Result<Footprint, Str
 }
 
 /// `footprint` alone on an empty board, drawn by the board renderer.
-fn render_preview(gpu: &Gpu, mut footprint: Footprint) -> egui::ColorImage {
+pub(crate) fn render_preview(gpu: &Gpu, mut footprint: Footprint) -> egui::ColorImage {
     let mut bounds = BoardRect::EMPTY;
     for pad in &mut footprint.pads {
         pad.net = NetId::NONE;
@@ -1707,7 +1707,7 @@ fn reason(ui: &mut egui::Ui, tokens: &Tokens, why: Option<String>) {
 }
 
 /// A wrapped line of secondary text.
-fn message(ui: &mut egui::Ui, tokens: &Tokens, text: &str) {
+pub(crate) fn message(ui: &mut egui::Ui, tokens: &Tokens, text: &str) {
     let response = ui.add(egui::Label::new(RichText::new(text).color(tokens.fg_inactive)).wrap());
     crate::a11y::label_response(&response, egui::accesskit::Role::Label, text);
 }

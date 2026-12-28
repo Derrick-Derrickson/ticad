@@ -52,6 +52,8 @@ pub(crate) fn ensure_module(py: Python<'_>) -> PyResult<()> {
     py.run(&source, Some(&m.dict()), None)?;
     let plugins = std::ffi::CString::new(crate::plugin::PY_SOURCE).map_err(|e| PyValueError::new_err(e.to_string()))?;
     py.run(&plugins, Some(&m.dict()), None)?;
+    let generators = std::ffi::CString::new(crate::generators::PY_SOURCE).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    py.run(&generators, Some(&m.dict()), None)?;
     modules.set_item("ticad", m)
 }
 

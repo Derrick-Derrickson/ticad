@@ -1,12 +1,14 @@
 //! Plugins (ARCH_API_005): a plugin is a directory on the plugin path holding `plugin.py`. Loading
 //! it runs the file once; each `@ticad.command(...)` decorator records a command's metadata and
 //! keeps the Python function in the interpreter under its scan, plugin and ID, so that a later
-//! call reaches the function its own scan loaded, whatever a later scan loaded since.
+//! call reaches the function its own scan loaded, whatever a later scan loaded since. Footprint
+//! generators are declared the same way (see [`crate::generators`]).
 //!
 //! [`run_serving`] runs a script (a plugin command or a `script.run` file) and hands every request
 //! the script makes of the board to the calling thread, which is the only thread that may touch
 //! the engine. The script thread never waits on the engine except through that channel.
 
+use crate::generators::{self, GeneratorDecl};
 use crate::{Host, ScriptResult, Scripts};
 use serde_json::Value as Json;
 use std::collections::BTreeSet;
@@ -31,6 +33,7 @@ _pending = []
 _pending_exporters = []
 _scan = 0
 _plugin = ""
+_path = ""
 _PARAM_TYPES = ("text", "int", "num", "bool", "length", "angle")
 
 def command(id, title, description="", icon=None, shortcut=None, toolbar=None, menu=None, params=()):
@@ -56,15 +59,17 @@ def exporter(id, title="", description="", extension="txt"):
     return deco
 
 def _load_plugin(path, name, scan):
-    global _pending, _pending_exporters, _scan, _plugin
+    global _pending, _pending_exporters, _pending_generators, _scan, _plugin, _path
     _pending = []
     _pending_exporters = []
+    _pending_generators = []
     _scan = scan
     _plugin = name
+    _path = path
     with open(path, encoding="utf-8") as f:
         source = f.read()
     exec(compile(source, path, "exec"), {"__name__": name, "__file__": path})
-    return json.dumps({"commands": _pending, "exporters": _pending_exporters})
+    return json.dumps({"commands": _pending, "exporters": _pending_exporters, "generators": _pending_generators})
 
 def _call_plugin(key, kwargs):
     result = _plugin_funcs[key](**kwargs)
@@ -154,6 +159,7 @@ pub struct PluginInfo {
     pub dir: PathBuf,
     pub commands: Vec<PluginCommand>,
     pub exporters: Vec<PluginExporter>,
+    pub generators: Vec<GeneratorDecl>,
     pub errors: Vec<String>,
 }
 
@@ -179,7 +185,7 @@ pub fn scan(dirs: &[PathBuf], generation: u64) -> Vec<PluginInfo> {
             out.push(load(&name, &dir, generation));
         } else {
             let errors = vec![format!("another plugin named '{name}' is earlier on the plugin path")];
-            out.push(PluginInfo { name, dir, commands: vec![], exporters: vec![], errors });
+            out.push(PluginInfo { name, dir, commands: vec![], exporters: vec![], generators: vec![], errors });
         }
     }
     out
@@ -195,7 +201,7 @@ pub fn load(name: &str, dir: &Path, scan: u64) -> PluginInfo {
     let guard = LOADING.lock().unwrap_or_else(|p| p.into_inner());
     let result = Scripts::new(Arc::new(NoHost)).run(&source).wait();
     drop(guard);
-    let fail = |msg: String| PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands: vec![], exporters: vec![], errors: vec![msg] };
+    let fail = |msg: String| PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands: vec![], exporters: vec![], generators: vec![], errors: vec![msg] };
     if let Some(err) = result.error {
         return fail(err.trim_end().to_owned());
     }
@@ -204,15 +210,19 @@ pub fn load(name: &str, dir: &Path, scan: u64) -> PluginInfo {
         return fail("the plugin printed no declarations".into());
     };
     match parse_declarations(last) {
-        Ok((commands, exporters)) => PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands, exporters, errors: vec![] },
+        Ok((commands, exporters, generators)) => {
+            PluginInfo { name: name.to_owned(), dir: dir.to_owned(), commands, exporters, generators, errors: vec![] }
+        }
         Err(e) => fail(e),
     }
 }
 
-fn parse_declarations(text: &str) -> Result<(Vec<PluginCommand>, Vec<PluginExporter>), String> {
+type Declarations = (Vec<PluginCommand>, Vec<PluginExporter>, Vec<GeneratorDecl>);
+
+fn parse_declarations(text: &str) -> Result<Declarations, String> {
     let v: Json = serde_json::from_str(text).map_err(|e| format!("bad plugin declarations: {e}"))?;
     if let Some(items) = v.as_array() {
-        return Ok((items.iter().map(parse_command).collect::<Result<_, _>>()?, Vec::new()));
+        return Ok((items.iter().map(parse_command).collect::<Result<_, _>>()?, Vec::new(), Vec::new()));
     }
     let cmds = v
         .get("commands")
@@ -227,7 +237,13 @@ fn parse_declarations(text: &str) -> Result<(Vec<PluginCommand>, Vec<PluginExpor
         .map(|arr| arr.iter().map(parse_exporter).collect::<Result<Vec<_>, String>>())
         .transpose()?
         .unwrap_or_default();
-    Ok((cmds, exps))
+    let gens = v
+        .get("generators")
+        .and_then(Json::as_array)
+        .map(|arr| arr.iter().map(generators::parse_declaration).collect::<Result<Vec<_>, String>>())
+        .transpose()?
+        .unwrap_or_default();
+    Ok((cmds, exps, gens))
 }
 
 fn parse_exporter(v: &Json) -> Result<PluginExporter, String> {
@@ -422,8 +438,8 @@ pub fn run_serving(source: &str, mut serve: impl FnMut(Request)) -> ScriptResult
     handle.wait()
 }
 
-/// A host for loading: it has no board and refuses every request.
-struct NoHost;
+/// A host for loading plug-ins and running generators: it has no board and refuses every request.
+pub(crate) struct NoHost;
 
 impl Host for NoHost {
     fn invoke(&self, _: &str, _: Params) -> Reply {

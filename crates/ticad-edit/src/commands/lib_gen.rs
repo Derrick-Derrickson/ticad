@@ -108,7 +108,13 @@ fn bind_args(cmd: &str, schema: &Schema, text: &str, units: &DisplayUnits) -> Re
         }
     }
     let given = words.iter().fold(Params::new(), |p, (name, value)| p.text(name, value));
-    let bound = bind(cmd, &param_specs(schema), &given, units)?;
+    bind_values(cmd, schema, &given, units)
+}
+
+/// Type the text values of `given` against `schema`, as typed words on the command line are: the
+/// values of a form, with its expressions and unit suffixes. Parameters not given stay out.
+pub fn bind_values(cmd: &str, schema: &Schema, given: &Params, units: &DisplayUnits) -> Result<r#gen::Params, String> {
+    let bound = bind(cmd, &param_specs(schema), given, units)?;
     let typed = bound.0.into_iter().map(|(name, v)| {
         let v = match v {
             Value::Text(v) => ParamValue::Text(v),
@@ -121,6 +127,24 @@ fn bind_args(cmd: &str, schema: &Schema, text: &str, units: &DisplayUnits) -> Re
         (name, v)
     });
     Ok(r#gen::Params(typed.collect()))
+}
+
+/// The `params` text of `lib.generate` that stands for `values`, for a front end that runs the
+/// command with what it previewed. Err names a parameter whose value the text cannot carry: a text
+/// with `=` after a space, or with spaces other than single ones between words.
+pub fn params_text(schema: &Schema, values: &r#gen::Params, units: &DisplayUnits) -> Result<String, String> {
+    let mut words = Vec::new();
+    for p in &schema.params {
+        let Some(value) = values.0.get(&p.name) else { continue };
+        let word = format!("{}={}", p.name, default_text(value));
+        let alone = Schema::new().with(p.clone());
+        let read = bind_args("lib.generate", &alone, &word, units).ok();
+        if read.and_then(|r| r.0.get(&p.name).cloned()).as_ref() != Some(value) {
+            return Err(p.name.clone());
+        }
+        words.push(word);
+    }
+    Ok(words.join(" "))
 }
 
 fn generate(handle: &GeneratorsHandle, units: &DisplayUnits, e: &Engine, p: &Params) -> Result<String, String> {
