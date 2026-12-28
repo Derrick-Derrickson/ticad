@@ -20,6 +20,7 @@ use ticad_model::item::{Item, ItemKind};
 use ticad_model::units::{Nm, Point};
 use ticad_model::{Board, LayerId, NetId, Track, TrackGeom, Via};
 use ticad_route::drag::{DragItem, DragMode};
+use ticad_route::locked::{protection, Protection};
 use ticad_route::LegReadout;
 
 /// Stable tool identifier for the interactive drag tool.
@@ -250,24 +251,20 @@ impl DragTool {
         let board = &snapshot.board;
 
         for cand in candidates {
-            if cand.locked {
+            // An owned object is still picked, so that the drag says why it is refused.
+            if protection(board, &cand.uuid) == Some(Protection::Locked) {
                 continue;
             }
             match cand.kind {
                 ItemKind::Via => {
-                    if let Some(via) = board.vias.iter().find(|v| v.uuid == cand.uuid && !v.locked)
-                    {
+                    if let Some(via) = board.vias.iter().find(|v| v.uuid == cand.uuid) {
                         return Some(DragTarget::Via {
                             uuid: via.uuid.clone(),
                         });
                     }
                 }
                 ItemKind::Track => {
-                    if let Some(track) = board
-                        .tracks
-                        .iter()
-                        .find(|t| t.uuid == cand.uuid && !t.locked)
-                    {
+                    if let Some(track) = board.tracks.iter().find(|t| t.uuid == cand.uuid) {
                         if !matches!(track.geom, TrackGeom::Segment { .. }) {
                             continue;
                         }

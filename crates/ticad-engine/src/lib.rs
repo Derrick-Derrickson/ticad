@@ -3199,7 +3199,7 @@ impl Engine {
         let mut lines = Vec::new();
         for idx in selected_track_indices {
             if visited[idx]
-                || board.tracks[idx].locked
+                || ticad_route::locked::is_protected(board, &board.tracks[idx])
                 || generated_uuids.contains(&board.tracks[idx].uuid)
             {
                 continue;
@@ -3211,7 +3211,7 @@ impl Engine {
             if line
                 .tracks
                 .iter()
-                .any(|&i| board.tracks[i].locked || generated_uuids.contains(&board.tracks[i].uuid))
+                .any(|&i| ticad_route::locked::is_protected(board, &board.tracks[i]) || generated_uuids.contains(&board.tracks[i].uuid))
             {
                 continue;
             }
