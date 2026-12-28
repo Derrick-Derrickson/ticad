@@ -550,6 +550,9 @@ markup.text
 markup.toggle
 help.report_bug
 help.version_info
+panel.add_instance
+panel.array
+panel.new
 # Usage data (T5.011).
 usage.show
 usage.reset_id
