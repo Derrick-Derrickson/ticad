@@ -99,6 +99,7 @@ const NOT_EXERCISED: &[(&str, &str)] = &[
     ("region.bend_line", "names the region flex_tail, which neither board has"),
     ("route.commit", "needs a route with segments, or an active route"),
     ("route.follow", "needs an active route, which the sweep does not start (route.begin is not swept)"),
+    ("route.pair_set", "needs an active pair route, which the sweep does not start (route.pair is not swept)"),
     ("route.pick", "needs a route with variants"),
     ("route.undo", "needs an active route, which the sweep does not start (route.begin is not swept)"),
     ("route.shove", "needs an active route, which the sweep does not start (route.begin is not swept)"),
