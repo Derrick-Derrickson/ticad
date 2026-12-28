@@ -1,17 +1,24 @@
 //! Command palette overlay and parameter stepping (T2.033, REQ_UI_198, UIG-076..079, UIG-081).
 
 use crate::app::{RegionRects, ShellState};
+use crate::menus::MetaCacheKey;
 use crate::palette_goto::{draw_goto_row, GotoRow, PaletteGotoState};
 use crate::tokens::Tokens;
 use egui::text::{CCursor, CCursorRange};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use ticad_edit::params::bind;
 use ticad_edit::tl::usage;
 use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
+use ticad_engine::Engine;
 
 const PALETTE_GRID_WIDTH: f32 = 36.0;
 const MAX_RECENT: usize = 32;
 const MAX_LIST_HEIGHT: f32 = 340.0;
+/// Characters preloaded besides printable ASCII and those of the command catalog.
+const PRELOAD_SYMBOLS: &str = "·…—–×°µΩ±";
+/// egui rasterises a glyph once for each quarter of a pixel it can start at.
+const SUBPIXEL_BINS: u8 = 4;
 
 /// One rendered row in the command palette results list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +41,118 @@ struct CachedRowMeta {
     bindings: Vec<String>,
     tl_form: String,
     icon: Option<String>,
+}
+
+impl CachedRowMeta {
+    fn of(spec: &CommandSpec) -> Self {
+        Self {
+            title: crate::i18n::command_title(spec),
+            menu: spec.menu.clone(),
+            bindings: spec.bindings.clone(),
+            tl_form: usage(spec),
+            icon: spec.icon.clone(),
+        }
+    }
+
+    fn row(&self, m: ticad_edit::palette::Match) -> PaletteRow {
+        PaletteRow {
+            id: m.id,
+            title: self.title.clone(),
+            menu: self.menu.clone(),
+            bindings: self.bindings.clone(),
+            tl_form: self.tl_form.clone(),
+            icon: self.icon.clone(),
+            enabled: m.enabled,
+            disabled_reason: m.disabled_reason,
+            score: m.score,
+        }
+    }
+}
+
+/// UIG-077 & UIG-078: enabled first, disabled last; higher score first; recently used first on
+/// ties and empty query; then alphabetical by ID.
+fn sort_rows(rows: &mut [PaletteRow], recent: &[String]) {
+    rows.sort_by(|a, b| {
+        b.enabled
+            .cmp(&a.enabled)
+            .then_with(|| b.score.cmp(&a.score))
+            .then_with(|| {
+                let ra = recent.iter().position(|r| r == &a.id);
+                let rb = recent.iter().position(|r| r == &b.id);
+                match (ra, rb) {
+                    (Some(ia), Some(ib)) => ia.cmp(&ib),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                }
+            })
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// The unsorted rows of the empty query, for the worker that builds them off the UI thread.
+fn all_rows(engine: &Engine) -> Vec<PaletteRow> {
+    let dispatcher = engine.dispatcher();
+    let Some(reg) = dispatcher
+        .as_ref()
+        .and_then(|d| d.as_any().downcast_ref::<Registry>())
+    else {
+        return Vec::new();
+    };
+    ticad_edit::palette::search(reg, "", engine)
+        .into_iter()
+        .filter_map(|m| reg.get(&m.id).map(|spec| CachedRowMeta::of(spec).row(m)))
+        .collect()
+}
+
+fn state_key(state: &ShellState) -> Option<MetaCacheKey> {
+    let dispatcher = state.handle.dispatcher()?;
+    let reg = dispatcher.as_any().downcast_ref::<Registry>()?;
+    Some(MetaCacheKey::of(state, reg))
+}
+
+/// The empty-query match list built ahead of the first open, on a worker thread.
+#[derive(Default)]
+struct Prebuilt {
+    rows: Option<(MetaCacheKey, Vec<PaletteRow>)>,
+    building: Option<(MetaCacheKey, Receiver<Vec<PaletteRow>>)>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+/// The worker holds an engine handle: it is waited for, so that the engine is never torn down by
+/// a thread the process may exit under.
+impl Drop for Prebuilt {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Prebuilt {
+    fn poll(&mut self) {
+        let Some((_, rx)) = &self.building else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(rows) => self.rows = self.building.take().map(|(key, _)| (key, rows)),
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => self.building = None,
+        }
+    }
+
+    fn is_for(&self, key: &MetaCacheKey) -> bool {
+        self.rows.as_ref().is_some_and(|(k, _)| k == key)
+    }
+}
+
+/// What the preloaded glyphs were made for.
+#[derive(Debug, PartialEq)]
+struct GlyphKey {
+    pixels_per_point: u32,
+    locale: String,
+    fonts: [egui::FontId; 3],
+    catalog_len: usize,
 }
 
 /// Active parameter-stepping state when running a command with parameters (UIG-079).
@@ -120,6 +239,11 @@ pub struct CommandPalette {
     catalog: std::collections::HashMap<String, CachedRowMeta>,
     catalog_locale: String,
     catalog_reg_ptr: usize,
+    prebuilt: Prebuilt,
+    opened_once: bool,
+    ui_list_builds: u64,
+    /// The preloaded glyphs and the font atlas fill ratio that followed.
+    glyphs: Option<(GlyphKey, f32)>,
 }
 
 impl Default for CommandPalette {
@@ -146,6 +270,10 @@ impl CommandPalette {
             catalog: std::collections::HashMap::new(),
             catalog_locale: String::new(),
             catalog_reg_ptr: 0,
+            prebuilt: Prebuilt::default(),
+            opened_once: false,
+            ui_list_builds: 0,
+            glyphs: None,
         }
     }
 
@@ -233,6 +361,139 @@ impl CommandPalette {
         self.refresh_matches_with_ctx(state, None);
     }
 
+    /// Until the palette is first opened, keep the match list of the empty query built for the
+    /// current state on a worker thread, so that the first open does not build it on the UI
+    /// thread.
+    pub fn prepare(&mut self, state: &ShellState) {
+        if self.opened_once {
+            self.prebuilt.rows = None;
+            return;
+        }
+        self.prebuilt.poll();
+        if self.prebuilt.building.is_some() {
+            return;
+        }
+        let Some(key) = state_key(state) else {
+            return;
+        };
+        if self.prebuilt.is_for(&key) {
+            return;
+        }
+        let handle = state.handle.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("ticad-palette".into())
+            .spawn(move || {
+                let _ = tx.send(handle.read(all_rows));
+            });
+        if let Ok(worker) = spawned {
+            self.prebuilt.building = Some((key, rx));
+            // The one before has sent its list, so it has at most its handle left to drop.
+            self.prebuilt.worker = Some(worker);
+        }
+    }
+
+    /// `true` when the list built by [`Self::prepare`] is ready for the current state.
+    pub fn is_list_ready(&mut self, state: &ShellState) -> bool {
+        self.prebuilt.poll();
+        state_key(state).is_some_and(|key| self.prebuilt.is_for(&key))
+    }
+
+    /// Match lists built on the UI thread since the palette was made.
+    pub fn ui_list_builds(&self) -> u64 {
+        self.ui_list_builds
+    }
+
+    /// Take the prebuilt list as the matches, if it is of the current state and the palette has
+    /// just opened with no query.
+    fn adopt_prebuilt(&mut self, state: &ShellState) -> bool {
+        if self.last_query.is_some() || !self.query.is_empty() || !self.is_list_ready(state) {
+            return false;
+        }
+        let Some((_, mut rows)) = self.prebuilt.rows.take() else {
+            return false;
+        };
+        sort_rows(&mut rows, &self.recent);
+        self.goto.clear();
+        self.matches = rows;
+        self.last_query = Some(String::new());
+        self.last_snap_rev = state.snapshot.as_ref().map(|s| s.rev);
+        self.last_can_step_back = Some(palette_can_step_back(state));
+        self.selected = self.selected.min(self.matches.len().saturating_sub(1));
+        true
+    }
+
+    /// Rasterise, ahead of the first open, every glyph the palette's rows can draw, so that
+    /// opening it uploads nothing new to the font texture. Call inside an egui pass.
+    pub fn preload_glyphs(&mut self, ctx: &egui::Context, tokens: &Tokens) {
+        if self.opened_once {
+            return;
+        }
+        let pixels_per_point = ctx.pixels_per_point();
+        let key = GlyphKey {
+            pixels_per_point: pixels_per_point.to_bits(),
+            locale: crate::i18n::locale(),
+            fonts: [
+                tokens.text_body.clone(),
+                tokens.text_small.clone(),
+                tokens.text_mono.clone(),
+            ],
+            catalog_len: self.catalog.len(),
+        };
+        // A fill ratio below the one left behind means egui has emptied its atlas since.
+        let fill = ctx.fonts(|f| f.font_atlas_fill_ratio());
+        if self
+            .glyphs
+            .as_ref()
+            .is_some_and(|(k, filled)| *k == key && fill >= *filled)
+        {
+            return;
+        }
+
+        let mut chars: std::collections::BTreeSet<char> =
+            (' '..='~').chain(PRELOAD_SYMBOLS.chars()).collect();
+        for meta in self.catalog.values() {
+            chars.extend(meta.title.chars());
+            chars.extend(meta.menu.iter().flat_map(|m| m.chars()));
+            chars.extend(meta.bindings.iter().flat_map(|b| b.chars()));
+            chars.extend(meta.tl_form.chars());
+        }
+        for message in [
+            crate::tr!(
+                "palette-search-hint",
+                context: "Hint text in command palette search box"
+            ),
+            crate::tr!(
+                "palette-no-matches",
+                context: "Empty state in command palette when no commands match"
+            ),
+            crate::tr!(
+                "palette-disabled-reason",
+                context: "Disabled command reason label in command palette",
+                reason = ""
+            ),
+        ] {
+            chars.extend(message.chars());
+        }
+        let sample: String = chars.into_iter().filter(|c| !c.is_control()).collect();
+        for font in &key.fonts {
+            for bin in 0..SUBPIXEL_BINS {
+                let mut job = egui::text::LayoutJob::default();
+                job.append(
+                    &sample,
+                    f32::from(bin) / f32::from(SUBPIXEL_BINS) / pixels_per_point,
+                    egui::TextFormat {
+                        font_id: font.clone(),
+                        ..Default::default()
+                    },
+                );
+                ctx.fonts_mut(|f| f.layout_job(job));
+            }
+        }
+        let filled = ctx.fonts(|f| f.font_atlas_fill_ratio());
+        self.glyphs = Some((key, filled));
+    }
+
     /// Recompute `matches` from the registry and latest snapshot on the calling thread.
     pub fn refresh_matches(&mut self, state: &ShellState) {
         self.refresh_matches_with_ctx(state, None);
@@ -254,8 +515,8 @@ impl CommandPalette {
             return;
         }
         self.goto.clear();
+        self.ui_list_builds += 1;
         let query = &self.query;
-        let recent = &self.recent;
         let active_locale = crate::i18n::locale();
         let dispatcher = state.handle.dispatcher();
         let reg_arc = dispatcher.as_ref().and_then(|d| {
@@ -279,16 +540,7 @@ impl CommandPalette {
         {
             self.catalog.clear();
             for (spec, _) in ticad_edit::palette::search_specs(reg, "") {
-                self.catalog.insert(
-                    spec.id.clone(),
-                    CachedRowMeta {
-                        title: crate::i18n::command_title(spec),
-                        menu: spec.menu.clone(),
-                        bindings: spec.bindings.clone(),
-                        tl_form: usage(spec),
-                        icon: spec.icon.clone(),
-                    },
-                );
+                self.catalog.insert(spec.id.clone(), CachedRowMeta::of(spec));
             }
             self.catalog_locale = active_locale;
             self.catalog_reg_ptr = reg_ptr;
@@ -298,55 +550,22 @@ impl CommandPalette {
             .handle
             .read(|engine| ticad_edit::palette::search(reg, query, engine));
 
-        let mut out: Vec<PaletteRow> = raw
+        let mut rows: Vec<PaletteRow> = raw
             .into_iter()
             .filter_map(|m| {
                 let meta = match self.catalog.get(&m.id) {
                     Some(existing) => existing,
                     None => {
                         let spec = reg.get(&m.id)?;
-                        self.catalog.entry(m.id.clone()).or_insert_with(|| CachedRowMeta {
-                            title: crate::i18n::command_title(spec),
-                            menu: spec.menu.clone(),
-                            bindings: spec.bindings.clone(),
-                            tl_form: usage(spec),
-                            icon: spec.icon.clone(),
-                        })
+                        self.catalog
+                            .entry(m.id.clone())
+                            .or_insert_with(|| CachedRowMeta::of(spec))
                     }
                 };
-                Some(PaletteRow {
-                    id: m.id,
-                    title: meta.title.clone(),
-                    menu: meta.menu.clone(),
-                    bindings: meta.bindings.clone(),
-                    tl_form: meta.tl_form.clone(),
-                    icon: meta.icon.clone(),
-                    enabled: m.enabled,
-                    disabled_reason: m.disabled_reason,
-                    score: m.score,
-                })
+                Some(meta.row(m))
             })
             .collect();
-
-        // UIG-077 & UIG-078: enabled first, disabled last; higher score first;
-        // recently used first on ties and empty query; then alphabetical by ID.
-        out.sort_by(|a, b| {
-            b.enabled
-                .cmp(&a.enabled)
-                .then_with(|| b.score.cmp(&a.score))
-                .then_with(|| {
-                    let ra = recent.iter().position(|r| r == &a.id);
-                    let rb = recent.iter().position(|r| r == &b.id);
-                    match (ra, rb) {
-                        (Some(ia), Some(ib)) => ia.cmp(&ib),
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        (None, Some(_)) => std::cmp::Ordering::Greater,
-                        (None, None) => std::cmp::Ordering::Equal,
-                    }
-                })
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let rows = out;
+        sort_rows(&mut rows, &self.recent);
 
         self.matches = rows;
         self.last_query = Some(self.query.clone());
@@ -387,9 +606,11 @@ impl CommandPalette {
             && (self.last_query.as_deref() != Some(self.query.as_str())
                 || self.last_snap_rev != snap_rev
                 || self.last_can_step_back != Some(can_step_back))
+            && !self.adopt_prebuilt(state)
         {
             self.refresh_matches_with_ctx(state, Some(ctx));
         }
+        self.opened_once = true;
 
         let tokens = &state.ui_tokens;
         let anchor_rect = regions
