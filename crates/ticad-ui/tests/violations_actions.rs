@@ -415,3 +415,92 @@ fn req_rul_165_open_producing_rule() {
         "Open Rule must focus the producing rule in Board Setup"
     );
 }
+
+// req: REQ_BRD_183
+#[test]
+fn req_brd_183_activating_a_library_mismatch_opens_the_difference_list() {
+    let mut kit = common::start_shell([1280, 800]);
+    let board = TempDirBoard::open_in(&mut kit, "t3098_marker");
+
+    // A footprint whose pad is 0.4 mm wider than in its library.
+    let uuid = "00000000-0000-0000-0000-000000000101";
+    let pretty = board.dir.join("MarkerLib.pretty");
+    std::fs::create_dir_all(&pretty).expect("library dir");
+    std::fs::write(
+        pretty.join("P.kicad_mod"),
+        r#"(footprint "P" (layer "F.Cu") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")))"#,
+    )
+    .expect("library item");
+    let pcb = board.dir.join("marker.kicad_pcb");
+    std::fs::write(
+        &pcb,
+        format!(
+            r#"(kicad_pcb (version 20241229) (generator "test") (layers (0 "F.Cu" signal) (2 "B.Cu" signal))
+  (footprint "MarkerLib:P" (layer "F.Cu") (uuid "{uuid}") (at 10 10)
+    (property "Reference" "U7" (at 0 -1 0) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1.4 1) (layers "F.Cu"))))
+"#
+        ),
+    )
+    .expect("board file");
+    let opened = ticad_dsl::exec_line(
+        &mut &kit.shell_mut().state.handle,
+        &format!("board.open path=\"{}\"", pcb.display()),
+    )
+    .expect("exec board.open");
+    assert!(!opened.reply.is_error, "board.open failed: {}", opened.reply.text);
+    for _ in 0..100 {
+        kit.shell_mut().state.poll_changes();
+        let loaded = |s: &std::sync::Arc<Snapshot>| !s.board.footprints.is_empty();
+        if kit.shell_mut().state.snapshot.as_ref().is_some_and(loaded) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let scripted = ScriptedViolationSource {
+        rows: vec![make_row(
+            "lib_footprint_mismatch",
+            "footprint U7 differs from library",
+            Severity::Warning,
+            vec!["U7 footprint"],
+            vec![uuid],
+            Point::mm(10.0, 10.0),
+        )],
+    };
+    let mut panel = ViolationsPanel::with_source(Box::new(scripted));
+    panel.set_group_mode(ViolationsGroupMode::None);
+    kit.shell_mut()
+        .add_panel_with_default(Box::new(panel), ViolationsPanel::default_placement());
+    open_violations_panel(&mut kit);
+    let row = wait_for_node(&mut kit, "U7 footprint");
+
+    // Selecting the row lists nothing; activating it does.
+    click_node(&mut kit, &row);
+    assert!(!kit.shell_mut().state.log.iter().any(|l| l.contains("compared footprints")));
+    for pressed in [true, false] {
+        kit.feed_event(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+
+    let listed = "pad 1\tsize\t1 x 1 mm\t1.4 x 1 mm";
+    for _ in 0..100 {
+        kit.settle();
+        kit.shell_mut().state.poll_changes();
+        if kit.shell_mut().state.log.iter().any(|l| l.contains(listed)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let log = kit.shell_mut().state.log.join("\n");
+    assert!(log.contains(listed), "no difference list: {log}");
+    assert!(
+        kit.shell_mut().workspace.is_panel_visible(ticad_ui::panels::console::PANEL_ID),
+        "the console shows the list"
+    );
+}
