@@ -17,7 +17,7 @@ use crate::pick::{pick, Filter};
 use crate::snap::{SnapContext, Snapper};
 use crate::params::{ParamSpec, ParamType};
 use crate::tool::{
-    Input, Key, Modifiers, MouseButton, Overlay, Schema, Tool, ToolCommand, ToolStep,
+    Input, Key, Modifiers, MouseButton, OptionRange, Overlay, Schema, Tool, ToolCommand, ToolStep,
 };
 use std::collections::VecDeque;
 use std::sync::{mpsc, Arc, Mutex};
@@ -707,6 +707,10 @@ impl RouteTool {
             }
             return step;
         }
+        // The override of a pair route is held by the engine's session, not by the settings.
+        if let (Some(dim @ ("width" | "gap" | "via_gap")), Value::Length(_)) = (name.strip_prefix("pair_"), value) {
+            return ToolStep::emit(ToolCommand::new("route.pair_set", Params::new().with(dim, value.clone())));
+        }
         let mut next = self.settings.clone();
         let (cmd_id, params) = match (name, value) {
             ("width", Value::Text(raw)) => {
@@ -981,6 +985,16 @@ impl Tool for RouteTool {
                     .doc("Route both nets of a differential pair from a pad of either net."),
             );
         }
+        if let Some(pair) = self.pair_route() {
+            let dims = pair.next_dims();
+            for (name, value, doc) in [
+                ("pair_width", dims.width, "Track width of both legs from the next step."),
+                ("pair_gap", dims.gap, "Edge-to-edge gap between the legs from the next step."),
+                ("pair_via_gap", dims.via_gap, "Edge-to-edge gap between the vias of the next via pair."),
+            ] {
+                schema = schema.with(ParamSpec::optional(name, ParamType::Length, Value::Length(value)).unit("mm").doc(doc));
+            }
+        }
         schema
             .with(
                 ParamSpec::optional(
@@ -1041,6 +1055,16 @@ impl Tool for RouteTool {
                 )
                 .doc("Allow shoving vias in shove mode (default true)."),
             )
+    }
+
+    fn option_ranges(&self) -> Vec<OptionRange> {
+        let Some(limits) = self.pair_route().map(PairRoute::limits) else {
+            return Vec::new();
+        };
+        [("pair_width", limits.width), ("pair_gap", limits.gap), ("pair_via_gap", limits.via_gap)]
+            .into_iter()
+            .map(|(name, range)| OptionRange { name: name.into(), min: range.min, max: range.max })
+            .collect()
     }
 
     fn poll(&mut self) -> bool {
