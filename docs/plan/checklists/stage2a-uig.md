@@ -23,6 +23,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `import_report` | Panel | Import Report | [ ] | [ ] | [ ] | [ ] | |
 | `versions` | Panel | Versions | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `library_browser` | Panel | Library Browser | [ ] | [ ] | [ ] | [ ] | |
 | `nets` | Panel | Nets | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `object_list` | Panel | Object List | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `overview` | Panel | Overview | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
@@ -55,6 +56,8 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `recovery_bar` | MainWindow | Recovery Bar | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `file_change_bar` | MainWindow | File Change Bar | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `violation_marker` | MainWindow | Violation Marker | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+
+`library_browser` (UIG-098): filter values take SI prefixes and units but are not evaluated as expressions (`2*50n`); check this before signing off the row.
 
 ---
 
