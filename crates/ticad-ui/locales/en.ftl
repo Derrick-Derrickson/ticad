@@ -63,6 +63,27 @@ notif-zones-stale = { $count ->
 # Action button on stale zone fills message bar to refill out-of-date zones
 notif-action-refill = Refill
 
+# Status bar title of the auto-routing job
+status-job-autoroute = Auto-routing
+
+# Message bar above the canvas while auto-routing runs
+notif-autoroute-running = Auto-routing: { $done } of { $total } connections, { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Message bar above the canvas when a cancelled auto-routing run waits for a decision
+notif-autoroute-stopped = Auto-routing stopped with { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Action button that stops auto-routing and adds its tracks to the board
+notif-action-route-stop-keep = Stop and keep
+
+# Action button that stops auto-routing and drops its tracks
+notif-action-route-stop-discard = Stop and discard
+
+# Action button that adds the auto-routed tracks to the board
+notif-action-route-keep = Keep routes
+
+# Action button that drops the auto-routed tracks
+notif-action-route-discard = Discard routes
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = Watching { $file }
 

@@ -174,6 +174,13 @@ pub struct ShellState {
     pub(crate) stale_zones_msg_id: Option<u64>,
     pub(crate) stale_zones_count: usize,
     pub(crate) stale_zones_dismissed: bool,
+    /// The branch of the auto-routing run on screen, drawn in place of the board (`route_run`).
+    pub(crate) route_branch: Option<Arc<ticad_model::Board>>,
+    /// Counts the cached scenes that replaced one of another board at the same revision, so the
+    /// canvas redraws for them.
+    scene_serial: u64,
+    /// The text of the auto-routing message bar while it is up.
+    pub(crate) route_bar: Option<String>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Set by the scene and overlay workers when a result is ready, so [`Self::poll_changes`]
     /// reports a change and the next frame shows it (UIG-108: nothing deferred indefinitely).
@@ -529,6 +536,9 @@ impl ShellState {
             stale_zones_msg_id: None,
             stale_zones_count: 0,
             stale_zones_dismissed: false,
+            route_branch: None,
+            route_bar: None,
+            scene_serial: 0,
             wake,
             async_ready,
             async_wake,
@@ -2034,6 +2044,9 @@ impl ShellState {
             changed = true;
         }
         self.sync_tool_routes();
+        if crate::route_run::sync_route_run(self) {
+            changed = true;
+        }
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
@@ -2224,7 +2237,8 @@ impl ShellState {
     pub(crate) fn async_render_pending(&self) -> bool {
         let scene_pending = match (&self.snapshot, &self.scene_cache, &self.scene_worker) {
             (Some(snap), Some((rev, board, _)), Some(worker)) => {
-                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, &snap.board))
+                let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
+                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, shown))
             }
             _ => false,
         };
@@ -2233,11 +2247,13 @@ impl ShellState {
 
     pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
         let snap = self.snapshot.as_ref()?;
+        // An auto-routing run shows its branch in place of the board (UIG-023).
+        let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
-            && Arc::ptr_eq(board, &snap.board)
+            && Arc::ptr_eq(board, shown)
         {
-            return Some((scene.clone(), *rev));
+            return Some((scene.clone(), scene_key(*rev, self.scene_serial)));
         }
 
         if let Some(worker) = &mut self.scene_worker
@@ -2245,9 +2261,12 @@ impl ShellState {
         {
             // The worker built and uploaded the scene; the UI thread only swaps it in
             // (ARCH_REND_002).
+            if self.scene_cache.as_ref().is_some_and(|(r, b, _)| *r == built_rev && !Arc::ptr_eq(b, &built_board)) {
+                self.scene_serial += 1;
+            }
             self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
-            if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
-                return Some((uploaded, built_rev));
+            if built_rev == snap.rev && Arc::ptr_eq(&built_board, shown) {
+                return Some((uploaded, scene_key(built_rev, self.scene_serial)));
             }
         }
 
@@ -2257,24 +2276,29 @@ impl ShellState {
             let prev = prev_scene.clone();
             let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
-            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone(), gpu);
-            return Some((prev, prev_rev));
+            worker.request(snap.rev, shown.clone(), self.async_wake.clone(), gpu);
+            return Some((prev, scene_key(prev_rev, self.scene_serial)));
         }
 
         // The very first frame of a document builds and uploads its scene synchronously; both
         // are board-sized, so the visit counter records them.
         crate::latency::record_ui_item_visit(
-            snap.board.tracks.len()
-                + snap.board.vias.len()
-                + snap.board.footprints.len()
-                + snap.board.zones.len()
-                + snap.board.graphics.len(),
+            shown.tracks.len()
+                + shown.vias.len()
+                + shown.footprints.len()
+                + shown.zones.len()
+                + shown.graphics.len(),
         );
-        let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
+        let built = Scene::build(shown, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
-        self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
-        Some((uploaded, snap.rev))
+        self.scene_cache = Some((snap.rev, shown.clone(), uploaded.clone()));
+        Some((uploaded, scene_key(snap.rev, self.scene_serial)))
     }
+}
+
+/// What the canvas keys its drawn layers on: the revision, and which board of that revision.
+fn scene_key(rev: u64, serial: u64) -> u64 {
+    rev.wrapping_add(serial << 40)
 }
 
 type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>, Gpu);
@@ -3631,6 +3655,7 @@ impl Shell {
                     for ev in &events {
                         crate::recovery::handle_message_event(&mut self.state, ev);
                         crate::notifications::handle_message_event(&mut self.state, ev);
+                        crate::route_run::handle_message_event(&mut self.state, ev);
                     }
                     self.state.handle_message_events(events);
                 }

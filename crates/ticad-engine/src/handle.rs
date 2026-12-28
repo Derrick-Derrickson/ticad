@@ -142,6 +142,8 @@ struct Published {
     active_pair_route: ArcSwapOption<ticad_route::PairRoute>,
     /// Revision of the published `active_pair_route` (`0` when `None`).
     active_pair_route_rev: AtomicU64,
+    /// The engine's auto-routing run cell (`Engine.route_run`), written through by the engine.
+    route_run: crate::route_job::RunCell,
 }
 
 impl EngineHandle {
@@ -163,6 +165,7 @@ impl EngineHandle {
             active_route_rev: AtomicU64::new(engine.route.as_ref().map_or(0, |r| r.rev())),
             active_pair_route: ArcSwapOption::new(engine.pair_route.clone().map(Arc::new)),
             active_pair_route_rev: AtomicU64::new(engine.pair_route.as_ref().map_or(0, |r| r.rev())),
+            route_run: engine.route_run.clone(),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -203,6 +206,11 @@ impl EngineHandle {
     /// Active differential pair route (`Engine.pair_route`), lock-free.
     pub fn active_pair_route(&self) -> Option<Arc<ticad_route::PairRoute>> {
         self.published.active_pair_route.load_full()
+    }
+
+    /// The auto-routing run that is going or waits for keep or discard, lock-free.
+    pub fn route_run(&self) -> Option<Arc<crate::route_job::RouteRun>> {
+        self.published.route_run.load_full()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after

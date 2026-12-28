@@ -85,6 +85,7 @@ pub mod route_cleanup;
 pub mod route_pair;
 pub mod route_drag;
 pub mod route_fillet;
+pub mod route_job;
 pub mod route_layers;
 pub mod route_mode;
 pub mod route_optimise;
@@ -272,6 +273,7 @@ pub(crate) fn build_registry_with_macro(
     route_cleanup::register(&mut reg).expect("route cleanup command");
     route_optimise::register(&mut reg).expect("route optimise command");
     route_scope::register(&mut reg).expect("route scope commands");
+    route_job::register(&mut reg).expect("route job commands");
     route_fillet::register(&mut reg).expect("route fillet commands");
     route_teardrop::register(&mut reg).expect("route teardrop commands");
     route_unroute::register(&mut reg).expect("route unroute command");

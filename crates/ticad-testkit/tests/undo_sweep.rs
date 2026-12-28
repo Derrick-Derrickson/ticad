@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["route.auto_keep", "edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -229,6 +229,8 @@ const CASES: &[Case] = &[
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.auto", setup: &["route.unroute board"], line: "route.auto scope=net:{NP}", setup_may_refuse: false },
+    Case { id: "route.auto_discard", setup: &["route.unroute board", "route.auto scope=all seconds=5 rip=false hold=true"], line: "route.auto_discard", setup_may_refuse: false },
+    Case { id: "route.auto_keep", setup: &["route.unroute board", "route.auto scope=all seconds=5 rip=false hold=true"], line: "route.auto_keep", setup_may_refuse: false },
     Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected {P0} {P1}", setup_may_refuse: false },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
     Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
