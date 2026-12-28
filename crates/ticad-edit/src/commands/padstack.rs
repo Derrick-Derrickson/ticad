@@ -1,7 +1,9 @@
 //! Padstack library commands (T3.094, REQ_LIB_032, REQ_LIB_037, REQ_LIB_038): `padstack.new`,
 //! `padstack.save`, `padstack.delete` and `padstack.list` work on the definition files of the
 //! project and global padstack libraries and make no history entry; `padstack.apply` puts a
-//! definition on pads or vias in one commit.
+//! definition on pads or vias in one commit. `padstack.update` (T3.148, REQ_LIB_033,
+//! REQ_LIB_034) gives the pads and vias that record a padstack its definition again, in one
+//! commit, and reports what changes.
 
 use super::object::{resolve, Target};
 use super::reply;
@@ -15,6 +17,7 @@ use ticad_core::ops::Op;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, EngineError};
 use ticad_lib::padstack_lib::{pad_type_name, parse_copper, parse_pad_type, parse_via_kind};
+use ticad_lib::padstack_update::{update_padstacks, UpdateScope};
 use ticad_lib::{Disposal, DrillDef, PadstackDef, PadstackError, PadstackKind, PadstackLibs, PadstackScope, ViaLayers};
 use ticad_model::board::{Board, PadKind, PadShape};
 use ticad_model::layer::LayerId;
@@ -378,6 +381,28 @@ fn apply(e: &mut Engine, selection: &SelectionHandle, name: &str, items: &str) -
     Ok(format!("applied the {} padstack `{name}` to {} {wanted} ({changed} changed)", scope.as_str(), pads + vias))
 }
 
+/// `padstack.update`: the board's pads and vias, or those of `items`, follow their library
+/// definitions again. The reply is the report, the same for a preview as for the change.
+fn update(e: &mut Engine, selection: &SelectionHandle, items: &str, keep_overrides: bool, preview: bool) -> R<String> {
+    let scope = if items.trim().is_empty() {
+        UpdateScope::Board
+    } else {
+        let uuids = resolve_uuids(e, selection, items)?;
+        let b = e.board()?;
+        let held: HashSet<&str> = b.footprints.iter().flat_map(|f| std::iter::once(f.uuid.as_str()).chain(f.pads.iter().map(|p| p.uuid.as_str()))).chain(b.vias.iter().map(|v| v.uuid.as_str())).collect();
+        if let Some(other) = uuids.iter().find(|u| !held.contains(u.as_str())) {
+            return Err(fail(format!("padstacks are on pads and vias, which {other} is not")));
+        }
+        UpdateScope::Items(uuids.into_iter().collect())
+    };
+    let libs = libs(e);
+    let (ops, report) = update_padstacks(e.board()?, &libs, &scope, keep_overrides);
+    if !preview && !ops.is_empty() {
+        e.apply(ops)?;
+    }
+    Ok(report.to_string())
+}
+
 fn spec(id: &str, title: &str, description: &str, menu: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
     let mut s = CommandSpec::new(id, title);
     s.description = description.into();
@@ -455,5 +480,18 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("padstack.apply", "Apply Padstack", "Give the selected pads or vias the shapes, drill and layers of a library padstack and record its name.", "Edit/Apply Padstack…", vec![name_param(), items], "padstack.apply V04");
     s.acts_on_selection = true;
     s.context = Some(ContextSpec { selection: SelectionState::NonEmpty, ..Default::default() });
-    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(apply(e, &sel, text(p, "name").unwrap_or_default(), p.str("items").unwrap_or_default()))))
+    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(apply(e, &sel, text(p, "name").unwrap_or_default(), p.str("items").unwrap_or_default()))))?;
+
+    let sel = reg.selection();
+    let items = ParamSpec::optional("items", ParamType::Text, Value::Text(String::new()))
+        .rest()
+        .doc("Space-separated pad, via or footprint references or UUIDs; a footprint stands for its pads. Default: every pad and via of the board.");
+    let keep = ParamSpec::optional("keep_overrides", ParamType::Bool, Value::Bool(true))
+        .doc("Keep the properties changed on a pad or via since it was given its padstack; false replaces them with the definition's.");
+    let preview = ParamSpec::optional("preview", ParamType::Bool, Value::Bool(false)).doc("Give the report alone and change nothing.");
+    let s = spec("padstack.update", "Update Padstacks from Library", "Give the pads and vias that record a library padstack its definition again and report each padstack changed, its items and the properties, and each name not found.", "Edit/Update Padstacks from Library", vec![items, keep, preview], "padstack.update preview=true");
+    reg.register(
+        s,
+        Box::new(move |e: &mut Engine, p: &Params| reply(update(e, &sel, p.str("items").unwrap_or_default(), p.bool("keep_overrides").unwrap_or(true), p.bool("preview").unwrap_or(false)))),
+    )
 }

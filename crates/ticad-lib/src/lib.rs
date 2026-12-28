@@ -11,6 +11,7 @@ pub mod managed;
 pub mod ops;
 pub mod padstack_expr;
 pub mod padstack_lib;
+pub mod padstack_update;
 pub mod param_filter;
 pub mod pretty;
 pub mod provider;

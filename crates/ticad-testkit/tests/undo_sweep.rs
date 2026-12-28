@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "padstack.update", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -153,6 +153,7 @@ const CASES: &[Case] = &[
     Case { id: "array.polar", setup: &["object.add footprint Reference=PARR_TEST1"], line: "array.polar 0,0 90 4 items=PARR_TEST1", setup_may_refuse: false },
     Case { id: "array.rect", setup: &["object.add footprint Reference=ARR_TEST1"], line: "array.rect 2 2 5 5 items=ARR_TEST1", setup_may_refuse: false },
     Case { id: "padstack.apply", setup: &["padstack.save SWEEP kind=pad size=1.3 height=0.7 mask_margin=0.05"], line: "padstack.apply SWEEP items={R0}", setup_may_refuse: false },
+    Case { id: "padstack.update", setup: &["padstack.save SWEEP_UPD kind=pad size=1.3 height=0.7", "padstack.apply SWEEP_UPD items={R0}", "padstack.save SWEEP_UPD size=1.5"], line: "padstack.update", setup_may_refuse: false },
     Case { id: "place.alternate", setup: &[VARIANT, "object.add footprint Reference=ALT_A"], line: "place.alternate ALT_A of={R0}", setup_may_refuse: false },
     Case { id: "place.arrange", setup: &["object.add footprint Reference=PA_A", "object.add footprint Reference=PA_B", "edit.move 10,10 items=PA_A", "edit.move 11,11 items=PA_B"], line: "place.arrange target=outside items=PA_A,PA_B", setup_may_refuse: false },
     Case { id: "place.fiducial", setup: &[], line: "place.fiducial kind=global x=10 y=10", setup_may_refuse: false },
@@ -693,7 +694,7 @@ fn sweep(e: &mut Engine, dir: &Scratch, label: &str, steps: &[Step]) -> Vec<(Str
 
 /// Swept commands the random sequence cannot run: their step needs a file that only their case's
 /// setup writes, and the sequence runs no setups. Every draw of one would be refused.
-const NOT_IN_SEQUENCE: &[&str] = &["padstack.apply"];
+const NOT_IN_SEQUENCE: &[&str] = &["padstack.apply", "padstack.update"];
 
 /// The commands the random sequence draws from: the steps' lines, without the ones the sweep
 /// cannot run (see also `NOT_IN_SEQUENCE`). A draw that is refused or changes nothing is skipped, so a command whose

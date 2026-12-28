@@ -471,6 +471,8 @@ fn pad(out: &mut Diffs, item: &str, b: &Pad, l: &Pad, t: &Tolerance) {
     let stack = |p: &Pad| {
         let mut s = p.padstack.clone();
         s.uuid.clear();
+        // A record of where the settings came from, not a setting.
+        s.applied.clear();
         s
     };
     let describe = |p: &Pad| {
