@@ -537,6 +537,7 @@ calc.galvanic
 lib.generate
 lib.generators
 report.run
+mech.release
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
