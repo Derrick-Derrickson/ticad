@@ -555,6 +555,8 @@ stack.impedance_list
 stack.impedance_solve
 help.report_bug
 help.version_info
+view.density_map
+place.density_map
 panel.add_instance
 panel.array
 panel.new
