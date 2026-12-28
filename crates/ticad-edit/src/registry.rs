@@ -2,6 +2,7 @@
 //! plugins read; the handler is separate and gets the engine and typed parameters.
 
 use crate::appearance::AppearanceHandle;
+use crate::bug_report::BugReportHandle;
 use crate::canvas_theme_edit::ThemeStoreHandle;
 use crate::commands::find_text::FindStateHandle;
 use crate::commands::recent::RecentHandle;
@@ -103,7 +104,7 @@ const NOT_EDITS: &[&str] = &[
     "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
-    "history.list", "macro.play", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
+    "history.list", "macro.play", "panel.add_instance", "panel.array", "panel.new", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
     "rules.export", "script.run", "tool.back", "zone.list",
 ];
 
@@ -208,6 +209,7 @@ pub struct Registry {
     analysis: crate::commands::analysis::AnalysisHandle,
     generators: crate::commands::lib_gen::GeneratorsHandle,
     console_echo: ConsoleEchoHandle,
+    bug_report: BugReportHandle,
     help: crate::help::HelpHandle,
     recent: RecentHandle,
 }
@@ -262,6 +264,7 @@ impl Default for Registry {
             analysis: Default::default(),
             generators: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            bug_report: BugReportHandle::default(),
             help: crate::help::HelpHandle::default(),
             recent: RecentHandle::default(),
         }
@@ -341,6 +344,16 @@ impl Registry {
     pub fn set_prefs(&mut self, prefs: PrefsHandle) {
         self.select_filter.attach_prefs(prefs.clone());
         self.prefs = prefs;
+    }
+
+    /// The bug-report commands' handle: the front end reports its adapter, UI scale and clipboard.
+    pub fn bug_report(&self) -> BugReportHandle {
+        self.bug_report.clone()
+    }
+
+    /// Keep the front end's bug-report handle across a rebuilt registry. Call before registering.
+    pub(crate) fn set_bug_report(&mut self, bug_report: BugReportHandle) {
+        self.bug_report = bug_report;
     }
 
     /// The application theme preference; clone the handle into handlers that change the UI theme.

@@ -74,6 +74,7 @@ pub mod netlist;
 pub mod object;
 pub mod outline;
 pub mod padstack;
+pub mod panel;
 pub mod room;
 pub mod rules;
 pub mod route;
@@ -159,7 +160,7 @@ pub fn registry_from_environment() -> Registry {
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
-    build_registry_with_macro(plugins, project, None)
+    build_registry_with_macro(plugins, project, None, None)
 }
 
 /// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] across
@@ -168,8 +169,12 @@ pub(crate) fn build_registry_with_macro(
     plugins: &Arc<script::PluginState>,
     project: Option<&Path>,
     macro_rec: Option<crate::macro_rec::MacroHandle>,
+    bug_report: Option<crate::bug_report::BugReportHandle>,
 ) -> Registry {
     let mut reg = Registry::new();
+    if let Some(handle) = bug_report {
+        reg.set_bug_report(handle);
+    }
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
@@ -186,6 +191,7 @@ pub(crate) fn build_registry_with_macro(
     lib_recent::register(&mut reg).expect("library favourites command family");
     padstack::register(&mut reg).expect("padstack library command family");
     git::register(&mut reg).expect("git command family");
+    panel::register(&mut reg).expect("panel command family");
     corner::register(&mut reg).expect("outline corner command family");
     project::register(&mut reg).expect("project command family");
     cutout::register(&mut reg).expect("cutout command family");
@@ -340,6 +346,7 @@ pub(crate) fn build_registry_with_macro(
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
+    crate::bug_report::register(&mut reg, plugins.clone()).expect("help command family");
     menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);
     reg
