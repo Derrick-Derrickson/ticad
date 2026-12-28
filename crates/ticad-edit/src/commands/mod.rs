@@ -77,6 +77,7 @@ pub mod padstack;
 pub mod panel;
 pub mod room;
 pub mod rules;
+pub mod samples;
 pub mod route;
 pub mod route_bundle;
 pub mod route_bus;
@@ -202,6 +203,7 @@ pub(crate) fn build_registry_with_macro(
     padstack::register(&mut reg).expect("padstack library command family");
     git::register(&mut reg).expect("git command family");
     panel::register(&mut reg).expect("panel command family");
+    samples::register(&mut reg).expect("sample design command family");
     corner::register(&mut reg).expect("outline corner command family");
     project::register(&mut reg).expect("project command family");
     cutout::register(&mut reg).expect("cutout command family");
