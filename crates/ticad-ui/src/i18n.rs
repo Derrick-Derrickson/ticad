@@ -231,6 +231,13 @@ fn tool_hint_part(part: &str) -> String {
             refs = refs
         );
     }
+    if let Some(reason) = part.strip_prefix("Cannot load footprint: ") {
+        return crate::tr!(
+            "tool-hint-cannot-load-footprint",
+            context: "Tool hint while placing a footprint: its library file cannot be read",
+            reason = reason
+        );
+    }
     if let Some(rest) = part.strip_prefix("Wire bond needs net ") {
         if let Some(need) = rest.strip_suffix(", pad has no net") {
             return crate::tr!(

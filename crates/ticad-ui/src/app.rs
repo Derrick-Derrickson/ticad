@@ -1642,7 +1642,7 @@ impl ShellState {
         }
     }
 
-    fn tool_snapper(
+    pub(crate) fn tool_snapper(
         &self,
         appearance: &ticad_edit::appearance::AppearanceHandle,
         include_hotspots: bool,
@@ -1707,6 +1707,14 @@ impl ShellState {
                 let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
                 let _ = self.editor.on_input(&input, &snap);
             }
+            return;
+        }
+        // Without a position a library footprint follows the pointer (T3.140).
+        if id == "place.footprint" && self.start_footprint_placement(&params) {
+            self.cmdline.clear_error();
+            return;
+        }
+        if self.turn_carried_footprint(id, &params) {
             return;
         }
         // The menu and palette place bonds on the canvas, with the bonding tool.
@@ -2091,6 +2099,9 @@ impl ShellState {
             changed = true;
         }
         if self.editor.poll() {
+            changed = true;
+        }
+        if self.sync_placement_tool_name() {
             changed = true;
         }
         self.sync_tool_back_handler();

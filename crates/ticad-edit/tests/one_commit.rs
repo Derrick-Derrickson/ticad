@@ -156,6 +156,12 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "place.footprint" => {
+            // A library beside the board, found without a table entry.
+            std::fs::create_dir_all(dir.join("Custom.pretty")).unwrap();
+            std::fs::write(dir.join("Custom.pretty/FP.kicad_mod"), CUSTOM_FP).unwrap();
+            Params::new().text("footprint", "Custom:FP").text("at", "140,60")
+        }
         "padstack.new" | "padstack.save" => Params::new().text("name", "V04").with("size", EValue::Length(450_000)).with("drill", EValue::Length(200_000)).text("kind", "via"),
         // Deleted for good, so that nothing reaches the user's trash.
         "padstack.delete" | "padstack.apply" => {

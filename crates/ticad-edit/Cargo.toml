@@ -26,6 +26,7 @@ ticad-project = { path = "../ticad-project" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-lib = { path = "../ticad-lib" }
 ticad-signal = { path = "../ticad-signal" }
+ticad-sexpr = { path = "../ticad-sexpr" }
 rayon = "1"
 
 [dev-dependencies]
@@ -34,5 +35,4 @@ ticad-mcp = { path = "../ticad-mcp" }
 ticad-interop = { path = "../ticad-interop" }
 ticad-script = { path = "../ticad-script", features = ["python"] }
 ticad-testkit = { path = "../ticad-testkit" }
-ticad-sexpr = { path = "../ticad-sexpr" }
 serde_json = "1"
