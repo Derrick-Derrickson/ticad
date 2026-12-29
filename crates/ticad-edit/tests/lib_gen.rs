@@ -139,7 +139,7 @@ fn lib_generate_command_writes_the_named_library() {
     assert_eq!(count(), files);
 
     for (p, why) in [
-        (params(&[("id", "nope")]), "unknown generator 'nope' (known: chip, dfn, qfn, qfp, row, "),
+        (params(&[("id", "nope")]), "unknown generator 'nope' (known: bga, chip, connector, dfn, dip, fpc, pga, pin_header, qfn, qfp, row, "),
         (params(&[("id", "row"), ("params", "pin=3")]), "unknown parameter 'pin'"),
         (params(&[("id", "row"), ("params", "pins=many")]), "expects int"),
         (params(&[("id", "row"), ("params", "pins=2 3")]), "'3' is not name=value"),

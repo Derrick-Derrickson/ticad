@@ -8,10 +8,10 @@
 //! (an uncoupled stretch such as a breakout, a corner, copper of no pair) is the single drag of
 //! stage 2, which holds the partner of a pair leg where it is. So does `coupled = false`.
 
+use crate::locked::is_protected;
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use ticad_core::mech_owner::is_owned;
 use ticad_core::{Op, Snapshot};
 use ticad_geom::index::track_prims;
 use ticad_geom::ItemRef;
@@ -221,7 +221,7 @@ fn via_runs(b: &mut Board, uuid: &str, joined: &mut Vec<String>) -> Vec<String> 
     for mut next in branches {
         let (mut from, mut length, mut path) = (via.pos, 0.0, Vec::new());
         while let Some(t) = b.tracks.iter().find(|t| t.uuid == next) {
-            if t.locked || is_owned(b, &next) || !matches!(t.geom, TrackGeom::Segment { .. }) {
+            if is_protected(b, t) || !matches!(t.geom, TrackGeom::Segment { .. }) {
                 break;
             }
             let (net, layer) = (t.net, t.layer);
@@ -251,7 +251,7 @@ fn via_runs(b: &mut Board, uuid: &str, joined: &mut Vec<String>) -> Vec<String> 
 fn join_run(b: &mut Board, uuid: &str, joined: &mut Vec<String>) {
     let Some(i) = b.tracks.iter().position(|t| t.uuid == uuid) else { return };
     let t = &b.tracks[i];
-    if t.locked || is_owned(b, uuid) || !matches!(t.geom, TrackGeom::Segment { .. }) {
+    if is_protected(b, t) || !matches!(t.geom, TrackGeom::Segment { .. }) {
         return;
     }
     let (net, layer, width) = (t.net, t.layer, t.width);
@@ -267,7 +267,7 @@ fn join_run(b: &mut Board, uuid: &str, joined: &mut Vec<String>) {
             let at = tracks_at_point(b, net, layer, end);
             let Some(&j) = at.iter().find(|&&j| j != i && !gone.contains(&j)) else { break };
             let next = &b.tracks[j];
-            if at.len() != 2 || next.locked || next.width != width || is_owned(b, &next.uuid) || !matches!(next.geom, TrackGeom::Segment { .. }) {
+            if at.len() != 2 || is_protected(b, next) || next.width != width || !matches!(next.geom, TrackGeom::Segment { .. }) {
                 break;
             }
             let (c, d) = next.endpoints();

@@ -1,7 +1,7 @@
 //! Route start points, end snapping, and remaining head ratsnest
 //! (REQ_RTE_024, REQ_RTE_025, REQ_RTE_026).
 
-use ticad_core::mech_owner::is_owned;
+use crate::locked::{protection, Protection};
 use std::collections::{HashMap, HashSet};
 use ticad_conn::{Connectivity, UnionFind, CONNECTIVITY_EPS_NM};
 use ticad_core::new_uuid;
@@ -126,11 +126,10 @@ pub(crate) fn plan_track_start(
     if proj == start_pt || proj == end_pt {
         return Ok((proj, t.layer, t.net, None));
     }
-    if t.locked {
-        return Err(RouteError(format!("track {index} is locked")));
-    }
-    if is_owned(b, &t.uuid) {
-        return Err(RouteError(format!("track {index} is mechanically owned")));
+    match protection(b, t) {
+        Some(Protection::Locked) => return Err(RouteError(format!("track {index} is locked"))),
+        Some(Protection::Owned) => return Err(RouteError(format!("track {index} is mechanically owned"))),
+        None => {}
     }
 
     let (geom1, geom2) = match t.geom {
