@@ -63,6 +63,33 @@ pub struct RouteSettingsState {
     pub via_in_pad_fill: String,
     pub zones_are_obstacles: bool,
     pub check_edges: bool,
+    #[serde(default)]
+    pub return_via: bool,
+    #[serde(default)]
+    pub return_via_distance: Option<Nm>,
+    #[serde(default)]
+    pub return_via_capacitor: Option<String>,
+}
+
+/// The stitching capacitor of a pending layer change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapacitorState {
+    pub mark_uuid: String,
+    pub at: [i64; 2],
+    /// The nets of the two planes.
+    pub nets: (String, String),
+    /// The placed footprint: reference, position and angle in millidegrees.
+    pub footprint: Option<(String, [i64; 2], i64)>,
+}
+
+/// What a pending layer change added for the return current (REQ_RTE_174).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReturnPathState {
+    /// Index of the via step that added it.
+    pub step: usize,
+    /// UUID and net name of the return via, which is one of the pending vias.
+    pub via: Option<(String, String)>,
+    pub capacitor: Option<CapacitorState>,
 }
 
 impl RouteSettingsState {
@@ -88,6 +115,9 @@ impl RouteSettingsState {
             via_in_pad_fill: settings.via_in_pad_fill.as_str().to_owned(),
             zones_are_obstacles: opts.zones_are_obstacles,
             check_edges: opts.check_edges,
+            return_via: settings.return_via,
+            return_via_distance: Some(settings.return_via_distance),
+            return_via_capacitor: settings.return_via_capacitor.clone(),
         }
     }
 
@@ -115,6 +145,9 @@ impl RouteSettingsState {
                 _ => ViaInPadFill::Filled,
             },
             predefined_sizes: board.sizes.clone(),
+            return_via: self.return_via,
+            return_via_distance: self.return_via_distance.unwrap_or(crate::return_via::DEFAULT_DISTANCE),
+            return_via_capacitor: self.return_via_capacitor.clone(),
             ..RouteSettings::default()
         };
         let opts = RouteOptions {
@@ -146,6 +179,8 @@ pub struct RouteSessionState {
     /// The route is one leg of a differential pair alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub single_leg: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub return_paths: Vec<ReturnPathState>,
 }
 
 impl RouteSegmentState {

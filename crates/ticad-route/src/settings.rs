@@ -257,6 +257,14 @@ pub struct RouteSettings {
     pub predefined_sizes: ticad_model::defaults::PredefinedSizes,
     /// Default fill/cap fabrication attribute for vias placed inside SMD pads (REQ_RTE_113).
     pub via_in_pad_fill: crate::via_in_pad::ViaInPadFill,
+    /// Add a return path where a layer change moves the route to another reference plane
+    /// (REQ_RTE_174, see [`crate::return_via`]). Off unless asked for.
+    pub return_via: bool,
+    /// Furthest a return via or stitching capacitor may be from its signal via (centres).
+    pub return_via_distance: Nm,
+    /// Footprint on the board (reference or library id) copied as the stitching capacitor where
+    /// the two planes have different nets; `None` only marks the spot.
+    pub return_via_capacitor: Option<String>,
 }
 
 impl Default for RouteSettings {
@@ -276,6 +284,9 @@ impl Default for RouteSettings {
             optimiser_effort: OptimiserEffort::default(),
             predefined_sizes: ticad_model::defaults::PredefinedSizes::default(),
             via_in_pad_fill: crate::via_in_pad::ViaInPadFill::default(),
+            return_via: false,
+            return_via_distance: crate::return_via::DEFAULT_DISTANCE,
+            return_via_capacitor: None,
         }
     }
 }
