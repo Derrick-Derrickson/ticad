@@ -1,5 +1,7 @@
-//! Layout reuse (ARCH_PLACE_003): matching circuits, for replication, pattern copy and design blocks.
+//! Layout reuse (ARCH_PLACE_003): matching circuits, for replication, pattern copy and design blocks,
+//! and appending another board.
 
+pub mod append;
 pub mod matching;
 pub mod partial;
 pub mod pattern;

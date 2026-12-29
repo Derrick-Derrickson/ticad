@@ -481,6 +481,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "area.add" => Params::new().text("kind", "keepout").text("layers", "F.Cu").text("settings", "tracks=no"),
+        "reuse.append" => {
+            let module = dir.join("module.kicad_pcb");
+            std::fs::write(&module, "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))").expect("write module board");
+            Params::new().text("file", &module.display().to_string()).text("at", "200,200")
+        }
         "reuse.copy_pattern" => {
             for (reference, at) in [("RP_A1", "10,10"), ("RP_A2", "15,10"), ("RP_B1", "30,30"), ("RP_B2", "50,40")] {
                 let r = e.invoke("object.add", Params::new().text("kind", "footprint").text("props", &format!("Reference={reference}")));
@@ -1280,7 +1285,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
+    for id in ["reuse.append", "reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }
