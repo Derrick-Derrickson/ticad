@@ -3939,6 +3939,7 @@ dependencies = [
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-model",
 ]
 
 [[package]]
