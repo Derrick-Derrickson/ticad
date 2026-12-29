@@ -1,5 +1,6 @@
 //! Layout reuse (ARCH_PLACE_003): matching circuits, for replication, pattern copy and design blocks.
 
+pub mod block_save;
 pub mod matching;
 pub mod partial;
 pub mod pattern;

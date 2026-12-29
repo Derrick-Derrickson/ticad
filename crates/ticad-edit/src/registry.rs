@@ -100,7 +100,7 @@ struct Entry {
 /// or editor state, or (`edit.repeat`, `macro.play`, `script.run`) run edits that are refused one by one.
 /// They stay enabled on a read-only board. `board.new` and `import.board` are not here.
 const NOT_EDITS: &[&str] = &[
-    "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
+    "block.save", "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
     "history.list", "macro.play", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
