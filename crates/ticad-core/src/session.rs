@@ -1497,6 +1497,11 @@ impl Session {
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
+        // A working copy that was told its board's file (an API commit group's) holds changes that
+        // are not committed: they reach no file.
+        if self.log.is_some() && self.path.is_some() {
+            return Err(SessionError("not saved: this is a private copy of the board, and its changes are not committed".into()));
+        }
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
         let snap = self.snapshot();
         let save_board = if snap.rev == self.rev { snap.stage_board().map(|b| &**b).unwrap_or(&self.board) } else { &self.board };

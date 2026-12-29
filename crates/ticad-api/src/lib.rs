@@ -43,8 +43,8 @@
 //!
 //! - `id`: any JSON value, repeated in the reply; `null` when absent or unreadable.
 //! - `command`: the ID or alias of a registry command (`docs/commands/released_ids.txt`),
-//!   `api.version`, `commands.list`, or one of the selection requests below. The commands are the
-//!   board's queries and modifications; there is no other way in.
+//!   `api.version`, `commands.list`, or one of the selection and commit group requests below. The
+//!   commands are the board's queries and modifications; there is no other way in.
 //! - `params`: an object of the command's parameters by name, optional. A number for a length is
 //!   millimetres, whatever the display unit; a string is parsed as in tl and may name a unit
 //!   (`"50mil"`). Numbers, booleans and strings are otherwise themselves; a list is an array
@@ -90,6 +90,35 @@
 //! it, and the selection is left as it was. A change is made by the command `select.set`, so the
 //! user's selection filter applies to it, and it deselects DRC markers (`kind` `marker`).
 //!
+//! # Commit groups
+//!
+//! `commit.begin` (with `name`) and `commit.end` make the changes a connection asks for between
+//! them one undo step titled `name`; `commit.abort` drops them.
+//!
+//! ```text
+//! -> {"id":7,"command":"commit.begin","params":{"name":"Align connectors"}}
+//! <- {"id":7,"ok":true}
+//! -> {"id":8,"command":"place.move","params":{"reference":"J1","x":5,"y":10}}
+//! <- {"id":8,"ok":true,"text":"..."}
+//! -> {"id":9,"command":"commit.end"}
+//! <- {"id":9,"ok":true}
+//! ```
+//!
+//! - A group belongs to its connection; a connection that closes with a group open aborts it.
+//!   Groups do not nest.
+//! - The group works on a copy of the board made at `commit.begin`. Its own requests see its
+//!   changes; the user and other clients see them at `commit.end`, and can go on editing and
+//!   undoing meanwhile. Within the group, `edit.undo` reaches the group's changes only. An aborted
+//!   group leaves no trace in the board or its undo history.
+//! - `commit.end` is refused, and the group discarded, if an object the group changed has been
+//!   changed by someone else since `commit.begin`; so is a group that changed board settings or
+//!   net classes if the board has changed at all. It is refused, with the group kept open, while a
+//!   route is in progress in the group.
+//! - A command that saves the board, opens or replaces a board, imports or applies a netlist, or
+//!   saves or restores a checkpoint is not available inside a group. Settings of the running editor that are not
+//!   part of the board, such as the route width, start as they are at `commit.begin` and what the
+//!   group sets ends with it.
+//!
 //! # Version
 //!
 //! [`API_VERSION`] is the semantic version of this encoding: the major number changes when a
@@ -101,6 +130,7 @@
 //! command, query or modification, is queued to the board's commit thread as from tl, and the
 //! service thread waits for the reply; the commit thread never waits for a socket.
 
+mod commit;
 mod invoke;
 mod json;
 mod selection;
