@@ -1,7 +1,7 @@
 //! `reuse.replicate_placement` (T3.081, REQ_BRD_167), `reuse.replicate_routing` (T3.082,
-//! REQ_BRD_168) and `reuse.copy_pattern` (T3.084, REQ_BRD_177) as commands: registry, tl and MCP
-//! parity, a selected reference channel, one undo step and the unchanged board on a partial
-//! mapping.
+//! REQ_BRD_168), `reuse.copy_pattern` (T3.084, REQ_BRD_177) and `reuse.append` (T3.085,
+//! REQ_BRD_175) as commands: registry, tl and MCP parity, a selected reference channel, one undo
+//! step and the unchanged board on a partial mapping.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -196,4 +196,60 @@ fn req_brd_177_copy_pattern_command_parity_and_one_undo_step() {
     assert_eq!(position(&e, "R11"), Point::new(mm_f64(65.0), mm_f64(50.0)));
     e.undo().expect("undo");
     assert_eq!(e.s().expect("session").to_kicad_string(), before);
+}
+
+// req: REQ_BRD_175
+#[test]
+fn req_brd_175_append_board_command_parity_and_one_undo_step() {
+    const APPEND: &str = "reuse.append";
+    let (dir, path) = board("append");
+    let (_other, routed) = routed_board("append_source");
+    let source = dir.0.join("module.kicad_pcb");
+    std::fs::copy(&routed, &source).expect("copy the source board");
+    let source = source.display().to_string();
+    let params = Params::new().text("file", &source).text("at", "120,80").text("nets", "map:N1=A,*=prefix:M_");
+    let outcome = parity_run(&registry, &path, &[], APPEND, params.clone(), |reg, p| {
+        format_line(reg, APPEND, p).expect("format_line")
+    });
+    assert_eq!(outcome.steps, 1);
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    let before = e.s().expect("session").to_kicad_string();
+    let done = e.invoke(APPEND, params);
+    assert!(!done.is_error && done.text.contains("group 'module'"), "{}", done.text);
+    let b = e.board().expect("board");
+    assert_eq!(b.footprints.len(), 8);
+    assert!(b.net("A").is_some() && b.net("M_N2").is_some(), "{:?}", b.nets);
+    e.undo().expect("undo");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
+
+    let refused = e.invoke(APPEND, Params::new().text("file", &source).text("nets", "both"));
+    assert!(refused.is_error && refused.text.contains("nets:"), "{}", refused.text);
+    let missing = e.invoke(APPEND, Params::new().text("file", "no_such_board.kicad_pcb"));
+    assert!(missing.is_error, "{}", missing.text);
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
+}
+
+// req: REQ_BRD_176
+#[test]
+fn req_brd_176_paste_command_takes_the_net_options_and_reports() {
+    let (dir, path) = board("paste_nets");
+    let text = "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" signal)) \
+        (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"CLK\") (uuid \"00000000-0000-4000-8000-000000000001\")) \
+        (segment (start 0 1) (end 10 1) (width 0.25) (layer \"In1.Cu\") (net \"CLK\") (uuid \"00000000-0000-4000-8000-000000000002\")))";
+    let params = Params::new().text("text", text).text("nets", "prefix:X_");
+    let outcome = parity_run(&registry, &path, &[], "edit.paste", params.clone(), |reg, p| {
+        format_line(reg, "edit.paste", p).expect("format_line")
+    });
+    assert_eq!(outcome.steps, 1);
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    let done = e.invoke("edit.paste", params);
+    assert!(!done.is_error && done.text.contains("In1.Cu: 1"), "{}", done.text);
+    assert!(e.board().expect("board").net("X_CLK").is_some());
+    drop(dir);
 }
