@@ -494,10 +494,10 @@ fn beside(p: &Piece, n: &Piece) -> Option<Beside> {
     Some(Beside { from: [p.start + from[0], n.start + from[1]], to: [p.start + to[0], n.start + to[1]], centre })
 }
 
-type Overlap = ([Nm; 2], [Nm; 2], Nm);
+pub(crate) type Overlap = ([Nm; 2], [Nm; 2], Nm);
 
 /// Two segments (ends and length) running the same way.
-fn beside_segments((a, b, lp): (Point, Point, Nm), (c, d, ln): (Point, Point, Nm)) -> Option<Overlap> {
+pub(crate) fn beside_segments((a, b, lp): (Point, Point, Nm), (c, d, ln): (Point, Point, Nm)) -> Option<Overlap> {
     let v = |from: Point, to: Point| ((to.x - from.x) as i128, (to.y - from.y) as i128);
     let dot = |u: (i128, i128), w: (i128, i128)| u.0 * w.0 + u.1 * w.1;
     let cross = |u: (i128, i128), w: (i128, i128)| u.0 * w.1 - u.1 * w.0;
@@ -518,7 +518,7 @@ fn beside_segments((a, b, lp): (Point, Point, Nm), (c, d, ln): (Point, Point, Nm
 }
 
 /// Two arcs about (nearly) one centre turning the same way.
-fn beside_arcs((p, lp): (ArcC, Nm), (n, ln): (ArcC, Nm)) -> Option<Overlap> {
+pub(crate) fn beside_arcs((p, lp): (ArcC, Nm), (n, ln): (ArcC, Nm)) -> Option<Overlap> {
     use std::f64::consts::{PI, TAU};
     let allowed = CONCENTRIC.max((p.r - n.r).abs() / 4.0);
     if p.c.sub(n.c).len() > allowed || p.sweep.signum() != n.sweep.signum() {
