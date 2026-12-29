@@ -64,6 +64,12 @@ const MODULE: &str = r#"(module Old_SOT (layer F.Cu) (tedit 5A02E8C5)
 const KICAD7: &str = r#"(footprint "R_0603" (version 20221018) (generator pcbnew)
   (layer "F.Cu")
   (descr "Resistor 0603")
+  (property "Sheetfile" "HydraBus.kicad_sch")
+  (property "Sheetname" "")
+  (property "ki_keywords" "resistor")
+  (property "ki_description" "from the symbol")
+  (property "Field4" "bare")
+  (solder_mask_margin 0)
   (attr smd)
   (fp_text reference "REF**" (at 0 -1.43) (layer "F.SilkS")
     (effects (font (size 1 1) (thickness 0.15)))
@@ -257,6 +263,124 @@ fn req_lib_083_dry_run_changes_nothing() {
     assert!(report.to_text().contains("would upgrade d:Old_SOT"), "{}", report.to_text());
     assert_eq!(contents(&dir), before);
     assert_eq!(std::fs::metadata(&dir).unwrap().modified().unwrap(), modified, "nothing was even made and removed");
+}
+
+/// What KiCad takes an old file to mean without saying, which the current version must say.
+const IMPLIED: &str = r#"(module Implied (layer B.Cu) (tedit 5A02E8C5)
+  (tags "net tie")
+  (clearance 0)
+  (solder_paste_margin -0.05)
+  (property "Field4" "bare")
+  (property "ki_description" "from the symbol")
+  (fp_text reference REF** (at 0 -2.5) (layer B.SilkS)
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_text value ~RESET~ (at 0 2.5) (layer B.Fab)
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_text user locked PCB~EDGE (at 0 5) (layer B.Fab)
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_text user "~CS A~~B ~) x" (at 0 7) (layer B.Fab)
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (fp_text user ~ (at 0 9) (layer B.Fab)
+    (effects (font (size 1 1) (thickness 0.15)))
+  )
+  (pad 1 smd rect (at -1 0) (size 0.8 0.9) (layers B.Cu) (solder_mask_margin 0))
+  (pad 2 smd custom (at 1 0) (size 0.4 0.4) (layers B.Cu)
+    (options (clearance outline) (anchor circle))
+    (primitives (gr_poly (pts (xy -0.3 -0.3) (xy 0.3 -0.3) (xy 0 0.3)) (width 0))))
+)
+"#;
+
+// req: REQ_LIB_083
+#[test]
+fn upgraded_footprint_keeps_old_properties_hidden() {
+    let tmp = tmp_dir("hidden");
+    let dir = library(&tmp.0, "h", &[("R_0603.kicad_mod", KICAD7)]);
+    let report = run(&[target("h", &dir)], false);
+    assert_eq!(report.upgraded(), 1, "{}", report.to_text());
+
+    let text = read(&dir.join("R_0603.kicad_mod"));
+    // As KiCad's own upgrade has them: the sheet is not a property, the symbol's keywords go and
+    // its description is the Description field.
+    assert!(text.contains("(sheetfile \"HydraBus.kicad_sch\")"), "{text}");
+    for gone in ["\"Sheetfile\"", "Sheetname", "sheetname", "ki_keywords", "ki_description", "solder_mask_margin"] {
+        assert!(!text.contains(gone), "still has {gone}: {text}");
+    }
+    assert!(text.contains("(property \"Description\" \"from the symbol\""), "{text}");
+
+    let f = PrettyLibrary::open(&dir).load("R_0603").unwrap();
+    for name in ["Description", "Field4"] {
+        let field = f.fields.iter().find(|x| x.name == name).unwrap_or_else(|| panic!("no field {name}: {text}"));
+        assert!(!field.visible, "{name} is shown: {text}");
+    }
+    let shown: Vec<&str> = f
+        .graphics
+        .iter()
+        .filter_map(|g| match &g.geom {
+            GraphicGeom::Text { item, .. } => Some(item.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, ["REF**", "R_0603", "${REFERENCE}"], "{text}");
+}
+
+// req: REQ_LIB_083
+#[test]
+fn upgraded_footprint_keeps_old_version_meaning() {
+    let tmp = tmp_dir("implied");
+    let dir = library(&tmp.0, "i", &[("Implied.kicad_mod", IMPLIED)]);
+    let report = run(&[target("i", &dir)], false);
+    assert_eq!(report.upgraded(), 1, "{}", report.to_text());
+
+    let text = read(&dir.join("Implied.kicad_mod"));
+    let f = PrettyLibrary::open(&dir).load("Implied").unwrap();
+    let shown: Vec<&str> = f
+        .graphics
+        .iter()
+        .filter_map(|g| match &g.geom {
+            GraphicGeom::Text { item, .. } => Some(item.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The overbars in the notation of the current version, as KiCad converts them.
+    assert_eq!(f.value, "~{RESET}", "{text}");
+    for want in ["~{RESET}", "PCB~{EDGE}", "~{CS} A~B ~{}) x", "~"] {
+        assert!(shown.contains(&want), "no text {want} in {shown:?}: {text}");
+    }
+    assert!(text.contains("(locked yes)") && !text.contains("\"locked\""), "{text}");
+    // No attributes meant through-hole, whatever the pads are.
+    assert!(text.contains("(attr through_hole)"), "{text}");
+    // A custom field is on the footprint's side, the Description where KiCad has it.
+    for want in ["(property \"Field4\" \"bare\"\n\t\t(at 0 0 0)\n\t\t(layer \"B.Fab\")", "(property \"Description\" \"from the symbol\"\n\t\t(at 0 0 0)\n\t\t(layer \"F.Fab\")"] {
+        assert!(text.contains(want), "no {want} in {text}");
+    }
+    // A zero margin or clearance meant none; others are kept.
+    assert!(!text.contains("(clearance 0)") && !text.contains("solder_mask_margin"), "{text}");
+    assert!(text.contains("(solder_paste_margin -0.05)"), "{text}");
+    assert!(text.contains("(net_tie_pad_groups \"1, 2\")"), "{text}");
+    assert_eq!(f.pads[1].thermal_bridge_angle, Some(90.0), "{text}");
+}
+
+// req: REQ_LIB_083
+#[test]
+fn dry_run_skips_a_library_it_may_not_write() {
+    let tmp = tmp_dir("access");
+    let dir = library(&tmp.0, "x", &[("R_0603.kicad_mod", KICAD7)]);
+    if ticad_platform::set_dir_owner_write_protected(&dir, true).unwrap() {
+        let dry = run(&[target("x", &dir)], true);
+        let real = run(&[target("x", &dir)], false);
+        ticad_platform::set_dir_owner_write_protected(&dir, false).unwrap();
+        for report in [dry, real] {
+            assert_eq!((report.upgraded(), report.skipped()), (0, 1), "{}", report.to_text());
+            assert!(report.libraries[0].skipped.as_deref().unwrap().contains("cannot be written"), "{}", report.to_text());
+        }
+        assert_eq!(read(&dir.join("R_0603.kicad_mod")), KICAD7);
+    } else {
+        ticad_platform::set_dir_owner_write_protected(&dir, false).unwrap();
+    }
 }
 
 // req: REQ_LIB_083

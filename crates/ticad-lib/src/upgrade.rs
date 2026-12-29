@@ -1,4 +1,4 @@
-//! Batch format upgrade of native libraries (T3.159, REQ_LIB_083, ARCH_LIB_001).
+//! Batch format upgrade of native libraries (T3.159, REQ_LIB_083, ARCH_LIB_007).
 //!
 //! Every `.kicad_mod` file of an older version, the KiCad 5 `(module ...)` form included, is
 //! rewritten in the current version, one task per file. The file's own tree is changed, so content
@@ -6,6 +6,9 @@
 //! the original, read back, and takes the original's place only when it reads as the same
 //! footprint; a file that fails at any step is left as it was. Files of a current or newer version
 //! are not touched, and read-only libraries are skipped with the reason.
+//!
+//! An old version number changes what KiCad takes a file to mean (hidden properties, the overbar
+//! notation, zero margins and more), so the tree is first made to say that in the current form.
 //!
 //! The legacy `.mod` text form (`PCBNEW-LibModule-V1`) has no reader in ticad, so it is reported
 //! and not converted.
@@ -21,8 +24,19 @@ use ticad_model::par::TaskCtx;
 use ticad_model::{Footprint, GraphicGeom, PadShape, Point, fmt_mm, parse_mm};
 use ticad_sexpr::{FormatMode, Sexpr};
 
-/// Files older than this lack attributes to mean through-hole (KiCad's own rule).
+// The file versions at which KiCad's parser changes what a footprint means.
+/// Files older than this lack attributes to mean through-hole.
 const ATTR_SINCE: u32 = 20200826;
+/// Files older than this write an overbar as `~text~`.
+const OVERBAR_SINCE: u32 = 20210606;
+/// Files up to this one give custom pads on a round anchor 90 degree thermal spokes.
+const SPOKES_90_UNTIL: u32 = 20211014;
+/// Files up to this one say "net tie" in the keywords instead of listing the tied pads.
+const KEYWORD_NET_TIES_UNTIL: u32 = 20220815;
+/// Files older than this have hidden properties where current ones have fields.
+const FIELDS_SINCE: u32 = 20230620;
+/// Files up to this one mean "inherit" by a margin or clearance of zero.
+const ZERO_INHERITS_UNTIL: u32 = 20240201;
 
 /// What happened (or, in a dry run, would happen) to one file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,12 +146,12 @@ pub fn targets(resolver: &Resolver, names: &[String]) -> Result<Vec<Target>, Str
         .collect())
 }
 
-/// Why a directory cannot be upgraded. A dry run only looks, so that it changes nothing at all.
+/// Why a directory cannot be upgraded. A dry run only asks, so that it changes nothing at all.
 fn unusable(dir: &Path, dry_run: bool) -> Option<String> {
     match std::fs::metadata(dir) {
         Ok(m) if !m.is_dir() => Some(format!("{} is not a directory", dir.display())),
         Ok(m) if m.permissions().readonly() => Some(format!("{} is read-only", dir.display())),
-        Ok(_) if dry_run => None,
+        Ok(_) if dry_run => ticad_platform::check_dir_writable(dir).err().map(|e| format!("{} cannot be written ({e})", dir.display())),
         Ok(_) => check_editable(&PrettyLibrary::open(dir)).err().map(|e| e.to_string()),
         Err(e) => Some(format!("{}: {e}", dir.display())),
     }
@@ -293,7 +307,8 @@ fn upgraded_text(name: &str, source: &str) -> Result<Option<(String, Footprint)>
     }
     let Some(list) = tree.as_list_mut().filter(|l| l.len() > 1) else { return Err("a footprint without a name".to_owned()) };
     list[0] = Sexpr::atom("footprint");
-    make_explicit(&mut tree, module || version.is_some_and(|v| v < ATTR_SINCE));
+    // KiCad takes a footprint file without a version to be older than every change.
+    make_explicit(&mut tree, version.unwrap_or(0));
     let expected = read(&ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal))?;
     modernise(&mut tree, name);
     Ok(Some((ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal), expected)))
@@ -337,15 +352,126 @@ fn fill_implied(e: &mut Sexpr) {
     }
 }
 
+/// KiCad's conversion of the old overbar notation: `~` started and ended a bar (which a space, `}`
+/// or `)` ended too) and `~~` was a tilde; a bar is now `~{...}`. As KiCad does, it leaves alone a
+/// lone `~` and a text that has `~{` in it.
+fn new_overbar(old: &str) -> String {
+    if old == "~" {
+        return old.to_owned();
+    }
+    let mut out = String::with_capacity(old.len());
+    let mut bar = false;
+    let mut chars = old.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '~' {
+            match chars.peek() {
+                Some('~') => {
+                    chars.next();
+                    if chars.peek() == Some(&'{') {
+                        return old.to_owned();
+                    }
+                    out.push('~');
+                }
+                Some('{') => return old.to_owned(),
+                _ => {
+                    out.push_str(if bar { "}" } else { "~{" });
+                    bar = !bar;
+                }
+            }
+            continue;
+        }
+        if bar && matches!(c, ' ' | '}' | ')') {
+            out.push('}');
+            bar = false;
+        }
+        out.push(c);
+    }
+    if bar {
+        out.push('}');
+    }
+    out
+}
+
+/// Before KiCad 8 a footprint's properties were not fields: KiCad hides them, and reads the
+/// reserved names as other things.
+fn legacy_properties(tree: &mut Sexpr) {
+    let layer = if tree.child_str("layer") == Some("B.Cu") { "B.Fab" } else { "F.Fab" };
+    let described = tree.children("property").any(|p| p.arg(0).and_then(Sexpr::as_str) == Some("Description"));
+    let Some(list) = tree.as_list_mut() else { return };
+    list.retain_mut(|c| {
+        if !c.is("property") {
+            return true;
+        }
+        let (Some(name), Some(value)) = (c.arg(0).and_then(Sexpr::as_str), c.arg(1).and_then(Sexpr::as_str)) else { return true };
+        let (sheet, renamed) = match name {
+            "ki_keywords" | "ki_locked" => return false,
+            "ki_description" if described => return false,
+            "ki_description" => (None, true),
+            "Sheetfile" | "Sheet file" => (Some("sheetfile"), false),
+            "Sheetname" | "Sheet name" => (Some("sheetname"), false),
+            _ => (None, false),
+        };
+        if let Some(head) = sheet {
+            let value = value.to_owned();
+            let keep = !value.is_empty();
+            *c = node(head, vec![Sexpr::string(value)]);
+            return keep;
+        }
+        // A custom field goes on the footprint's side; the Description stays where KiCad has it.
+        let layer = if renamed || name == "Description" { "F.Fab" } else { layer };
+        let says_hide = |e: &Sexpr| e.has_flag("hide") || e.child("hide").is_some();
+        let said = says_hide(c) || c.child("effects").is_some_and(says_hide);
+        let (no_at, no_layer) = (c.child("at").is_none(), c.child("layer").is_none());
+        let Some(parts) = c.as_list_mut() else { return true };
+        if renamed {
+            parts[1] = Sexpr::string("Description");
+        }
+        if no_layer {
+            parts.insert(3, node("layer", vec![Sexpr::string(layer)]));
+        }
+        if no_at {
+            parts.insert(3, node("at", vec![atom("0"), atom("0"), atom("0")]));
+        }
+        if !said {
+            parts.push(yes("hide"));
+        }
+        true
+    });
+}
+
+/// Remove the margins and clearance of zero, which in old files mean that there is none.
+fn drop_zero_margins(e: &mut Sexpr) {
+    const MARGINS: [&str; 5] = ["clearance", "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "solder_paste_ratio"];
+    if let Some(list) = e.as_list_mut() {
+        list.retain(|c| !(MARGINS.iter().any(|h| c.is(h)) && c.arg(0).and_then(Sexpr::as_f64) == Some(0.0)));
+    }
+}
+
 /// Say what old files leave unsaid, or say in a form the current reader does not see, so that the
-/// footprint reads as KiCad reads it. `legacy` files (before KiCad 6) also fill polygons and mean
-/// through-hole by default.
-fn make_explicit(tree: &mut Sexpr, legacy: bool) {
+/// footprint of a file of `version` reads as KiCad reads it.
+fn make_explicit(tree: &mut Sexpr, version: u32) {
+    // Before KiCad 6 polygons are filled and a footprint is through-hole unless it says otherwise.
+    let legacy = version < ATTR_SINCE;
+    if version < FIELDS_SINCE {
+        legacy_properties(tree);
+    }
+    if version <= ZERO_INHERITS_UNTIL {
+        drop_zero_margins(tree);
+    }
     let Some(list) = tree.as_list_mut() else { return };
     for c in list.iter_mut().skip(2) {
         let Some(head) = c.head().map(str::to_owned) else { continue };
         if head == "fp_text" {
-            // Elements 1 and 2 are the kind and the text, which may be the word `hide`.
+            // Elements 1 and 2 are the kind and the text, but old files may put the bare word
+            // `locked` between them. The text may be that word or `hide` itself.
+            if let Some(parts) = c.as_list_mut()
+                && parts.len() > 3
+                && matches!(&parts[2], Sexpr::Atom(a) if a == "locked")
+                && !matches!(parts[3], Sexpr::List(_))
+            {
+                parts.remove(2);
+                parts.push(yes("locked"));
+            }
             let mut hidden = take_flag(c, "hide", 3);
             if let Some(effects) = c.child_mut("effects") {
                 hidden |= take_flag(effects, "hide", 1);
@@ -358,22 +484,56 @@ fn make_explicit(tree: &mut Sexpr, legacy: bool) {
             }
         } else if head == "fp_poly" && legacy {
             fill_implied(c);
-        } else if head == "pad" && legacy && let Some(prims) = c.child_mut("primitives").and_then(Sexpr::as_list_mut) {
-            for p in prims.iter_mut() {
-                if p.is("gr_poly") || (p.is("gr_circle") && p.child_f64("width") == Some(0.0)) {
-                    fill_implied(p);
+        } else if head == "pad" {
+            if version <= ZERO_INHERITS_UNTIL {
+                drop_zero_margins(c);
+            }
+            if version <= SPOKES_90_UNTIL
+                && c.arg(2).and_then(Sexpr::as_str) == Some("custom")
+                && c.child("options").and_then(|o| o.child_str("anchor")) == Some("circle")
+                && c.child("thermal_bridge_angle").is_none()
+            {
+                push(c, node("thermal_bridge_angle", vec![atom("90")]));
+            }
+            if legacy && let Some(prims) = c.child_mut("primitives").and_then(Sexpr::as_list_mut) {
+                for p in prims.iter_mut() {
+                    if p.is("gr_poly") || (p.is("gr_circle") && p.child_f64("width") == Some(0.0)) {
+                        fill_implied(p);
+                    }
                 }
+            }
+        }
+        // The text of a text and the value of a property; KiCad converts those with effects.
+        if version < OVERBAR_SINCE
+            && matches!(head.as_str(), "fp_text" | "property")
+            && c.child("effects").is_some()
+            && let Some(text) = c.as_list_mut().and_then(|l| l.get_mut(2))
+            && let Some(old) = text.as_str()
+        {
+            let new = new_overbar(old);
+            if new != old {
+                *text = Sexpr::string(new);
             }
         }
     }
 
-    let through_hole_pads = tree.children("pad").any(|p| matches!(p.arg(1).and_then(|a| a.as_str()), Some("thru_hole" | "np_thru_hole")));
     if let Some(attr) = tree.child_mut("attr").and_then(Sexpr::as_list_mut) {
         if let Some(i) = attr.iter().position(|a| a.as_str() == Some("virtual")) {
             attr.splice(i..=i, [atom("exclude_from_pos_files"), atom("exclude_from_bom")]);
         }
-    } else if legacy && through_hole_pads {
+    } else if legacy {
         push(tree, node("attr", vec![atom("through_hole")]));
+    }
+
+    if version <= KEYWORD_NET_TIES_UNTIL
+        && tree.child_str("tags").is_some_and(|t| t.starts_with("net tie"))
+        && tree.child("net_tie_pad_groups").is_none()
+    {
+        let pads: Vec<&str> = tree.children("pad").filter_map(|p| p.arg(0).and_then(Sexpr::as_str)).filter(|n| !n.is_empty()).collect();
+        if !pads.is_empty() {
+            let group = Sexpr::string(pads.join(", "));
+            push(tree, node("net_tie_pad_groups", vec![group]));
+        }
     }
 }
 
