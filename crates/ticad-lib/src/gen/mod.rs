@@ -7,8 +7,13 @@
 //! `lib_id`. The helpers are pure and give items without uuids, so the same parameters give the
 //! same file.
 
+mod array;
 pub mod ipc7351;
 mod smd;
+mod tht;
+
+/// The row letters of a ball grid, for whatever else numbers pads that way.
+pub use array::row_letters;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -257,7 +262,10 @@ impl GeneratorRegistry {
     /// The registry of the built-in generators; the package families register here.
     pub fn builtin() -> GeneratorRegistry {
         let mut registry = GeneratorRegistry::new();
-        smd::register(&mut registry).expect("the built-in generators have distinct IDs and parameters");
+        smd::register(&mut registry)
+            .and_then(|()| array::register(&mut registry))
+            .and_then(|()| tht::register(&mut registry))
+            .expect("the built-in generators have distinct IDs and parameters");
         registry
     }
 

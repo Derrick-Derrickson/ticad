@@ -9,11 +9,22 @@ use ticad_edit::CommandSpec;
 static EN_FTL: &str = include_str!("../locales/en.ftl");
 static QPS_FTL: &str = include_str!("../locales/qps.ftl");
 
-static ACTIVE_LOCALE: OnceLock<RwLock<String>> = OnceLock::new();
 static CATALOGUES: OnceLock<HashMap<&'static str, Catalogue>> = OnceLock::new();
 
-fn active_lock() -> &'static RwLock<String> {
-    ACTIVE_LOCALE.get_or_init(|| RwLock::new("en".to_owned()))
+/// The active locale is one per process: every window and worker thread shows the same language.
+#[cfg(not(test))]
+fn with_active_locale<R>(f: impl FnOnce(&RwLock<String>) -> R) -> R {
+    static ACTIVE_LOCALE: OnceLock<RwLock<String>> = OnceLock::new();
+    f(ACTIVE_LOCALE.get_or_init(|| RwLock::new("en".to_owned())))
+}
+
+/// In this crate's unit tests it is one per thread. They run in parallel, and every shell they
+/// build applies its own `ui.language` preference, which would switch the language under a test
+/// running beside it.
+#[cfg(test)]
+fn with_active_locale<R>(f: impl FnOnce(&RwLock<String>) -> R) -> R {
+    thread_local!(static ACTIVE_LOCALE: RwLock<String> = RwLock::new("en".to_owned()));
+    ACTIVE_LOCALE.with(f)
 }
 
 fn catalogues() -> &'static HashMap<&'static str, Catalogue> {
@@ -27,7 +38,7 @@ fn catalogues() -> &'static HashMap<&'static str, Catalogue> {
 
 /// Return the currently active UI locale code (for example `"en"` or `"qps"`).
 pub fn locale() -> String {
-    active_lock().read().unwrap().clone()
+    with_active_locale(|lock| lock.read().unwrap().clone())
 }
 
 /// Switch the active UI locale at run time. Returns `true` if `code` is a known locale.
@@ -36,7 +47,7 @@ pub fn set_locale(code: &str) -> bool {
     if !catalogues().contains_key(norm.as_str()) {
         return false;
     }
-    *active_lock().write().unwrap() = norm;
+    with_active_locale(|lock| *lock.write().unwrap() = norm);
     true
 }
 
