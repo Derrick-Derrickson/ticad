@@ -589,3 +589,5 @@ inspect.footprint_associations
 # Batch library format upgrade (T3.159).
 lib.upgrade
 model.remap_paths
+# IPC-2581 writer (T4.037).
+export.ipc2581
