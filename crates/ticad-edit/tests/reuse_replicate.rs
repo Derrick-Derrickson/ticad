@@ -1,6 +1,6 @@
 //! `reuse.replicate_placement` (T3.081, REQ_BRD_167), `reuse.replicate_routing` (T3.082,
-//! REQ_BRD_168), `reuse.copy_pattern` (T3.084, REQ_BRD_177) and `reuse.append` (T3.085,
-//! REQ_BRD_175) as commands: registry, tl and MCP parity, a selected reference channel, one undo
+//! REQ_BRD_168), `reuse.copy_pattern` (T3.084, REQ_BRD_177), `reuse.append` (T3.085,
+//! REQ_BRD_175) and `reuse.update` with `reuse.status` (T3.138, REQ_BRD_170) as commands: registry, tl and MCP parity, a selected reference channel, one undo
 //! step and the unchanged board on a partial mapping.
 
 use std::path::PathBuf;
@@ -172,6 +172,40 @@ fn req_brd_168_replicate_routing_command_parity_and_one_undo_step() {
     let copied: Vec<_> = b.tracks.iter().filter(|t| t.net == net).map(|t| t.endpoints()).collect();
     let at = |x, y| Point::new(mm_f64(x), mm_f64(y));
     assert_eq!(copied, [(at(60.0, 50.0), at(65.0, 50.0))]);
+    e.undo().expect("undo");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
+}
+
+// req: REQ_BRD_170
+#[test]
+fn req_brd_170_update_command_parity_and_one_undo_step() {
+    const UPDATE: &str = "reuse.update";
+    let (_dir, path) = board("update");
+    let setup = ["reuse.replicate_placement /A/ U1", "edit.move 27,23 items=R1"];
+    let params = Params::new().text("source", "/A/");
+    let outcome = parity_run(&registry, &path, &setup, UPDATE, params.clone(), |reg, p| {
+        format_line(reg, UPDATE, p).expect("format_line")
+    });
+    assert_eq!(outcome.steps, 1);
+
+    let mut e = Engine::new();
+    e.set_dispatch(Arc::new(registry()));
+    e.open(&path).expect("open");
+    for (id, params) in [
+        ("reuse.replicate_placement", Params::new().text("source", "/A/").text("anchor", "U1")),
+        ("edit.move", Params::new().text("target", "27,23").text("items", "R1")),
+    ] {
+        let done = e.invoke(id, params);
+        assert!(!done.is_error, "{id}: {}", done.text);
+    }
+    let status = e.invoke("reuse.status", Params::new());
+    assert!(status.text.contains("1 of 1") && status.text.contains("/A/ at U11"), "{}", status.text);
+    let before = e.s().expect("session").to_kicad_string();
+    let done = e.invoke(UPDATE, params);
+    assert!(!done.is_error, "{}", done.text);
+    assert_eq!(position(&e, "R11"), Point::new(mm_f64(67.0), mm_f64(53.0)), "{}", done.text);
+    let status = e.invoke("reuse.status", Params::new());
+    assert!(status.text.contains("up to date"), "{}", status.text);
     e.undo().expect("undo");
     assert_eq!(e.s().expect("session").to_kicad_string(), before);
 }

@@ -659,6 +659,8 @@ pub struct Board {
     pub swap_log: Vec<crate::swap_log::SwapLogEntry>,
     /// DRC waivers (REQ_RUL_158, REQ_RUL_159, REQ_RUL_160) as JSON text; see `waivers`.
     pub waivers: String,
+    /// Replicated instances and their sources (REQ_BRD_170), encoded; see `replication`.
+    pub replications: String,
     /// Per-net class membership and effective values, built once per state of the rules and
     /// net list (see `netclass::NetTable`).
     pub(crate) netclass_table: crate::netclass::TableCache,

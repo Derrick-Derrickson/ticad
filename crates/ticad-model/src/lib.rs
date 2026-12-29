@@ -42,6 +42,7 @@ pub mod read;
 pub mod store;
 pub mod reflect;
 pub mod region;
+pub mod replication;
 pub mod sheet;
 pub mod stack;
 pub mod swap_log;
