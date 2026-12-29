@@ -4,8 +4,8 @@
 //! Tracks, vias and pads are drawn as their contours, or as solid hatches of those contours; zones
 //! as closed polylines or solid hatches. Everything else keeps its centre lines as `LINE`, `ARC`
 //! and `CIRCLE` entities, so a board outline reads back as it was drawn. Arcs are written as arcs
-//! or as polyline bulges, except in pad shapes the traversal has already made polygons. The bytes
-//! depend only on the plot (ARCH_CORE_009).
+//! or as polyline bulges, except in pad shapes the traversal has already made polygons and in the
+//! contour of a stroked custom pad primitive. The bytes depend only on the plot (ARCH_CORE_009).
 
 use crate::generator::{FormatPlotter, PlotFormat};
 use crate::plotter::{Page, PlotLayer, Plotter};
@@ -14,7 +14,9 @@ use std::f64::consts::{PI, TAU};
 use std::fmt::{Display, Write as _};
 use ticad_fab::compose::parse_layer;
 use ticad_fab::framework::Settings;
+use ticad_geom::poly::{stroke, union, union_all, End, Join, Polys, Rule};
 use ticad_geom::text::knockout;
+use ticad_geom::P;
 use ticad_model::annot::{HAlign, TextItem, VAlign};
 use ticad_model::font::{outline_for, FontDb, TextOutline};
 use ticad_model::text::{line_origins, line_width, runs, ITALIC_TILT};
@@ -449,6 +451,48 @@ impl DxfPlotter {
         }
     }
 
+    /// A stroked copper area (a custom pad primitive). The stroke is copper, so the area drawn is
+    /// that within half of `width` of the edges, and the inside if `filled`. Filled mode hatches
+    /// the inside and each edge (as a round-ended stroke) on its own, for hatch boundaries that
+    /// overlap would cancel; outline mode draws the contours of their union.
+    fn copper_area(&mut self, rings: &[Vec<Point>], filled: bool, width: Nm) {
+        let edges = rings.iter().flat_map(|r| r.iter().copied().zip(r.iter().copied().cycle().skip(1)));
+        let half = width as f64 / 2.0;
+        match self.options.fill {
+            DxfFill::Filled => {
+                if filled {
+                    let inside: Vec<Contour> = rings.iter().filter(|r| r.len() > 2).map(|r| self.ring(r)).collect();
+                    self.hatch(&inside);
+                }
+                let h = self.length(half);
+                for (a, b) in edges {
+                    let capsule = segment_contour(self.at(a), self.at(b), h);
+                    self.hatch(&[capsule]);
+                }
+            }
+            DxfFill::Outline => {
+                let p = |q: Point| P::new(q.x as f64, q.y as f64);
+                let mut strokes = Polys::new();
+                edges.for_each(|(a, b)| strokes.extend(stroke(&[p(a), p(b)], half, Join::Round, End::Round)));
+                let mut inside = Polys::new();
+                if filled {
+                    rings.iter().for_each(|r| inside.push_ring(&r.iter().map(|&q| p(q)).collect::<Vec<_>>()));
+                }
+                // The inside alone first: that turns its rings the way the strokes' run.
+                for ring in union(union_all(inside), strokes, Rule::NonZero).rings() {
+                    let points: Vec<Point> = ring.iter().map(|q| Point::new(q.x as Nm, q.y as Nm)).collect();
+                    let contour = self.ring(&points);
+                    self.contour(&contour, None);
+                }
+            }
+        }
+    }
+
+    /// The straight-sided contour through `points`.
+    fn ring(&self, points: &[Point]) -> Contour {
+        Contour::Path(points.iter().map(|&p| Vertex { at: self.at(p), bulge: 0.0 }).collect())
+    }
+
     fn straight(&mut self, a: Xy, b: Xy, width: Nm) {
         self.entity("LINE", Some(width));
         pair(&mut self.body, 100, "AcDbLine");
@@ -702,11 +746,10 @@ impl Plotter for DxfPlotter {
     }
 
     fn polygon(&mut self, rings: &[Vec<Point>], filled: bool, width: Nm) {
-        let contours: Vec<Contour> = rings
-            .iter()
-            .filter(|r| r.len() > 1)
-            .map(|r| Contour::Path(r.iter().map(|&p| Vertex { at: self.at(p), bulge: 0.0 }).collect()))
-            .collect();
+        if self.copper_item() && width > 0 {
+            return self.copper_area(rings, filled, width);
+        }
+        let contours: Vec<Contour> = rings.iter().filter(|r| r.len() > 1).map(|r| self.ring(r)).collect();
         let zone = self.class == ObjectClass::Zone;
         let hatched = filled
             && if zone {
@@ -719,8 +762,7 @@ impl Plotter for DxfPlotter {
         }
         // A hatch covers no stroke, so a stroked area keeps its boundary as well.
         if !hatched || width > 0 {
-            let width = (!self.copper_item()).then_some(width);
-            contours.iter().for_each(|c| self.contour(c, width));
+            contours.iter().for_each(|c| self.contour(c, Some(width)));
         }
     }
 

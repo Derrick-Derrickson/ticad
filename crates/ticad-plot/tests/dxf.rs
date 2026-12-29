@@ -364,8 +364,12 @@ const BOARD: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew") (gener
 "#;
 
 fn made() -> Snapshot {
+    load(BOARD)
+}
+
+fn load(text: &str) -> Snapshot {
     let path = std::env::temp_dir().join(format!("ticad-dxf-{}-{:?}.kicad_pcb", std::process::id(), std::thread::current().id()));
-    std::fs::write(&path, BOARD).unwrap();
+    std::fs::write(&path, text).unwrap();
     let loaded = ticad_model::load(&path);
     std::fs::remove_file(&path).unwrap();
     Snapshot::new(Arc::new(loaded.unwrap().0), "made")
@@ -556,6 +560,95 @@ fn dxf_track_arcs_stay_arcs_at_any_width() {
         assert!(((meet.0 - centre.0).hypot(meet.1 - centre.1) - 3.0).abs() < 1e-5, "{meet:?}");
     }
     assert!(meet.0 < 0.0 && meet.1 < 0.0, "opposite the arc: {meet:?}");
+}
+
+/// Two custom pads with small round anchors and stroked primitives 0.2 mm wide: a filled polygon
+/// at (20, 20) and an unfilled rectangle at (25, 20), both 2 mm by 1 mm about their centre lines.
+const CUSTOM_PADS: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew") (generator_version "8.0")
+  (general (thickness 1.6))
+  (paper "A4")
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (44 "Edge.Cuts" user))
+  (net 0 "")
+  (footprint "t:custom" (layer "F.Cu") (at 20 20)
+    (pad "1" smd custom (at 0 0) (size 0.2 0.2) (layers "F.Cu")
+      (options (clearance outline) (anchor circle))
+      (primitives (gr_poly (pts (xy -1 -0.5) (xy 1 -0.5) (xy 1 0.5) (xy -1 0.5)) (width 0.2) (fill yes))))
+    (pad "2" smd custom (at 5 0) (size 0.2 0.2) (layers "F.Cu")
+      (options (clearance outline) (anchor circle))
+      (primitives (gr_rect (start -1 -0.5) (end 1 0.5) (width 0.2) (fill none)))))
+)
+"#;
+
+/// `[min x, min y, max x, max y]` of the vertices of `paths`.
+fn extents<'a>(paths: impl IntoIterator<Item = &'a Vec<((f64, f64), f64)>>) -> [f64; 4] {
+    paths.into_iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |e, &((x, y), _)| {
+        [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)]
+    })
+}
+
+/// Whether `p` is inside the area a boundary path encloses, its half-circle edges included.
+fn covers(path: &[((f64, f64), f64)], p: (f64, f64)) -> bool {
+    let mut inside = false;
+    for (i, &(a, bulge)) in path.iter().enumerate() {
+        let b = path[(i + 1) % path.len()].0;
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) * (b.0 - a.0) / (b.1 - a.1) {
+            inside = !inside;
+        }
+        // A half circle on the edge adds (or, on the other side, removes) its half disc.
+        let centre = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        let side = (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+        if bulge != 0.0 && (p.0 - centre.0).hypot(p.1 - centre.1) < (b.0 - a.0).hypot(b.1 - a.1) / 2.0 && side * bulge < 0.0 {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+#[test]
+fn dxf_custom_pad_strokes_widen_the_pad() {
+    let snapshot = load(CUSTOM_PADS);
+    let same = |a: [f64; 4], b: [f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+    // Each pad's centre line extents grown by half the stroke width, y up.
+    let pads = [[18.9, -20.6, 21.1, -19.4], [23.9, -20.6, 26.1, -19.4]];
+    let left = |path: &Vec<((f64, f64), f64)>| path[0].0 .0 < 22.5;
+
+    let filled = Dxf::read(&generate(&snapshot, &[], &[]).unwrap());
+    // Each pad's anchor and four edges, and the inside of the filled one only.
+    assert_eq!(filled.kinds("F.Cu"), counts(&[("HATCH", 11)]));
+    let paths: Vec<_> = filled.on("F.Cu").flat_map(Entity::paths).collect();
+    for (i, want) in pads.into_iter().enumerate() {
+        let got = extents(paths.iter().filter(|p| left(p) == (i == 0)));
+        assert!(same(got, want), "pad {}: {got:?} not {want:?}", i + 1);
+    }
+    let hatched = |p: (f64, f64)| paths.iter().any(|path| covers(path, p));
+    for p in [(20.0, -20.3), (21.05, -20.0), (20.0, -19.45), (26.05, -20.0), (24.05, -20.0), (25.0, -19.55)] {
+        assert!(hatched(p), "{p:?} is copper");
+    }
+    for p in [(21.15, -20.0), (25.0, -20.25), (25.5, -20.0), (26.15, -20.0), (21.09, -19.41)] {
+        assert!(!hatched(p), "{p:?} is bare");
+    }
+
+    let outline = Dxf::read(&generate(&snapshot, &[("mode", "outline")], &[]).unwrap());
+    // Each pad's anchor and outer contour, and the inner one of the unfilled frame.
+    assert_eq!(outline.kinds("F.Cu"), counts(&[("LWPOLYLINE", 5)]));
+    let paths: Vec<_> = outline.on("F.Cu").map(Entity::vertices).collect();
+    for (i, want) in pads.into_iter().enumerate() {
+        let got = extents(paths.iter().filter(|p| left(p) == (i == 0)));
+        assert!(same(got, want), "pad {}: {got:?} not {want:?}", i + 1);
+    }
+    let inner = [(24.1, -19.6), (25.9, -19.6), (25.9, -20.4), (24.1, -20.4)];
+    assert!(paths.iter().any(|p| has_vertices(p, &inner)), "{paths:?}");
+    // The outer corners are rounded about the centre line's.
+    for p in paths.iter().filter(|p| p.len() > 4 && extents([*p])[2] - extents([*p])[0] > 1.0) {
+        for &((x, y), _) in p {
+            let corner = (x - if left(p) { 20.0 } else { 25.0 }).abs() - 1.0;
+            let rise = (y + 20.0).abs() - 0.5;
+            assert!(corner <= 0.0 || rise <= 0.0 || corner.hypot(rise) < 0.1 + 1e-5, "({x}, {y})");
+        }
+    }
 }
 
 #[test]
