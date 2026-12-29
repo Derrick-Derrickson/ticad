@@ -65,22 +65,39 @@ const COL_ANTI_PAD: usize = 5;
 const COL_THERMAL: usize = 6;
 
 struct Draft {
+    /// Tells this draft from those before and after it.
+    id: u64,
     def: PadstackDef,
     /// What the name field holds.
     name: String,
     /// The library definition this one was read from or last saved as.
-    opened: Option<(PadstackScope, String)>,
+    opened: Option<Origin>,
+}
+
+/// A definition of a library, and the board that was open when it was read or written.
+struct Origin {
+    scope: PadstackScope,
+    name: String,
+    board: Option<PathBuf>,
+}
+
+impl Origin {
+    /// Another board has another project library: a later `Save` must not overwrite there.
+    fn holds_on(&self, board: &Option<PathBuf>) -> bool {
+        self.scope == PadstackScope::Global || self.board == *board
+    }
 }
 
 enum Loaded {
     Names(Result<Vec<(PadstackScope, String)>, String>),
-    Def(PadstackScope, Result<Box<PadstackDef>, String>),
+    Def(Origin, Result<Box<PadstackDef>, String>),
 }
 
 struct Saving {
     rx: Receiver<Reply>,
-    scope: PadstackScope,
-    name: String,
+    /// The draft that was saved: the reply says nothing about one that replaced it.
+    draft: u64,
+    origin: Origin,
 }
 
 /// What the cross-section shows of a definition.
@@ -192,13 +209,13 @@ impl PadstackEditorPanel {
         }
     }
 
-    fn set_draft(&mut self, def: PadstackDef, name: String, opened: Option<(PadstackScope, String)>) {
-        self.draft = Some(Draft { def, name, opened });
+    fn set_draft(&mut self, def: PadstackDef, name: String, opened: Option<Origin>) {
+        self.revision += 1;
+        self.draft = Some(Draft { id: self.revision, def, name, opened });
         // A new form: what was typed into the last definition does not belong to this one.
         self.form = PropertyForm::new(PANEL_ID);
         self.table.editing = None;
         self.preview_layer = LayerId::F_CU;
-        self.revision += 1;
         self.message = None;
     }
 
@@ -207,9 +224,9 @@ impl PadstackEditorPanel {
             match loaded {
                 Loaded::Names(Ok(names)) => self.names = names,
                 Loaded::Names(Err(e)) => self.message = Some((true, e)),
-                Loaded::Def(scope, Ok(mut def)) => {
-                    let name = std::mem::replace(&mut def.name, DRAFT_NAME.to_owned());
-                    self.set_draft(*def, name.clone(), Some((scope, name)));
+                Loaded::Def(origin, Ok(mut def)) => {
+                    def.name = DRAFT_NAME.to_owned();
+                    self.set_draft(*def, origin.name.clone(), Some(origin));
                 }
                 Loaded::Def(_, Err(e)) => self.message = Some((true, e)),
             }
@@ -217,14 +234,22 @@ impl PadstackEditorPanel {
         if let Some(saving) = self.saving.take() {
             match saving.rx.try_recv() {
                 Ok(reply) => {
+                    let mut text = reply.text;
                     if !reply.is_error {
-                        if let Some(d) = self.draft.as_mut() {
-                            d.name = saving.name.clone();
-                            d.opened = Some((saving.scope, saving.name));
+                        if let Some(d) = self.draft.as_mut().filter(|d| d.id == saving.draft) {
+                            let typed = d.name.trim();
+                            if typed.is_empty() || typed == saving.origin.name {
+                                d.name = saving.origin.name.clone();
+                            } else {
+                                // `Save` of an opened definition keeps its name; the typed one
+                                // stays in the field for `Save As`.
+                                text = format!("{text}\n{}", tr!("padstack-editor-name-unused", name = typed));
+                            }
+                            d.opened = Some(saving.origin);
                         }
                         self.listed_for = None;
                     }
-                    self.message = Some((reply.is_error, reply.text));
+                    self.message = Some((reply.is_error, text));
                 }
                 Err(TryRecvError::Empty) => {
                     ctx.request_repaint_after(Duration::from_millis(10));
@@ -233,11 +258,9 @@ impl PadstackEditorPanel {
                 Err(TryRecvError::Disconnected) => {}
             }
         }
-        if self.listed_for.as_ref().is_some_and(|old| *old != state.board_path) {
-            // Another board has another project library: a later `Save` must not overwrite there.
-            if let Some(d) = self.draft.as_mut() {
-                d.opened = d.opened.take().filter(|o| o.0 == PadstackScope::Global);
-            }
+        // Also catches a definition or a save reply that arrived after the board changed.
+        if let Some(d) = self.draft.as_mut() {
+            d.opened = d.opened.take().filter(|o| o.holds_on(&state.board_path));
         }
         if self.listed_for.as_ref() != Some(&state.board_path) {
             let board = state.board_path.clone();
@@ -256,15 +279,15 @@ impl PadstackEditorPanel {
     }
 
     fn open(&self, state: &ShellState, scope: PadstackScope, name: String, ctx: &egui::Context) {
-        let board = state.board_path.clone();
+        let origin = Origin { scope, name, board: state.board_path.clone() };
         let (tx, ctx) = (self.tx.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let def = PadstackLibs::for_board(board.as_deref())
+            let def = PadstackLibs::for_board(origin.board.as_deref())
                 .library(scope)
-                .and_then(|l| l.load(&name))
+                .and_then(|l| l.load(&origin.name))
                 .map(Box::new)
                 .map_err(|e| e.to_string());
-            if tx.send(Loaded::Def(scope, def)).is_ok() {
+            if tx.send(Loaded::Def(origin, def)).is_ok() {
                 ctx.request_repaint();
             }
         });
@@ -276,7 +299,7 @@ impl PadstackEditorPanel {
         let chosen = self.scope(state);
         let Some(draft) = &self.draft else { return };
         let (command, scope, name) = match &draft.opened {
-            Some((scope, name)) if !save_as => ("padstack.save", *scope, name.clone()),
+            Some(o) if !save_as => ("padstack.save", o.scope, o.name.clone()),
             _ => ("padstack.new", chosen, draft.name.trim().to_owned()),
         };
         if name.is_empty() {
@@ -286,7 +309,8 @@ impl PadstackEditorPanel {
         }
         let definition = draft.def.to_text().lines().map(str::trim).collect::<Vec<_>>().join(" ");
         let params = Params::new().text("name", &name).text("scope", scope.as_str()).text("definition", &definition);
-        self.saving = Some(Saving { rx: state.handle.invoke(command, params), scope, name });
+        let (draft, origin) = (draft.id, Origin { scope, name, board: state.board_path.clone() });
+        self.saving = Some(Saving { rx: state.handle.invoke(command, params), draft, origin });
     }
 
     fn toolbar(&mut self, ui: &mut Ui, state: &ShellState, tokens: &Tokens) {
@@ -311,8 +335,8 @@ impl PadstackEditorPanel {
                 .draft
                 .as_ref()
                 .and_then(|d| d.opened.as_ref())
-                .filter(|o| o.0 == scope)
-                .map(|o| o.1.clone())
+                .filter(|o| o.scope == scope)
+                .map(|o| o.name.clone())
                 .unwrap_or_else(|| tr!("padstack-editor-choose", context: "No padstack chosen yet"));
             let mut picked = None;
             let resp = ComboBox::from_id_salt("padstack_editor_open").selected_text(current.clone()).show_ui(ui, |ui| {

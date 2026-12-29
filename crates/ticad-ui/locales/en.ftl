@@ -1786,6 +1786,7 @@ btn-padstack-save = Save
 btn-padstack-save-as = Save As
 padstack-editor-empty = No padstack open. Use New Pad, New Via or Open.
 padstack-editor-name-needed = Enter a name before saving.
+padstack-editor-name-unused = The name '{ $name }' was not used. Use Save As to save under it.
 padstack-editor-preview-layer = Preview layer:
 padstack-editor-top-view = Top view of { $layer }
 padstack-editor-cross-section = Cross-section

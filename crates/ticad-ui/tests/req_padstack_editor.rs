@@ -4,13 +4,14 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use common::{AccessibleNode, UiTestKit};
-use ticad_engine::command::Params;
+use ticad_edit::registry::Registry;
+use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::handle::EngineHandle;
-use ticad_engine::Engine;
+use ticad_engine::{Engine, Reply};
 use ticad_lib::{PadstackDef, PadstackKind, PadstackLib};
 use ticad_model::board::{PadKind, PadShape};
 use ticad_model::layer::LayerId;
@@ -66,9 +67,12 @@ impl Project {
     }
 
     fn engine(&self, board: &Path) -> Engine {
-        let registry = ticad_edit::commands::registry();
+        self.engine_with(board, Arc::new(ticad_edit::commands::registry()))
+    }
+
+    fn engine_with(&self, board: &Path, dispatch: Arc<dyn Dispatch>) -> Engine {
         let mut engine = Engine::new();
-        engine.set_dispatch(Arc::new(registry));
+        engine.set_dispatch(dispatch);
         let reply = engine.invoke("board.open", Params::new().text("path", &board.display().to_string()));
         assert!(!reply.is_error, "board.open: {}", reply.text);
         engine
@@ -76,7 +80,17 @@ impl Project {
 
     /// The panel, shown in the centre of an application on the board.
     fn open(&self) -> UiTestKit {
-        let engine = self.engine(&self.dir.join("board.kicad_pcb"));
+        Self::show(self.engine(&self.dir.join("board.kicad_pcb")))
+    }
+
+    /// `open` on an engine that holds every padstack save until the returned sender says so.
+    fn open_held(&self) -> (UiTestKit, mpsc::Sender<()>) {
+        let (release, gate) = mpsc::channel();
+        let held = Held { inner: ticad_edit::commands::registry(), gate: Mutex::new(gate) };
+        (Self::show(self.engine_with(&self.dir.join("board.kicad_pcb"), Arc::new(held))), release)
+    }
+
+    fn show(engine: Engine) -> UiTestKit {
         let mut kit = UiTestKit::with_engine(engine, [1600, 1800]).expect("headless kit");
         kit.render_initial();
         assert!(kit.shell_mut().workspace.show_panel(PANEL_ID), "the Padstack Editor is registered");
@@ -84,6 +98,27 @@ impl Project {
         assert!(kit.shell_mut().workspace.show_panel(PANEL_ID));
         redraw(&mut kit);
         kit
+    }
+}
+
+/// The command registry, busy with each padstack save until the test releases it.
+struct Held {
+    inner: Registry,
+    gate: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Dispatch for Held {
+    fn dispatch(&self, engine: &mut Engine, id: &str, params: Params) -> Reply {
+        if matches!(id, "padstack.new" | "padstack.save") {
+            let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+            // Disconnected when the test has ended; the limit keeps a failed one from hanging.
+            let _ = gate.recv_timeout(Duration::from_secs(60));
+        }
+        self.inner.dispatch(engine, id, params)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self.inner.as_any()
     }
 }
 
@@ -359,6 +394,87 @@ fn req_lib_031_layer_drill_mask_paste_and_post_machining_fields() {
     );
     assert_eq!(saved.backdrill_to, [(Face::Bottom, 1_100_000, LayerId::inner(2))]);
     assert!(saved.padstack.back_drill.top.is_some());
+}
+
+/// A save reply that arrives after `New Pad` belongs to the saved draft, not the new one.
+// req: REQ_LIB_031
+#[test]
+fn req_lib_031_late_save_reply_leaves_a_newer_draft_alone() {
+    let p = Project::new("late");
+    let (mut kit, release) = p.open_held();
+    click(&mut kit, "New Pad");
+    enter(&mut kit, "Name", "P1");
+    click(&mut kit, "Save");
+    click(&mut kit, "New Pad");
+    enter(&mut kit, "Pad width", "3");
+    assert!(panel(&kit).message().is_none(), "the save is still held");
+    release.send(()).expect("release");
+    wait_message(&mut kit, "saved padstack `P1`");
+    assert!(find(&kit, |n| n == "Open padstack: Choose").is_some(), "the new pad was not opened from P1");
+
+    // `Save` of the new pad asks for a name and does not replace P1.
+    save(&mut kit, "Save", "Enter a name");
+    assert_eq!(p.project_lib().load("P1").expect("P1").size, (1_500_000, 1_000_000));
+}
+
+/// A save reply that arrives after another board was opened does not tie the draft to that
+/// board's project library.
+// req: REQ_LIB_031
+#[test]
+fn req_lib_031_late_save_reply_does_not_follow_to_another_board() {
+    let p = Project::new("moved");
+    let other = p.dir.join("other");
+    std::fs::create_dir_all(&other).expect("other dir");
+    std::fs::write(other.join("board.kicad_pcb"), BOARD).expect("other board");
+    let theirs = PadstackDef::pad("P1", PadKind::Smd, PadShape::Rect, (5_000_000, 5_000_000), None);
+    let other_lib = PadstackLib::open(other.join("padstacks"));
+    let mut engine = p.engine(&other.join("board.kicad_pcb"));
+    let definition = theirs.to_text().lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    let reply = engine.invoke("padstack.new", Params::new().text("name", "P1").text("definition", &definition));
+    assert!(!reply.is_error, "{}", reply.text);
+
+    let (mut kit, release) = p.open_held();
+    click(&mut kit, "New Pad");
+    enter(&mut kit, "Name", "P1");
+    click(&mut kit, "Save");
+    // The panel is not drawn again until the other board is open, so that is where it reads
+    // the reply.
+    assert!(kit.shell_mut().workspace.hide_panel(PANEL_ID));
+    redraw(&mut kit);
+    let path = other.join("board.kicad_pcb").display().to_string();
+    let opened = kit.shell().state.handle.invoke("board.open", Params::new().text("path", &path));
+    release.send(()).expect("release");
+    let opened = opened.recv_timeout(Duration::from_secs(60)).expect("board.open");
+    assert!(!opened.is_error, "{}", opened.text);
+    wait_until(&mut kit, "the other board", |k| k.shell().state.board_path.as_deref() == Some(other.join("board.kicad_pcb").as_path()));
+    assert!(panel(&kit).message().is_none(), "the reply is not read yet");
+    assert!(kit.shell_mut().workspace.show_panel(PANEL_ID));
+    wait_message(&mut kit, "saved padstack `P1`");
+    assert!(find(&kit, |n| n == "Open padstack: Choose").is_some(), "nothing of this library is open");
+
+    release.send(()).expect("release");
+    save(&mut kit, "Save", "exists already");
+    assert_eq!(other_lib.load("P1").expect("P1").size, (5_000_000, 5_000_000));
+}
+
+/// `Save` of an opened definition keeps its name, and says so when the name field differs.
+// req: REQ_LIB_031
+#[test]
+fn req_lib_031_save_with_an_edited_name_points_to_save_as() {
+    let p = Project::new("rename");
+    let mut kit = p.open();
+    click(&mut kit, "New Pad");
+    enter(&mut kit, "Name", "P1");
+    save(&mut kit, "Save", "saved padstack `P1`");
+    assert!(panel(&kit).message().is_some_and(|m| !m.contains("Save As")), "{:?}", panel(&kit).message());
+
+    enter(&mut kit, "Name", "P2");
+    save(&mut kit, "Save", "Use Save As");
+    assert!(panel(&kit).message().is_some_and(|m| m.contains("saved padstack `P1`")), "{:?}", panel(&kit).message());
+    assert!(!p.project_lib().contains("P2"));
+    // The typed name is still there.
+    save(&mut kit, "Save As", "saved padstack `P2`");
+    assert!(p.project_lib().contains("P2"));
 }
 
 /// Pixels of `rect` within a few levels of `colour`.
