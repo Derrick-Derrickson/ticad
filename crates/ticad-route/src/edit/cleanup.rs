@@ -1,9 +1,9 @@
 //! Track and via cleanup operations with preview list (REQ_RTE_095, REQ_RTE_096, ARCH_ROUTE_006).
 
+use crate::locked::{is_protected, protection, Protection};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use ticad_core::mech_owner::is_owned;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::index::{pad_prims, track_prims, via_layers, CopperIndex, CopperItem};
 use ticad_geom::net_tie::copper_item_connectable_from;
@@ -137,14 +137,6 @@ pub fn cleanup_with_report(
     let orig_via_uuids: HashSet<String> = orig.vias.iter().map(|v| v.uuid.clone()).collect();
 
     let mut board = (**orig).clone();
-    // Mechanically owned copper stays as locked copper does. The flag is set on the working
-    // copy only; the operations come from the uuids that went or are new.
-    for t in board.tracks.iter_mut() {
-        t.locked |= is_owned(orig, &t.uuid);
-    }
-    for v in board.vias.iter_mut() {
-        v.locked |= is_owned(orig, &v.uuid);
-    }
     let scope_filter = ScopeFilter::from_scope(scope);
     let mut items: Vec<CleanupItem> = Vec::new();
     let mut skipped_locked_set: HashSet<String> = HashSet::new();
@@ -181,7 +173,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if is_zero_length(t) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -196,15 +188,15 @@ pub fn cleanup_with_report(
                 if let Some(&prev_idx) = seen.get(&key) {
                     let prev = &board.tracks[prev_idx];
                     // Prefer keeping the locked or wider track.
-                    let drop_curr = if prev.locked && !t.locked {
+                    let drop_curr = if is_protected(&board, prev) && !is_protected(&board, t) {
                         true
-                    } else if t.locked && !prev.locked {
+                    } else if is_protected(&board, t) && !is_protected(&board, prev) {
                         false
                     } else {
                         prev.width >= t.width
                     };
                     if drop_curr {
-                        if t.locked {
+                        if is_protected(&board, t) {
                             record_locked(&t.uuid);
                         } else {
                             rm_tracks[ti] = true;
@@ -217,7 +209,7 @@ pub fn cleanup_with_report(
                                 ));
                             }
                         }
-                    } else if !prev.locked && track_in_scope(&board, prev, &scope_filter) {
+                    } else if !is_protected(&board, prev) && track_in_scope(&board, prev, &scope_filter) {
                         rm_tracks[prev_idx] = true;
                         seen.insert(key, ti);
                         changed = true;
@@ -242,7 +234,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if track_shorts_nets(&board, &idx, ti, t, &rm_tracks, &rm_vias) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -262,7 +254,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if track_inside_any_pad(&board, t) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -282,7 +274,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if via_is_redundant(&board, &stack, &idx, vi, v, &rm_tracks, &rm_vias) {
-                    if v.locked {
+                    if is_protected(&board, v) {
                         record_locked(&v.uuid);
                         continue;
                     }
@@ -302,7 +294,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if track_is_dangling(&board, &stack, &idx, ti, t, &rm_tracks, &rm_vias) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -371,16 +363,9 @@ pub fn cleanup_with_report(
     }
 
     // An item that is locked itself is reported as locked.
-    let locked: HashSet<&str> = orig
-        .tracks
-        .iter()
-        .filter(|t| t.locked)
-        .map(|t| t.uuid.as_str())
-        .chain(orig.vias.iter().filter(|v| v.locked).map(|v| v.uuid.as_str()))
-        .collect();
     let (skipped_owned, skipped_locked) = skipped_locked
         .into_iter()
-        .partition(|u| is_owned(orig, u) && !locked.contains(u.as_str()));
+        .partition(|u| protection(orig, u) == Some(Protection::Owned));
 
     CleanupReport {
         items,
@@ -919,7 +904,7 @@ fn merge_collinear_chains(
         let TrackGeom::Segment { a, b } = t0.geom else {
             continue;
         };
-        if a == b || t0.locked || !track_in_scope(board, t0, scope) {
+        if a == b || is_protected(board, t0) || !track_in_scope(board, t0, scope) {
             continue;
         }
 
@@ -942,7 +927,7 @@ fn merge_collinear_chains(
                     }
                     let tc = &board.tracks[ci];
                     if let TrackGeom::Segment { a: ca, b: cb } = tc.geom
-                        && !tc.locked
+                        && !is_protected(board, tc)
                         && tc.layer == t0.layer
                         && tc.net == t0.net
                         && tc.width == t0.width
@@ -970,7 +955,7 @@ fn merge_collinear_chains(
                     }
                     let tc = &board.tracks[ci];
                     if let TrackGeom::Segment { a: ca, b: cb } = tc.geom
-                        && !tc.locked
+                        && !is_protected(board, tc)
                         && tc.layer == t0.layer
                         && tc.net == t0.net
                         && tc.width == t0.width

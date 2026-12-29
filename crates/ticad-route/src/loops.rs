@@ -5,6 +5,7 @@
 //! tracks and vias are removed in the same commit. Locked and mechanically owned items and any
 //! copper needed to keep all remaining items on the net connected are preserved.
 
+use crate::locked::is_protected;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::Arc;
@@ -75,7 +76,7 @@ pub fn redundant_ops(board: &Board, route: &Route, start_split: Option<&TrackSpl
         return Vec::new();
     }
 
-    let is_locked = |u: usize| -> bool {
+    let held = |u: usize| -> bool {
         match kinds[u] {
             NodeKind::OldTrack(ti) => net_board.old_tracks[ti].1,
             NodeKind::OldVia(vi) => net_board.old_vias[vi].1,
@@ -84,7 +85,7 @@ pub fn redundant_ops(board: &Board, route: &Route, start_split: Option<&TrackSpl
     };
 
     let mut removed = vec![false; n];
-    let mut unremovable: Vec<bool> = (0..n).map(&is_locked).collect();
+    let mut unremovable: Vec<bool> = (0..n).map(&held).collect();
 
     while let Some(path) = shortest_old_path(&old_tv_adj, &start_attach, &end_attach, &removed, &unremovable) {
         let mut newly_removed = Vec::new();
@@ -170,13 +171,13 @@ fn build_net_board(board: &Board, route: &Route, start_split: Option<&TrackSplit
         {
             continue;
         }
-        old_tracks_meta.push((t.uuid.clone(), t.locked || board.mechanical_owner.contains(&t.uuid)));
+        old_tracks_meta.push((t.uuid.clone(), is_protected(board, t)));
         b.tracks.push(t.clone());
     }
     if let Some(split) = start_split {
         for part in &split.parts {
             if part.net == net {
-                old_tracks_meta.push((part.uuid.clone(), part.locked));
+                old_tracks_meta.push((part.uuid.clone(), is_protected(board, part)));
                 b.tracks.push(part.clone());
             }
         }
@@ -185,7 +186,7 @@ fn build_net_board(board: &Board, route: &Route, start_split: Option<&TrackSplit
     let mut old_vias_meta = Vec::new();
     for v in board.vias.iter() {
         if v.net == net {
-            old_vias_meta.push((v.uuid.clone(), v.locked || board.mechanical_owner.contains(&v.uuid)));
+            old_vias_meta.push((v.uuid.clone(), is_protected(board, v)));
             b.vias.push(v.clone());
         }
     }

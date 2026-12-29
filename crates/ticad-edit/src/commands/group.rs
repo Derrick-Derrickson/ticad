@@ -13,6 +13,7 @@ use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::read::translate_graphic;
 use ticad_model::units::Point;
+use ticad_route::locked::{protection, Protection};
 
 fn done(r: Result<String, String>) -> Reply {
     match r {
@@ -137,13 +138,13 @@ fn shift_track(t: &mut Track, d: Point) {
 ///
 /// Zones, texts, dimensions and the other drawing kinds cannot be moved here yet (no operation
 /// moves them), so a group holding one cannot be moved as a whole (open gap, see stage1.md T1.106).
-fn move_op(item: Item, d: Point) -> Result<Op, String> {
+fn move_op(b: &Board, item: Item, d: Point) -> Result<Op, String> {
     Ok(match item {
         Item::Footprint(mut f) => {
             // Moved by UUID with a whole-footprint replace, not by reference: several footprints
             // may share a reference (unannotated parts, REF** mounting holes), and the reference
             // lookup would reach only the first.
-            if f.locked {
+            if protection(b, &f.uuid) == Some(Protection::Locked) {
                 return Err(format!("footprint {} is locked", f.uuid));
             }
             f.pos = f.pos + d;
@@ -157,14 +158,14 @@ fn move_op(item: Item, d: Point) -> Result<Op, String> {
             Op::Replace(Item::Footprint(f))
         }
         Item::Track(mut t) => {
-            if t.locked {
+            if protection(b, &t.uuid) == Some(Protection::Locked) {
                 return Err(format!("track {} is locked", t.uuid));
             }
             shift_track(&mut t, d);
             Op::Replace(Item::Track(t))
         }
         Item::Via(mut v) => {
-            if v.locked {
+            if protection(b, &v.uuid) == Some(Protection::Locked) {
                 return Err(format!("via {} is locked", v.uuid));
             }
             v.pos = v.pos + d;
@@ -190,7 +191,7 @@ fn collect_leaves(b: &Board, uuid: &str, out: &mut Vec<String>) {
 fn move_leaf(b: &Board, uuid: &str, d: Point) -> Result<Op, String> {
     for kind in ItemKind::ALL {
         if let Some(item) = find_item(b, &ItemRef::new(kind, uuid)) {
-            return move_op(item, d);
+            return move_op(b, item, d);
         }
     }
     Err(format!("no object {uuid}"))
