@@ -111,7 +111,7 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
                 j += 1;
             }
             if j >= c.len() {
-                return Err(ScopeError { message: "a quoted string has no closing quote".into(), position: start });
+                return Err(ScopeError { message: "a quoted string is unterminated (no closing quote)".into(), position: start });
             }
             out.push(Tok::Str(c[i + 1..j].iter().collect()));
             i = j + 1;
@@ -357,7 +357,7 @@ impl Expr {
         let mut p = Parser { t, pos, i: 0, end, allow_query_props };
         let e = p.or()?;
         if p.i < p.t.len() {
-            return Err(p.err("unexpected text after the expression"));
+            return Err(p.err("unexpected trailing text after the expression"));
         }
         Ok(e)
     }

@@ -2410,7 +2410,7 @@ message,,crates/ticad-rules/src/resolver.rs,1231,board default,,ok
 message,,crates/ticad-rules/src/resolver.rs,1250,board minimum clearance,,ok
 message,,crates/ticad-rules/src/resolver.rs,1263,object override,,ok
 error,,crates/ticad-rules/src/scope.rs,46,{} at position {},,ok
-error,,crates/ticad-rules/src/scope.rs,114,a quoted string has no closing quote,,fixed
+error,,crates/ticad-rules/src/scope.rs,114,a quoted string is unterminated (no closing quote),,fixed
 error,,crates/ticad-rules/src/scope.rs,140,bad number '{t}',,ok
 error,,crates/ticad-rules/src/scope.rs,167,unexpected '{ch}',,ok
 error,,crates/ticad-rules/src/scope.rs,277,"Area requires an area unit (e.g. mm2) or bare number, not a length unit",,ok
@@ -2421,7 +2421,7 @@ error,,crates/ticad-rules/src/scope.rs,341,unknown property '{id}',,ok
 error,,crates/ticad-rules/src/scope.rs,344,expected expression,,ok
 error,,crates/ticad-rules/src/scope.rs,345,unexpected token {t},,ok
 error,,crates/ticad-rules/src/scope.rs,355,empty expression,,ok
-error,,crates/ticad-rules/src/scope.rs,360,unexpected text after the expression,,fixed
+error,,crates/ticad-rules/src/scope.rs,360,unexpected trailing text after the expression,,fixed
 error,,crates/ticad-rules/src/sets.rs,193,rule_sets is not an array,,ok
 error,,crates/ticad-rules/src/sets.rs,195,rule set without a name,,ok
 error,,crates/ticad-rules/src/sets.rs,199,{name}: {key} is not a number,,ok
