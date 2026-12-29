@@ -935,6 +935,10 @@ nets-col-vias = Vias
 nets-col-routed-length = Routed Length
 nets-col-unrouted = Unrouted
 nets-col-user-group = User Group
+nets-col-layer-length = {$layer} Length
+nets-col-delay = Signal Delay
+nets-col-die-length = Die Length
+nets-layer-columns = Layer Columns
 nets-group-none = None
 nets-group-constraint = Constraint
 nets-group-user = User Groups
@@ -1135,6 +1139,7 @@ drc-check-text-on-edge-cuts = Text on Edge.Cuts
 drc-check-unresolved-variable = Unresolved Variable
 drc-check-footprint-net = Footprint Net
 drc-check-footprint-type-mismatch = Footprint Type Mismatch
+drc-check-footprint-definition = Footprint Definition
 drc-check-lib-footprint-issues = Library Footprint Issues
 drc-check-lib-footprint-mismatch = Library Footprint Mismatch
 drc-check-item-on-disabled-layer = Item on Disabled Layer
@@ -1169,6 +1174,7 @@ design-status-refill-zones = Refill Out-of-Date Zones
 ## Tool options bar labels and choices (UIG-012, UIG-118, UIG-127)
 tool-opt-route-width = Track Width
 tool-opt-route-pair = Differential Pair
+tool-opt-route-single-leg = Single Leg
 tool-opt-via-size = Via Size
 tool-opt-layer-pair = Layer Pair
 tool-opt-mode = Mode
@@ -1177,6 +1183,7 @@ tool-opt-posture = Posture
 tool-opt-shove-vias = Shove Vias
 tool-opt-free-angle-modifier = Free-Angle Modifier
 tool-opt-free-angle = Free Angle
+tool-opt-drag-coupled = Keep Pair Coupled
 tool-opt-arc = Arc
 tool-opt-pick-radius = Pick Radius
 tool-opt-pick-anchor = Pick Anchor
@@ -1188,6 +1195,15 @@ tool-opt-width = Width
 tool-opt-net = Net
 tool-opt-layers = Layers
 tool-opt-settings = Settings
+tool-opt-pair-width = Pair Width
+tool-opt-pair-gap = Pair Gap
+tool-opt-pair-via-gap = Pair Via Gap
+overlay-uncoupled-max = Uncoupled { $lengths } · max { $max }
+overlay-uncoupled = Uncoupled { $lengths } · no maximum
+tool-opt-with-range = { $label } ({ $range })
+tool-opt-range = { $min } to { $max }
+tool-opt-range-min = at least { $min }
+tool-opt-out-of-range = Outside the rule range: { $range }
 tool-options-more = More
 tool-choice-reject = Reject
 tool-choice-stop = Stop
@@ -1252,9 +1268,11 @@ tool-opt-bond-diameter = Diameter
 tool-opt-bond-material = Material
 tool-opt-bond-loop = Loop profile
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
+tool-hint-click-a-pad-of-a-pair-to-route-one-leg = Click a pad of a pair to route one leg
 tool-hint-drag-to-position = Drag to position
 tool-hint-ctrl-free-angle = ctrl free-angle
 tool-hint-shift-free-angle = shift free-angle
+tool-hint-shift-one-leg = shift one leg
 tool-hint-alt-free-angle = alt free-angle
 tool-hint-ctrl-shift-free-angle = ctrl+shift free-angle
 tool-hint-click-and-drag-a-track-segment-corner-or-via = Click and drag a track segment, corner, or via
@@ -1462,6 +1480,17 @@ object-list-item-label = { $kind } { $id }
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = via is not connected or connected on only one layer
 drc-rule-track-dangling = track has unconnected end
+drc-rule-footprint-missing-courtyard = footprint has no courtyard
+drc-rule-footprint-malformed-courtyard = footprint courtyard is not a simple closed outline
+drc-rule-footprint-shorting-pads = footprint shorts pads with different numbers
+drc-rule-footprint-drill-larger-than-pad = drill is larger than its pad
+drc-rule-footprint-pad-without-hole = through-hole pad has no hole
+drc-rule-footprint-missing-mask = footprint SMD pad has no mask opening
+drc-rule-footprint-missing-paste = footprint SMD pad has no paste
+drc-rule-footprint-smd-on-inner-layer = SMD pad on an inner layer
+drc-rule-footprint-silk-over-pad = silkscreen over a pad or mask opening
+drc-rule-footprint-invalid-net-tie = invalid net-tie pad group
+drc-rule-footprint-attribute-mismatch = footprint attribute does not match its pads
 
 # Constraints panel (T3.038)
 panel-constraints-title = Constraints
@@ -1492,6 +1521,12 @@ constraints-empty-groups = No net groups defined.
 constraints-commit-set = Set constraint
 constraints-commit-clear = Clear constraint
 constraints-batch-disconnected = Failed to apply constraint update.
+# Placement density and congestion overlay (T3.025)
+density-legend-placement = Placement density
+density-legend-congestion = Connection congestion
+density-legend-low = Low (dotted)
+density-legend-medium = Medium (dashed)
+density-legend-high = High (solid)
 
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = Unplaced Components
@@ -1502,6 +1537,74 @@ unplaced-col-reference = Reference
 unplaced-col-value = Value
 unplaced-col-footprint = Footprint
 unplaced-col-sheet = Sheet
+
+## Library browser (T4.033)
+panel-library-browser-title = Library Browser
+library-col-part = Part
+library-col-value = Value
+library-loading = Loading libraries…
+library-empty-no-libraries = No footprint libraries. Run lib.table_add, then Reload Libraries.
+library-empty-no-parts = The libraries hold no footprints.
+library-empty-no-match = No parts match. Change or remove a filter.
+library-filter-parameter = Filter parameter
+library-filter-parameter-none = Parameter
+library-filter-operator = Filter operator
+library-filter-value = Filter value
+library-filter-value-hint = 100 nF
+library-filter-not-number = Enter a number with an optional unit, such as 100 nF.
+library-filter-remove = Remove
+library-filter-add = Add Filter
+library-reload = Reload Libraries
+library-problems = Library items not read: { $count }
+
+# Libraries panel (T3.139)
+panel-libraries-title = Libraries
+libraries-search = Search footprints
+libraries-regex = Regular expression
+libraries-regex-invalid = Not a valid regular expression.
+libraries-library-label = Library:
+libraries-library-filter = Library filter
+libraries-all = All libraries
+libraries-pads-label = Pads:
+libraries-pads = Pad count
+libraries-pads-hint = 8 or 4-8
+libraries-pads-invalid = Enter a pad count such as 8 or 4-8.
+libraries-filters-label = Filters:
+libraries-filters = Footprint filters
+libraries-filters-hint = R_* C_*
+libraries-from-selection = From Selection
+libraries-no-filters = Select a component with footprint filters.
+libraries-tree = Footprint libraries
+libraries-favourites = Favourites
+libraries-recent = Recent
+libraries-row-library = Library { $name }
+libraries-row-favourite = Favourite library { $name }
+libraries-row-recent = Recent footprint { $id }
+libraries-unavailable = { $name } (not available)
+libraries-no-favourites = No favourites. Run lib.pin.
+libraries-no-recent = Footprints you place appear here.
+libraries-pin = Pin to Favourites
+libraries-unpin = Unpin from Favourites
+libraries-loading = Loading libraries…
+libraries-indexing = Indexing libraries
+libraries-empty = No footprint libraries. Run lib.table_add to add one.
+libraries-no-match = No footprints match the search and filters.
+libraries-found = Footprints found: { $count }
+libraries-problems = Library items not read: { $count }
+libraries-select = Select a footprint to preview it.
+libraries-tab-2d = 2D
+libraries-tab-3d = 3D
+libraries-no-3d = The 3D preview is not available yet.
+libraries-preview = Footprint preview of { $id }
+libraries-preview-drawing = Drawing the preview…
+libraries-preview-no-gpu = No preview: there is no graphics device to draw it.
+libraries-preview-failed = No preview: { $reason }
+libraries-meta-description = Description: { $value }
+libraries-meta-keywords = Keywords: { $value }
+libraries-meta-pads = Pads: { $count }
+libraries-meta-attributes = Attributes: { $value }
+libraries-meta-library = Library: { $value }
+libraries-meta-path = Path: { $value }
 
 # Clean Up Tracks and Vias dialog (T3.015)
 dialog-cleanup-title = Clean Up Routing
@@ -1598,3 +1701,59 @@ reuse-mapping-refused-split = Net { $net } would be split over { $nets }.
 reuse-mapping-refused-merged = Nets { $nets } would be merged into { $net }.
 reuse-mapping-incomplete = Choose a target for every component.
 reuse-mapping-cancel = Cancel
+## First-run tour (T5.008)
+
+# Title of a first-run tour step
+tour-pan-title = Pan the Board
+# Text of the first-run tour step "Pan the Board"
+tour-pan-text = Drag with the middle mouse button to move around the board. The arrow keys pan too.
+
+# Title of a first-run tour step
+tour-zoom-title = Zoom the Board
+# Text of the first-run tour step "Zoom the Board"
+tour-zoom-text = Turn the mouse wheel to zoom about the pointer. Zoom to Fit Board shows the whole board again.
+
+# Title of a first-run tour step
+tour-palette-title = Command Palette
+# Text of the first-run tour step "Command Palette"
+tour-palette-text = Press Ctrl+Shift+P to search every command by name. Choose a result to run it.
+
+# Title of a first-run tour step
+tour-properties-title = Properties
+# Text of the first-run tour step "Properties"
+tour-properties-text = This panel shows the properties of the selection. With nothing selected, it shows the board.
+
+# Title of a first-run tour step
+tour-layers-title = Layers
+# Text of the first-run tour step "Layers"
+tour-layers-text = Choose the active layer here. You can also show, hide and colour each layer.
+
+# Title of a first-run tour step
+tour-objects-title = Object List
+# Text of the first-run tour step "Object List"
+tour-objects-text = This table lists the selected or filtered objects. You can change many of its values here.
+
+# Title of a first-run tour step
+tour-nets-title = Nets
+# Text of the first-run tour step "Nets"
+tour-nets-text = This table lists the nets of the board. Use it to find a net and see its length.
+
+# Title of a first-run tour step
+tour-select-filter-title = Selection Filter
+# Text of the first-run tour step "Selection Filter"
+tour-select-filter-text = Choose which types of object a click can select. Clear a type to leave those objects alone.
+
+# Title of a first-run tour step
+tour-console-title = Console
+# Text of the first-run tour step "Console"
+tour-console-text = Every command you run is shown here as tl text. Command output and messages appear here too.
+
+# Title of a first-run tour step
+tour-violations-title = Violations
+# Text of the first-run tour step "Violations"
+tour-violations-text = DRC results are listed here by rule. Choose a violation to see it on the board.
+
+# Title of a first-run tour step
+tour-history-title = History
+# Text of the first-run tour step "History"
+tour-history-text = This panel lists your changes to the board. Go back to any of them from the list.

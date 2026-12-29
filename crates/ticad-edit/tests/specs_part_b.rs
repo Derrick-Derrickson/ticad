@@ -182,7 +182,9 @@ struct FixtureCase {
 const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     FixtureCase { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
+    FixtureCase { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
     FixtureCase { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
+    FixtureCase { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     FixtureCase { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
     FixtureCase { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     FixtureCase { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
@@ -241,6 +243,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
     FixtureCase { id: "route.bus", pre: &[], line: Some("route.bus from=R15.1,R16.1 to=RV1.1,RV1.3") },
     FixtureCase { id: "route.pair", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)"], line: Some("route.pair R15.1") },
+    FixtureCase { id: "route.pair_set", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)", "route.pair R15.1"], line: Some("route.pair_set gap=0.3") },
     FixtureCase { id: "route.commit", pre: &["route.begin {P0} layer=F.Cu width=0.25", "route.auto {P1}"], line: None },
     FixtureCase { id: "route.drag", pre: &[], line: Some("route.drag {T0} 0.05,0.05 mode=ignore") },
     FixtureCase { id: "route.bundle_edit", pre: &["route.bundle_add bus \"0,0 10,0\" 3 {NP}"], line: None },
@@ -290,6 +293,9 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "plane.split", pre: &[], line: Some("plane.split B.Cu 0.5mm {G0UUID} {NP}") },
     FixtureCase { id: "thieving.add", pre: &[], line: Some("thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm") },
     FixtureCase { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
+    FixtureCase { id: "stack.impedance_edit", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
+    FixtureCase { id: "stack.impedance_remove", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
+    FixtureCase { id: "stack.impedance_solve", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
     FixtureCase { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     FixtureCase { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     FixtureCase { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
@@ -350,6 +356,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
     std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
+    let stack_xml = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
+    std::fs::write(dir.join("stack.xml"), stack_xml).expect("write IPC-2581 stack");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
 
     let mut e = Engine::new();

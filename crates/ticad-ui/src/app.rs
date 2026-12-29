@@ -94,6 +94,8 @@ pub struct ShellState {
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
+    /// The bug-report handle and the UI scale last reported to it (0 before the first frame).
+    bug_report: Option<(ticad_edit::bug_report::BugReportHandle, f32)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -270,6 +272,9 @@ impl ShellState {
             remote.push(Remote::watch(board_path.clone(), wake.clone()));
             status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
+        let bug_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.bug_report()));
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
@@ -401,6 +406,11 @@ impl ShellState {
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
+        editor.set_density_mode(
+            view_handle
+                .as_ref()
+                .map_or(Default::default(), ViewHandle::density_map),
+        );
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
@@ -436,6 +446,7 @@ impl ShellState {
             scene_cache: None,
             scene_worker: None,
             gpu: None,
+            bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
                 let reg = crate::overlays::OverlayRegistry::with_shell_settings(
@@ -574,6 +585,12 @@ impl ShellState {
     /// Post a non-modal inline message bar (ARCH_UI_013).
     pub fn notify(&mut self, msg: crate::status::Message) -> u64 {
         self.messages.notify(msg)
+    }
+
+    /// Wake callback for a worker whose result replaces what is on show: it asks for a frame
+    /// when the result is ready (UIG-108).
+    pub(crate) fn async_wake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.async_wake)
     }
 
     /// The background job scheduler used by the attached engine.
@@ -958,6 +975,7 @@ impl ShellState {
         let rulers = vh.rulers();
         let sheet = vh.sheet();
         let grid = vh.grid();
+        let density_map = vh.density_map();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
@@ -965,6 +983,7 @@ impl ShellState {
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
+            self.editor.set_density_mode(density_map);
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -991,6 +1010,10 @@ impl ShellState {
             if grid != self.editor.grid_visible() {
                 self.editor.set_grid_visible(grid);
                 self.status.grid_hidden = !grid;
+                changed = true;
+            }
+            if density_map != self.editor.density_mode() {
+                self.editor.set_density_mode(density_map);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1276,6 +1299,8 @@ impl ShellState {
                     self.refresh_unsaved();
                 }
             }
+            // A missing page or missing documentation must be seen with the console closed.
+            "help.open" | "help.contents" => self.status.set_transient(reply.text.clone()),
             _ => {
                 if !reply.is_error {
                     self.refresh_unsaved();
@@ -1471,6 +1496,7 @@ impl ShellState {
         self.status.set_transient(summary.clone());
         self.log.push(summary);
         self.pick_menu.close();
+        crate::panels::violations_actions::open_library_differences(self, key.check, &key.item_uuids);
     }
 
     /// Activate an interactive canvas tool (any id in [`crate::menus::INTERACTIVE_TOOL_IDS`]) via `EditorState::activate_tool`.
@@ -1533,7 +1559,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
@@ -2493,6 +2520,8 @@ impl Shell {
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
+        crate::panels::library::LibrariesPanel::register(&mut shell);
+        crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
@@ -4482,6 +4511,19 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        // What `help.version_info` reports about this window: the adapter once, the scale when it
+        // changes.
+        let scale = self.egui_ctx.pixels_per_point();
+        if let Some((bug_report, reported)) = &mut shell.state.bug_report
+            && *reported != scale
+        {
+            if *reported == 0.0 {
+                bug_report.set_gpu(&self.gpu.startup_summary());
+                bug_report.attach_window();
+            }
+            bug_report.set_ui_scale(scale);
+            *reported = scale;
+        }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
         let t_input = Instant::now();
         if !shell.palette.is_open()
@@ -4553,6 +4595,7 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
+            shell.palette.preload_glyphs(root.ctx(), &shell.state.ui_tokens);
             let res = shell.draw_ui(root, canvas_tex, &extra_textures);
             want_canvas = res.want_canvas;
             view_for_draw = res.view_for_draw;
@@ -4562,6 +4605,7 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.palette.prepare(&shell.state);
             shell.state.dialog_bounds = shell.regions.dock_area;
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
@@ -4587,6 +4631,10 @@ impl Core {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
+            // `help.report_bug` offers its version block to the clipboard.
+            if let Some(text) = shell.state.bug_report.as_ref().and_then(|(h, _)| h.take_clipboard()) {
+                root.ctx().copy_text(text);
             }
         });
         drop(_host_guard);
@@ -4769,6 +4817,10 @@ fn render_egui_to_view(
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
+        // egui's font texture is its first managed texture.
+        if *id == egui::TextureId::default() {
+            crate::latency::record_font_texture_upload();
+        }
         for delta in deltas {
             egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
         }
@@ -5826,10 +5878,10 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History or Versions panel is still loading its rows off the UI thread,
-    /// so the panel does not show them yet.
+    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
+    /// so the panel does not show its content yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
-        use crate::panels::{history, history_versions};
+        use crate::panels::{history, history_versions, library};
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
@@ -5837,6 +5889,20 @@ impl HeadlessShell {
             || workspace
                 .panel_mut::<history_versions::VersionsPanel>(history_versions::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+            || self.is_table_filter_pending()
+    }
+
+    /// `true` while the Search panel's table or filter is still being computed off the UI thread,
+    /// so the panel still shows the previous rows (UIG-108).
+    pub fn is_table_filter_pending(&self) -> bool {
+        use crate::panels::search;
+        self.shell
+            .workspace
+            .panel::<search::SearchPanel>(search::PANEL_ID)
+            .is_some_and(search::SearchPanel::is_pending)
     }
 
     /// `true` while the scene or an overlay is still being built off the UI thread, so the

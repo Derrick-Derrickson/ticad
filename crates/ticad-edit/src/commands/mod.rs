@@ -16,6 +16,7 @@ pub mod annot;
 pub mod board;
 mod bulk_edit;
 pub mod calc;
+pub mod calc_aux;
 pub mod check;
 pub mod check_config;
 pub mod check_report;
@@ -43,11 +44,15 @@ pub mod import;
 pub mod job;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_compare;
+pub mod lib_filter;
+pub mod lib_gen;
 pub mod lib_ops;
 pub mod lib_recent;
 pub mod lib_search;
 pub mod lib_table;
 pub mod lock;
+mod mech;
 pub mod markers;
 pub mod menus_part_b;
 pub mod paste;
@@ -61,14 +66,18 @@ pub mod place_rooms;
 pub mod place_testpoint;
 pub mod plane;
 pub mod plot;
+pub mod project;
+pub mod recent;
 pub mod reuse;
 pub mod history;
 pub mod netlist;
 pub mod object;
 pub mod outline;
 pub mod padstack;
+pub mod panel;
 pub mod room;
 pub mod rules;
+pub mod samples;
 pub mod route;
 pub mod route_bundle;
 pub mod route_bus;
@@ -90,6 +99,7 @@ pub mod shape;
 pub mod silk;
 pub mod sim;
 pub mod stack;
+pub mod stack_impedance;
 pub mod stack_symmetry;
 pub mod stack_template;
 pub mod stack_thickness;
@@ -117,6 +127,7 @@ pub mod zone_fill;
 pub mod zone_order;
 
 pub mod query;
+pub mod report;
 
 /// The registry of the core commands, with the plugin commands (`plugin.list`, `plugin.reload`,
 /// `script.run`) and no plugins. It reads nothing from the environment, so it is the same on every
@@ -135,14 +146,21 @@ pub fn registry_with(plugins: Arc<script::PluginState>) -> Registry {
 /// the platform configuration directory.
 pub fn registry_from_environment() -> Registry {
     let reg = registry_with(script::PluginState::from_environment());
+    reg.help().set_opener(|page| ticad_platform::open_path(page).map_err(|e| e.to_string()));
     if let Some(dir) = crate::canvas_theme_edit::ThemeStore::default_themes_dir() {
         let _ = reg.theme_store().attach(dir);
     }
     if let Some(dir) = crate::query_store::QueryStore::default_user_dir() {
         let _ = reg.query_store().attach_user_dir(dir);
     }
+    if let Some(dir) = crate::tour::TourHandle::default_state_dir() {
+        reg.tour().attach(&dir);
+    }
     if let Some(file) = ticad_lib::UserLibraries::default_path() {
         reg.user_libraries().attach(file);
+    }
+    if let Some(path) = crate::usage::UsageHandle::default_path() {
+        reg.usage().attach(path);
     }
     reg
 }
@@ -150,33 +168,51 @@ pub fn registry_from_environment() -> Registry {
 /// The registry for `plugins`, with the plugins of its path and, when given, the `plugins`
 /// directory of `project` (the directory of the open board).
 pub(crate) fn build_registry(plugins: &Arc<script::PluginState>, project: Option<&Path>) -> Registry {
-    build_registry_with_macro(plugins, project, None)
+    build_registry_with_macro(plugins, project, None, None, None)
 }
 
-/// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] across
-/// `plugin.reload` so active macro recordings are not dropped.
+/// Like [`build_registry`], but preserves an existing [`crate::macro_rec::MacroHandle`] and
+/// [`crate::tour::TourHandle`] across `plugin.reload`, so that active macro recordings and the
+/// first-run tour are not dropped.
 pub(crate) fn build_registry_with_macro(
     plugins: &Arc<script::PluginState>,
     project: Option<&Path>,
     macro_rec: Option<crate::macro_rec::MacroHandle>,
+    tour: Option<crate::tour::TourHandle>,
+    bug_report: Option<crate::bug_report::BugReportHandle>,
 ) -> Registry {
     let mut reg = Registry::new();
+    if let Some(handle) = bug_report {
+        reg.set_bug_report(handle);
+    }
     if let Some(handle) = macro_rec {
         reg.set_macro_rec(handle);
     }
+    if let Some(handle) = tour {
+        reg.set_tour(handle);
+    }
     analysis::register(&mut reg).expect("analysis command family");
     board::register(&mut reg).expect("board command family");
+    crate::tour::register(&mut reg).expect("tour command family");
     file_history::register(&mut reg).expect("file history command family");
+    recent::register(&mut reg).expect("recent projects command family");
     lib_table::register(&mut reg).expect("library table command family");
+    lib_filter::register(&mut reg).expect("library filter command");
+    lib_compare::register(&mut reg).expect("library comparison command");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
+    lib_gen::register(&mut reg).expect("footprint generator command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
     padstack::register(&mut reg).expect("padstack library command family");
     git::register(&mut reg).expect("git command family");
+    panel::register(&mut reg).expect("panel command family");
+    samples::register(&mut reg).expect("sample design command family");
     corner::register(&mut reg).expect("outline corner command family");
+    project::register(&mut reg).expect("project command family");
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
     draw::register(&mut reg).expect("draw command family");
+    crate::markup::register(&mut reg).expect("review markup command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     swap::register(&mut reg).expect("pin and gate swap command family");
     swap_optimise::register(&mut reg).expect("automatic swap optimisation command");
@@ -226,6 +262,7 @@ pub(crate) fn build_registry_with_macro(
     job::register(&mut reg, Arc::clone(plugins)).expect("output job command family");
     check_config::register(&mut reg).expect("check config command family");
     check_report::register(&mut reg).expect("check report command family");
+    report::register(&mut reg).expect("report command");
     waiver::register(&mut reg).expect("waiver command family");
     waiver_review::register(&mut reg).expect("waiver_review command family");
     wire_bond::register(&mut reg).expect("wire bond command family");
@@ -273,9 +310,11 @@ pub(crate) fn build_registry_with_macro(
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
     stack_template::register(&mut reg).expect("stack template command family");
     stack_thickness::register(&mut reg).expect("stack thickness command family");
+    stack_impedance::register(&mut reg).expect("stack impedance command family");
     layers::register(&mut reg).expect("layer and origin command family");
     layer_content::register(&mut reg).expect("layer content command family");
     calc::register(&mut reg).expect("calculator command family");
+    calc_aux::register(&mut reg).expect("auxiliary calculator command family");
     crate::layer_cmds::register(&mut reg).expect("active layer command family");
     setup::register(&mut reg).expect("setup command family");
     setup_import::register(&mut reg).expect("setup import command");
@@ -285,6 +324,7 @@ pub(crate) fn build_registry_with_macro(
     defaults::register(&mut reg).expect("defaults command family");
     shape::register(&mut reg).expect("shape boolean command family");
     lock::register(&mut reg).expect("lock command family");
+    mech::register(&mut reg).expect("mechanical ownership command family");
     unused_pads::register(&mut reg).expect("unused_pads command family");
     rules::register(&mut reg).expect("rules exchange command family");
     sim::register(&mut reg).expect("simulation setup command family");
@@ -293,6 +333,7 @@ pub(crate) fn build_registry_with_macro(
     crate::keymap_preset::register(&mut reg).expect("keymap preset command");
     crate::grid::register(&mut reg).expect("grid command family");
     crate::guides::register(&mut reg).expect("guide command family");
+    crate::help::register(&mut reg).expect("help command family");
     crate::origin::register(&mut reg).expect("origin command family");
     crate::grid_switch::register(&mut reg).expect("grid switch command family");
     crate::grid_types::register(&mut reg).expect("grid types command family");
@@ -320,7 +361,9 @@ pub(crate) fn build_registry_with_macro(
     crate::next_unrouted::register(&mut reg).expect("next unrouted command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
+    crate::usage::register(&mut reg).expect("usage data command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
+    crate::bug_report::register(&mut reg, plugins.clone()).expect("help command family");
     menus_part_b::apply(&mut reg);
     script::register_plugins(plugins, &mut reg, project);
     reg

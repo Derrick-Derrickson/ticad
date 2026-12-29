@@ -5,7 +5,7 @@ use crate::overlays::route::RouteOverlayState;
 use ticad_core::Snapshot;
 use ticad_model::{LayerId, Point, Track, TrackGeom};
 use ticad_route::endpoints::HeadRatsnest;
-use ticad_route::{Blocker, Outcome, PairRoute, Route, RouteSettings};
+use ticad_route::{Blocker, LegReadout, Outcome, PairRoute, Route, RouteSettings};
 
 /// Where a preview or a step goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +57,16 @@ impl Live {
             Live::Single(r) => std::slice::from_ref(&**r),
             Live::Pair(p) => p.routes(),
         }
+    }
+
+    /// Whether the session routes one leg of a differential pair, so that it has a readout.
+    pub(super) fn routes_a_leg(&self, snap: &Snapshot) -> bool {
+        self.single().is_some_and(|r| !r.net.is_none() && ticad_rules::diffpair::pair_of(&snap.board, snap.board.net_name(r.net)).is_some())
+    }
+
+    /// The uncoupled lengths with `preview` added, when one leg of a pair is being routed.
+    pub(super) fn leg_readout(&self, snap: &Snapshot, preview: &[Track]) -> Option<LegReadout> {
+        self.single()?.leg_readout(snap, preview)
     }
 
     pub(super) fn record_cursor(&mut self, target: &Target) {

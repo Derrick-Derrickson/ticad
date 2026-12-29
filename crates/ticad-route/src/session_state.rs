@@ -143,6 +143,9 @@ pub struct RouteSessionState {
     pub vias: Vec<RouteViaState>,
     pub steps: Vec<RouteStepState>,
     pub settings: RouteSettingsState,
+    /// The route is one leg of a differential pair alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub single_leg: bool,
 }
 
 impl RouteSegmentState {

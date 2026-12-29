@@ -416,6 +416,15 @@ fn commands_query_make_no_commit() {
                 .text("reference", "longest")
                 .text("tolerance", "0.5"),
         ),
+        // Read by stack.impedance_list and stack.impedance_solve.
+        (
+            "stack.impedance_add",
+            Params::new()
+                .text("name", "SE50")
+                .text("target", "50")
+                .text("layers", "F.Cu")
+                .text("structure", "microstrip"),
+        ),
     ];
     for (id, p) in setup {
         let reply = r.invoke(&mut e, id, p);
@@ -559,6 +568,8 @@ fn commands_query_make_no_commit() {
         ("view.rulers", Params::new().text("state", "on")),
         ("view.sheet", Params::new().text("state", "on")),
         ("view.grid", Params::new().text("state", "on")),
+        ("view.density_map", Params::new().text("mode", "placement")),
+        ("place.density_map", Params::new().text("mode", "congestion")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
@@ -704,6 +715,8 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &stack_template_str),
         ),
         ("stack.thickness", Params::new()),
+        ("stack.impedance_list", Params::new()),
+        ("stack.impedance_solve", Params::new().text("name", "SE50")),
         ("drc.online_mode", Params::new().text("mode", "block")),
         ("drc.under_cursor", Params::new()),
         ("drc.next", Params::new()),
@@ -776,6 +789,7 @@ fn commands_query_make_no_commit() {
             "check.report",
             Params::new().text("file", &report_str).text("format", "json"),
         ),
+        ("report.run", Params::new().text("kind", "statistics")),
         ("fab.exporters", Params::new()),
         ("fab.preset_list", Params::new()),
         ("plot.layers", Params::new()),
@@ -784,8 +798,13 @@ fn commands_query_make_no_commit() {
         ("lib.table_list", Params::new()),
         ("padstack.list", Params::new()),
         ("lib.search", Params::new().text("pattern", "resistor")),
+        ("lib.generators", Params::new()),
+        ("lib.compare", Params::new()),
+        ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
         ("guide.list", Params::new()),
+        ("help.contents", Params::new()),
+        ("help.open", Params::new().text("id", "route.begin")),
         ("cursor.left", Params::new()),
         ("cursor.right", Params::new()),
         ("cursor.up", Params::new()),
@@ -811,6 +830,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
+        ("samples.list", Params::new()),
         ("check.waivers", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
         ("highlight.net", Params::new().text("names", "GND")),
@@ -820,9 +840,25 @@ fn commands_query_make_no_commit() {
         ("net.report", Params::new().text("file", &net_report_str)),
         ("inspect.next_unrouted", Params::new()),
         ("inspect.prev_unrouted", Params::new()),
+        ("markup.toggle", Params::new()),
+        ("calc.delay_wavelength", Params::new().text("er", "4.5").text("length", "100mm")),
+        ("calc.attenuator", Params::new().text("attenuation", "10")),
+        ("calc.regulator", Params::new().text("vref", "0.8").text("vout", "3.3")),
+        ("calc.e_series", Params::new().text("value", "5000")),
+        ("calc.colour_code", Params::new().text("value", "4700")),
+        ("calc.cable_size", Params::new().text("gauge", "14")),
+        ("calc.galvanic", Params::new().text("metal", "copper").text("other", "tin")),
+        ("help.version_info", Params::new()),
+        ("help.report_bug", Params::new()),
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
+        ("usage.show", Params::new()),
+        ("usage.reset_id", Params::new()),
+        ("project.recent", Params::new()),
+        ("project.clear_recent", Params::new()),
+        ("help.tour", Params::new()),
+        ("help.tour_skip", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -837,6 +873,8 @@ fn commands_query_make_no_commit() {
         }
     }
     r.cursor_click().set_handler(|_| true);
+    // help.report_bug must not start a browser from a test.
+    r.bug_report().set_opener(|_| Ok(()));
     struct TempDir(std::path::PathBuf);
     impl Drop for TempDir {
         fn drop(&mut self) {

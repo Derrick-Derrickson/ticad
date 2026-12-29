@@ -75,6 +75,49 @@ pub fn send_command_and_wait_rev(shell: &mut HeadlessShell, cmd: &str, params: P
     panic!("command {cmd:?} did not advance snapshot revision (rev={prev_rev:?})");
 }
 
+/// A chip resistor footprint for the Libraries screen.
+macro_rules! chip {
+    ($name:literal, $size:literal, $x:literal) => {
+        (
+            $name,
+            concat!(
+                "(footprint \"", $name, "\" (layer \"F.Cu\") (descr \"Chip resistor ", $size, "\")",
+                " (tags \"resistor chip\") (attr smd)",
+                " (fp_line (start -", $x, " -1) (end ", $x, " -1) (stroke (width 0.12) (type solid)) (layer \"F.SilkS\"))",
+                " (fp_line (start -", $x, " 1) (end ", $x, " 1) (stroke (width 0.12) (type solid)) (layer \"F.SilkS\"))",
+                " (pad \"1\" smd rect (at -", $x, " 0) (size 0.9 1.2) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\"))",
+                " (pad \"2\" smd rect (at ", $x, " 0) (size 0.9 1.2) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\")))",
+            ),
+        )
+    };
+}
+
+/// Show the Libraries panel on fixed libraries: the machine's own differ from one reviewer to
+/// the next, and a CI runner has none.
+fn show_fixture_libraries(s: &mut HeadlessShell) {
+    use crate::panels::library::{FixtureLibrary, LibrariesPanel, PANEL_ID};
+    const LIBRARIES: [FixtureLibrary; 2] = [
+        FixtureLibrary {
+            nickname: "Connectors",
+            footprints: &[(
+                "Header_1x02",
+                "(footprint \"Header_1x02\" (layer \"F.Cu\") (descr \"Pin header\") (attr through_hole)\
+                 (pad \"1\" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1) (layers \"*.Cu\" \"*.Mask\"))\
+                 (pad \"2\" thru_hole circle (at 0 2.54) (size 1.7 1.7) (drill 1) (layers \"*.Cu\" \"*.Mask\")))",
+            )],
+        },
+        FixtureLibrary {
+            nickname: "Resistors",
+            footprints: &[chip!("R_0603", "0603", "0.8"), chip!("R_0805", "0805", "1")],
+        },
+    ];
+    s.shell.workspace.show_panel(PANEL_ID);
+    if let Some(panel) = s.shell.workspace.panel_mut::<LibrariesPanel>(PANEL_ID) {
+        let selected = ticad_lib::LibId::new("Resistors", "R_0603");
+        panel.show_fixture(&LIBRARIES, "Resistors", selected);
+    }
+}
+
 /// Extensible catalogue of all application screens checked by the conformance harness.
 pub struct ScreenCatalogue {
     entries: Vec<ScreenEntry>,
@@ -109,6 +152,8 @@ impl ScreenCatalogue {
             ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
+            ("libraries", "Libraries"),
+            ("library_browser", "Library Browser"),
             ("nets", "Nets"),
             ("object_list", "Object List"),
             ("overview", "Overview"),
@@ -134,6 +179,8 @@ impl ScreenCatalogue {
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
+                    "libraries" => show_fixture_libraries,
+                    "library_browser" => |s| { s.shell.workspace.show_panel("library_browser"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
                     "object_list" => |s| { s.shell.workspace.show_panel("object_list"); },
                     "overview" => |s| {
@@ -986,6 +1033,8 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "palette" | "palette.search" => ui!("palette.rs", "T5.059"),
         "properties" => ui!("panels/properties.rs", "T5.060"),
         "layers" => ui!("panels/layers.rs", "T5.061"),
+        "libraries" => ui!("panels/library.rs", "T5.066"),
+        "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
         "nets" => ui!("panels/nets.rs", "T5.062"),
@@ -1695,6 +1744,12 @@ fn settle(shell: &mut HeadlessShell, frame_pause: Duration) {
         .state
         .hover_tracker
         .with_lock(|t| t.last_move_at = never);
+    // The status bar shows the size of the recovery journal, which a thread of its own writes
+    // behind the commands. Wait for it, so that the size does not depend on how far it has got.
+    let state = &mut shell.shell.state;
+    state.handle.flush_journal();
+    state.journal_size = state.handle.journal_size();
+    state.status.journal_bytes = state.journal_size;
     for time in [1_000_000, 1_001_000] {
         set_time(time);
         std::thread::sleep(frame_pause);
@@ -1778,14 +1833,33 @@ pub fn capture_paced(
     scale: u32,
     frame_pause: Duration,
 ) -> Result<Screenshot, Box<dyn std::error::Error>> {
+    let engine = ticad_dsl::front_end_engine();
+    capture_on(screen, board, theme, scale, frame_pause, engine)
+}
+
+/// [`capture`] on an engine the caller prepared, to check that a slow disk takes the same picture.
+pub fn capture_with_engine(
+    screen: &Screen,
+    board: &Path,
+    theme: ThemeMode,
+    scale: u32,
+    engine: ticad_engine::Engine,
+) -> Result<Screenshot, Box<dyn std::error::Error>> {
+    capture_on(screen, board, theme, scale, Duration::ZERO, engine)
+}
+
+fn capture_on(
+    screen: &Screen,
+    board: &Path,
+    theme: ThemeMode,
+    scale: u32,
+    frame_pause: Duration,
+    mut engine: ticad_engine::Engine,
+) -> Result<Screenshot, Box<dyn std::error::Error>> {
     set_time(100);
     let factor = scale as f32 / 100.0;
-    let mut shell = HeadlessShell::new_with_adapter_and_jobs(
-        None,
-        WINDOW.map(|side| side * scale / 100),
-        Some("software"),
-        Arc::new(ticad_core::jobs::Jobs::new(2)),
-    )?;
+    engine.set_jobs(Arc::new(ticad_core::jobs::Jobs::new(2)));
+    let mut shell = HeadlessShell::new_with_engine(engine, WINDOW.map(|side| side * scale / 100))?;
     shell.shell.register_default_panels();
     shell.egui_ctx().all_styles_mut(|s| s.visuals.text_cursor.blink = false);
     shell.shell.state.hover_card_suppressed = true;

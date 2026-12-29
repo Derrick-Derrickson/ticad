@@ -8,6 +8,7 @@
 pub mod backdrill;
 pub mod clearance;
 pub mod cursor;
+pub mod density;
 pub mod grid;
 pub mod hover;
 pub mod labels;
@@ -26,6 +27,7 @@ pub use clearance::{
     ClearanceOutlineMode, ClearanceProvider, ClearanceSettings, ClearanceSettingsHandle,
 };
 pub use cursor::{CrosshairStyle, CursorProvider, CursorSettings, CursorSettingsHandle};
+pub use density::DensityProvider;
 pub use grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
 pub use hover::{
     HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle, HoverSummary,
@@ -332,6 +334,7 @@ impl OverlayRegistry {
     ) -> Self {
         let mut reg = Self::new();
         reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("density", Box::new(DensityProvider));
         reg.register("sheet", Box::new(SheetProvider));
         reg.register(
             "tool_preview",
@@ -382,6 +385,7 @@ impl OverlayRegistry {
     ) -> Self {
         let mut reg = Self::new();
         reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("density", Box::new(DensityProvider));
         reg.register("sheet", Box::new(SheetProvider));
         reg.register(
             "tool_preview",

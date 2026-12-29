@@ -1,5 +1,6 @@
 //! Corner fillets (REQ_RTE_086) and arc-to-segment conversion (REQ_RTE_087).
 
+use crate::locked::{protection, Protection};
 use std::collections::{HashMap, HashSet};
 
 use ticad_core::{new_uuid, Op, Snapshot};
@@ -86,10 +87,16 @@ pub fn fillet_with_report(
         let t_a = &wt_a.track;
         let t_b = &wt_b.track;
 
-        if t_a.locked || t_b.locked {
+        let held = [protection(board, t_a), protection(board, t_b)];
+        if held.iter().any(Option::is_some) {
+            let reason = if held.contains(&Some(Protection::Locked)) {
+                "track is locked"
+            } else {
+                "track is mechanically owned"
+            };
             report.skipped.push(FilletSkip {
                 at: cand.corner,
-                reason: "track is locked".into(),
+                reason: reason.into(),
             });
             continue;
         }
@@ -241,10 +248,14 @@ pub fn arcs_to_segments_with_report(
         let TrackGeom::Arc { start, mid, end } = t.geom else {
             continue;
         };
-        if t.locked {
+        if let Some(held) = protection(board, t) {
+            let reason = match held {
+                Protection::Locked => "track is locked",
+                Protection::Owned => "track is mechanically owned",
+            };
             report.skipped.push(FilletSkip {
                 at: mid,
-                reason: "track is locked".into(),
+                reason: reason.into(),
             });
             continue;
         }

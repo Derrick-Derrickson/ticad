@@ -588,6 +588,8 @@ pub struct Board {
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     pub never_moved: std::collections::BTreeSet<String>,
+    /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`), see [`crate::mech_owner`].
+    pub mechanical_owner: std::collections::BTreeSet<String>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,
@@ -624,6 +626,8 @@ pub struct Board {
     pub barcodes: Store<crate::annot::Barcode>,
     /// Title, revision, date and user project variables for text (REQ_BRD_080).
     pub vars: crate::annot::vars::BoardVars,
+    /// Project revision identifier and history, from `.kicad_pro` (REQ_OUT_175).
+    pub project_revision: ticad_project::RevisionInfo,
     /// Layer stack; the board thickness is derived from it ([`Board::thickness`]).
     pub stack: crate::stack::LayerStack,
     pub rules: std::sync::Arc<Rules>,
