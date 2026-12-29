@@ -4,9 +4,9 @@
 //! nothing of the capacitor's value or body, of the planes' own inductance or of frequency.
 //!
 //! **Power pins.** Pads of type `power_in` or `power_out` that are not on a ground net. A part
-//! whose pads carry no pin types (no netlist) is taken by net instead: its pads on supply nets,
-//! if it has three or more pads. Capacitors, and parts outside `components`, have none. Pads
-//! sharing a number are one pin.
+//! whose pads carry no pin types (no netlist), or only `unspecified` ones, is taken by net
+//! instead: its pads on supply nets, if it has three or more pads. Capacitors, and parts outside
+//! `components`, have none. Pads sharing a number are one pin.
 //!
 //! **Distance.** Along the tracks and vias from the pin to the capacitor's pad, as
 //! [`NetMetrics::path`] measures it (connection `track`). Where no track joins them it is the
@@ -14,16 +14,22 @@
 //! a via, and `unrouted` otherwise. The nearest capacitor is the one at the smallest distance.
 //!
 //! **Supply via, ground via.** The track length from each capacitor pad to its plane connection:
-//! the nearest via that reaches pour of the net (any via where there is none), or zero where the
-//! pour or a via touches the pad itself. Empty where there is neither.
+//! the nearest via that reaches pour of the net, or zero where the pour touches the pad itself.
+//! Where that is more than 2 mm farther than the nearest via of any kind (or there is no pour),
+//! the nearest via is taken instead: a pour far down a track says little about the capacitor's
+//! own connection. Empty where there is neither.
 //!
 //! **Loop inductance.** The supply side plus the return. A track piece counts as a microstrip of
 //! its width at its height above the nearest reference plane, `L = Z0(air) / c` per length
 //! (Hammerstad and Jensen); a via barrel by [`crate::calc::via::INDUCTANCE_SOURCE`]. The supply
-//! side is the path along the tracks; over a plane, the way of the pin and of the capacitor into
-//! the plane; unrouted, the straight line at the net's track width. The return is the capacitor
-//! ground pad's way into its plane; without one, its track to a ground pin of the same part; and
-//! without that either, it is taken to be as long as the supply side.
+//! side is the path along the tracks. Over a `plane` connection it is the way of the pin and of
+//! the capacitor into the pour, however far that is, and the spread through the pour between
+//! them: the same microstrip formula over the straight line, 2 mm wide, at the height of the pour
+//! above its reference (the greater of the two where the pads reach different layers). Unrouted,
+//! it is the straight line at the net's track width. The return is the capacitor ground pad's way
+//! into its plane (its supply or ground via as above; over a `plane` connection, its way into the
+//! pour); without one, its track to a ground pin of the same part; and without that either, it is
+//! taken to be as long as the supply side.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -60,6 +66,10 @@ const NONE: &str = "no capacitor";
 const DEFAULT_HEIGHT: Nm = 1_500_000;
 /// Track width assumed for an unrouted net without one, nanometres.
 const DEFAULT_WIDTH: Nm = 200_000;
+/// Effective width of the current spreading through a pour from a pin to a capacitor, nanometres.
+const PLANE_WIDTH: Nm = 2_000_000;
+/// How much farther than the nearest via a pour may be and still be the one reported, nanometres.
+const POUR_DETOUR: Nm = 2_000_000;
 /// Copper this close touches, nanometres.
 const TOUCH: f64 = 0.5;
 /// Speed of light, mm/ns: `Z0 / C_MM_NS` is nH/mm.
@@ -117,15 +127,25 @@ impl Settings {
     }
 }
 
-/// The way of a capacitor pad or a pin into its plane.
+/// One way from a capacitor pad or a pin to a via or a pour.
 #[derive(Clone, Copy)]
-struct Escape {
+struct Way {
     /// Track length to the via or the pour.
     length: Nm,
     /// nH, of those tracks and the barrel.
     inductance: f64,
-    /// It reaches copper pour, not just a via.
-    plane: bool,
+    /// The layer of the copper pour it reaches, not just a via.
+    pour: Option<LayerId>,
+}
+
+/// How a capacitor pad or a pin reaches its plane.
+#[derive(Clone, Copy)]
+struct Escape {
+    /// The way reported: to the pour, unless a via is much nearer.
+    reported: Way,
+    /// The way into pour, however far, and the layer of that pour; `None` where the pad reaches
+    /// none.
+    pour: Option<(Way, LayerId)>,
 }
 
 /// The copper of one net.
@@ -243,18 +263,23 @@ impl Ctx<'_> {
         steps.fold(0.0, |a, b| a + b)
     }
 
-    /// nH of the barrel of via `i` from `layer` to the pour it meets (the far end without one).
-    fn down(&self, net: &NetCopper, i: u32, layer: LayerId) -> f64 {
-        let at = |l: LayerId| self.stack.iter().position(|&x| x == l).unwrap_or(0);
-        let to = match net.poured.get(&i) {
-            Some(layers) => layers.iter().copied().min_by_key(|&l| at(l).abs_diff(at(layer))),
-            None => self.span(i).into_iter().max_by_key(|&l| at(l).abs_diff(at(layer))),
-        };
-        let drill = self.board.vias.nth(i as usize).map_or(0, |v| v.drill);
-        to.map_or(0.0, |to| self.barrel(layer, to, drill))
+    /// nH of the spread through pour between two pads `length` apart, reaching it on the layers
+    /// `from` and `to`.
+    fn spread(&self, from: LayerId, to: LayerId, length: Nm) -> f64 {
+        self.track(from, PLANE_WIDTH, length).max(self.track(to, PLANE_WIDTH, length))
     }
 
-    /// How `pin` reaches its plane: the pour or a via at the pad, else the nearest via by track.
+    /// nH of the barrel of via `i` from `layer` to the pour it meets (the far end without one),
+    /// and the layer of that pour.
+    fn down(&self, net: &NetCopper, i: u32, layer: LayerId) -> (f64, Option<LayerId>) {
+        let at = |l: LayerId| self.stack.iter().position(|&x| x == l).unwrap_or(0);
+        let pour = net.poured.get(&i).and_then(|layers| layers.iter().copied().min_by_key(|&l| at(l).abs_diff(at(layer))));
+        let to = pour.or_else(|| self.span(i).into_iter().max_by_key(|&l| at(l).abs_diff(at(layer))));
+        let drill = self.board.vias.nth(i as usize).map_or(0, |v| v.drill);
+        (to.map_or(0.0, |to| self.barrel(layer, to, drill)), pour)
+    }
+
+    /// How `pin` reaches its plane: the pour or a via at the pad, or a via along its tracks.
     fn escape(&self, net: &NetCopper, pin: PinId) -> Option<Escape> {
         let pad = self.pad(pin);
         let mount = self.board.footprints[pin.fp as usize].layer;
@@ -265,7 +290,7 @@ impl Ctx<'_> {
         for &l in &layers {
             if self.poured(&net.fills, l, &prims) {
                 let inductance = if l == mount { 0.0 } else { self.barrel(mount, l, drill) };
-                found.push(Escape { length: 0, inductance, plane: true });
+                found.push(Way { length: 0, inductance, pour: Some(l) });
             }
         }
         for &i in &net.vias {
@@ -276,20 +301,24 @@ impl Ctx<'_> {
                 prims.iter().any(|p| gap(p, &disc) <= TOUCH)
             });
             if touches {
-                let inductance = self.down(net, i, mount);
-                found.push(Escape { length: 0, inductance, plane: net.poured.contains_key(&i) });
+                let (inductance, pour) = self.down(net, i, mount);
+                found.push(Way { length: 0, inductance, pour });
             }
         }
         for poured in [true, false] {
             let walk = net.metrics.walk_to_via(pin, |i| !poured || net.poured.contains_key(&i));
             if let Some((walk, Node::Via(i), layer)) = walk.and_then(|w| w.end.zip(w.end_layer).map(|(n, l)| (w, n, l))) {
-                let inductance = self.inductance(&walk) + self.down(net, i, layer);
-                found.push(Escape { length: walk.length, inductance, plane: poured });
+                let (barrel, pour) = self.down(net, i, layer);
+                found.push(Way { length: walk.length, inductance: self.inductance(&walk) + barrel, pour });
             }
         }
-        found.into_iter().min_by(|a, b| {
-            (!a.plane, a.length).cmp(&(!b.plane, b.length)).then(a.inductance.total_cmp(&b.inductance))
-        })
+        let order = |a: &&Way, b: &&Way| a.length.cmp(&b.length).then(a.inductance.total_cmp(&b.inductance));
+        let poured = found.iter().filter(|w| w.pour.is_some()).min_by(order);
+        let pour = poured.and_then(|&w| w.pour.map(|layer| (w, layer)));
+        let nearest = found.iter().min_by(order).copied()?;
+        let near = |w: &Way| w.length <= nearest.length.saturating_add(POUR_DETOUR);
+        let reported = pour.map(|(w, _)| w).filter(near).unwrap_or(nearest);
+        Some(Escape { reported, pour })
     }
 }
 
@@ -320,7 +349,12 @@ fn power_pins(board: &Board, s: &Settings, ground: &BTreeSet<NetId>) -> BTreeMap
         if s.is_capacitor(f) || !s.in_scope(f) {
             continue;
         }
-        let typed = f.pads.iter().any(|p| p.pin_type.is_some());
+        // `unspecified` types, and a bare no-connect, say nothing about power.
+        let typed = f
+            .pads
+            .iter()
+            .filter_map(|p| p.pin_type.as_deref())
+            .any(|t| !t.starts_with("unspecified") && t != "no_connect");
         let numbers: BTreeSet<&str> = f.pads.iter().filter(|p| !p.kind.is_aperture_only()).map(|p| p.number.as_str()).collect();
         for (pi, pad) in f.pads.iter().enumerate() {
             if pad.kind.is_aperture_only() || pad.net.is_none() || ground.contains(&pad.net) {
@@ -329,7 +363,9 @@ fn power_pins(board: &Board, s: &Settings, ground: &BTreeSet<NetId>) -> BTreeMap
             let power = if typed {
                 pad.pin_type.as_deref().is_some_and(|t| t.starts_with("power_") && !t.contains("no_connect"))
             } else {
-                numbers.len() >= 3 && *supply.entry(pad.net).or_insert_with(|| is_power_net(board, pad.net))
+                !pad.pin_type.as_deref().is_some_and(|t| t.contains("no_connect"))
+                    && numbers.len() >= 3
+                    && *supply.entry(pad.net).or_insert_with(|| is_power_net(board, pad.net))
             };
             if power {
                 pins.entry((pad.net, fi, pad.number.as_str())).or_default().push(PinId::new(fi, pi));
@@ -416,14 +452,14 @@ fn analyse_pin(
         for (k, cap) in caps.iter().enumerate() {
             let path = paths.get(&cap.supply).copied();
             let distance = path.unwrap_or_else(|| integer_seg_len(cx.pad(pin).pos, cx.pad(cap.supply).pos));
-            let planes = escape.is_some_and(|e| e.plane) && cap.supply_escape.is_some_and(|e| e.plane);
+            let planes = escape.and_then(|e| e.pour).is_some() && cap.supply_escape.and_then(|e| e.pour).is_some();
             let key = (distance, path.is_none() && !planes, k, pin);
             if nearest.as_ref().is_none_or(|(best, _)| key < *best) {
                 nearest = Some((key, escape));
             }
         }
     }
-    let Some(((distance, unjoined, k, pin), pin_escape)) = nearest else {
+    let Some(((distance, _, k, pin), pin_escape)) = nearest else {
         cells.push(Cell::Text(NONE.into()));
         cells.resize(COLUMNS.len(), Cell::Empty);
         let row = Row { cells, items: vec![pad_item(pads[0])] };
@@ -432,17 +468,23 @@ fn analyse_pin(
     let cap = &caps[k];
 
     let walk = copper.metrics.walk_to_pin(pin, cap.supply);
-    let (connection, supply) = match (&walk, pin_escape, cap.supply_escape) {
-        (Some(walk), ..) => ("track", cx.inductance(walk)),
-        (None, Some(from), Some(to)) if !unjoined => ("plane", from.inductance + to.inductance),
-        _ => {
+    let pours = pin_escape.and_then(|e| e.pour).zip(cap.supply_escape.and_then(|e| e.pour));
+    let (connection, supply) = match (&walk, pours) {
+        (Some(walk), _) => ("track", cx.inductance(walk)),
+        (None, Some(((from, a), (to, b)))) => ("plane", from.inductance + cx.spread(a, b, distance) + to.inductance),
+        (None, None) => {
             let width = effective(cx.board, net).map_or(cx.board.rules.track_width, |e| e.track_width);
             let width = if width > 0 { width } else { DEFAULT_WIDTH };
             ("unrouted", cx.track(footprint.layer, width, distance))
         }
     };
-    let back = match cap.ground_escape {
-        Some(e) => e.inductance,
+    // Over planes the return is in the pour too, however far the pad is from it.
+    let ground_way = cap.ground_escape.map(|e| match e.pour {
+        Some((way, _)) if connection == "plane" => way,
+        _ => e.reported,
+    });
+    let back = match ground_way {
+        Some(way) => way.inductance,
         None => {
             // A track from the capacitor to a ground pin of the same part.
             let ground = cx.pad(cap.ground).net;
@@ -464,8 +506,8 @@ fn analyse_pin(
         Cell::Text(cx.board.footprints[cap.supply.fp as usize].reference.clone()),
         mm(distance),
         Cell::Text(connection.into()),
-        cap.supply_escape.map_or(Cell::Empty, |e| mm(e.length)),
-        cap.ground_escape.map_or(Cell::Empty, |e| mm(e.length)),
+        cap.supply_escape.map_or(Cell::Empty, |e| mm(e.reported.length)),
+        cap.ground_escape.map_or(Cell::Empty, |e| mm(e.reported.length)),
         Cell::Num(estimate),
     ]);
     let row = Row { cells, items: vec![pad_item(pin), pad_item(cap.supply), pad_item(cap.ground)] };

@@ -57,8 +57,14 @@ impl Pcb {
     }
 
     /// A filled zone of `net` on `layer` over the whole board.
-    fn plane(mut self, layer: &str, net: usize) -> Pcb {
-        let pts = "(pts (xy 0 0) (xy 60 0) (xy 60 40) (xy 0 40))";
+    fn plane(self, layer: &str, net: usize) -> Pcb {
+        self.pour(layer, net, (0.0, 0.0), (60.0, 40.0))
+    }
+
+    /// A filled zone of `net` on `layer` over the rectangle from `a` to `b`.
+    fn pour(mut self, layer: &str, net: usize, a: (f64, f64), b: (f64, f64)) -> Pcb {
+        let (x0, y0, x1, y1) = (a.0, a.1, b.0, b.1);
+        let pts = format!("(pts (xy {x0} {y0}) (xy {x1} {y0}) (xy {x1} {y1}) (xy {x0} {y1}))");
         self.0 += &format!(
             "(zone (net {net}) (net_name \"{}\") (layer \"{layer}\") (hatch edge 0.5) (connect_pads yes (clearance 0.2)) (min_thickness 0.2) (fill yes) (polygon {pts}) (filled_polygon (layer \"{layer}\") {pts}))\n",
             NETS[net]
@@ -330,4 +336,87 @@ fn decoupling_identical_at_1_and_8_threads() {
     assert_eq!(one.to_csv(), eight.to_csv());
     assert_eq!(one.rows, eight.rows);
     assert_eq!(one.overlay, eight.overlay);
+}
+
+// req: REQ_RUL_194
+#[test]
+fn req_rul_194_pads_in_one_surface_pour_estimate_grows_with_distance() {
+    // +3V3 pour on F.Cu over the pin and the capacitor's supply pad; no track between them.
+    let supply = |x: f64| ic(Pcb::default()).capacitor("C1", x, 10.0, 1).pour("F.Cu", 1, (9.5, 9.5), (x + 0.5, 10.5));
+    // Ground joined by pour on F.Cu under both ground pads, or by a via to a plane on B.Cu.
+    let by_pour = |x: f64| run(&supply(x).pour("F.Cu", 2, (7.5, 10.6), (x + 0.5, 11.5)));
+    let by_via = |x: f64| {
+        run(&supply(x).plane("B.Cu", 2).track((x, 11.0), (x + 0.6, 11.0), 0.25, 2).via(x + 0.6, 11.0, 2))
+    };
+    for (what, board) in [("pour", &by_pour as &dyn Fn(f64) -> AnalysisResult), ("via", &by_via)] {
+        let (near, far) = (board(12.0), board(18.0));
+        for r in [&near, &far] {
+            assert_eq!(text(r, "U1.1", "connection"), "plane", "{what}");
+            assert_eq!(num(r, "U1.1", "supply via"), 0.0, "{what}: the pour touches the pad");
+        }
+        let (l_near, l_far) = (num(&near, "U1.1", LOOP), num(&far, "U1.1", LOOP));
+        assert!(l_near > 0.0 && l_far > l_near, "ground by {what}: {l_near} nH at 2 mm, {l_far} nH at 8 mm");
+        let overlay = far.overlay.as_ref().expect("overlay");
+        assert_eq!(overlay.values[0], (ItemRef::Pad { fp: 0, pad: 0 }, l_far));
+    }
+}
+
+// req: REQ_RUL_194
+#[test]
+fn req_rul_194_far_pour_does_not_hide_the_near_via() {
+    // +3V3 pour on B.Cu from x = `from` only. The capacitor has a via 0.6 mm above its supply pad,
+    // and a track from the pad to a second via at x = `far`.
+    let board = |from: f64, far: f64| {
+        ic(Pcb::default())
+            .plane("F.Cu", 2)
+            .pour("B.Cu", 1, (from, 0.0), (60.0, 40.0))
+            .capacitor("C1", 13.0, 10.0, 1)
+            .track((10.0, 10.0), (13.0, 10.0), 0.25, 1)
+            .track((13.0, 10.0), (13.0, 9.4), 0.25, 1)
+            .via(13.0, 9.4, 1)
+            .track((13.0, 10.0), (far, 10.0), 0.25, 1)
+            .via(far, 10.0, 1)
+    };
+    let far = run(&board(40.0, 45.0));
+    assert_eq!(num(&far, "U1.1", "supply via"), 0.6, "the pour is 32 mm away");
+    let near = run(&board(14.0, 14.5));
+    assert_eq!(num(&near, "U1.1", "supply via"), 1.5, "a pour within 2 mm of the nearest via is preferred");
+
+    // Without a track from pin to capacitor the pour is the only way, so the estimate follows it.
+    let by_plane = |far: f64| {
+        let pcb = ic(Pcb::default())
+            .pour("B.Cu", 1, (far - 0.5, 0.0), (60.0, 40.0))
+            .pour("B.Cu", 1, (9.0, 8.0), (11.0, 12.0))
+            .via(10.0, 10.0, 1)
+            .capacitor("C1", 13.0, 10.0, 1)
+            .track((13.0, 10.0), (13.0, 9.4), 0.25, 1)
+            .via(13.0, 9.4, 1)
+            .track((13.0, 10.0), (far, 10.0), 0.25, 1)
+            .via(far, 10.0, 1);
+        run(&pcb)
+    };
+    let (short, long) = (by_plane(16.0), by_plane(45.0));
+    assert_eq!(text(&long, "U1.1", "connection"), "plane");
+    assert_eq!(num(&long, "U1.1", "supply via"), 0.6);
+    assert!(num(&long, "U1.1", LOOP) > num(&short, "U1.1", LOOP));
+}
+
+// req: REQ_RUL_194
+#[test]
+fn req_rul_194_unspecified_pin_types_fall_back_to_supply_nets() {
+    let part = |pcb: Pcb, reference: &str, x: f64, supply: &str, other: &str| {
+        pcb.footprint(
+            reference,
+            "",
+            x,
+            10.0,
+            &[("1", 0.0, 0.0, 1, supply), ("2", 0.0, 1.0, 2, supply), ("3", 0.0, 2.0, 4, other), ("4", 0.0, 3.0, 5, "unspecified+no_connect")],
+        )
+    };
+    let pcb = part(Pcb::default(), "U1", 10.0, "unspecified", "unspecified");
+    // A part with a type that says something is read by its types: no power pin here.
+    let pcb = part(pcb, "U2", 20.0, "unspecified", "passive").capacitor("C1", 12.0, 10.0, 1);
+    let r = run(&pcb);
+    assert_eq!(pins(&r), ["U1.1"], "{}", r.to_csv());
+    assert_eq!(text(&r, "U1.1", "capacitor"), "C1");
 }
