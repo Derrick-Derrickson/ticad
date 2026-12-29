@@ -48,6 +48,7 @@ pub mod short;
 use std::sync::Arc;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::handle::EngineHandle;
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_core::ChangeSet;
 use ticad_engine::{parse_xy, Engine, Reply};
 
@@ -78,7 +79,7 @@ impl Tl for Engine {
     fn tl_invoke(&mut self, id: &str, params: Params) -> Reply {
         let saved = self.route_image.enabled;
         self.route_image.enabled = false;
-        let out = self.invoke(id, params);
+        let out = with_origin(Origin::Tl, || self.invoke(id, params));
         self.route_image.enabled = saved;
         out
     }

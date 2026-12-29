@@ -25,6 +25,7 @@ pub mod limits_net;
 pub mod limits_region;
 pub mod line;
 pub mod live_optimise;
+pub mod locked;
 pub mod loops;
 pub mod microvia;
 pub mod modes;

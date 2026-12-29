@@ -1,8 +1,8 @@
 //! Unroute operations by segment, connection, net, component, room, or board (REQ_RTE_090, ARCH_ROUTE_006).
 
+use crate::locked::{is_protected, protection, Protection};
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use ticad_core::mech_owner::is_owned;
 use ticad_core::{Op, Snapshot};
 use ticad_geom::index::{pad_prims, via_layers};
 use ticad_geom::prim::gap;
@@ -74,11 +74,9 @@ fn unroute_inner(
         UnrouteScope::Board => unroute_board(b, include_locked),
     };
     // The scope walks skip both kinds into one list; an item that is locked is reported as locked.
-    let locked = |u: &str| {
-        b.tracks.by_uuid(u).is_some_and(|i| b.tracks[i].locked) || b.vias.by_uuid(u).is_some_and(|i| b.vias[i].locked)
-    };
-    (report.skipped_locked, report.skipped_owned) =
-        std::mem::take(&mut report.skipped_locked).into_iter().partition(|u| locked(u));
+    (report.skipped_locked, report.skipped_owned) = std::mem::take(&mut report.skipped_locked)
+        .into_iter()
+        .partition(|u| protection(b, u) == Some(Protection::Locked));
     report
 }
 
@@ -92,7 +90,7 @@ fn collect_ops(
     let mut skipped_locked = Vec::new();
     for (i, t) in b.tracks.iter().enumerate() {
         if rem_tracks[i] {
-            if include_locked || !(t.locked || is_owned(b, &t.uuid)) {
+            if include_locked || !is_protected(b, t) {
                 ops.push(Op::RemoveTrack {
                     uuid: t.uuid.clone(),
                 });
@@ -103,7 +101,7 @@ fn collect_ops(
     }
     for (i, v) in b.vias.iter().enumerate() {
         if rem_vias[i] {
-            if include_locked || !(v.locked || is_owned(b, &v.uuid)) {
+            if include_locked || !is_protected(b, v) {
                 ops.push(Op::RemoveVia {
                     uuid: v.uuid.clone(),
                 });
@@ -364,7 +362,7 @@ impl<'a> NetGraph<'a> {
             match node {
                 Node::Track(ti) => {
                     let t = &self.board.tracks[ti];
-                    if !state.include_locked && (t.locked || is_owned(self.board, &t.uuid)) {
+                    if !state.include_locked && is_protected(self.board, t) {
                         if state.skipped_seen.insert(t.uuid.clone()) {
                             state.skipped_locked.push(t.uuid.clone());
                         }
@@ -377,7 +375,7 @@ impl<'a> NetGraph<'a> {
                 }
                 Node::Via(vi) => {
                     let v = &self.board.vias[vi];
-                    if !state.include_locked && (v.locked || is_owned(self.board, &v.uuid)) {
+                    if !state.include_locked && is_protected(self.board, v) {
                         if state.skipped_seen.insert(v.uuid.clone()) {
                             state.skipped_locked.push(v.uuid.clone());
                         }
