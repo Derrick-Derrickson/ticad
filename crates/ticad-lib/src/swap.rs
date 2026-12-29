@@ -16,7 +16,8 @@ use ticad_core::Op;
 use ticad_model::{ext, footprint::HEIGHTS_KEY, pad::pad_to_die_key, Footprint, Item};
 use ticad_sexpr::Sexpr;
 
-/// Which placed footprints to change, each found from one component's reference.
+/// Which placed footprints to change, each found from one component's reference. References need
+/// not be unique on a board, so one that does not decide which footprints are meant is refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
     /// That component.
@@ -29,8 +30,12 @@ pub enum Scope {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SwapError {
+    /// No component is named.
+    NoReference,
     /// No footprint has this reference.
     NoComponent(String),
+    /// This many footprints have this reference and the scope cannot choose between them.
+    Ambiguous(String, usize),
     /// The new library item is not named.
     NoItem,
     /// The new library item cannot be had.
@@ -42,7 +47,9 @@ pub enum SwapError {
 impl std::fmt::Display for SwapError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            SwapError::NoReference => f.write_str("name the component by its reference"),
             SwapError::NoComponent(r) => write!(f, "no footprint has the reference `{r}`"),
+            SwapError::Ambiguous(r, n) => write!(f, "{n} footprints have the reference `{r}`; give them distinct references first"),
             SwapError::NoItem => f.write_str("name the new library footprint as `Library:Name`"),
             SwapError::Item(id, why) => write!(f, "`{id}`: {why}"),
             SwapError::Unlinked(r) => write!(f, "{r} names no library item, so no other footprint shares it"),
@@ -70,7 +77,20 @@ pub fn swap(session: &Session, libs: &FootprintLibs, scope: &Scope, new_id: &str
         return Err(SwapError::NoItem);
     }
     let (Scope::Component(reference) | Scope::SameValue(reference) | Scope::SameFootprint(reference)) = scope;
-    let named = board.footprints.iter().find(|f| &f.reference == reference).ok_or_else(|| SwapError::NoComponent(reference.clone()))?;
+    if reference.is_empty() {
+        return Err(SwapError::NoReference);
+    }
+    let namesakes: Vec<&Footprint> = board.footprints.iter().filter(|f| &f.reference == reference).collect();
+    let named = *namesakes.first().ok_or_else(|| SwapError::NoComponent(reference.clone()))?;
+    // Namesakes that agree on what the scope goes by name the same set of footprints.
+    let agree = |f: &&Footprint| match scope {
+        Scope::Component(_) => std::ptr::eq(*f, named),
+        Scope::SameValue(_) => f.value == named.value,
+        Scope::SameFootprint(_) => f.lib_id == named.lib_id,
+    };
+    if !namesakes.iter().all(agree) {
+        return Err(SwapError::Ambiguous(reference.clone(), namesakes.len()));
+    }
     if matches!(scope, Scope::SameFootprint(_)) && named.lib_id.is_empty() {
         return Err(SwapError::Unlinked(reference.clone()));
     }

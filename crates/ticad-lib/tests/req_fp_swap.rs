@@ -346,6 +346,27 @@ fn req_lib_110_scope_one_same_value_same_footprint() {
     assert_eq!(error(&one("R1"), " "), SwapError::NoItem);
 }
 
+#[test]
+fn change_refuses_a_reference_that_does_not_decide_the_footprints() {
+    let bench = Bench::new(&[
+        part(1, "REF**", (30.0, 30.0)),
+        Placed { value: "10k", ..part(2, "REF**", (50.0, 30.0)) },
+        part(3, "", (70.0, 30.0)),
+        part(4, "", (90.0, 30.0)),
+    ]);
+    let error = |scope: &Scope| bench.plan(scope, "TestLib:Big", &Options::default()).map(|_| ()).unwrap_err();
+    let ambiguous = SwapError::Ambiguous("REF**".into(), 2);
+    assert_eq!(error(&one("REF**")), ambiguous);
+    assert_eq!(error(&Scope::SameValue("REF**".into())), ambiguous, "their values differ");
+    for scope in [one(""), Scope::SameValue(String::new()), Scope::SameFootprint(String::new())] {
+        assert_eq!(error(&scope), SwapError::NoReference, "{scope:?}");
+    }
+
+    // Namesakes with the same library footprint name one set of footprints.
+    let shared = bench.plan(&Scope::SameFootprint("REF**".into()), "TestLib:Big", &Options::default()).unwrap();
+    assert_eq!(shared.update.changed.len(), 4);
+}
+
 // req: REQ_LIB_110
 #[test]
 fn req_lib_110_selected_fields_preserved() {
@@ -408,7 +429,9 @@ fn req_lib_110_unmatched_pads_reported() {
 
 #[test]
 fn change_command_lists_pads_and_drc_shows_the_open_track() {
-    let (_dir, board) = fixture(&[part(1, "R1", (50.0, 60.0)), part(2, "R2", (80.0, 60.0))]);
+    // C1, outside the scope, has its pad 3 (net C) on the far end of the track, at (50, 70).
+    let far_end = Placed { value: "1u", angle: 180.0, ..part(3, "C1", (50.0, 71.5)) };
+    let (_dir, board) = fixture(&[part(1, "R1", (50.0, 60.0)), part(2, "R2", (80.0, 60.0)), far_end]);
     let reg = registry();
     let mut e = Engine::new();
     e.open(&board).unwrap();
@@ -417,6 +440,8 @@ fn change_command_lists_pads_and_drc_shows_the_open_track() {
         .with("reference", Value::Text("R1".into()))
         .with("footprint", Value::Text("TestLib:Big".into()))
         .with("scope", Value::Text("value".into()));
+    let before = reg.invoke(&mut e, "check.drc", Params::new());
+    assert!(!before.is_error && !before.text.contains("track_dangling"), "{}", before.text);
     let reply = reg.invoke(&mut e, "footprint.change", params.clone());
     assert!(!reply.is_error, "{}", reply.text);
     assert!(reply.text.starts_with("changed 2 footprint(s) to TestLib:Big"), "{}", reply.text);
@@ -424,7 +449,9 @@ fn change_command_lists_pads_and_drc_shows_the_open_track() {
     assert!(reply.text.contains("R2: new pad 4 has no counterpart"), "{}", reply.text);
 
     let drc = reg.invoke(&mut e, "check.drc", Params::new());
-    assert!(drc.text.contains("track_dangling"), "{}", drc.text);
+    // The end at the lost pad is new; the other still ends on C1.
+    let dangling: Vec<&str> = drc.text.lines().filter(|l| l.contains(" track_dangling @")).collect();
+    assert!(dangling.len() == 1 && dangling[0].contains(" track_dangling @50,61.5 ") && !dangling[0].contains("pre-existing"), "{}", drc.text);
 
     assert!(e.s_mut().unwrap().undo(), "one commit");
     assert_eq!(e.s().unwrap().to_kicad_string(), original);
