@@ -260,10 +260,13 @@ fn store(e: &Engine, p: &Params, create: bool) -> R<String> {
     if create && lib.contains(name) {
         return Err(lib_error(PadstackError::Exists(name.to_owned())));
     }
-    let mut def = match text(p, "from") {
-        Some(token) => taken_from(e, name, token)?,
-        None if !create && lib.contains(name) => lib.load(name).map_err(lib_error)?,
-        None => blank(name, p)?,
+    let mut def = match (text(p, "definition"), text(p, "from")) {
+        (Some(_), Some(_)) => return Err(fail("give `definition` or `from`, not both")),
+        // The name given names it, whatever the text says.
+        (Some(src), None) => PadstackDef { name: name.to_owned(), ..PadstackDef::from_text(src).map_err(lib_error)? },
+        (None, Some(token)) => taken_from(e, name, token)?,
+        (None, None) if !create && lib.contains(name) => lib.load(name).map_err(lib_error)?,
+        (None, None) => blank(name, p)?,
     };
     set_fields(&mut def, p)?;
     def.resolve_sizing().map_err(lib_error)?;
@@ -450,6 +453,7 @@ fn definition_params() -> Vec<ParamSpec> {
         l("thermal_gap", "Thermal relief gap."),
         l("thermal_width", "Thermal relief spoke width."),
         scope_param(),
+        t("definition", "A whole definition as the text of a padstack file, which replaces a stored one; the other fields given change it."),
     ]
 }
 

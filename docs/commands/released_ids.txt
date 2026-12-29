@@ -4,6 +4,7 @@
 # Stage 1 command IDs, as recorded by the parity sweep (T1.147).
 area.add
 barcode.add
+block.save
 board.close
 board.info
 board.new
@@ -548,9 +549,45 @@ markup.circle
 markup.polygon
 markup.text
 markup.toggle
+stack.impedance_add
+stack.impedance_edit
+stack.impedance_remove
+stack.impedance_list
+stack.impedance_solve
 help.report_bug
 help.version_info
+view.density_map
+place.density_map
 panel.add_instance
 panel.array
 panel.new
+import.stack
+help.tour
+help.tour_skip
+view.analysis_overlay
+# Stage 5 sample designs (T5.007).
+samples.list
+samples.open
+# Usage data (T5.011).
+usage.show
+usage.reset_id
+calc.tline
+reuse.append
+# Update footprints from the library (T3.155).
+footprint.update
+export.idf
+import.idf
+# Change footprint (T3.156).
+footprint.change
+project.files
+project.open_file
+route.sketch
+project.new
+project.templates
+# Footprint association report (T3.157).
+inspect.footprint_associations
+# Batch library format upgrade (T3.159).
+lib.upgrade
+model.remap_paths
+# Padstack update from library (T3.148).
 padstack.update

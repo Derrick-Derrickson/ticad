@@ -40,12 +40,16 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
+    Case { id: "view.analysis_overlay", pre: &["analysis.run stub"], line: Some("view.analysis_overlay stub") },
     Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
+    Case { id: "block.save", pre: &[], line: Some("block.save Reuse:Block U1 description=\"one part\"") },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
+    Case { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
     Case { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
+    Case { id: "samples.open", pre: &["samples.open blinker {DIR}/samples"], line: Some("samples.open blinker {DIR}/samples") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "file.history_restore", pre: &["board.save", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("file.history_restore id=latest") },
@@ -60,6 +64,8 @@ const CASES: &[Case] = &[
     Case { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
     Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
+    Case { id: "export.idf", pre: &[], line: Some("export.idf {DIR}/board.emn") },
+    Case { id: "import.idf", pre: &["export.idf {DIR}/board.emn", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("import.idf {DIR}/board.emn") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
     Case { id: "padstack.apply", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.apply V04 items={V0}") },
@@ -72,6 +78,8 @@ const CASES: &[Case] = &[
     Case { id: "panel.add_instance", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.add_instance sweep.ticad_panel pic_programmer.kicad_pcb x=300 rotation=90 mirror=true") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
+    Case { id: "footprint.update", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.update library_id footprints:TO-92") },
+    Case { id: "footprint.change", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.change U1 footprints:TO-92") },
     Case { id: "lib.pin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.pin Mine") },
     Case { id: "lib.unpin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty", "lib.pin Mine"], line: Some("lib.unpin Mine") },
     Case { id: "lib.rename", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
@@ -88,6 +96,8 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
     Case { id: "lib.generate", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.generate stub pins=2 to=Mine") },
+    // A named library: `all` would take in the user's global table.
+    Case { id: "lib.upgrade", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.upgrade Mine") },
     Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
     Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
@@ -145,6 +155,7 @@ const CASES: &[Case] = &[
     Case { id: "place.wire_bond", pre: &["object.set J1.1 Net=GND"], line: Some("place.wire_bond U1:1 J1:1 0.025mm gold standard:0.15mm") },
     Case { id: "edit.wire_bond", pre: &["object.set J1.1 Net=GND", "place.wire_bond U1:1 J1:1"], line: Some("edit.wire_bond 0 diameter=0.03mm material=copper") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
+    Case { id: "reuse.append", pre: &[], line: Some("reuse.append {DIR}/module.kicad_pcb 200,200") },
     Case { id: "reuse.copy_pattern", pre: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2"], line: Some("reuse.copy_pattern RP_A1,RP_A2 RP_B1,RP_B2 RP_A1 map=RP_A1:RP_B1,RP_A2:RP_B2") },
     Case { id: "reuse.replicate_placement", pre: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: Some("reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2") },
     Case { id: "reuse.replicate_routing", pre: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: Some("reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}") },
@@ -173,6 +184,7 @@ const CASES: &[Case] = &[
     Case { id: "route.follow", pre: &["region.add flex_tail flex 181,115,188,118", "route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.follow flex_tail 0.5 x=182.69 y=116.84") },
     Case { id: "route.pick", pre: &["route.variants {P0} {P1} count=4"], line: None },
     Case { id: "route.selected", pre: &["route.unroute board"], line: Some("route.selected {P0} {P1}") },
+    Case { id: "route.sketch", pre: &["route.unroute board"], line: Some("route.sketch \"186.69,114.3 186.69,125.73\" U1.6-U6.6 tolerance=3") },
     Case { id: "route.shove", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.shove x=182.69 y=116.84") },
     Case { id: "route.teardrops_add", pre: &[], line: Some("route.teardrops_add board") },
     Case { id: "route.teardrops_remove", pre: &["route.teardrops_add board"], line: Some("route.teardrops_remove board") },
@@ -214,6 +226,9 @@ const CASES: &[Case] = &[
     Case { id: "plane.split", pre: &[], line: Some("plane.split B.Cu 0.5mm {G0UUID} {NP}") },
     Case { id: "thieving.add", pre: &[], line: Some("thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
+    Case { id: "stack.impedance_edit", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
+    Case { id: "stack.impedance_remove", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
+    Case { id: "stack.impedance_solve", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
     Case { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
@@ -336,6 +351,7 @@ const CASES: &[Case] = &[
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
+    ("project.new", "refuses to overwrite the project it creates, so, as for board.new, the second leg would find the first leg's files"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
     ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
@@ -452,14 +468,33 @@ const SWAP_NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\"
 /// A tiny test board for `import.board` to read.
 const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet GND\ntrack TopLayer 0 0 10 0 0.25 GND\n";
 
+/// A two-copper IPC-2581 stack-up for `import.stack`.
+const IPC_STACK: &str = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
+/// A board with one track for `reuse.append` to read.
+const MODULE_BOARD: &str = "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))\n";
+
+/// The library item `footprint.update` updates the board's `footprints:TO-92` from.
+const LIBRARY_TO92: &str = r#"(footprint "TO-92" (version 20241229) (generator "pcbnew")
+  (layer "F.Cu")
+  (attr through_hole)
+  (pad "1" thru_hole rect (at 0 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "2" thru_hole circle (at 2.54 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "3" thru_hole circle (at 5.08 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+)
+"#;
+
 /// The input files the examples read, written into `dir`, and the placeholders that name the
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
     std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
+    std::fs::write(dir.join("stack.xml"), IPC_STACK).expect("write IPC-2581 stack");
+    std::fs::write(dir.join("module.kicad_pcb"), MODULE_BOARD).expect("write module board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
+    std::fs::create_dir_all(dir.join("footprints.pretty")).expect("library directory");
+    std::fs::write(dir.join("footprints.pretty/TO-92.kicad_mod"), LIBRARY_TO92).expect("write library footprint");
     let mut e = Engine::new();
     e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
     let b = e.board().expect("a board is open");

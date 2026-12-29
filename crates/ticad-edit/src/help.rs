@@ -27,6 +27,7 @@ pub const INDEX_PAGE: &str = "index.html";
 
 /// The IDs of the built-in panels, sorted.
 pub const PANEL_IDS: &[&str] = &[
+    "analysis",
     "console",
     "constraints",
     "design_status",
@@ -34,10 +35,12 @@ pub const PANEL_IDS: &[&str] = &[
     "layers",
     "libraries",
     "library_browser",
+    "model_paths",
     "netlist_changes",
     "nets",
     "object_list",
     "overview",
+    "padstack_editor",
     "properties",
     "query_builder",
     "route_settings",

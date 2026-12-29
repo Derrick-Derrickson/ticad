@@ -222,8 +222,8 @@ fn req_rte_049_leg_edit_leaves_partner_unchanged() {
         assert_eq!(tracks(&e, "D_N") == partner, single, "single={single}: only the control pushes the partner");
     }
 
-    // Dragging a leg towards its partner does not move the partner; the same drag between two
-    // nets that are no pair does.
+    // Dragging one leg alone towards its partner does not move the partner; the same drag between
+    // two nets that are no pair does.
     for names in [["D_P", "D_N"], ["SIG", "RET"]] {
         let (reg, mut e) = engine_with(names);
         for (pad, y) in [("J1.1", YP), ("J1.2", YN)] {
@@ -238,7 +238,7 @@ fn req_rte_049_leg_edit_leaves_partner_unchanged() {
             .into_iter()
             .max_by_key(|t| (t.endpoints().1.x - t.endpoints().0.x).abs())
             .expect("level run");
-        let delta = Params::new().text("item", &level.uuid).text("delta", "0,0.25").text("mode", "shove");
+        let delta = Params::new().text("item", &level.uuid).text("delta", "0,0.25").text("mode", "shove").with("coupled", Value::Bool(false));
         let r = reg.invoke(&mut e, "route.drag", delta);
         if names[0] == "D_P" {
             assert_eq!(tracks(&e, names[1]), partner, "{}", r.text);

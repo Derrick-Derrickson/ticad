@@ -416,6 +416,15 @@ fn commands_query_make_no_commit() {
                 .text("reference", "longest")
                 .text("tolerance", "0.5"),
         ),
+        // Read by stack.impedance_list and stack.impedance_solve.
+        (
+            "stack.impedance_add",
+            Params::new()
+                .text("name", "SE50")
+                .text("target", "50")
+                .text("layers", "F.Cu")
+                .text("structure", "microstrip"),
+        ),
     ];
     for (id, p) in setup {
         let reply = r.invoke(&mut e, id, p);
@@ -479,6 +488,8 @@ fn commands_query_make_no_commit() {
     let pcad_out_str = pcad_out_path.to_string_lossy().into_owned();
     let dsn_out_path = std::env::temp_dir().join(format!("ticad_cq_dsn_{}.dsn", std::process::id()));
     let dsn_out_str = dsn_out_path.to_string_lossy().into_owned();
+    let idf_out_path = std::env::temp_dir().join(format!("ticad_cq_idf_{}.emn", std::process::id()));
+    let idf_out_str = idf_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
     let analysis_path = std::env::temp_dir().join(format!("ticad_cq_analysis_{}.csv", std::process::id()));
@@ -487,6 +498,7 @@ fn commands_query_make_no_commit() {
     let calls: Vec<(&str, Params)> = vec![
         ("analysis.run", Params::new().text("id", "stub")),
         ("analysis.export", Params::new().text("id", "stub").text("file", &analysis_str)),
+        ("view.analysis_overlay", Params::new().text("id", "stub")),
         ("query.footprints", Params::new()),
         ("query.footprint", Params::new().text("reference", "U3")),
         ("query.net", Params::new().text("net", &net)),
@@ -559,6 +571,8 @@ fn commands_query_make_no_commit() {
         ("view.rulers", Params::new().text("state", "on")),
         ("view.sheet", Params::new().text("state", "on")),
         ("view.grid", Params::new().text("state", "on")),
+        ("view.density_map", Params::new().text("mode", "placement")),
+        ("place.density_map", Params::new().text("mode", "congestion")),
         ("view.goto", Params::new().text("target", "0,0")),
         ("view.preset", Params::new().text("name", "copper")),
         ("view.preset_save", Params::new().text("name", "query_test_preset")),
@@ -704,6 +718,8 @@ fn commands_query_make_no_commit() {
             Params::new().text("file", &stack_template_str),
         ),
         ("stack.thickness", Params::new()),
+        ("stack.impedance_list", Params::new()),
+        ("stack.impedance_solve", Params::new().text("name", "SE50")),
         ("drc.online_mode", Params::new().text("mode", "block")),
         ("drc.under_cursor", Params::new()),
         ("drc.next", Params::new()),
@@ -764,6 +780,7 @@ fn commands_query_make_no_commit() {
         ("route.next_mode", Params::new()),
         ("route.toggle_posture", Params::new()),
         ("file.history_list", Params::new()),
+        ("project.files", Params::new()),
         (
             "check.export_findings",
             Params::new().text("file", &findings_str),
@@ -787,8 +804,10 @@ fn commands_query_make_no_commit() {
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.generators", Params::new()),
         ("lib.compare", Params::new()),
+        ("inspect.footprint_associations", Params::new()),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
+        ("project.templates", Params::new()),
         ("guide.list", Params::new()),
         ("help.contents", Params::new()),
         ("help.open", Params::new().text("id", "route.begin")),
@@ -801,6 +820,7 @@ fn commands_query_make_no_commit() {
         ("export.altium", Params::new().text("file", &altium_out_str)),
         ("export.pcad", Params::new().text("file", &pcad_out_str)),
         ("export.dsn", Params::new().text("file", &dsn_out_str)),
+        ("export.idf", Params::new().text("file", &idf_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
@@ -817,6 +837,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_move", Params::new().text("command", "view.toggle_units").text("path", "View").with("index", ticad_engine::command::Value::Int(0))),
         ("ui.menu_remove", Params::new().text("command", "view.toggle_units")),
         ("ui.menu_reset", Params::new()),
+        ("samples.list", Params::new()),
         ("check.waivers", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
         ("highlight.net", Params::new().text("names", "GND")),
@@ -838,9 +859,14 @@ fn commands_query_make_no_commit() {
         ("help.report_bug", Params::new()),
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
+        ("calc.tline", Params::new().text("width", "0.3mm").text("height", "0.2mm")),
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
+        ("usage.show", Params::new()),
+        ("usage.reset_id", Params::new()),
         ("project.recent", Params::new()),
         ("project.clear_recent", Params::new()),
+        ("help.tour", Params::new()),
+        ("help.tour_skip", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -893,6 +919,8 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&idf_out_path);
+    let _ = std::fs::remove_file(idf_out_path.with_extension("emp"));
     let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&pcad_out_path);

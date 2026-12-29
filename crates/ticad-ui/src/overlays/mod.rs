@@ -5,9 +5,11 @@
 //! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
+pub mod analysis;
 pub mod backdrill;
 pub mod clearance;
 pub mod cursor;
+pub mod density;
 pub mod grid;
 pub mod hover;
 pub mod labels;
@@ -21,11 +23,13 @@ pub mod sheet;
 pub mod state_marks;
 pub mod tool_preview;
 
+pub use analysis::AnalysisOverlayProvider;
 pub use backdrill::BackdrillProvider;
 pub use clearance::{
     ClearanceOutlineMode, ClearanceProvider, ClearanceSettings, ClearanceSettingsHandle,
 };
 pub use cursor::{CrosshairStyle, CursorProvider, CursorSettings, CursorSettingsHandle};
+pub use density::DensityProvider;
 pub use grid::{GridProvider, GridSettings, GridSettingsHandle, GridStyle};
 pub use hover::{
     HoverHighlightMode, HoverProvider, HoverSettings, HoverSettingsHandle, HoverSummary,
@@ -332,6 +336,7 @@ impl OverlayRegistry {
     ) -> Self {
         let mut reg = Self::new();
         reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("density", Box::new(DensityProvider));
         reg.register("sheet", Box::new(SheetProvider));
         reg.register(
             "tool_preview",
@@ -382,6 +387,7 @@ impl OverlayRegistry {
     ) -> Self {
         let mut reg = Self::new();
         reg.register("grid", Box::new(GridProvider::with_handle(grid_settings)));
+        reg.register("density", Box::new(DensityProvider));
         reg.register("sheet", Box::new(SheetProvider));
         reg.register(
             "tool_preview",
@@ -445,6 +451,19 @@ impl OverlayRegistry {
             budget,
             provider,
         });
+    }
+
+    /// Register a provider so it draws under provider `above` (last when there is none).
+    pub fn register_under(
+        &mut self,
+        above: &str,
+        name: &'static str,
+        budget: usize,
+        provider: Box<dyn OverlayProvider>,
+    ) {
+        let at = self.providers.iter().position(|p| p.name == above);
+        let at = at.unwrap_or(self.providers.len());
+        self.providers.insert(at, ProviderEntry { name, budget, provider });
     }
 
     /// Number of registered providers.

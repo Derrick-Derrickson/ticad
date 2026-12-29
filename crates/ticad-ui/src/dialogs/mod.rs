@@ -11,3 +11,4 @@ pub mod reuse_mapping;
 pub mod shortcuts;
 pub mod stack_preview;
 pub mod toolbars;
+pub mod update_footprints;

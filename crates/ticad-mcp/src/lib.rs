@@ -13,6 +13,7 @@ pub mod generated;
 use std::sync::Arc;
 use ticad_edit::Registry;
 use ticad_engine::handle::EngineHandle;
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::{Engine, EngineError, Reply};
 
 pub const INSTRUCTIONS: &str = include_str!("instructions.md");
@@ -104,7 +105,7 @@ impl TicadServer {
         let handle = self.handle.clone();
         let (text, png, is_error) = blocking(move || {
             let mut h: &EngineHandle = &handle;
-            let res = ticad_dsl::exec_script(&mut h, &a.script, false);
+            let res = with_origin(Origin::Mcp, || ticad_dsl::exec_script(&mut h, &a.script, false));
             let text = ticad_dsl::summarize(&res);
             let png = res.iter().rev().find_map(|r| r.reply.png.clone());
             (text, png, res.last().is_some_and(|r| r.reply.is_error))

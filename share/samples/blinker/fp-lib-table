@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "Samples")(type "KiCad")(uri "${KIPRJMOD}/Samples.pretty")(options "")(descr "Footprints made for the ticad samples"))
+)

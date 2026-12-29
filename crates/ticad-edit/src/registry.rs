@@ -17,6 +17,7 @@ use crate::layer_cmds::LayerChangeHandle;
 use crate::macro_rec::MacroHandle;
 use crate::online_drc::OnlineDrcHandle;
 use crate::origin::RelativeOriginHandle;
+use crate::usage::{opted_in, UsageHandle};
 use crate::params::{bind, ParamSpec};
 use crate::prefs::PrefsHandle;
 use crate::prefs_profiles::ProfileStoreHandle;
@@ -34,6 +35,7 @@ use crate::selection::SelectionHandle;
 use crate::theme::ThemeHandle;
 use crate::tools::place::PlaceAttachHandle;
 use crate::tools::steps::ToolBackHandle;
+use crate::tour::TourHandle;
 use crate::units::UnitsHandle;
 use crate::view_zoom::ViewHandle;
 use crate::vis_presets::VisPresetsHandle;
@@ -101,7 +103,7 @@ struct Entry {
 /// or editor state, or (`edit.repeat`, `macro.play`, `script.run`) run edits that are refused one by one.
 /// They stay enabled on a read-only board. `board.new` and `import.board` are not here.
 const NOT_EDITS: &[&str] = &[
-    "board.open", "board.save", "board.save_template", "check.clear_markers", "check.drc",
+    "block.save", "board.open", "project.open_file", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
     "history.list", "macro.play", "panel.add_instance", "panel.array", "panel.new", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
@@ -181,6 +183,7 @@ pub struct Registry {
     language: LanguageHandle,
     vis_presets: VisPresetsHandle,
     workspace: WorkspaceHandle,
+    tour: TourHandle,
     documents: DocumentsHandle,
     generation: u64,
     view: ViewHandle,
@@ -209,6 +212,7 @@ pub struct Registry {
     analysis: crate::commands::analysis::AnalysisHandle,
     generators: crate::commands::lib_gen::GeneratorsHandle,
     console_echo: ConsoleEchoHandle,
+    usage: UsageHandle,
     bug_report: BugReportHandle,
     help: crate::help::HelpHandle,
     recent: RecentHandle,
@@ -236,6 +240,7 @@ impl Default for Registry {
             language: LanguageHandle::default(),
             vis_presets: VisPresetsHandle::default(),
             workspace: WorkspaceHandle::default(),
+            tour: TourHandle::default(),
             documents: DocumentsHandle::default(),
             generation: next_registry_gen(),
             view: ViewHandle::default(),
@@ -264,6 +269,7 @@ impl Default for Registry {
             analysis: Default::default(),
             generators: Default::default(),
             console_echo: ConsoleEchoHandle::default(),
+            usage: UsageHandle::default(),
             bug_report: BugReportHandle::default(),
             help: crate::help::HelpHandle::default(),
             recent: RecentHandle::default(),
@@ -374,6 +380,11 @@ impl Registry {
     /// The workspace handle; clone into handlers that show panels or reset the layout.
     pub fn workspace(&self) -> WorkspaceHandle {
         self.workspace.clone()
+    }
+
+    /// The first-run tour; clone into `help.*` handlers and the tour overlay.
+    pub fn tour(&self) -> TourHandle {
+        self.tour.clone()
     }
 
     /// The document manager handle; clone into handlers that close or switch open boards.
@@ -511,6 +522,11 @@ impl Registry {
         self.analysis.clone()
     }
 
+    /// The usage-data recorder (REQ_UI_275).
+    pub fn usage(&self) -> UsageHandle {
+        self.usage.clone()
+    }
+
     /// The footprint generators `lib.generate` runs; plug-ins register theirs here.
     pub fn generators(&self) -> crate::commands::lib_gen::GeneratorsHandle {
         self.generators.clone()
@@ -523,6 +539,11 @@ impl Registry {
 
     pub(crate) fn set_macro_rec(&mut self, handle: MacroHandle) {
         self.macro_rec = handle;
+    }
+
+    /// Keep the tour of an earlier registry; call before the `help.*` commands are registered.
+    pub(crate) fn set_tour(&mut self, handle: TourHandle) {
+        self.tour = handle;
     }
     /// Register a command. Fails on a malformed ID or when the ID or an alias is already taken.
     pub fn register(&mut self, spec: CommandSpec, handler: Handler) -> Result<(), String> {
@@ -682,6 +703,9 @@ impl Registry {
                 });
                 return Reply::error(msg);
             };
+            // The repeat is an invocation of its own, besides that of the command it runs.
+            let origin = ticad_engine::invocation::current().unwrap_or_default();
+            self.usage.count(&e.spec.id, origin, &self.prefs);
             return self.invoke(engine, &last.id, last.params);
         }
         let _invoke_guard = self.macro_rec.enter_invoke();
@@ -693,6 +717,7 @@ impl Registry {
         let short_line = crate::tl::format_line_short(self, &e.spec.id, &bound).ok().flatten();
         let title = format!("{}: {line}", e.spec.title);
         let mark = engine.session.as_mut().map(|s| s.begin_scope());
+        let counting = opted_in(&self.prefs);
         // A handler that panics must not leave the scope open: the scope is rolled back and the
         // panic continues to the caller.
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (e.handler)(engine, &bound)));
@@ -721,11 +746,26 @@ impl Registry {
             warning: reply.warning.clone(),
             is_error: reply.is_error,
         });
+        // Counted only when opted in both before and after, so neither the command that turns
+        // the preference on nor the one that turns it off is counted.
+        if counting {
+            let origin = ticad_engine::invocation::current().unwrap_or_default();
+            self.usage.count(&e.spec.id, origin, &self.prefs);
+        }
         if !reply.is_error {
             if !e.spec.id.starts_with("macro.") {
                 self.macro_rec.record_line(&line);
             }
-            if matches!(e.spec.id.as_str(), "board.open" | "board.new" | "import.board" | "project.open_recent") {
+            if matches!(
+                e.spec.id.as_str(),
+                "board.open"
+                    | "board.new"
+                    | "import.board"
+                    | "samples.open"
+                    | "project.open_file"
+                    | "project.open_recent"
+                    | "project.new"
+            ) {
                 self.repeat.clear();
                 self.select_connected.clear();
                 self.select_slots.clear();

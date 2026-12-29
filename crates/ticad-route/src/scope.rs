@@ -188,16 +188,45 @@ fn pads_named(b: &Board, token: &str) -> Vec<(usize, usize)> {
     if all.is_empty() { b.find_pad(token).into_iter().collect() } else { all }
 }
 
-/// A ratsnest line written "REF.PAD-REF.PAD". References and pad numbers may hold "-", so every
-/// split point is tried.
+/// The pad with the UUID `uuid`.
+pub(crate) fn pad_by_uuid(b: &Board, uuid: &str) -> Option<(usize, usize)> {
+    if uuid.is_empty() {
+        return None;
+    }
+    b.footprints.iter().enumerate().find_map(|(fi, f)| Some((fi, f.pads.iter().position(|p| p.uuid == uuid)?)))
+}
+
+/// A ratsnest line written "REF.PAD-REF.PAD", or with a pad UUID for either end. References, pad
+/// numbers and UUIDs may hold "-", so every split point is tried.
 fn line_named(b: &Board, token: &str) -> Option<Result<Line, String>> {
-    let (p, q) = token.match_indices('-').find_map(|(i, _)| Some((b.find_pad(&token[..i])?, b.find_pad(&token[i + 1..])?)))?;
+    let pad = |spec: &str| b.find_pad(spec).or_else(|| pad_by_uuid(b, spec));
+    let (p, q) = token.match_indices('-').find_map(|(i, _)| Some((pad(&token[..i])?, pad(&token[i + 1..])?)))?;
     let ((a, na, pa), (z, nz, pz)) = (pad_item(b, p.0, p.1), pad_item(b, q.0, q.1));
     Some(if na != nz || na.is_none() {
         Err(format!("'{token}' is not a connection: its pads are not on one net"))
     } else {
         Ok(Line { net: na, a: (a, pa), b: (z, pz) })
     })
+}
+
+/// The pad at the far end of the ratsnest line of `from`'s cluster whose other end is nearest
+/// `to`.
+pub(crate) fn far_pad(b: &Board, from: ItemRef, to: Point) -> Option<ItemRef> {
+    let c = pad_clusters(b);
+    let own = Some(c.of(from)?);
+    c.conn
+        .ratsnest
+        .iter()
+        .filter_map(|e| {
+            let from_a = c.of(e.a_item) == own;
+            if !from_a && c.of(e.b_item) != own {
+                return None;
+            }
+            let line = line_of(&c, e)?;
+            Some(if from_a { (e.b.dist(to), line.b.0) } else { (e.a.dist(to), line.a.0) })
+        })
+        .min_by(|x, y| x.0.total_cmp(&y.0))
+        .map(|(_, pad)| pad)
 }
 
 /// Bind `scope` to `b` (zones filled): an error names what the board does not have. `rules` orders

@@ -7,6 +7,7 @@
 //! The attempt is kept only if the board ends up with fewer unrouted connections, counted with
 //! the zones refilled (a new track can cut a pour in two).
 
+use crate::locked::is_protected;
 use crate::auto::{self, AutoOptions, RipUp, Step};
 use crate::scope::{self, Clusters, RouteScope, Targets};
 use crate::{Route, Start};
@@ -366,6 +367,20 @@ pub(crate) fn route_edge_with(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, ao
     Err(last)
 }
 
+/// Where the corridor search for `e` from its `a` end stops, over the start layers: the point
+/// furthest along the corridor ([`auto::reached`]).
+pub(crate) fn reached_with(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, ao: &AutoOptions) -> Option<Point> {
+    let c = ao.corridor.as_ref()?;
+    let from = c.along(e.a);
+    let allowed = ao.track_layers(b);
+    let tl = target_layers(idx, e.b_item);
+    starts(b, idx, e.a_item, e.a)
+        .into_iter()
+        .filter(|s| allowed.contains(&s.2))
+        .filter_map(|s| auto::reached(b, idx, &begin(b, idx, e.net, &s)?, e.b, tl, ao))
+        .max_by(|p, q| (c.along(*p) - from).abs().total_cmp(&(c.along(*q) - from).abs()))
+}
+
 /// Geometry of a planned path from `r`'s head (tracks and vias of the route's net).
 fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> Result<(Vec<Track>, Vec<Via>), String> {
     let (mut head, mut layer) = (r.head, r.layer);
@@ -448,11 +463,11 @@ fn rippable(it: &CopperItem, b: &Board, net: NetId, protected: &HashSet<String>)
     match it.item {
         ItemRef::Track(i) => {
             let t = &b.tracks[i as usize];
-            !t.locked && !b.mechanical_owner.contains(&t.uuid) && t.net != net && !t.net.is_none() && !protected.contains(&t.uuid)
+            !is_protected(b, t) && t.net != net && !t.net.is_none() && !protected.contains(&t.uuid)
         }
         ItemRef::Via(i) => {
             let v = &b.vias[i as usize];
-            !v.locked && !b.mechanical_owner.contains(&v.uuid) && v.net != net && !v.net.is_none() && !protected.contains(&v.uuid)
+            !is_protected(b, v) && v.net != net && !v.net.is_none() && !protected.contains(&v.uuid)
         }
         _ => false,
     }
@@ -491,7 +506,7 @@ pub fn stub_points(b: &Board, tracks: &HashSet<String>, vias: &HashSet<String>) 
 
 /// Remove the tracks left hanging at `frontier` points (see [`stub_points`]), following each stub
 /// back to the pad, via, zone or junction that holds it, then the vias left with nothing on them.
-/// Locked tracks and vias are kept, and a locked via holds the tracks that reach it.
+/// Protected tracks and vias are kept, and a protected via holds the tracks that reach it.
 pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
     let zone_fills: Vec<(NetId, LayerId, Vec<ticad_geom::P>)> = b
         .zones
@@ -516,13 +531,13 @@ pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
             continue;
         }
         let t = &b.tracks[at[0]];
-        if t.locked {
+        if is_protected(b, t) {
             continue;
         }
         // Something other than `t` itself keeps its end at `p`.
         let holds = |t: &Track, p: Point| {
-            // A via holds the track only if it is locked or something else still connects to it.
-            b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && (v.locked || via_connected(b, v, Some(&t.uuid))))
+            // A via holds the track only if it is protected or something else still connects to it.
+            b.vias.iter().any(|v| v.net == net && v.pos.dist(p) <= (v.size / 2) as f64 && (is_protected(b, v) || via_connected(b, v, Some(&t.uuid))))
                 || b.footprints.iter().flat_map(|f| f.pads.iter()).any(|pd| pd.net == net && pd.layers.contains(t.layer) && ticad_model::geom::pad_bbox(pd).contains(p))
                 || b.tracks.iter().any(|o| o.net == net && o.layer == t.layer && o.uuid != t.uuid && touches_inside(o, p))
                 || zone_fills.iter().any(|(n, l, poly)| *n == net && *l == t.layer && ticad_geom::prim::pt_in_poly(ticad_geom::P::from(p), poly))
@@ -562,7 +577,7 @@ pub fn prune_stubs(b: &mut Board, mut frontier: Vec<(NetId, Point)>) {
         .vias
         .iter()
         .filter(|v| touched.iter().any(|(n, p)| *n == v.net && v.pos.dist(*p) <= (v.size / 2) as f64))
-        .filter(|v| !v.locked && !via_connected(b, v, None))
+        .filter(|v| !is_protected(b, *v) && !via_connected(b, v, None))
         .map(|v| v.uuid.clone())
         .collect();
     b.vias.retain(|v| !stranded.contains(&v.uuid));
@@ -582,7 +597,7 @@ fn cleanup_vias(orig: &Board, work: &mut Board, may_touch: impl Fn(NetId) -> boo
     let useless: HashSet<String> = work
         .vias
         .iter()
-        .filter(|v| may_touch(v.net))
+        .filter(|v| may_touch(v.net) && !is_protected(work, *v))
         .filter(|v| changed.iter().any(|p| p.dist(v.pos) <= (v.size / 2) as f64))
         .filter(|v| {
             let r = (v.size / 2) as f64;
