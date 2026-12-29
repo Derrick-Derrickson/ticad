@@ -151,6 +151,25 @@ fn impedance_profile_params() -> Params {
     Params::new().text("name", "SE50").with("target", EValue::Num(50.0)).text("layers", "F.Cu").text("structure", "microstrip")
 }
 
+/// Writes, beside the board, the library item of footprint `reference` as `footprint.update`
+/// finds it: that footprint's pad numbers in another arrangement.
+fn write_library_footprint(e: &Engine, reference: &str) {
+    let board = e.board_path().expect("the board has a file");
+    let dir = board.parent().expect("board directory");
+    let f = e.board().expect("a board is open").footprints.iter().find(|f| f.reference == reference).expect("footprint");
+    let (lib, name) = f.lib_id.split_once(':').unwrap_or(("", &f.lib_id));
+    let folder = if lib.is_empty() { dir.to_path_buf() } else { dir.join(format!("{lib}.pretty")) };
+    std::fs::create_dir_all(&folder).unwrap();
+    let pads: String = f
+        .pads
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("  (pad \"{}\" smd rect (at {} 0) (size 1.3 1.1) (layers \"F.Cu\" \"F.Mask\"))\n", p.number, 2 * i))
+        .collect();
+    let source = format!("(footprint \"{name}\" (version 20241229) (generator \"pcbnew\")\n  (layer \"F.Cu\")\n  (attr smd)\n{pads})\n");
+    std::fs::write(folder.join(format!("{name}.kicad_mod")), source).unwrap();
+}
+
 fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     let t = first_track(e);
     write_inputs(dir);
@@ -160,6 +179,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "footprint.update" => {
+            write_library_footprint(e, "U3");
+            Params::new().text("scope", "reference").text("match", "U3")
+        }
         "padstack.new" | "padstack.save" => Params::new().text("name", "V04").with("size", EValue::Length(450_000)).with("drill", EValue::Length(200_000)).text("kind", "via"),
         // Deleted for good, so that nothing reaches the user's trash.
         "padstack.delete" | "padstack.apply" => {
