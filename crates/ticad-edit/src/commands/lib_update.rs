@@ -13,6 +13,11 @@ use ticad_lib::update::{update, Keep, Options, Scope, Update};
 
 const DEFAULT_LIMIT: i64 = 200;
 
+/// What the summary line of a preview starts with, before the number of footprints to change.
+pub const PREVIEW_SUMMARY: &str = "footprint update preview: ";
+/// What a truncated preview says after the number of differences it left out.
+pub const PREVIEW_TRUNCATED: &str = " more differences; raise `limit` to list them";
+
 fn scope(p: &Params, selection: &SelectionHandle) -> Result<Scope, String> {
     let name = p.str("scope").unwrap_or("all").trim().to_ascii_lowercase();
     let pattern = p.str("match").unwrap_or_default().trim().to_owned();
@@ -71,7 +76,7 @@ fn preview(result: &Update, limit: usize) -> String {
     // One cell, whatever its text holds.
     let cell = |s: &str| s.replace(char::is_control, " ");
     let mut lines = vec![format!(
-        "footprint update preview: {} to change, {} up to date, {} skipped",
+        "{PREVIEW_SUMMARY}{} to change, {} up to date, {} skipped",
         result.changed.len(),
         result.unchanged,
         result.skipped.len()
@@ -85,7 +90,7 @@ fn preview(result: &Update, limit: usize) -> String {
     });
     lines.extend(rows.take(limit));
     if total > limit {
-        lines.push(format!("{} more differences; raise `limit` to list them", total - limit));
+        lines.push(format!("{}{PREVIEW_TRUNCATED}", total - limit));
     }
     lines.extend(notes(result));
     lines.join("\n")

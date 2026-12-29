@@ -1714,15 +1714,18 @@ fn is_text(g: &Graphic) -> bool {
 }
 
 /// For each item of `new`, the index of the item of `old` it replaces: matched by uuid, or in
-/// order among the items with no uuid.
+/// order among the items with no uuid. Items that share a uuid (stacked pads) pair in order too.
 fn match_by_uuid<'a, T>(old: &'a [T], new: &'a [T], uuid: impl Fn(&T) -> &str) -> Vec<Option<usize>> {
     let mut bare = (0..old.len()).filter(|&i| uuid(&old[i]).is_empty());
+    let mut used = vec![false; old.len()];
     new.iter()
         .map(|n| {
             if uuid(n).is_empty() {
                 bare.next()
             } else {
-                old.iter().position(|o| uuid(o) == uuid(n))
+                let i = (0..old.len()).find(|&i| !used[i] && uuid(&old[i]) == uuid(n))?;
+                used[i] = true;
+                Some(i)
             }
         })
         .collect()

@@ -2,10 +2,11 @@
 //! REQ_LIB_107, UIG-090, UIG-092, UIG-095). The preview and the update are both the
 //! `footprint.update` command, so the list shows what the confirming button does.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use egui::{Align, Layout, Vec2};
+use ticad_edit::commands::lib_update::{PREVIEW_SUMMARY, PREVIEW_TRUNCATED};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::Reply;
 use ticad_lib::update::Keep;
@@ -72,6 +73,8 @@ pub struct UpdateFootprintsDialog {
     shown: Shown,
     pending: Option<Receiver<Reply>>,
     rows: Vec<[String; 6]>,
+    /// The footprints the update changes, also those whose differences the rows left out.
+    to_change: usize,
     /// Skipped footprints, lost pads and errors, as the command words them.
     notes: Vec<String>,
     model: TableModel,
@@ -97,6 +100,7 @@ impl UpdateFootprintsDialog {
             shown: (None, Vec::new()),
             pending: None,
             rows: Vec::new(),
+            to_change: 0,
             notes: Vec::new(),
             model: TableModel::default(),
             table_state: ItemTableState::new(egui::Id::unique("update_footprints_table")),
@@ -139,26 +143,36 @@ impl UpdateFootprintsDialog {
         flags.iter().fold(params, |p, (name, on)| p.with(name, Value::Bool(*on)))
     }
 
-    /// Take the rows and notes from a preview reply.
-    fn take_reply(&mut self, reply: &Reply) {
+    fn clear_preview(&mut self) {
         self.rows.clear();
+        self.to_change = 0;
         self.notes.clear();
+    }
+
+    /// Take the count, rows and notes from a preview reply.
+    fn take_reply(&mut self, reply: &Reply) {
+        self.clear_preview();
         if reply.is_error {
             self.notes.push(reply.text.clone());
         } else {
             // The first line counts and the second names the columns.
-            for line in reply.text.lines().skip(1).filter(|l| !l.starts_with("reference\tlibrary item\t")) {
+            let mut lines = reply.text.lines();
+            self.to_change = lines
+                .next()
+                .and_then(|l| l.strip_prefix(PREVIEW_SUMMARY)?.split_once(" to change")?.0.parse().ok())
+                .unwrap_or(0);
+            for line in lines.filter(|l| !l.starts_with("reference\tlibrary item\t")) {
                 match <[&str; 6]>::try_from(line.split('\t').collect::<Vec<_>>()) {
                     Ok(cells) => self.rows.push(cells.map(str::to_owned)),
-                    Err(_) => self.notes.push(line.to_owned()),
+                    // The command's advice to raise `limit` is nothing the dialog can do.
+                    Err(_) => self.notes.push(match line.strip_suffix(PREVIEW_TRUNCATED).and_then(|n| n.parse::<i64>().ok()) {
+                        Some(count) => tr!("dialog-fpupdate-truncated", count = count),
+                        None => line.to_owned(),
+                    }),
                 }
             }
         }
         self.rebuild_model();
-    }
-
-    fn footprint_count(&self) -> usize {
-        self.rows.iter().map(|r| (&r[0], &r[1])).collect::<BTreeSet<_>>().len()
     }
 
     fn rebuild_model(&mut self) {
@@ -208,8 +222,7 @@ impl UpdateFootprintsDialog {
                 self.pending = Some(state.handle.invoke("footprint.update", params));
             } else {
                 self.pending = None;
-                self.rows.clear();
-                self.notes.clear();
+                self.clear_preview();
                 self.rebuild_model();
             }
         }
@@ -323,7 +336,7 @@ impl UpdateFootprintsDialog {
                         ui.spinner();
                         ui.label(tr!("dialog-fpupdate-computing", context: "Footprint update preview computing status"));
                     } else {
-                        ui.label(tr!("dialog-fpupdate-count", count = self.footprint_count() as i64));
+                        ui.label(tr!("dialog-fpupdate-count", count = self.to_change as i64));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let action = tr!("dialog-fpupdate-action", context: "Update Footprints confirming button");
@@ -382,10 +395,28 @@ mod tests {
             skipped R2: locked";
         dialog.take_reply(&Reply::text(text));
         assert_eq!(dialog.rows.len(), 2);
-        assert_eq!(dialog.footprint_count(), 1);
+        assert_eq!(dialog.to_change, 1);
         assert_eq!(dialog.notes, ["skipped R2: locked"]);
         dialog.take_reply(&Reply::error("no board open"));
         assert!(dialog.rows.is_empty());
+        assert_eq!(dialog.to_change, 0);
         assert_eq!(dialog.notes, ["no board open"]);
+    }
+
+    #[test]
+    fn truncated_preview_counts_every_footprint_to_change() {
+        let mut dialog = UpdateFootprintsDialog::new();
+        // Two REF** holes share a reference and library item; the other footprints are past the limit.
+        let text = format!(
+            "{PREVIEW_SUMMARY}1497 to change, 3 up to date, 0 skipped\n\
+            reference\tlibrary item\titem\tproperty\tnow\tafter\n\
+            REF**\tLib:Hole\tpad 1\tsize\t1 x 1 mm\t2 x 1 mm\n\
+            REF**\tLib:Hole\tpad 1\tsize\t1 x 1 mm\t2 x 1 mm\n\
+            60000{PREVIEW_TRUNCATED}"
+        );
+        dialog.take_reply(&Reply::text(text));
+        assert_eq!((dialog.to_change, dialog.rows.len()), (1497, 2));
+        assert_eq!(dialog.notes.len(), 1, "{:?}", dialog.notes);
+        assert!(dialog.notes[0].contains("60000") && !dialog.notes[0].contains("limit"), "{:?}", dialog.notes);
     }
 }

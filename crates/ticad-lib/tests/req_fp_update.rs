@@ -67,6 +67,17 @@ const CUSTOM: &str = r#"(footprint "Custom"
 )
 "#;
 
+/// Two pads "1" that share a uuid, as KiCad writes stacked pads of one number.
+const STACK: &str = r#"(footprint "Stack"
+  (version 20241229) (generator "pcbnew")
+  (layer "F.Cu")
+  (attr smd)
+  (pad "1" smd rect (at -1 0) (size 1.1 1) (layers "F.Cu" "F.Mask") (uuid "33333333-0000-0000-0000-000000000001"))
+  (pad "1" smd rect (at -1 2) (size 1.3 1) (layers "F.Cu" "F.Mask") (uuid "33333333-0000-0000-0000-000000000001"))
+  (pad "2" smd rect (at 1 0) (size 1.1 1) (layers "F.Cu" "F.Mask") (uuid "33333333-0000-0000-0000-000000000002"))
+)
+"#;
+
 /// A footprint as placed from the old library version, with the user's own changes: moved and
 /// restyled texts, an own field and text, fabrication attributes and local clearances.
 struct Placed {
@@ -174,8 +185,13 @@ impl Bench {
             std::fs::write(dir.0.join(format!("TestLib.pretty/{name}.kicad_mod")), library_source(name)).unwrap();
         }
         std::fs::write(dir.0.join("TestLib.pretty/Custom.kicad_mod"), CUSTOM).unwrap();
+        std::fs::write(dir.0.join("TestLib.pretty/Stack.kicad_mod"), STACK).unwrap();
+        Bench::open(dir, &board_source(footprints))
+    }
+
+    fn open(dir: TempDir, board_text: &str) -> Bench {
         let board = dir.0.join("board.kicad_pcb");
-        std::fs::write(&board, board_source(footprints)).unwrap();
+        std::fs::write(&board, board_text).unwrap();
         let session = Session::open(&board).unwrap();
         Bench { dir, session }
     }
@@ -445,4 +461,49 @@ fn update_preview_equals_applied_changes() {
         assert!(again.changed.is_empty(), "an updated footprint has nothing left to change: {:#?}", again.changed);
         assert_eq!(again.unchanged, 2);
     }
+}
+
+#[test]
+fn update_stacked_pads_sharing_a_uuid_apply_save_and_undo() {
+    let mut bench = Bench::new(&[Placed { lib: "TestLib:Stack", ..part(1, "J1", (50.0, 60.0)) }]);
+    // The placed footprint's pad 2 becomes a second pad "1", with the first one's uuid and net.
+    let path = bench.dir.0.join("board.kicad_pcb");
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace(r#"(pad "2" smd rect (at 0.8 0 0)"#, r#"(pad "1" smd rect (at -0.8 2 0)"#)
+        .replace(r#"(net 2 "B") (uuid "00000000-0000-0000-0009-"#, r#"(net 1 "A") (uuid "00000000-0000-0000-0008-"#)
+        .replace(r#"(pad "3" smd rect (at 0 1.5 0)"#, r#"(pad "2" smd rect (at 0.8 0 0)"#);
+    bench = Bench::open(bench.dir, &text);
+    let original = bench.session.to_kicad_string();
+    let shared = "00000000-0000-0000-0008-000000000001";
+    let ones = |f: &Footprint| -> Vec<(String, Nm, Nm)> {
+        f.pads.iter().filter(|p| p.number == "1").map(|p| (p.uuid.clone(), p.size.0, p.pos.y)).collect()
+    };
+    assert_eq!(ones(&bench.footprint("J1")), [(shared.to_owned(), mm(0.9), mm(60.0)), (shared.to_owned(), mm(0.9), mm(62.0))]);
+
+    let result = bench.apply(&Scope::All, &options(RESET_ALL, true));
+    assert_eq!(changed_references(&result), set(&["J1"]), "{result:#?}");
+    let updated = [(shared.to_owned(), mm(1.1), mm(60.0)), (shared.to_owned(), mm(1.3), mm(62.0))];
+    let check = |session: &Session, f: &Footprint| {
+        assert_eq!(f.pads.len(), 3);
+        assert_eq!(ones(f), updated);
+        assert!(f.pads.iter().filter(|p| p.number == "1").all(|p| session.board.net_name(p.net) == "A"));
+        assert_eq!(net_of(session, f, "2"), "C");
+    };
+    check(&bench.session, &bench.footprint("J1"));
+    let (saved, _) = bench.reloaded("J1");
+    check(&bench.session, &saved);
+
+    // Moved after the update, a save still writes both pads of the shared uuid.
+    let to = ticad_model::Point::new(mm(140.0), mm(90.0));
+    bench.session.apply(vec![Op::PlaceFootprint { reference: "J1".into(), pos: to, angle: 0.0 }]).unwrap();
+    let (saved, _) = bench.reloaded("J1");
+    assert_eq!(ones(&saved), ones(&bench.footprint("J1")));
+    assert_eq!(saved.pads.len(), 3);
+
+    assert!(bench.session.undo());
+    assert!(bench.session.undo(), "one commit");
+    assert_eq!(bench.session.to_kicad_string(), original, "one undo step restores everything");
+    assert!(bench.session.redo());
+    check(&bench.session, &bench.footprint("J1"));
 }

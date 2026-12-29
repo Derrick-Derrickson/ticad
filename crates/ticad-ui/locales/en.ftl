@@ -1636,6 +1636,10 @@ dialog-fpupdate-count = { $count ->
     [one] 1 footprint to update
    *[other] { $count } footprints to update
 }
+dialog-fpupdate-truncated = { $count ->
+    [one] 1 more difference is not listed. The update covers every footprint counted below.
+   *[other] { $count } more differences are not listed. The update covers every footprint counted below.
+}
 dialog-fpupdate-action = Update Footprints
 dialog-fpupdate-close = Close
 

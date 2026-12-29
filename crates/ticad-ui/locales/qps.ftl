@@ -1638,6 +1638,10 @@ dialog-fpupdate-count = { $count ->
     [one] [1 føøŧpřīñŧ ŧø ŭpđåŧē ······]
    *[other] [{ $count } føøŧpřīñŧş ŧø ŭpđåŧē ······]
 }
+dialog-fpupdate-truncated = { $count ->
+    [one] [1 møřē đīffēřēñčē īş ñøŧ ŀīşŧēđ. Ŧħē ŭpđåŧē čøvēřş ēvēřŷ føøŧpřīñŧ čøŭñŧēđ ƀēŀøŵ. ··························]
+   *[other] [{ $count } møřē đīffēřēñčēş åřē ñøŧ ŀīşŧēđ. Ŧħē ŭpđåŧē čøvēřş ēvēřŷ føøŧpřīñŧ čøŭñŧēđ ƀēŀøŵ. ··························]
+}
 dialog-fpupdate-action = [Ŭpđåŧē Føøŧpřīñŧş ·····]
 dialog-fpupdate-close = [Čŀøşē ··]
 

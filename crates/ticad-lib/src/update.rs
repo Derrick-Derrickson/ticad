@@ -246,7 +246,13 @@ fn library_poses(lib: &Footprint, f: &Footprint, pairs: &LayerPairs) -> LibTextD
 fn keep_instance(new: &mut Footprint, old: &Footprint, board: &Board, options: &Options) -> Vec<LostPad> {
     // The net ids of the board as it is, not those the node was read with.
     for p in &mut new.pads {
-        let from = old.pads.iter().find(|o| !p.uuid.is_empty() && o.uuid == p.uuid).or_else(|| old.pads.iter().find(|o| o.number == p.number));
+        // Stacked pads can share a uuid, so the nearest of its holders is the one.
+        let apart = |o: &ticad_model::Pad| {
+            let d = o.pos - p.pos;
+            i128::from(d.x) * i128::from(d.x) + i128::from(d.y) * i128::from(d.y)
+        };
+        let same = old.pads.iter().filter(|o| !p.uuid.is_empty() && o.uuid == p.uuid).min_by_key(|o| apart(o));
+        let from = same.or_else(|| old.pads.iter().find(|o| o.number == p.number));
         p.net = from.map_or(NetId::NONE, |o| o.net);
     }
     new.locked = old.locked;

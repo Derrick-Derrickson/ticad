@@ -649,13 +649,16 @@ fn pred<T>(v: &[T], i: usize, uuid_of: impl Fn(&T) -> &str) -> (Option<String>, 
 }
 
 /// Pad and graphic uuids inside `f` must be unique on the board (except the footprint `f` replaces).
+/// Within `f`, pads of one number may share a uuid: KiCad writes stacked pads that way, and the
+/// reader keeps them (`dedup_uuids`).
 fn check_footprint_children(b: &Board, f: &Footprint) -> Result<(), OpError> {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     let others = || b.footprints.iter().filter(|o| o.uuid != f.uuid);
-    let mut pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
+    let pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
     let mut gfx: HashSet<&str> = b.graphics.iter().chain(others().flat_map(|o| &o.graphics)).map(|g| g.uuid.as_str()).collect();
+    let mut own: HashMap<&str, &str> = HashMap::new();
     for p in &f.pads {
-        if !p.uuid.is_empty() && !pads.insert(&p.uuid) {
+        if !p.uuid.is_empty() && (pads.contains(p.uuid.as_str()) || own.insert(&p.uuid, &p.number).is_some_and(|n| n != p.number)) {
             return Err(dup(ItemKind::Pad, &p.uuid));
         }
     }
