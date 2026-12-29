@@ -370,7 +370,7 @@ impl Section {
 // IEEE MTT-S Digest, 1980. Stated accuracy 0.2 % for er <= 128 and 0.01 <= w/h <= 100.
 
 /// Impedance of a microstrip in air, `u` = w/h.
-fn air_microstrip(u: f64) -> f64 {
+pub(crate) fn air_microstrip(u: f64) -> f64 {
     let f = 6.0 + (2.0 * PI - 6.0) * (-(30.666 / u).powf(0.7528)).exp();
     ETA0 / (2.0 * PI) * (f / u + (1.0 + 4.0 / (u * u)).sqrt()).ln()
 }
