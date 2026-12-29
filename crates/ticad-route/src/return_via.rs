@@ -284,7 +284,9 @@ pub(crate) fn add_return_path(
         Some((p, q)) => match return_via(&probe, b, idx, (at, heading, &lanes), p.net, (p.layer, q.layer)) {
             Ok(via) => {
                 route.returns.push(ReturnPath { step, via: Some(via.uuid.clone()), capacitor: None });
-                route.vias.push(via);
+                // Undo takes vias from the end, so it goes with its own step's: ahead of the
+                // signal vias of any later step (auto-routing adds return paths after those).
+                route.vias.insert(route.vias.len() - route.vias_after_step(step), via);
             }
             Err(why) => route.step_notes.push(format!(
                 "return path: no return via on {} within {} mm of {at}: {why}",

@@ -7,7 +7,8 @@ use ticad_edit::commands::registry;
 use ticad_edit::tl::parse_line;
 use ticad_engine::{Engine, Reply};
 use ticad_geom::CopperIndex;
-use ticad_model::{Board, Item, LayerId, LayerSet, Point, Via};
+use ticad_model::stack::{ViaKind, ViaSpan, NO_REFERENCE};
+use ticad_model::{Board, Item, LayerId, LayerSet, Point, Track, TrackGeom, Via};
 use ticad_route::auto::{autoroute, AutoOptions};
 use ticad_route::{ConflictMode, MultiRoute, Outcome, PairRoute, Route, RouteSettings, Start};
 
@@ -254,6 +255,83 @@ fn return_via_is_undone_with_its_route_step() {
         assert_eq!(route.undo(1), 1);
         assert!(route.pending_marks().next().is_none() && route.pending_footprints().next().is_none());
     }
+}
+
+/// Undo `r`, which made `changes` layer changes of `per_change` signal vias each with a return
+/// via, one step at a time: each change undone takes its own vias and leaves the earlier ones.
+fn assert_undone_change_by_change(b: &Board, r: &mut Route, changes: usize, per_change: usize) {
+    let cloned = |vias: &[Via], net: &str| of_net(b, vias, net).into_iter().cloned().collect::<Vec<Via>>();
+    let (signals, returns) = (cloned(&r.vias, "SIG"), cloned(&r.vias, "GND"));
+    assert_eq!((signals.len(), returns.len()), (changes * per_change, changes), "{:?}", r.take_step_notes());
+    // Each return via is the one of its own change, in the order the changes were made.
+    for (i, ret) in returns.iter().enumerate() {
+        let d = ret.pos.dist(signals[i * per_change].pos);
+        assert!(d <= r.settings.return_via_distance as f64, "change {i}: {d}");
+    }
+    let mut left = changes;
+    while r.pending_len() > 0 {
+        let layer = r.layer;
+        assert_eq!(r.undo(1), 1);
+        if r.layer != layer {
+            left -= 1;
+        }
+        assert_eq!(cloned(&r.vias, "SIG"), signals[..left * per_change], "signal vias after {left} changes");
+        assert_eq!(cloned(&r.vias, "GND"), returns[..left], "return vias after {left} changes");
+    }
+    assert_eq!(left, 0);
+    assert!(r.vias.is_empty() && r.tracks.is_empty());
+}
+
+/// Add a SIG2 track across the whole board at `x` on `layer`.
+fn wall(b: &mut Board, x: f64, layer: LayerId) {
+    let net = b.net("SIG2").unwrap();
+    let geom = TrackGeom::Segment { a: pt(x, 0.0), b: pt(x, 30.0) };
+    b.tracks.push(Track { uuid: format!("wall-{x}"), net, layer, width: 250_000, geom, locked: false });
+}
+
+// req: REQ_RTE_174
+#[test]
+fn return_vias_of_an_auto_route_are_undone_with_their_own_layer_changes() {
+    // Through F.Cu over one wall and B.Cu over another: down, up and down again.
+    let mut b = board("GND", "GND", "undo-auto");
+    wall(&mut b, 12.0, LayerId::F_CU);
+    wall(&mut b, 18.0, LayerId::B_CU);
+    let snap = snapshot(b);
+    let (b, idx) = (&snap.board, snap.index().unwrap());
+    let mut r = route(&snap, settings(None));
+    let target = LayerSet::single(LayerId::B_CU);
+    autoroute(b, idx, &mut r, pt(24.0, 5.0), target, &AutoOptions::default()).unwrap();
+    let mut resumed = Route::resume(r.persist(b), snap.clone()).unwrap();
+    for route in [&mut r, &mut resumed] {
+        assert_undone_change_by_change(b, route, 3, 1);
+    }
+}
+
+// req: REQ_RTE_174
+#[test]
+fn return_vias_of_auto_routed_microvia_chains_are_undone_with_their_own_chain() {
+    // F.Cu to In2.Cu is a stacked microvia pair; F.Cu refers to the plane on In1.Cu, In2.Cu
+    // (told to ignore that one) to a second GND plane on B.Cu.
+    let mut b = board("GND", "", "undo-micro");
+    let mut plane = b.zones.iter().next().unwrap().clone();
+    plane.uuid = "00000000-0000-4000-8000-000000000009".into();
+    plane.layers = LayerSet::single(LayerId::B_CU);
+    b.zones.push(plane);
+    b.layers.iter_mut().find(|l| l.id == LayerId::B_CU).unwrap().kind = "power".into();
+    let uid = |name: &str| b.stack.layer(name).unwrap().uid;
+    let micro = ViaSpan { name: "micro".into(), kind: ViaKind::StackedMicro, from: uid("F.Cu"), to: uid("In2.Cu") };
+    // The return vias between the two planes are through vias.
+    let through = ViaSpan { name: "through".into(), kind: ViaKind::Through, from: uid("F.Cu"), to: uid("B.Cu") };
+    b.stack.add_span(micro).unwrap();
+    b.stack.add_span(through).unwrap();
+    b.stack.reference_override.entry("In2.Cu".into()).or_default().above = Some(NO_REFERENCE.into());
+    wall(&mut b, 14.0, LayerId::F_CU);
+    let snap = snapshot(b);
+    let (b, idx) = (&snap.board, snap.index().unwrap());
+    let mut r = route(&snap, settings(None));
+    let target = LayerSet::single(LayerId::F_CU);
+    autoroute(b, idx, &mut r, pt(20.0, 5.0), target, &AutoOptions::default()).unwrap();
+    assert_undone_change_by_change(b, &mut r, 2, 2);
 }
 
 // req: REQ_RTE_174

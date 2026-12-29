@@ -2278,6 +2278,15 @@ impl Route {
         self.via(&snap.board, idx, layer)
     }
 
+    /// Pending vias of the via steps after step `step`: one each, or as many as its chain or
+    /// structure placed.
+    pub(crate) fn vias_after_step(&self, step: usize) -> usize {
+        (step + 1..self.steps.len())
+            .filter(|&s| self.steps[s].0)
+            .map(|s| self.chain_batches.iter().find(|c| c.0 == s).map_or(1, |c| c.2))
+            .sum()
+    }
+
     pub fn undo(&mut self, n: usize) -> usize {
         self.last_step_violations.clear();
         let mut k = 0;
