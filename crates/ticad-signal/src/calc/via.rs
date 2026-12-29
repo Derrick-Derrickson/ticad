@@ -63,6 +63,13 @@ pub struct ViaProperties {
     pub notes: Vec<String>,
 }
 
+/// The [`INDUCTANCE_SOURCE`] formula for a barrel `length` long with a hole `drill` wide, both
+/// in nanometres. Not positive where the barrel is too short for the formula.
+pub(crate) fn barrel_inductance(length: f64, drill: f64) -> Henries {
+    let (length_in, drill_in) = (length / NM_PER_INCH, drill / NM_PER_INCH);
+    Henries(5.08 * length_in * ((4.0 * length_in / drill_in).ln() + 1.0) * 1e-9)
+}
+
 /// The properties of a via, with the current that heats it by `rise` and the resistance at
 /// `temperature`.
 pub fn properties(
@@ -100,11 +107,11 @@ pub fn properties(
     )?;
     let thermal_resistance =
         ThermalResistance(h * 1e-9 / (COPPER_THERMAL_CONDUCTIVITY * area.0 * 1e-6));
-    let (length_in, drill_in) = (h / NM_PER_INCH, d / NM_PER_INCH);
+    let length_in = h / NM_PER_INCH;
     let capacitance = Farads(
         1.41 * via.er * length_in * via.pad as f64 / (via.anti_pad - via.pad) as f64 * 1e-12,
     );
-    let inductance = Henries(5.08 * length_in * ((4.0 * length_in / drill_in).ln() + 1.0) * 1e-9);
+    let inductance = barrel_inductance(h, d);
     if inductance.0 <= 0.0 {
         return Err(CalcError("the barrel is too short for its diameter for the inductance formula".into()));
     }

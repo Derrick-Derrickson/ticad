@@ -1819,6 +1819,17 @@ analysis-empty-not-run = [Ñø řēşŭłŧş. Řŭñ ŧħē åñåłŷşīş ŧ
 analysis-empty-found-none = [Ŧħē åñåłŷşīş føŭñđ ñøŧħīñğ ŧø řēpøřŧ. ···············]
 analysis-legend-stale = [Şŧåłē: ŧħē ƀøåřđ cħåñğēđ ··········]
 analysis-legend-truncated = [Şħøŵīñğ { $shown } øf { $total } īŧēmş ·······]
+analysis-title-decoupling = [Đēcøŭpłīñğ ···]
+analysis-decoupling-components = [Cømpøñēñŧş ···]
+analysis-decoupling-components-help = [Řēfēřēñcē påŧŧēřñş, cømmå-şēpåřåŧēđ, øf ŧħē påřŧş ŵħøşē pøŵēř pīñş åřē åñåłŷşēđ; ēmpŧŷ føř åłł. ····················]
+analysis-decoupling-prefix = [Cåpåcīŧøř přēfīx ····]
+analysis-decoupling-prefix-help = [Řēfēřēñcē přēfīxēş, cømmå-şēpåřåŧēđ, øf cåpåcīŧøřş: å přēfīx føłłøŵēđ ƀŷ å ñŭmƀēř. ·················]
+analysis-decoupling-class = [Cåpåcīŧøř cłåşş ····]
+analysis-decoupling-class-help = [Cømpøñēñŧ cłåşşēş, cømmå-şēpåřåŧēđ, ŵħøşē påřŧş åřē cåpåcīŧøřş ŧøø. ··············]
+analysis-decoupling-grounds = [Ğřøŭñđ ñēŧş ···]
+analysis-decoupling-grounds-help = [Påŧŧēřñş, cømmå-şēpåřåŧēđ, øf ŧħē ğřøŭñđ ñēŧş; ēmpŧŷ føř ñåmēş ħøłđīñğ ĞÑĐ, şŧåřŧīñğ VŞŞ øř ēqŭåł ŧø 0V. ·····················]
+analysis-decoupling-distance = [Måx đīşŧåñcē ···]
+analysis-decoupling-distance-help = [Å pøŵēř pīñ ŵīŧħ ñø cåpåcīŧøř ŵīŧħīñ ŧħīş đīşŧåñcē īş łīşŧēđ åş łåcķīñğ øñē. ················]
 
 # Padstack Editor panel (T3.149)
 panel-padstack-editor-title = [Þåđşŧåċķ Ēđīŧøř ····]
