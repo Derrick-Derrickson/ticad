@@ -2623,7 +2623,7 @@ impl Engine {
         let seq = ticad_core::uuid_sequence();
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let f = install_carrying_uuids(&jobs, || route_job_uuids(seq, rev, || ticad_route::finish::finish(&b, &o)));
-        self.finish_apply(f, t.elapsed())
+        Ok(self.finish_apply(f, t.elapsed())?.text)
     }
 
     /// `route.finish` as a command reply. The routing is a job on a branch (`route_job`), and its
@@ -2642,7 +2642,7 @@ impl Engine {
             return Reply::error(format!("{command}: {why}"));
         }
         let o = ticad_route::finish::FinishOptions { scope, rip_outside, ..finish_options(secs, rip, self.auto_layers.clone()) };
-        self.finish_job(command, o, hold, move |e, f, took| e.scope_apply(command, f, took))
+        self.finish_job(command, o, hold, move |e, f, took| e.scope_apply(command, f, took).map(Reply::text))
     }
 
     /// `route.bundle_route` as a command reply: the members of the bundle are routed through its
@@ -2690,8 +2690,9 @@ impl Engine {
         )
     }
 
-    /// Apply the connections `finish` routed, as one undoable change, and report them.
-    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+    /// Apply the connections `finish` routed, as one undoable change, and report them. The reply's
+    /// text is the frozen v0.2.0 report; the progress of the run goes with it as notes.
+    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<Reply> {
         self.apply_finished(&f)?;
         let mut o = format!(
             "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
@@ -2708,11 +2709,12 @@ impl Engine {
         if f.cancelled {
             o.push_str("Stopped on request: what was routed is kept.\n");
         }
-        for (done, total, unrouted) in &f.progress {
-            let _ = writeln!(o, "  progress: {done}/{total} connections, {unrouted} unrouted");
-        }
         push_finish_log(&mut o, &f.log);
-        Ok(o)
+        let mut reply = Reply::text(o);
+        for (done, total, unrouted) in &f.progress {
+            add_note(&mut reply, format!("  progress: {done}/{total} connections, {unrouted} unrouted"));
+        }
+        Ok(reply)
     }
 
     /// Apply a scoped run and report the routed, failed and ripped counts.

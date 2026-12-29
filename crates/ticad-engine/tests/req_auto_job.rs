@@ -175,8 +175,11 @@ fn req_rte_156_fin_and_route_finish_replies_carry_progress() {
     let (_copy, mut e) = few_missing("fin");
     let r = ticad_dsl::exec_line(&mut e, "fin 600").expect("a command").reply;
     assert!(!r.is_error, "{}", r.text);
-    assert!(r.text.contains("  progress: 0/4 connections, 4 unrouted\n"), "{}", r.text);
-    assert!(r.text.contains("  progress: 4/4 connections, 0 unrouted\n"), "{}", r.text);
+    // The report's text stays as v0.2.0 printed it; the progress lines follow it.
+    assert!(r.text.starts_with("FINISH in ") && !r.text.contains("progress:"), "{}", r.text);
+    let lines = r.warning.expect("progress lines");
+    assert!(lines.starts_with("  progress: 0/4 connections, 4 unrouted\n"), "{lines}");
+    assert!(lines.ends_with("  progress: 4/4 connections, 0 unrouted"), "{lines}");
 
     let (_copy, e) = few_missing("mcp");
     let server = ticad_mcp::TicadServer::shared(Arc::new(EngineHandle::spawn(e)));

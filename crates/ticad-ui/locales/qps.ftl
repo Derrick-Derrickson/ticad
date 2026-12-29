@@ -67,10 +67,10 @@ notif-action-refill = [Řēfīŀŀ ··]
 status-job-autoroute = [Åŭŧø-řøŭŧīñğ ····]
 
 # Message bar above the canvas while auto-routing runs
-notif-autoroute-running = [Åŭŧø-řøŭŧīñğ: { $done } øf { $total } ċøññēċŧīøñş, { $unrouted } ŭñřøŭŧēđ. Ŧħē ċåñṽåş şħøŵş ŧħē řøŭŧēş; ŧħē ƀøåřđ īş ŭñċħåñğēđ. ·································]
+notif-autoroute-running = [Åŭŧø-řøŭŧīñğ: { $done } øf { $total } ċøññēċŧīøñş, { $unrouted } ŭñřøŭŧēđ. Ŧħē ċåñvåş şħøŵş ŧħē řøŭŧēş; ŧħē ƀøåřđ īş ŭñċħåñğēđ. ·································]
 
 # Message bar above the canvas when a cancelled auto-routing run waits for a decision
-notif-autoroute-stopped = [Åŭŧø-řøŭŧīñğ şŧøppēđ ŵīŧħ { $unrouted } ŭñřøŭŧēđ. Ŧħē ċåñṽåş şħøŵş ŧħē řøŭŧēş; ŧħē ƀøåřđ īş ŭñċħåñğēđ. ·······························]
+notif-autoroute-stopped = [Åŭŧø-řøŭŧīñğ şŧøppēđ ŵīŧħ { $unrouted } ŭñřøŭŧēđ. Ŧħē ċåñvåş şħøŵş ŧħē řøŭŧēş; ŧħē ƀøåřđ īş ŭñċħåñğēđ. ·······························]
 
 # Action button that stops auto-routing and adds its tracks to the board
 notif-action-route-stop-keep = [Şŧøp åñđ ķēēp ·····]

@@ -8,7 +8,7 @@
 //! job's Cancel (or started with `hold=true`) keeps its branch until `route.auto_keep` or
 //! `route.auto_discard` (UIG-023). Both also stop a run that is still going.
 
-use crate::{route_job_uuids, shared_jobs, text_reply, Engine, Reply, R};
+use crate::{route_job_uuids, shared_jobs, Engine, Reply, R};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -119,7 +119,7 @@ impl Engine {
         command: &'static str,
         o: FinishOptions,
         hold: bool,
-        report: impl FnOnce(&mut Engine, Finished, Duration) -> R<String> + Send + 'static,
+        report: impl FnOnce(&mut Engine, Finished, Duration) -> R<Reply> + Send + 'static,
     ) -> Reply {
         if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
@@ -168,7 +168,7 @@ impl Engine {
         run: Arc<RouteRun>,
         hold: bool,
         out: Option<(Finished, Duration)>,
-        report: impl FnOnce(&mut Engine, Finished, Duration) -> R<String>,
+        report: impl FnOnce(&mut Engine, Finished, Duration) -> R<Reply>,
     ) -> Reply {
         let command = run.command;
         let current = self.route_run().is_some_and(|r| Arc::ptr_eq(&r, &run));
@@ -190,7 +190,7 @@ impl Engine {
             return Reply::error(format!("the board changed while {command} ran, so nothing was changed: run {command} again"));
         }
         if landing {
-            return text_reply(report(self, f, took));
+            return report(self, f, took).unwrap_or_else(|e| Reply::error(e.0));
         }
         if !holding {
             return Reply::text(format!("{command}: nothing was routed; the board is unchanged"));
