@@ -323,9 +323,9 @@ message,,crates/ticad-drc/src/checks/holes.rs,397,hole clearance,,ok
 message,,crates/ticad-drc/src/checks/library.rs,132,footprint {} ({}) differs from library: {},,ok
 message,,crates/ticad-drc/src/checks/library.rs,157,footprint {} library source '{}' not found,,ok
 message,,crates/ticad-drc/src/checks/library.rs,161,footprint {} library source '{}' could not be parsed: {},,ok
-message,,crates/ticad-drc/src/checks/mask.rs,349,minimum solder mask web,,fixed
-message,,crates/ticad-drc/src/checks/mask.rs,413,solder mask bridge,,fixed
-message,,crates/ticad-drc/src/checks/mask.rs,470,solder mask bridge,,fixed
+message,,crates/ticad-drc/src/checks/mask.rs,349,Minimum solder mask web,,not user text
+message,,crates/ticad-drc/src/checks/mask.rs,413,Solder mask bridge,,not user text
+message,,crates/ticad-drc/src/checks/mask.rs,470,Solder mask bridge,,not user text
 message,,crates/ticad-drc/src/checks/outline.rs,70,text or dimension on Edge.Cuts layer,,ok
 message,,crates/ticad-drc/src/checks/outline.rs,169,unclosed board outline,,ok
 message,,crates/ticad-drc/src/checks/outline.rs,170,self-intersecting board outline,,ok
@@ -367,7 +367,7 @@ message,,crates/ticad-drc/src/checks/track_geometry.rs,233,maximum track angle,,
 message,,crates/ticad-drc/src/checks/track_geometry.rs,233,minimum track angle,,ok
 message,,crates/ticad-drc/src/checks/track_geometry.rs,286,minimum track segment length,,ok
 message,,crates/ticad-drc/src/checks/track_geometry.rs,288,maximum track segment length,,ok
-message,,crates/ticad-drc/src/checks/track_geometry.rs,396,track not centred on via,,fixed
+message,,crates/ticad-drc/src/checks/track_geometry.rs,396,track not centered on via,,not user text
 message,,crates/ticad-drc/src/checks/validity.rs,67,pad has empty layer set,,ok
 message,,crates/ticad-drc/src/checks/validity.rs,73,through-hole pad without a hole,,ok
 message,,crates/ticad-drc/src/checks/validity.rs,76,through-hole pad without a hole,,ok
@@ -457,10 +457,16 @@ message,,crates/ticad-drc/src/report.rs,801,Min annular ring,,ok
 message,,crates/ticad-drc/src/report.rs,802,Min silk clearance,,ok
 message,,crates/ticad-drc/src/report.rs,803,Min connection,,ok
 message,,crates/ticad-drc/src/report.rs,804,Min sliver,,ok
-message,,crates/ticad-drc/src/violation.rs,241,{} of {} on {},,ok
-message,,crates/ticad-drc/src/violation.rs,245,{} barcode on {},,ok
-message,,crates/ticad-drc/src/violation.rs,250,{} barcode of {} on {},,ok
-message,,crates/ticad-drc/src/violation.rs,254,footprint {} on {},,ok
+message,,crates/ticad-drc/src/violation.rs,166,track not centered on via,,not user text
+message,,crates/ticad-drc/src/violation.rs,166,track not centred on via,,fixed
+message,,crates/ticad-drc/src/violation.rs,167,Minimum solder mask web,,not user text
+message,,crates/ticad-drc/src/violation.rs,167,minimum solder mask web,,fixed
+message,,crates/ticad-drc/src/violation.rs,168,Solder mask bridge,,not user text
+message,,crates/ticad-drc/src/violation.rs,168,solder mask bridge,,fixed
+message,,crates/ticad-drc/src/violation.rs,253,{} of {} on {},,ok
+message,,crates/ticad-drc/src/violation.rs,257,{} barcode on {},,ok
+message,,crates/ticad-drc/src/violation.rs,262,{} barcode of {} on {},,ok
+message,,crates/ticad-drc/src/violation.rs,266,footprint {} on {},,ok
 error,,crates/ticad-drc/src/waiver_state.rs,149,violation identifier must not be empty,,ok
 error,,crates/ticad-drc/src/waiver_state.rs,161,no waiver matching '{target}'; check.waivers lists them,,fixed
 error,,crates/ticad-drc/src/waiver_state.rs,166,no waiver matching '{target}'; check.waivers lists them,,fixed

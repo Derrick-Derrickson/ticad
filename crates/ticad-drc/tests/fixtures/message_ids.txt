@@ -1,5 +1,6 @@
 # Message identifiers of the engine crates before the T5.081 text review.
-# 'check <DRC check ID>', 'kind <violation type>' or 'error <file> <Enum::Variant>'.
+# 'check <DRC check ID>', 'kind <violation type>', 'error <file> <Enum::Variant>' or
+# 'rule <built-in rule name of Violation::rule>' (the rest of the line is the name).
 # Each must still exist: agents, waivers and project files refer to them.
 check annular_width
 check aspect_ratio
@@ -190,3 +191,99 @@ error crates/ticad-signal/src/profile.rs ProfileError::Impedance
 error crates/ticad-signal/src/profile.rs ProfileError::NoProfile
 error crates/ticad-signal/src/profile.rs ProfileError::NotConfigured
 error crates/ticad-signal/src/profile.rs ProfileError::Reference
+rule unconnected items
+rule track has unconnected end
+rule via is not connected or connected on only one layer
+rule unconnected pin
+rule clearance
+rule hole clearance
+rule tracks crossing
+rule shorting items
+rule copper to edge clearance
+rule silkscreen to edge clearance
+rule holes co-located
+rule hole to hole clearance
+rule overlapping pads of different nets
+rule footprint type mismatch
+rule footprint type mismatch (expected 'Through hole'; actual 'SMD')
+rule footprint type mismatch (expected 'SMD'; actual 'Through hole')
+rule footprint has no courtyard
+rule footprint courtyard is not a simple closed outline
+rule footprint shorts pads with different numbers
+rule drill is larger than its pad
+rule through-hole pad has no hole
+rule footprint SMD pad has no mask opening
+rule footprint SMD pad has no paste
+rule SMD pad on an inner layer
+rule silkscreen over a pad or mask opening
+rule invalid net-tie pad group
+rule footprint attribute does not match its pads
+rule minimum track width
+rule maximum track width
+rule maximum neck length
+rule minimum via diameter
+rule maximum via diameter
+rule via style diameter
+rule via style drill
+rule via layer not in copper stack
+rule via requires two distinct copper layers
+rule via span not permitted
+rule maximum microvia stack height
+rule microvia stacked on buried via
+rule microvia minimum stagger
+rule minimum annular width
+rule maximum annular width
+rule minimum hole size
+rule maximum hole size
+rule maximum aspect ratio
+rule minimum track angle
+rule maximum track angle
+rule minimum track segment length
+rule maximum track segment length
+rule track not centered on via
+rule minimum connection width
+rule copper sliver
+rule via in bend area
+rule component in bend area
+rule coverlay_to_pad
+rule stiffener_to_bend
+rule bend_track_angle
+rule smd_entry_angle
+rule smd_to_corner
+rule fanout_length
+rule Minimum solder mask web
+rule Solder mask bridge
+rule SMD pad has no solder mask opening
+rule SMD pad has no solder paste opening
+rule through-hole pad has solder paste opening without paste mark
+rule silkscreen over copper
+rule silkscreen clearance
+rule minimum text height
+rule maximum text height
+rule minimum text thickness
+rule maximum text thickness
+rule mirrored text on front layer
+rule non-mirrored text on back layer
+rule isolated copper
+rule starved thermal
+rule overlapping zone outlines
+rule text or dimension on Edge.Cuts layer
+rule missing board outline
+rule unclosed board outline
+rule self-intersecting board outline
+rule overlapping segments in board outline
+rule component outside the board outline
+rule component overlaps a board cut-out
+rule no netlist imported
+rule pad has empty layer set
+rule through-hole pad without a hole
+rule plated hole without copper
+rule SMD pad has a drill hole
+rule SMD pad has copper on both sides
+rule SMD pad has no outer copper layer
+rule SMD pad has inner copper layer
+rule SMD pad has copper and mask/paste on opposite sides
+rule edge connector pad has no copper layer
+rule edge connector pad has no outer copper layer
+rule edge connector pad has mismatched mask layer
+rule aperture pad has a drill hole

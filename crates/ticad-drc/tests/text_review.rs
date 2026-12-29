@@ -114,13 +114,26 @@ fn shown(kind: &str, v: i64) -> String {
     }
 }
 
+/// Violation types that lack a required or an actual value. Add a type only if it has nothing to
+/// measure, or with a row in findings.csv.
+const WITHOUT_BOTH_VALUES: &[&str] = &[
+    "track_dangling",    // a free end: no limit and nothing measured
+    "via_dangling",      // likewise
+    "unconnected_items", // the length of the missing connection only: no limit
+    "copper_sliver",     // no measured width: ENG-08
+    "connection_width",  // no measured width: ENG-08
+];
+
 #[test]
 fn violation_texts_include_required_and_actual() {
     let b = violating_board();
     let violations = ticad_drc::run(&b, &CopperIndex::build(&b), &DrcOptions::default());
     let mut kinds = BTreeSet::new();
     for v in &violations {
-        let (Some(required), Some(actual)) = (v.required, v.actual) else { continue };
+        let (Some(required), Some(actual)) = (v.required, v.actual) else {
+            assert!(WITHOUT_BOTH_VALUES.contains(&v.kind), "{} gives no required or actual value: {}", v.kind, v.describe());
+            continue;
+        };
         kinds.insert(v.kind);
         let (req, act) = (shown(v.kind, required), shown(v.kind, actual));
         let text = v.describe();
@@ -152,6 +165,22 @@ fn violation_values_that_are_not_lengths_have_their_own_unit() {
     assert!(text("starved_thermal", 2, 1).contains("required 2 spokes, actual 1 spokes"));
 }
 
+/// The four rule names that the review reworded keep their identifier; only the shown text differs.
+#[test]
+fn reworded_rule_names_change_only_the_shown_text() {
+    let b = violating_board();
+    for (kind, rule, shown) in [
+        ("track_not_centered_on_via", "track not centered on via", "track not centred on via"),
+        ("mask_web", "Minimum solder mask web", "minimum solder mask web"),
+        ("solder_mask_bridge", "Solder mask bridge", "solder mask bridge"),
+    ] {
+        let v = Violation::new(&b, kind, rule, Vec::new(), Point::ZERO, None, None, None);
+        assert_eq!(v.rule, rule);
+        assert!(v.describe().contains(shown), "{}", v.describe());
+        assert_eq!(ReportViolation::from_violation(&b, &v).rule, rule);
+    }
+}
+
 /// Every identifier of the pre-review list still exists: agents, waivers and reports use them.
 #[test]
 fn message_ids_unchanged() {
@@ -169,10 +198,28 @@ fn message_ids_unchanged() {
         all
     };
     let drc = sources("crates/ticad-drc/src");
+    // Where rule names are made: no test modules, and not violation.rs, which maps names to the
+    // shown text and so would still hold a name that no check uses.
+    let mut rule_sources = String::new();
+    let mut stack = vec![root().join("crates/ticad-drc/src")];
+    while let Some(path) = stack.pop() {
+        if path.is_dir() {
+            stack.extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if path.extension().is_some_and(|x| x == "rs") && !path.ends_with("violation.rs") {
+            let src = std::fs::read_to_string(&path).unwrap();
+            rule_sources.push_str(src.split("#[cfg(test)]").next().unwrap_or_default());
+        }
+    }
 
     let mut counted = 0;
     let list = read("crates/ticad-drc/tests/fixtures/message_ids.txt");
     for line in list.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        // A built-in rule name: check settings, waivers, reports and scripts compare it exactly.
+        if let Some(rule) = line.strip_prefix("rule ") {
+            assert!(rule_sources.contains(&format!("\"{rule}\"")), "built-in rule name {rule:?} is gone");
+            counted += 1;
+            continue;
+        }
         let words: Vec<&str> = line.split(' ').collect();
         match words.as_slice() {
             ["check", id] => assert!(checks.contains(id), "check {id} is gone"),

@@ -393,7 +393,7 @@ pub(crate) fn track_not_centered_on_via_in(b: &Board, ctx: &dyn TaskCtx) -> Resu
                             Violation::new(
                                 b,
                                 "track_not_centered_on_via",
-                                "track not centred on via",
+                                "track not centered on via",
                                 vec![ItemRef::Track(ti as u32), ItemRef::Via(vi as u32)],
                                 p,
                                 Some(t.layer),

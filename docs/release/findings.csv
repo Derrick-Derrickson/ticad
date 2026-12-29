@@ -11,3 +11,4 @@ ENG-09,UIG-126,-,Microvia stack height and SMD entry angle violations show count
 ENG-10,UIG-126,-,Canvas marker labels (ticad-edit overlays/markers.rs) show angle and aspect ratio values as lengths.,Call ticad_drc::violation::fmt_non_length in format_measured_value.,open
 ENG-11,UIG-114,-,"GPU pass errors use shader terms (capsules, tile entries, boxes, 31 bits).",Say that the board or window is too large for the GPU pass and that gpu.compute=off runs it on the CPU.,open
 ENG-12,UIG-114,-,"Pattern errors such as ""unbalanced )"" do not quote the pattern.",Prefix the pattern in the callers of Regex::new.,open
+ENG-13,UIG-113,-,"Violation lists, filters and report tables show the rule identifier, so three built-in names keep their first spelling there (track not centered on via, Minimum solder mask web, Solder mask bridge).","Show a label for built-in rule names where ticad-edit and the reports display them; keep Violation.rule unchanged.",open

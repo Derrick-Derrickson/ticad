@@ -129,7 +129,7 @@ impl Violation {
 
     /// Formats a single-line human-readable description with values and units (UIG-124, UIG-126).
     pub fn describe(&self) -> String {
-        let rule_label = if self.rule.is_empty() { self.kind } else { self.rule.as_str() };
+        let rule_label = if self.rule.is_empty() { self.kind } else { rule_label(&self.rule) };
         let values = self.format_values();
         let layer_part = match self.layer {
             Some(l) => format!(" on {l}"),
@@ -155,6 +155,18 @@ impl Violation {
             (None, Some(act)) => format!("actual {}", text(act)),
             (None, None) => String::new(),
         }
+    }
+}
+
+/// The text to show for the rule name `rule`. [`Violation::rule`] is an identifier that the check
+/// settings, stored waivers, reports and scripts compare, so a built-in name keeps its first
+/// spelling there and only the shown text differs.
+fn rule_label(rule: &str) -> &str {
+    match rule {
+        "track not centered on via" => "track not centred on via",
+        "Minimum solder mask web" => "minimum solder mask web",
+        "Solder mask bridge" => "solder mask bridge",
+        _ => rule,
     }
 }
 
