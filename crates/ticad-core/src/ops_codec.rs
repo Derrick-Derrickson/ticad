@@ -913,7 +913,8 @@ impl Codec for BoardPart {
                 enc.u8(21);
                 m.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
-            BoardPart::ModelPaths(m) => { enc.u8(22); m.encode(enc); }
+            BoardPart::FootprintNodes(n) => { enc.u8(22); n.encode(enc); }
+            BoardPart::ModelPaths(m) => { enc.u8(23); m.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -944,7 +945,8 @@ impl Codec for BoardPart {
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
             21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
-            22 => Ok(BoardPart::ModelPaths(BTreeMap::<String, Vec<String>>::decode(dec)?)),
+            22 => Ok(BoardPart::FootprintNodes(BTreeMap::<String, String>::decode(dec)?)),
+            23 => Ok(BoardPart::ModelPaths(BTreeMap::<String, Vec<String>>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3751,6 +3753,7 @@ mod tests {
                 locked: true,
             },
             Op::SetBoardPart(BoardPart::MechanicalOwner(["u1".to_string()].into())),
+            Op::SetBoardPart(BoardPart::FootprintNodes([("u1".to_string(), "(footprint)".to_string())].into())),
             Op::SetBoardPart(BoardPart::ModelPaths([("u1".to_string(), vec!["a.step".to_string()])].into())),
         ];
 

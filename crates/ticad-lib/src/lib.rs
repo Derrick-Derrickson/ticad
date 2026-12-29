@@ -18,6 +18,7 @@ pub mod provider;
 pub mod recent;
 pub mod search;
 pub mod table;
+pub mod update;
 pub mod watch;
 
 pub use ops::Disposal;

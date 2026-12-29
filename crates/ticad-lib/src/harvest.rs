@@ -88,7 +88,7 @@ pub fn normalise(placed: &Footprint) -> Footprint {
     normalise_with(placed, &LayerPairs::default())
 }
 
-fn normalise_with(placed: &Footprint, pairs: &LayerPairs) -> Footprint {
+pub(crate) fn normalise_with(placed: &Footprint, pairs: &LayerPairs) -> Footprint {
     let mut f = placed.clone();
     if f.layer == LayerId::B_CU {
         flip_footprint_in_place(&mut f, FlipAxis::TopBottom, pairs);
@@ -183,26 +183,26 @@ fn normalise_with(placed: &Footprint, pairs: &LayerPairs) -> Footprint {
 
 // ---- the same on the s-expression node ----
 
-fn atom(s: impl Into<String>) -> Sexpr {
+pub(crate) fn atom(s: impl Into<String>) -> Sexpr {
     Sexpr::Atom(s.into())
 }
 
-fn text_arg(node: &Sexpr, i: usize) -> &str {
+pub(crate) fn text_arg(node: &Sexpr, i: usize) -> &str {
     node.arg(i).and_then(|a| a.as_str()).unwrap_or_default()
 }
 
-fn retain(node: &mut Sexpr, keep: impl FnMut(&Sexpr) -> bool) {
+pub(crate) fn retain(node: &mut Sexpr, keep: impl FnMut(&Sexpr) -> bool) {
     if let Some(list) = node.as_list_mut() {
         list.retain(keep);
     }
 }
 
-fn children_mut(node: &mut Sexpr) -> impl Iterator<Item = &mut Sexpr> {
+pub(crate) fn children_mut(node: &mut Sexpr) -> impl Iterator<Item = &mut Sexpr> {
     node.as_list_mut().into_iter().flatten()
 }
 
 /// Move a footprint zone's points from board coordinates into the footprint's frame.
-fn localise(node: &mut Sexpr, pos: Point, angle: f64) {
+pub(crate) fn localise(node: &mut Sexpr, pos: Point, angle: f64) {
     if matches!(node.head(), Some("xy" | "start" | "mid" | "end"))
         && let (Some(x), Some(y)) = (parse_mm(text_arg(node, 0)), parse_mm(text_arg(node, 1)))
         && let Some(list) = node.as_list_mut()
@@ -249,7 +249,7 @@ fn unrotate(node: &mut Sexpr, angle: f64, back: bool) {
 }
 
 /// Exchange the pad's own shape with its back-side padstack entry.
-fn swap_padstack(pad: &mut Sexpr) {
+pub(crate) fn swap_padstack(pad: &mut Sexpr) {
     const PARTS: [&str; 5] = ["size", "roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta"];
     let part = |c: &Sexpr| c.head().is_some_and(|h| PARTS.contains(&h));
     let Some(list) = pad.as_list_mut() else { return };
@@ -297,7 +297,7 @@ fn toggle_mirror(text: &mut Sexpr) {
 
 /// Mirror a node of a back-side footprint to the front: y is negated in its own frame and the
 /// front and back layers trade places. 3D models stay as they are, as in KiCad.
-fn mirror(node: &mut Sexpr, pairs: &LayerPairs) {
+pub(crate) fn mirror(node: &mut Sexpr, pairs: &LayerPairs) {
     let Some(head) = node.head().map(str::to_owned) else { return };
     let partner = |s: &str| LayerId::from_name(s).map(|l| pairs.partner(l));
     match head.as_str() {
@@ -372,7 +372,7 @@ fn mirror(node: &mut Sexpr, pairs: &LayerPairs) {
 }
 
 /// Exchange the front and back switches held in an extension property.
-fn swap_sides(property: &mut Sexpr) {
+pub(crate) fn swap_sides(property: &mut Sexpr) {
     let Some(ext::Value::Map(map)) = ext::Value::decode(text_arg(property, 1)) else { return };
     let other = |k: String| match k.split_once('_') {
         Some((what, "front")) => format!("{what}_back"),
@@ -468,7 +468,7 @@ fn named(node: &Sexpr, name: &str) -> String {
 
 /// A node as comparable text: no uuids, numbers to 100 nm (KiCad's own rounding when it turns a
 /// part is smaller), and the parts of the footprint and of each child in sorted order.
-fn canonical(node: &Sexpr, depth: usize) -> String {
+pub(crate) fn canonical(node: &Sexpr, depth: usize) -> String {
     let list = match node {
         Sexpr::Atom(s) => return s.parse::<f64>().map_or_else(|_| s.clone(), |v| ((v * 1e4).round() as i64).to_string()),
         Sexpr::Str(s) => return format!("{s:?}"),
@@ -545,7 +545,7 @@ struct Variant {
 }
 
 /// The footprint nodes of a board tree by uuid, in file order where uuids repeat.
-fn nodes_by_uuid(tree: &Sexpr) -> HashMap<&str, VecDeque<&Sexpr>> {
+pub(crate) fn nodes_by_uuid(tree: &Sexpr) -> HashMap<&str, VecDeque<&Sexpr>> {
     let mut map: HashMap<&str, VecDeque<&Sexpr>> = HashMap::new();
     for node in tree.args().iter().filter(|c| c.is("footprint") || c.is("module")) {
         map.entry(node.child_str("uuid").unwrap_or("")).or_default().push_back(node);

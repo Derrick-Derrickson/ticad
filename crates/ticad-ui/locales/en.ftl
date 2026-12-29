@@ -1619,6 +1619,43 @@ libraries-meta-attributes = Attributes: { $value }
 libraries-meta-library = Library: { $value }
 libraries-meta-path = Path: { $value }
 
+# Update Footprints from Library dialog (T3.155)
+dialog-fpupdate-title = Update Footprints from Library
+dialog-fpupdate-scope-label = Scope:
+dialog-fpupdate-scope-all = All footprints
+dialog-fpupdate-scope-selection = Selected footprints
+dialog-fpupdate-scope-reference = By reference
+dialog-fpupdate-scope-value = By value
+dialog-fpupdate-scope-library = By library identifier
+dialog-fpupdate-match-label = Match:
+dialog-fpupdate-keep-label = Keep:
+dialog-fpupdate-keep-positions = Text positions
+dialog-fpupdate-keep-content = Text content
+dialog-fpupdate-keep-effects = Text effects and layers
+dialog-fpupdate-keep-fabrication = Fabrication attributes
+dialog-fpupdate-keep-overrides = Clearance and other local overrides
+dialog-fpupdate-keep-models = 3D models
+dialog-fpupdate-remove-label = Remove:
+dialog-fpupdate-remove-missing = Items that the library footprint does not have
+dialog-fpupdate-col-reference = Reference
+dialog-fpupdate-col-library = Library item
+dialog-fpupdate-col-item = Item
+dialog-fpupdate-col-property = Property
+dialog-fpupdate-col-current = Now
+dialog-fpupdate-col-new = After update
+dialog-fpupdate-empty = No footprint differs from its library.
+dialog-fpupdate-computing = Comparing with the library...
+dialog-fpupdate-count = { $count ->
+    [one] 1 footprint to update
+   *[other] { $count } footprints to update
+}
+dialog-fpupdate-truncated = { $count ->
+    [one] 1 more difference is not listed. The update covers every footprint counted below.
+   *[other] { $count } more differences are not listed. The update covers every footprint counted below.
+}
+dialog-fpupdate-action = Update Footprints
+dialog-fpupdate-close = Close
+
 # Clean Up Tracks and Vias dialog (T3.015)
 dialog-cleanup-title = Clean Up Routing
 dialog-cleanup-scope-label = Scope:
