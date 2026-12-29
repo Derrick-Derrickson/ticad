@@ -6,6 +6,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use ticad_engine::command::Params;
+use ticad_ui::panels::overview::{OverviewPanel, PANEL_ID};
 use ticad_ui::testkit::{compare_screenshots, CompareTolerance, UiTestKit};
 
 /// A kit on a copy of pic_programmer with its routes removed.
@@ -69,8 +70,24 @@ fn req_rte_157_message_bar_stops_and_keeps_the_routes() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(tracks(&kit), 0);
-    // The status bar lists the job under its own name.
+    // UIG-110: the status bar lists the job under its own name, with determinate progress and
+    // Cancel.
     wait_for(&mut kit, "Cancel", true);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        kit.step_frame();
+        let job = kit.shell().state.status.jobs.iter().find(|j| j.title == "Auto-routing").cloned();
+        if let Some((done, total)) = job.and_then(|j| j.progress).filter(|&(_, total)| total > 0) {
+            assert!(done <= total, "{done}/{total}");
+            let bar = kit.widget_tree().into_iter().find(|n| n.role == egui::accesskit::Role::ProgressIndicator);
+            let text = bar.and_then(|n| n.name).unwrap_or_default();
+            if text.split_once('/').is_some_and(|(d, t)| d.parse::<usize>().is_ok() && t == total.to_string()) {
+                break;
+            }
+        }
+        assert!(Instant::now() < deadline, "no determinate progress: {:?}", kit.shell().state.status.jobs);
+        std::thread::sleep(Duration::from_millis(20));
+    }
     kit.click_by_name("Stop and keep").expect("the bar's button");
     wait_for(&mut kit, "Stop and keep", false);
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -115,4 +132,51 @@ fn canvas_draws_the_branch_until_it_is_discarded() {
     assert_eq!(tracks(&kit), 0);
     let back = compare_screenshots(&kit.screenshot_region(area), &board_only, &strict);
     assert!(back.differing_pixels < branch.differing_pixels / 10, "{} pixels still differ", back.differing_pixels);
+}
+
+/// Whether the window goes idle: no frame is asked for during half a second, within 30 s.
+fn goes_idle(kit: &mut UiTestKit) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut quiet = 0;
+    while quiet < 25 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+        quiet = if kit.step_frame() { 0 } else { quiet + 1 };
+    }
+    quiet == 25
+}
+
+/// The overview shares the canvas's scene, whose cache key is not the board's revision once a
+/// run's branch has been drawn: after keeping the routes the thumbnail must still be of the new
+/// revision and the window must go idle (UIG-109).
+#[test]
+fn overview_is_ready_and_the_window_idle_after_keeping_a_shown_branch() {
+    let (_dir, mut kit) = unrouted_kit();
+    kit.settle();
+    let base_rev = kit.shell().state.snapshot.as_ref().expect("board").rev;
+    kit.shell_mut().state.send_command("route.auto", Params::new().text("scope", "all").text("seconds", "600"));
+    wait_for(&mut kit, "Stop and keep", true);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let run = kit.shell().state.handle.route_run().expect("running");
+    while run.view().board.tracks.len() < 3 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(kit.shell().state.handle.jobs().cancel(run.job_key()));
+    wait_for(&mut kit, "Keep routes", true);
+    // The canvas has drawn the branch of this revision.
+    kit.settle();
+    kit.click_by_name("Keep routes").expect("the bar's button");
+    wait_for(&mut kit, "Keep routes", false);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while kit.shell().state.handle.route_run().is_some() || tracks(&kit) == 0 {
+        assert!(Instant::now() < deadline);
+        kit.step_frame();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    kit.settle();
+    assert!(goes_idle(&mut kit), "the window keeps asking for frames");
+    let rev = kit.shell().state.snapshot.as_ref().expect("board").rev;
+    assert!(rev > base_rev);
+    let overview = kit.shell().workspace.panel::<OverviewPanel>(PANEL_ID).expect("overview");
+    assert!(overview.is_ready_for_rev(rev), "no thumbnail of revision {rev}");
 }

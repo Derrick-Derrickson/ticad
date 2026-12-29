@@ -2256,7 +2256,7 @@ impl ShellState {
         scene_pending || self.overlays.is_pending()
     }
 
-    pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
+    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<DrawScene> {
         let snap = self.snapshot.as_ref()?;
         // An auto-routing run shows its branch in place of the board (UIG-023).
         let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
@@ -2264,7 +2264,11 @@ impl ShellState {
             && *rev == snap.rev
             && Arc::ptr_eq(board, shown)
         {
-            return Some((scene.clone(), scene_key(*rev, self.scene_serial)));
+            return Some(DrawScene {
+                scene: scene.clone(),
+                key: scene_key(*rev, self.scene_serial),
+                is_board: Arc::ptr_eq(board, &snap.board),
+            });
         }
 
         if let Some(worker) = &mut self.scene_worker
@@ -2277,7 +2281,11 @@ impl ShellState {
             }
             self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
             if built_rev == snap.rev && Arc::ptr_eq(&built_board, shown) {
-                return Some((uploaded, scene_key(built_rev, self.scene_serial)));
+                return Some(DrawScene {
+                    scene: uploaded,
+                    key: scene_key(built_rev, self.scene_serial),
+                    is_board: Arc::ptr_eq(&built_board, &snap.board),
+                });
             }
         }
 
@@ -2288,7 +2296,7 @@ impl ShellState {
             let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
             worker.request(snap.rev, shown.clone(), self.async_wake.clone(), gpu);
-            return Some((prev, scene_key(prev_rev, self.scene_serial)));
+            return Some(DrawScene { scene: prev, key: scene_key(prev_rev, self.scene_serial), is_board: false });
         }
 
         // The very first frame of a document builds and uploads its scene synchronously; both
@@ -2303,8 +2311,22 @@ impl ShellState {
         let built = Scene::build(shown, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
         self.scene_cache = Some((snap.rev, shown.clone(), uploaded.clone()));
-        Some((uploaded, scene_key(snap.rev, self.scene_serial)))
+        Some(DrawScene {
+            scene: uploaded,
+            key: scene_key(snap.rev, self.scene_serial),
+            is_board: Arc::ptr_eq(shown, &snap.board),
+        })
     }
+}
+
+/// The scene to draw now ([`ShellState::scene_for_draw`]).
+pub(crate) struct DrawScene {
+    pub(crate) scene: Arc<GpuScene>,
+    /// The canvas renderer's cache key ([`scene_key`]). It is not a board revision.
+    pub(crate) key: u64,
+    /// The scene is the snapshot's own board at the snapshot's revision, not the previous
+    /// revision's or an auto-routing run's branch.
+    pub(crate) is_board: bool,
 }
 
 /// What the canvas keys its drawn layers on: the revision, and which board of that revision.
@@ -4671,11 +4693,11 @@ impl Core {
         }
 
         let t_scene = Instant::now();
-        let scene_with_rev = shell.state.scene_for_draw_with_rev(&self.gpu);
+        let drawn = shell.state.scene_for_draw(&self.gpu);
         let scene_ns = t_scene.elapsed().as_nanos() as u64;
         let t_canvas = Instant::now();
-        let (scene_ref, scene_rev) = match scene_with_rev.as_ref() {
-            Some((s, rev)) => (Some(&**s), Some(*rev)),
+        let (scene_ref, scene_key) = match drawn.as_ref() {
+            Some(d) => (Some(&*d.scene), Some(d.key)),
             None => (None, None),
         };
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
@@ -4689,7 +4711,7 @@ impl Core {
             view_ref,
             comp_ref,
             app_rev,
-            scene_rev,
+            scene_key,
             want_canvas,
             view_changed,
         );
@@ -4704,9 +4726,9 @@ impl Core {
                 .find(|s| s.id == draw.doc_id)
                 && let Some(slot_state) = slot.state.as_mut()
             {
-                let extra_scene_with_rev = slot_state.scene_for_draw_with_rev(&self.gpu);
-                let (extra_scene_ref, extra_scene_rev) = match extra_scene_with_rev.as_ref() {
-                    Some((s, rev)) => (Some(&**s), Some(*rev)),
+                let extra = slot_state.scene_for_draw(&self.gpu);
+                let (extra_scene_ref, extra_scene_key) = match extra.as_ref() {
+                    Some(d) => (Some(&*d.scene), Some(d.key)),
                     None => (None, None),
                 };
                 let (ev, ec, er) = match draw.view_for_draw.as_ref() {
@@ -4721,7 +4743,7 @@ impl Core {
                     ev,
                     ec,
                     er,
-                    extra_scene_rev,
+                    extra_scene_key,
                     draw.want_canvas,
                     draw.view_changed,
                 ) {
