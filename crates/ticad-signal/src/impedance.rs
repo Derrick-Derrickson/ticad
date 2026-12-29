@@ -36,7 +36,7 @@ pub type Ohms = f64;
 const ETA0: f64 = 376.730_313_668;
 
 /// Permittivity assumed for a solder mask or coverlay that gives none (KiCad's default mask).
-const DEFAULT_MASK_ER: f64 = 3.3;
+pub(crate) const DEFAULT_MASK_ER: f64 = 3.3;
 
 /// Decay of the field above a microstrip, per substrate height, from D. Brooks, "Embedded
 /// microstrip impedance formula", Printed Circuit Design, 2000 (also used by IPC-2141A).
@@ -205,11 +205,11 @@ pub fn solve_width(target: Ohms, structure: &Structure, gap: Nm, stack: &LayerSt
 
 /// Dielectric and mask on the open side of a microstrip or coplanar line, nanometres.
 #[derive(Clone, Copy, Debug)]
-struct Cover {
-    laminate: f64,
-    laminate_er: f64,
-    mask: f64,
-    mask_er: f64,
+pub(crate) struct Cover {
+    pub(crate) laminate: f64,
+    pub(crate) laminate_er: f64,
+    pub(crate) mask: f64,
+    pub(crate) mask_er: f64,
 }
 
 impl Cover {
@@ -230,26 +230,26 @@ impl Cover {
 
 /// One side of a signal layer up to its reference plane: height in nanometres and permittivity.
 #[derive(Clone, Copy, Debug)]
-struct Side {
-    h: f64,
-    er: f64,
+pub(crate) struct Side {
+    pub(crate) h: f64,
+    pub(crate) er: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Sides {
+pub(crate) enum Sides {
     /// One plane.
     Open(Side, Cover),
-    /// A plane on both sides.
+    /// A plane on both sides: above, below.
     Closed(Side, Side),
 }
 
 /// Everything about a line that does not depend on its width and gap.
 #[derive(Clone, Copy, Debug)]
-struct Section {
+pub(crate) struct Section {
     kind: Kind,
     /// Copper thickness, nanometres.
-    t: f64,
-    sides: Sides,
+    pub(crate) t: f64,
+    pub(crate) sides: Sides,
 }
 
 fn copper_at(stack: &LayerStack, layer: LayerId) -> Option<usize> {
@@ -272,7 +272,7 @@ fn mask_er(l: &StackLayer) -> f64 {
 }
 
 impl Section {
-    fn of(structure: &Structure, stack: &LayerStack) -> Result<Section, ImpedanceError> {
+    pub(crate) fn of(structure: &Structure, stack: &LayerStack) -> Result<Section, ImpedanceError> {
         use ImpedanceError::*;
         let at = copper_at(stack, structure.layer).ok_or(NotInStack)?;
         let side = |plane: ReferencePlane| -> Result<Side, ImpedanceError> {

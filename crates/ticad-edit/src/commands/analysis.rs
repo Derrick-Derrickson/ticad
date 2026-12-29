@@ -1,9 +1,11 @@
 //! `analysis.run` and `analysis.export` (T3.048, ARCH_SIG_003): run a screening analysis of
-//! `ticad_signal::analysis` as a foreground job and write its result table. Neither changes the
-//! board. The latest result of each analysis is kept in the registry's [`AnalysisHandle`].
+//! `ticad_signal::analysis` as a foreground job and write its result table. `view.analysis_overlay`
+//! (T3.114) picks the result drawn over the board. None changes the board. The latest result of
+//! each analysis is kept in the registry's [`AnalysisHandle`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::params::{bind, ParamSpec, ParamType};
@@ -11,19 +13,32 @@ use crate::registry::{CommandSpec, Registry};
 use crate::units::DisplayUnits;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
+use ticad_model::Board;
 use ticad_signal::analysis::{self, Analyses, Analysis, AnalysisResult, ParamValue, Schema};
 
 /// Most rows of the table a reply carries; `analysis.export` writes them all.
 const REPLY_ROWS: usize = 100;
 
-struct Stored {
-    result: Arc<AnalysisResult>,
-    board: Option<PathBuf>,
+/// Serials of the results kept, one sequence for every registry: a panel shared by several open
+/// documents must not take one document's result for another's.
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// The latest result of one analysis.
+#[derive(Clone)]
+pub struct StoredResult {
+    /// Differs for every result kept, so a consumer knows when to redraw.
+    pub serial: u64,
+    pub result: Arc<AnalysisResult>,
+    /// The board the result was computed for, which the items of its rows and overlay index.
+    pub board: Arc<Board>,
+    path: Option<PathBuf>,
 }
 
 struct State {
     analyses: Analyses,
-    results: BTreeMap<String, Stored>,
+    results: BTreeMap<String, StoredResult>,
+    /// The analysis whose overlay is shown (`view.analysis_overlay`).
+    overlay: Option<String>,
     /// Bumped by [`AnalysisHandle::clear_results`], so a run that began before is not kept.
     generation: u64,
 }
@@ -34,7 +49,12 @@ pub struct AnalysisHandle(Arc<Mutex<State>>);
 
 impl Default for AnalysisHandle {
     fn default() -> Self {
-        let state = State { analyses: Analyses::builtin(), results: BTreeMap::new(), generation: 0 };
+        let state = State {
+            analyses: Analyses::builtin(),
+            results: BTreeMap::new(),
+            overlay: None,
+            generation: 0,
+        };
         AnalysisHandle(Arc::new(Mutex::new(state)))
     }
 }
@@ -53,10 +73,32 @@ impl AnalysisHandle {
         self.state().results.get(id).map(|s| s.result.clone())
     }
 
+    /// [`Self::result`] with the board it describes.
+    pub fn stored(&self, id: &str) -> Option<StoredResult> {
+        self.state().results.get(id).cloned()
+    }
+
+    /// The registered analyses, sorted.
+    pub fn ids(&self) -> Vec<&'static str> {
+        self.state().analyses.ids()
+    }
+
+    /// The parameters of analysis `id`.
+    pub fn params(&self, id: &str) -> Option<Schema> {
+        let analysis = self.state().analyses.get(id);
+        analysis.map(|a| a.params())
+    }
+
+    /// The analysis whose overlay is shown.
+    pub fn overlay(&self) -> Option<String> {
+        self.state().overlay.clone()
+    }
+
     /// Forget every result (another board was opened).
     pub(crate) fn clear_results(&self) {
         let mut s = self.state();
         s.results.clear();
+        s.overlay = None;
         s.generation += 1;
     }
 
@@ -133,7 +175,8 @@ fn run(handle: &AnalysisHandle, units: &DisplayUnits, e: &mut Engine, p: &Params
         Err(err) => return Reply::error(err.0),
     };
     let jobs = e.jobs();
-    let board = e.board_path();
+    let path = e.board_path();
+    let board = snapshot.board.clone();
     let generation = handle.state().generation;
     let handle = handle.clone();
     // Under the commit thread the wait is on a helper thread, so edits go on while it runs.
@@ -144,7 +187,9 @@ fn run(handle: &AnalysisHandle, units: &DisplayUnits, e: &mut Engine, p: &Params
                 let text = summary(&id, &result);
                 let mut s = handle.state();
                 if s.generation == generation {
-                    s.results.insert(id, Stored { result: Arc::new(result), board });
+                    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+                    let stored = StoredResult { serial, result: Arc::new(result), board, path };
+                    s.results.insert(id, stored);
                 }
                 Reply::text(text)
             }
@@ -157,11 +202,10 @@ fn run(handle: &AnalysisHandle, units: &DisplayUnits, e: &mut Engine, p: &Params
 fn export(handle: &AnalysisHandle, e: &mut Engine, p: &Params) -> Reply {
     let id = p.str("id").unwrap_or_default();
     let file = Path::new(p.str("file").unwrap_or_default());
-    let stored = handle.state().results.get(id).map(|s| (s.result.clone(), s.board.clone()));
-    let Some((result, board)) = stored else {
+    let Some(StoredResult { result, path, .. }) = handle.stored(id) else {
         return Reply::error(format!("analysis.export: no result for '{id}'; run analysis.run {id} first"));
     };
-    if e.board_path() != board || !e.s().is_ok_and(|s| s.rev() == result.revision) {
+    if e.board_path() != path || !e.s().is_ok_and(|s| s.rev() == result.revision) {
         return Reply::error(format!("analysis.export: the board changed since '{id}' ran; run analysis.run {id} again"));
     }
     let extension = file.extension().and_then(|x| x.to_str()).unwrap_or_default();
@@ -173,6 +217,24 @@ fn export(handle: &AnalysisHandle, e: &mut Engine, p: &Params) -> Reply {
     match std::fs::write(file, text) {
         Ok(()) => Reply::text(format!("{id}: wrote {} rows to {}", result.rows.len(), file.display())),
         Err(err) => Reply::error(format!("analysis.export: {}: {err}", file.display())),
+    }
+}
+
+fn show_overlay(handle: &AnalysisHandle, p: &Params) -> Reply {
+    let id = p.str("id").unwrap_or_default();
+    if id.eq_ignore_ascii_case("off") {
+        handle.state().overlay = None;
+        return Reply::text("analysis overlay: off");
+    }
+    if let Err(m) = handle.find(id) {
+        return Reply::error(format!("view.analysis_overlay: {m}"));
+    }
+    let mut s = handle.state();
+    s.overlay = Some(id.to_owned());
+    if s.results.contains_key(id) {
+        Reply::text(format!("analysis overlay: {id}"))
+    } else {
+        Reply::text(format!("analysis overlay: {id} (no result yet; run analysis.run {id})"))
     }
 }
 
@@ -213,5 +275,16 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     );
     s.params = vec![id_param, ParamSpec::required("file", ParamType::Text).doc("Output file; `.csv` or `.json` picks the format.")];
     let handle = reg.analysis();
-    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| export(&handle, e, p)))
+    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| export(&handle, e, p)))?;
+
+    let mut s = spec(
+        "view.analysis_overlay",
+        "Set Analysis Overlay",
+        "Draw the per-item values of an analysis result over the board as a colour ramp with a legend, or stop drawing them.",
+        "view.analysis_overlay off",
+    );
+    s.menu = Some("View/Analysis Overlay…".into());
+    s.params = vec![ParamSpec::required("id", ParamType::Text).doc("Analysis ID, or `off`; an unknown one lists the known IDs.")];
+    let handle = reg.analysis();
+    reg.register(s, Box::new(move |_: &mut Engine, p: &Params| show_overlay(&handle, p)))
 }
