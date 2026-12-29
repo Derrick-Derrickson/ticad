@@ -589,3 +589,10 @@ inspect.footprint_associations
 # Batch library format upgrade (T3.159).
 lib.upgrade
 model.remap_paths
+# Drawing editor (T4.049).
+drawing.new
+drawing.add_sheet
+drawing.remove_sheet
+drawing.rename_sheet
+drawing.goto_sheet
+drawing.place_view

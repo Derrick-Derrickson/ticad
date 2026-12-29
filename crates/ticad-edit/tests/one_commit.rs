@@ -181,7 +181,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         let r = e.invoke("group.create", Params::new().text("name", "pair").text("items", &t.uuids[..2].join(" ")));
         assert!(!r.is_error, "setup group.create: {}", r.text);
     };
+    // The drawing commands act on a drawing with a sheet (T4.049), made beside the board copy.
+    if id.starts_with("drawing.") {
+        for (command, args) in [("drawing.new", Params::new().text("path", "one.ticad_dwg")), ("drawing.add_sheet", Params::new().text("name", "Base"))] {
+            let r = e.invoke(command, args);
+            assert!(!r.is_error, "setup {command}: {}", r.text);
+        }
+    }
     match id {
+        "drawing.add_sheet" => Params::new().text("name", "Assembly"),
+        "drawing.remove_sheet" => Params::new().text("sheet", "1"),
+        "drawing.rename_sheet" => Params::new().text("sheet", "1").text("name", "Fabrication"),
+        "drawing.place_view" => Params::new().text("sheet", "1").with("x", EValue::Length(20_000_000)).with("y", EValue::Length(20_000_000)),
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
         "footprint.update" => {
             write_library_footprint(e, "U3");
@@ -1288,12 +1299,13 @@ const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "rou
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_each_operation_is_one_undo_step() {
-    // Commands that write output files or open a board (samples.open) are not board edits checked here.
+    // Commands that write output files or open a document (samples.open, drawing.new) are not board
+    // edits checked here.
     let mut edited = Vec::new();
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "drawing.new" || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" {
             continue;
         }
         let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));

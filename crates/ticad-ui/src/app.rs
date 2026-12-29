@@ -2563,6 +2563,7 @@ impl Shell {
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
+        crate::drawing_doc::SheetsPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
@@ -4175,6 +4176,7 @@ impl<'a> egui_tiles::Behavior<Pane> for DockBehavior<'a> {
                     self.frame_regions.canvas = Some(out.response.id);
                     self.frame_regions.canvas_rect = Some(out.rect);
                     *self.canvas_rect = Some(out.rect);
+                    crate::drawing_doc::draw_empty_placeholder(ui, out.rect, self.state);
                     if let Some(cancel_key) = crate::progress::show_canvas_load_progress(
                         ui,
                         out.rect,

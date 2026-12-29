@@ -8,7 +8,7 @@
 //! board is opened from a copy in a temp dir that a guard removes; corpus boards are never written.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -37,6 +37,7 @@ const DRAW_LIMIT: usize = 200;
 
 /// Commands the sweep does not run, each with its reason. A dotted entry covers every ID under it.
 const NOT_SWEPT: &[(&str, &str)] = &[
+    ("drawing.", "acts on a drawing document, not on a board: swept on a drawing by req_ui_174_drawing_changes_undo_and_redo"),
     ("block.save", "writes a design block into a library: it is not part of the board or its history"),
     ("board.open", "opens a board: it is not an edit of one"),
     ("project.open_recent", "opens a board: it is not an edit of one"),
@@ -895,6 +896,52 @@ fn req_ui_176_every_command_is_exactly_one_step() {
     let pool = sequence_pool(&steps(&reg, &e, &dir));
     let (steps_run, _) = run_sequence(&mut e, &dir, &pool, SEED ^ 0x176);
     assert_eq!(steps_run, SEQUENCE_LEN);
+}
+
+/// The drawing commands act on a drawing document (T4.049), so they are swept on one, beside a
+/// copy of the all-kinds fixture: each change is undone and redone, and the saved drawing must be
+/// that of before and after the command.
+// req: REQ_UI_174
+#[test]
+fn req_ui_174_drawing_changes_undo_and_redo() {
+    let _turn = SWEEP.lock().unwrap_or_else(|e| e.into_inner());
+    let reg = Arc::new(ticad_edit::commands::registry());
+    let dir = Scratch::new("sweep_drawing");
+    let mut e = open_fixture(&dir, &reg);
+    for line in ["drawing.new fab.ticad_dwg", "drawing.add_sheet name=Base"] {
+        let (refused, text) = exec(&mut e, line.split(' ').next().expect("command ID"), line);
+        assert!(!refused, "{line}: {text}");
+    }
+
+    let cases = [
+        ("drawing.add_sheet", "drawing.add_sheet name=Assembly paper=A3"),
+        ("drawing.rename_sheet", "drawing.rename_sheet 1 Fabrication"),
+        ("drawing.place_view", "drawing.place_view 1 20 20 scale=2:1"),
+        ("drawing.remove_sheet", "drawing.remove_sheet 1"),
+    ];
+    // `drawing.new` makes the document: it is not an edit of one.
+    let changing: BTreeSet<&str> = reg.iter().filter(|s| !s.read_only && s.id.starts_with("drawing.") && s.id != "drawing.new").map(|s| s.id.as_str()).collect();
+    assert_eq!(cases.iter().map(|c| c.0).collect::<BTreeSet<_>>(), changing, "every drawing command that changes a drawing is swept");
+
+    // Saved over its own file: a save elsewhere would take the drawing away from its board.
+    let file = dir.0.join("fab.ticad_dwg");
+    let saved = |e: &mut Engine| {
+        e.save(None).unwrap_or_else(|err| panic!("save: {}", err.0));
+        std::fs::read(&file).expect("saved drawing")
+    };
+    for (id, line) in cases {
+        let before = saved(&mut e);
+        let history = history_len(&e);
+        let (refused, text) = exec(&mut e, id, line);
+        assert!(!refused, "{line}: {text}");
+        assert_eq!(history_len(&e), history + 1, "{line}: one undo step");
+        let after = saved(&mut e);
+        assert_ne!(after, before, "{line} changes the drawing");
+        e.undo().unwrap_or_else(|err| panic!("undo {line}: {}", err.0));
+        assert_eq!(saved(&mut e), before, "{line}: undo");
+        e.redo().unwrap_or_else(|err| panic!("redo {line}: {}", err.0));
+        assert_eq!(saved(&mut e), after, "{line}: redo");
+    }
 }
 
 /// Stitching vias sit on a grid, so many ratsnest edges are equally long. The live board holds the

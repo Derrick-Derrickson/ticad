@@ -242,7 +242,7 @@ impl Drawing {
     }
 
     /// Refuses a drawing that its file could not hold exactly.
-    fn check(&self) -> Result<(), DocError> {
+    pub(crate) fn check(&self) -> Result<(), DocError> {
         self.validate()?;
         if file::parse(&file::to_text(self))? != *self {
             return Err(DocError("the drawing holds a value its file cannot store".to_owned()));
@@ -286,7 +286,7 @@ impl Drawing {
     }
 
     /// Drops the outline-font render caches, which the file does not keep.
-    fn drop_caches(&mut self) {
+    pub(crate) fn drop_caches(&mut self) {
         let cached = |a: &Annotation| match a {
             Annotation::Text(t) => t.outline.is_some(),
             Annotation::Leader(l) => l.callout.outline.is_some(),

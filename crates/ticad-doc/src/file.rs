@@ -106,7 +106,7 @@ fn sheet_node(s: &DrawingSheet) -> Sexpr {
     node("sheet", v)
 }
 
-fn view_node(view: &ViewRef) -> Sexpr {
+pub(crate) fn view_node(view: &ViewRef) -> Sexpr {
     let mut v = vec![string("uuid", &view.uuid), node("at", vec![xy(view.at)])];
     if let Some(r) = view.region {
         v.push(node("region", vec![xy(r.min), xy(r.max)]));
@@ -319,7 +319,7 @@ fn parse_sheet(e: &Sexpr) -> Result<DrawingSheet, DocError> {
     Ok(s)
 }
 
-fn parse_view(e: &Sexpr) -> Result<ViewRef, DocError> {
+pub(crate) fn parse_view(e: &Sexpr) -> Result<ViewRef, DocError> {
     let region = match e.child("region") {
         Some(r) => Some(Rect { min: point(r.arg(0))?, max: point(r.arg(1))? }),
         None => None,

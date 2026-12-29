@@ -28,6 +28,7 @@ pub mod corner;
 pub mod cutout;
 pub mod defaults;
 pub mod draw;
+pub mod drawing;
 pub mod duplicate;
 pub mod edit;
 pub mod export;
@@ -225,6 +226,7 @@ pub(crate) fn build_registry_with_macro(
     cutout::register(&mut reg).expect("cutout command family");
     outline::register(&mut reg).expect("outline command family");
     draw::register(&mut reg).expect("draw command family");
+    drawing::register(&mut reg).expect("drawing command family");
     crate::markup::register(&mut reg).expect("review markup command family");
     netlist::register(&mut reg).expect("netlist ECO command family");
     swap::register(&mut reg).expect("pin and gate swap command family");

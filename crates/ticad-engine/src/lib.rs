@@ -603,6 +603,9 @@ impl Engine {
     /// Open a board, optionally replaying any recovery journal beside it (`recover = false` for
     /// `--no-recover`).
     pub fn open_with_recovery(&mut self, path: &Path, recover: bool) -> R<String> {
+        if ticad_doc::commands::is_drawing_path(path) {
+            return self.open_drawing(path);
+        }
         // Reloading the same path discards in-memory edits, and switching away from a clean
         // board has nothing unsaved to recover: clean-close the old writer in both cases so no
         // empty journal stays beside the old board (or blocks a fresh journal on reload).
@@ -795,6 +798,46 @@ impl Engine {
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
+    /// Whether the open document is a drawing (ARCH_OUT_007) rather than a board.
+    pub fn is_drawing(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| ticad_doc::commands::is_drawing(&s.board))
+    }
+
+    /// Open a drawing file on the canvas. It has commits, undo and snapshots like a board, but no
+    /// recovery journal and no local history: both are named after the file's stem, which a
+    /// drawing may share with its board.
+    fn open_drawing(&mut self, path: &Path) -> R<String> {
+        let board = ticad_doc::commands::load(path).map_err(|e| EngineError(e.0))?;
+        let same_path = self.board_path().as_deref() == Some(path);
+        let clean = same_path || !self.session.as_ref().is_some_and(Session::unsaved);
+        if let Some(jw) = self.journal.take()
+            && clean
+        {
+            let _ = jw.clean_close();
+        }
+        self.recovery_status = None;
+        let sheets = ticad_doc::commands::sheets(&board).len();
+        let mut s = Session::from_board(board);
+        s.path = Some(path.to_path_buf());
+        s.set_depth(self.undo_depth);
+        self.install(s)?;
+        self.last_saved_hash = std::fs::read(path).ok().map(|b| ticad_project::board_hash(&b));
+        Ok(format!("opened drawing {}: {sheets} sheet(s)", path.display()))
+    }
+
+    fn save_drawing(&mut self, path: Option<&Path>) -> R<String> {
+        let s = self.s_mut()?;
+        let target = path
+            .map(Path::to_path_buf)
+            .or_else(|| s.path.clone())
+            .ok_or_else(|| EngineError("no drawing file path".into()))?;
+        ticad_doc::commands::save(&s.board, &target).map_err(|e| EngineError(e.0))?;
+        s.path = Some(target.clone());
+        s.mark_saved();
+        self.last_saved_hash = std::fs::read(&target).ok().map(|b| ticad_project::board_hash(&b));
+        Ok(format!("saved {}", target.display()))
+    }
+
     /// Import a foreign board file (`ARCH_IO_003`, `REQ_LIB_170`) and open it as a new board.
     ///
     /// `format`: optional importer ID; when `None`, the file is probed by content.
@@ -911,6 +954,9 @@ impl Engine {
     /// succeeds and a `WARNING:` line is appended to the returned status message rather than
     /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
+        if self.is_drawing() {
+            return self.save_drawing(path);
+        }
         let old_path = self.board_path();
         if let Some(pipe) = self.s()?.pipeline()
             && self.board()?.auto_refill
@@ -984,6 +1030,9 @@ impl Engine {
         let Some(path) = s.path.as_deref() else {
             return Ok(None);
         };
+        if self.is_drawing() {
+            return Ok(None);
+        }
         let unsaved = s.unsaved();
         if !self.autosave_policy.should_record(now_ms, unsaved) {
             return Ok(None);
@@ -1021,6 +1070,12 @@ impl Engine {
         let path = self
             .board_path()
             .ok_or_else(|| EngineError("no board file path (save the board first)".into()))?;
+        if ticad_doc::commands::is_drawing_path(&path) {
+            let board = ticad_doc::commands::load(&path).map_err(|e| EngineError(e.0))?;
+            self.apply_whole_board_replacement("Revert to saved", board, true)?;
+            self.last_saved_hash = std::fs::read(&path).ok().map(|b| ticad_project::board_hash(&b));
+            return Ok(format!("reverted to {}", path.display()));
+        }
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let (board, _tree, _notes) = install_carrying_uuids(&jobs, || {
             ticad_model::read::load_with_notes(&path)
@@ -1036,7 +1091,7 @@ impl Engine {
         let path = self
             .board_path()
             .ok_or_else(|| EngineError("no board file path".into()))?;
-        if !ticad_project::History::dir_for_board(&path).exists() {
+        if ticad_doc::commands::is_drawing_path(&path) || !ticad_project::History::dir_for_board(&path).exists() {
             return Ok(Vec::new());
         }
         let history = ticad_project::History::open(&path)
@@ -1060,6 +1115,9 @@ impl Engine {
         let path = self
             .board_path()
             .ok_or_else(|| EngineError("no board file path".into()))?;
+        if ticad_doc::commands::is_drawing_path(&path) {
+            return Err(EngineError("a drawing has no local history".into()));
+        }
         let history = ticad_project::History::open(&path)
             .map_err(|e| EngineError(format!("open history {}: {e}", path.display())))?;
         let resolved_id = if id == "latest" {
@@ -1294,11 +1352,12 @@ impl Engine {
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         // The online DRC stage runs after the index and connectivity stages, on the same workers.
         self.drc_shared = Arc::new(pipeline::drc::DrcShared::default());
+        // Design rules are those of a board: a drawing is not checked against them.
         let stages = pipeline::engine_stages(
             self.drc_shared.clone(),
             self.zone_stage_hook.clone(),
             self.conn_stage_hook.clone(),
-            self.online_drc,
+            self.online_drc && !ticad_doc::commands::is_drawing(&s.board),
         );
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         // A read-only engine stays read-only: opening another board does not clear the flag.

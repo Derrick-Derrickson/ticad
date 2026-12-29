@@ -1964,3 +1964,15 @@ padstack-editor-col-offset = Hole offset
 padstack-editor-col-anti-pad = Anti-pad
 padstack-editor-col-thermal = Thermal
 padstack-editor-no-layers = No copper layers.
+
+# Drawing editor (T4.049)
+panel-sheets-title = Sheets
+panel-sheets-no-drawing = Open a drawing to list its sheets.
+drawing-empty = This drawing has no sheets.
+drawing-add-sheet = Add Sheet
+drawing-remove-sheet = Remove Sheet
+sheets-empty = This drawing has no sheets.
+sheets-col-number = No.
+sheets-col-name = Name
+sheets-col-paper = Paper
+sheets-col-views = Views
