@@ -4,6 +4,7 @@
 # Stage 1 command IDs, as recorded by the parity sweep (T1.147).
 area.add
 barcode.add
+block.save
 board.close
 board.info
 board.new
@@ -576,5 +577,8 @@ reuse.append
 footprint.update
 export.idf
 import.idf
+# Change footprint (T3.156).
+footprint.change
 project.files
 project.open_file
+route.sketch

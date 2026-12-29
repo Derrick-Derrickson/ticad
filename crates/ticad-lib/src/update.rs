@@ -10,6 +10,7 @@
 use crate::compare::{compare_with_pairs, Tolerance};
 use crate::harvest::{atom, canonical, children_mut, mirror, nodes_by_uuid, normalise_with, retain, swap_padstack, swap_sides, text_arg};
 use crate::library::FootprintLibs;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use ticad_core::lock::is_locked;
 use ticad_core::ops::{norm_angle, BoardPart, Op};
@@ -146,6 +147,12 @@ pub struct Update {
 /// The update of the footprints of `session` that `scope` holds. Nothing is changed: applying
 /// `ops` as one commit does it, and without that the result is the preview.
 pub fn update(session: &Session, libs: &FootprintLibs, scope: &Scope, options: &Options) -> Update {
+    replace(session, libs, &|f| scope.holds(f), None, options)
+}
+
+/// Make each footprint that `holds` accepts from a library item: the one it names, or `to` for a
+/// change of footprint (`crate::swap`), which leaves those already naming it alone.
+pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&Footprint) -> bool, to: Option<&str>, options: &Options) -> Update {
     let board = &session.board;
     let mut out = Update::default();
     let tree = session.current_tree();
@@ -155,17 +162,22 @@ pub fn update(session: &Session, libs: &FootprintLibs, scope: &Scope, options: &
     let mut cache: HashMap<&str, Result<(Sexpr, Footprint), SkipReason>> = HashMap::new();
     let mut replaced = board.footprint_nodes.clone();
     let mut lib_texts = board.lib_texts.clone();
-    for f in board.footprints.iter().filter(|f| scope.holds(f)) {
+    for f in board.footprints.iter().filter(|f| holds(f)) {
         let mut skip = |why| out.skipped.push((f.reference.clone(), why));
         if is_locked(board, &f.uuid) {
             skip(SkipReason::Locked);
             continue;
         }
-        if f.lib_id.is_empty() {
+        if to == Some(f.lib_id.as_str()) {
+            out.unchanged += 1;
+            continue;
+        }
+        let lib_id = to.unwrap_or(&f.lib_id);
+        if lib_id.is_empty() {
             skip(SkipReason::Unlinked);
             continue;
         }
-        let (lib_node, lib_fp) = match cache.entry(f.lib_id.as_str()).or_insert_with(|| load(libs, &f.lib_id)) {
+        let (lib_node, lib_fp) = match cache.entry(lib_id).or_insert_with(|| load(libs, lib_id)) {
             Ok(item) => item,
             Err(why) => {
                 skip(why.clone());
@@ -179,7 +191,12 @@ pub fn update(session: &Session, libs: &FootprintLibs, scope: &Scope, options: &
                 continue;
             }
         };
-        let node = placed_node(lib_node, lib_fp, old_node, f, &pairs, options);
+        let (mut old_node, mut placed) = (Cow::Borrowed(old_node), Cow::Borrowed(f));
+        if to.is_some() {
+            old_node = Cow::Owned(crate::swap::leave_footprint(&old_node, &f.lib_id, lib_id));
+            placed.to_mut().lib_id = lib_id.to_owned();
+        }
+        let node = placed_node(lib_node, lib_fp, &old_node, &placed, &pairs, options);
         let Some(Item::Footprint(mut new)) = ticad_model::read::item_from_node(&mut scratch, &node, &Default::default()) else {
             skip(SkipReason::Unreadable("the footprint made from it cannot be read".into()));
             continue;
@@ -187,7 +204,10 @@ pub fn update(session: &Session, libs: &FootprintLibs, scope: &Scope, options: &
         let lost_pads = keep_instance(&mut new, f, board, options);
 
         let mut lines = differences(f, &new, &pairs);
-        let (was, now) = (models(old_node), models(&node));
+        if to.is_some() {
+            lines.push(Line { item: "footprint".into(), property: "library item".into(), current: f.lib_id.clone(), new: lib_id.to_owned() });
+        }
+        let (was, now) = (models(&old_node), models(&node));
         if was.0 != now.0 {
             lines.push(Line { item: "3D models".into(), property: "item".into(), current: was.1, new: now.1 });
         }
@@ -202,7 +222,7 @@ pub fn update(session: &Session, libs: &FootprintLibs, scope: &Scope, options: &
         out.changed.push(Changed {
             uuid: f.uuid.clone(),
             reference: f.reference.clone(),
-            lib_id: f.lib_id.clone(),
+            lib_id: lib_id.to_owned(),
             differences: lines,
             lost_pads,
         });
@@ -218,7 +238,7 @@ pub fn update(session: &Session, libs: &FootprintLibs, scope: &Scope, options: &
 }
 
 /// The node and model of a library item.
-fn load(libs: &FootprintLibs, lib_id: &str) -> Result<(Sexpr, Footprint), SkipReason> {
+pub(crate) fn load(libs: &FootprintLibs, lib_id: &str) -> Result<(Sexpr, Footprint), SkipReason> {
     let path = libs.find(lib_id).map_err(|_| SkipReason::Missing)?;
     let unreadable = |e: String| SkipReason::Unreadable(e);
     let src = std::fs::read_to_string(&path).map_err(|e| unreadable(e.to_string()))?;

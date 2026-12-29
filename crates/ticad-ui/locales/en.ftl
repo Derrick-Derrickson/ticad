@@ -167,6 +167,7 @@ tool-vertex = Vertex Editor
 tool-lasso = Lasso Select
 tool-measure = Measure
 tool-wire-bond = Wire Bond
+tool-sketch-route = Sketch Route
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -1270,6 +1271,14 @@ tool-hint-bond-wrong-net = Wire bond needs net { $need }, pad is on { $found }
 tool-opt-bond-diameter = Diameter
 tool-opt-bond-material = Material
 tool-opt-bond-loop = Loop profile
+tool-hint-drag-or-click-a-path = Drag or click a path
+tool-hint-release-to-route = Release to route
+tool-hint-click-the-next-point = Click the next point
+tool-hint-sketch-at-least-two-points = Sketch at least two points
+tool-hint-select-pads-or-start-on-a-pad = Select pads or start on a pad
+tool-hint-tolerance-must-be-positive = Tolerance must be positive
+tool-opt-sketch-tolerance = Tolerance
+tool-opt-sketch-connections = Connections
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-click-a-pad-of-a-pair-to-route-one-leg = Click a pad of a pair to route one leg
 tool-hint-drag-to-position = Drag to position
