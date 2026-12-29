@@ -758,7 +758,13 @@ impl Registry {
             }
             if matches!(
                 e.spec.id.as_str(),
-                "board.open" | "board.new" | "import.board" | "samples.open" | "project.open_file" | "project.open_recent"
+                "board.open"
+                    | "board.new"
+                    | "import.board"
+                    | "samples.open"
+                    | "project.open_file"
+                    | "project.open_recent"
+                    | "project.new"
             ) {
                 self.repeat.clear();
                 self.select_connected.clear();

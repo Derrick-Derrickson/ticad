@@ -582,3 +582,5 @@ footprint.change
 project.files
 project.open_file
 route.sketch
+project.new
+project.templates
