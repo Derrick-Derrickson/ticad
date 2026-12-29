@@ -839,6 +839,7 @@ fn commands_query_make_no_commit() {
         ("ui.menu_reset", Params::new()),
         ("samples.list", Params::new()),
         ("check.waivers", Params::new()),
+        ("reuse.status", Params::new()),
         ("net.colour", Params::new().text("target", "GND").text("colour", "clear")),
         ("highlight.net", Params::new().text("names", "GND")),
         ("highlight.toggle", Params::new()),

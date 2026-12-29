@@ -9,13 +9,13 @@ use ticad_core::mech_owner::is_owned;
 use ticad_core::ops::{flip_footprint_in_place, norm_angle, place_footprint_in_place, BoardPart, FlipAxis};
 use ticad_core::{Op, Snapshot};
 use ticad_model::board::Board;
-use ticad_model::footprint::{Field, Footprint};
+use ticad_model::footprint::{Field, Footprint, LibTextDefaults};
 use ticad_model::layerdefs::LayerPairs;
 use ticad_model::units::Point;
 use ticad_model::Item;
 
 use super::matching::natural;
-use super::{apply_sets, match_circuits, Conflict, Mapping, PartialMapping};
+use super::{apply_sets, match_circuits, update, Conflict, Mapping, PartialMapping};
 use crate::component_text::{record_lib_defaults_in_map, sync_field_graphic, TextFieldKind};
 use crate::EngineError;
 
@@ -69,7 +69,7 @@ pub(super) fn sheet_key(sheet: &str) -> String {
     }
 }
 
-fn sheet_members<'a>(b: &'a Board, sheet: &str) -> Vec<&'a Footprint> {
+pub(super) fn sheet_members<'a>(b: &'a Board, sheet: &str) -> Vec<&'a Footprint> {
     let key = sheet_key(sheet);
     b.footprints.iter().filter(|f| f.sheet_path().is_some_and(|p| sheet_key(&p).starts_with(&key))).collect()
 }
@@ -329,11 +329,47 @@ pub(super) fn incomplete(sets: &[Mapping]) -> Option<(String, Vec<PartialMapping
     Some((text, partial))
 }
 
+/// Gives each target component of `pairs` the pose and texts of its source component in `frame`.
+/// A locked or mechanically owned one that differs is listed in `locked` or `owned` and left, and
+/// the target anchor of its frame goes into `skipped`. Returns whether `lib_texts` changed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn place(
+    b: &Board,
+    pairs: &[(&Footprint, &Footprint)],
+    frame: &Frame,
+    lib_texts: &mut BTreeMap<String, LibTextDefaults>,
+    ops: &mut Vec<Op>,
+    locked: &mut Vec<String>,
+    owned: &mut Vec<String>,
+    skipped: &mut BTreeSet<String>,
+) -> bool {
+    let mut lib_changed = false;
+    for &(s, t) in pairs {
+        let Some(next) = posed(t, &frame.copy_of(s, &b.layer_pairs), &b.layer_pairs) else { continue };
+        if t.locked || is_locked(b, &t.uuid) {
+            locked.push(t.reference.clone());
+            skipped.insert(frame.to.uuid.clone());
+            continue;
+        }
+        if is_owned(b, &t.uuid) {
+            owned.push(t.reference.clone());
+            skipped.insert(frame.to.uuid.clone());
+            continue;
+        }
+        // As `text.move` does, keep the library's text places for `text.reset`.
+        if let Some(own) = &next.own_texts {
+            lib_changed |= record_lib_defaults_in_map(lib_texts, own);
+        }
+        ops.push(Op::Replace(Item::Footprint(next.footprint)));
+    }
+    lib_changed
+}
+
 /// Copies the placement of the reference channel to every target channel (REQ_BRD_167). A pure
 /// function of the snapshot; the operations form one commit.
 pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) -> Result<Replication, EngineError> {
     let b = &snapshot.board;
-    let Channels { anchor, sets, .. } = channels(b, request)?;
+    let Channels { source, anchor, sets } = channels(b, request)?;
     let channels = sets.len();
     if let Some((text, partial)) = incomplete(&sets) {
         return Ok(Replication { ops: Vec::new(), text, partial, channels, locked: Vec::new(), owned: Vec::new() });
@@ -346,33 +382,20 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
     let mut ops = Vec::new();
     let mut locked = Vec::new();
     let mut owned = Vec::new();
+    let mut skipped = BTreeSet::new();
     for set in &sets {
         let pairs: Vec<(&Footprint, &Footprint)> =
             set.uuid_pairs().into_iter().map(|(s, t)| (by_uuid[s], by_uuid[t])).collect();
         // A complete mapping has a target for every source component, so for the anchor.
         let Some(&(from, to)) = pairs.iter().find(|(s, _)| s.uuid == anchor.uuid) else { continue };
         let frame = Frame { from, to };
-        for (s, t) in pairs {
-            let Some(next) = posed(t, &frame.copy_of(s, &b.layer_pairs), &b.layer_pairs) else { continue };
-            if t.locked || is_locked(b, &t.uuid) {
-                locked.push(t.reference.clone());
-                continue;
-            }
-            if is_owned(b, &t.uuid) {
-                owned.push(t.reference.clone());
-                continue;
-            }
-            // As `text.move` does, keep the library's text places for `text.reset`.
-            if let Some(own) = &next.own_texts {
-                lib_changed |= record_lib_defaults_in_map(&mut lib_texts, own);
-            }
-            ops.push(Op::Replace(Item::Footprint(next.footprint)));
-        }
+        lib_changed |= place(b, &pairs, &frame, &mut lib_texts, &mut ops, &mut locked, &mut owned, &mut skipped);
     }
     let placed = ops.len();
     if lib_changed {
         ops.push(Op::SetBoardPart(BoardPart::LibTexts(lib_texts)));
     }
+    let unrecorded = update::record(b, &source, anchor, &sets, false, &skipped, &mut ops)?;
 
     let mut text = format!("replicated placement about {} to {channels} channel(s): {placed} component(s) changed", anchor.reference);
     if !locked.is_empty() {
@@ -381,5 +404,6 @@ pub fn replicate_placement(snapshot: &Snapshot, request: &ReplicationRequest) ->
     if !owned.is_empty() {
         text.push_str(&format!("; mechanically owned and left: {}", owned.join(", ")));
     }
+    text.push_str(&unrecorded);
     Ok(Replication { ops, text, partial: Vec::new(), channels, locked, owned })
 }

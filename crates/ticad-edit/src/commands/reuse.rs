@@ -1,7 +1,7 @@
 //! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167),
 //! `reuse.replicate_routing` (T3.082, REQ_BRD_168, REQ_RTE_094), `reuse.copy_pattern`
-//! (T3.084, REQ_BRD_177), `reuse.append` (T3.085, REQ_BRD_175) and `block.save` (T3.100,
-//! REQ_BRD_171, REQ_LIB_187).
+//! (T3.084, REQ_BRD_177), `reuse.append` (T3.085, REQ_BRD_175), `block.save` (T3.100,
+//! REQ_BRD_171, REQ_LIB_187) and `reuse.status` and `reuse.update` (T3.138, REQ_BRD_170).
 
 use super::reply;
 use super::transform::resolve_uuids;
@@ -14,6 +14,7 @@ use ticad_engine::reuse::append::{append, NetOption};
 use ticad_engine::reuse::pattern::{copy_pattern, PatternRequest};
 use ticad_engine::reuse::replicate::{replicate_placement, ReplicationRequest, ReplicationSource};
 use ticad_engine::reuse::replicate_routing::RoutingRequest;
+use ticad_engine::reuse::update::{status, update, UpdateRequest};
 use ticad_engine::EngineError;
 use ticad_model::numeric::LengthUnit;
 
@@ -162,7 +163,46 @@ fn register_append(r: &mut Registry) -> Result<(), String> {
     )
 }
 
+fn register_update(r: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("reuse.status", "Replication Status");
+    s.description = "List the replicated instances whose source has changed since they were last brought up to date.".into();
+    s.keywords = vec!["reuse".into(), "replicate".into(), "instance".into(), "outdated".into(), "channel".into()];
+    s.menu = Some("Place/Replication Status".into());
+    s.mcp_name = Some("reuse_status".into());
+    s.example = Some("reuse.status".into());
+    s.read_only = true;
+    r.register(s, Box::new(|e, _| reply(e.snapshot().map(|snapshot| status(&snapshot).text))))?;
+
+    let mut s = CommandSpec::new("reuse.update", "Update Replicated Instances");
+    s.description = "Apply the changed placement and routing of a source to each of its replicated instances, on the instance's own nets, in one undo step; local edits are listed and replaced only with force.".into();
+    s.keywords = vec!["reuse".into(), "replicate".into(), "instance".into(), "update".into(), "channel".into()];
+    s.menu = Some("Place/Update Replicated Instances".into());
+    s.mcp_name = Some("reuse_update".into());
+    s.example = Some("reuse.update /CH1/".into());
+    s.params = vec![
+        ParamSpec::optional("source", ParamType::Text, Value::Text(String::new()))
+            .doc("The source whose instances are updated: its sheet or its anchor component; default every source."),
+        ParamSpec::optional("force", ParamType::Bool, Value::Bool(false))
+            .doc("Also replace the local edits of the instances; without it they are listed and nothing changes."),
+    ];
+    r.register(
+        s,
+        Box::new(|e, p| {
+            let res = (|| {
+                let request = UpdateRequest { source: p.str("source").unwrap_or(""), force: p.bool("force").unwrap_or(false) };
+                let outcome = update(&*e.snapshot()?, &request)?;
+                if !outcome.ops.is_empty() {
+                    e.apply(outcome.ops)?;
+                }
+                Ok(outcome.text)
+            })();
+            reply(res)
+        }),
+    )
+}
+
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    register_update(r)?;
     register_block_save(r)?;
     register_append(r)?;
     register_copy_pattern(r)?;

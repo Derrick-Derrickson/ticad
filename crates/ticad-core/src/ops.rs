@@ -123,6 +123,8 @@ pub enum BoardPart {
     MechanicalOwner(std::collections::BTreeSet<String>),
     /// Routing bundles (REQ_RTE_055).
     Bundles(Vec<ticad_model::bundle::Bundle>),
+    /// Replicated instance records (`ticad:replications`, REQ_BRD_170).
+    Replications(String),
 }
 
 impl BoardPart {
@@ -152,6 +154,7 @@ impl BoardPart {
             BoardPart::FootprintNodes(_) => "footprint_nodes",
             BoardPart::MechanicalOwner(_) => "mechanical_owner",
             BoardPart::Bundles(_) => "bundles",
+            BoardPart::Replications(_) => "replications",
         }
     }
 }
@@ -181,6 +184,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::FootprintNodes(n) => BoardPart::FootprintNodes(std::mem::replace(&mut b.footprint_nodes, n)),
         BoardPart::MechanicalOwner(m) => BoardPart::MechanicalOwner(std::mem::replace(&mut b.mechanical_owner, m)),
         BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
+        BoardPart::Replications(r) => BoardPart::Replications(std::mem::replace(&mut b.replications, r)),
     }
 }
 

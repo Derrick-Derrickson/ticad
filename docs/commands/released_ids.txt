@@ -584,5 +584,7 @@ project.open_file
 route.sketch
 project.new
 project.templates
+reuse.status
+reuse.update
 # Footprint association report (T3.157).
 inspect.footprint_associations
