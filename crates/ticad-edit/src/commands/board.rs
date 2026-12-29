@@ -1,10 +1,10 @@
 //! Board and file family: open, save, info, new, outline, netlist import, rules reload.
 //! Handlers only convert parameters and call the `Engine` methods; replies are unchanged.
 
-use crate::params::{ParamSpec, ParamType};
-use crate::prefs::{PrefValue, Schema as PrefSchema, SettingDef};
 use crate::documents::DocumentsHandle;
 use crate::net_colours::NetColoursHandle;
+use crate::params::{ParamSpec, ParamType};
+use crate::prefs::{PrefValue, Schema as PrefSchema, SettingDef};
 use crate::registry::{CommandSpec, Registry};
 use std::path::{Path, PathBuf};
 use ticad_engine::command::Value;
@@ -68,13 +68,20 @@ pub fn register_board_prefs(schema: &mut PrefSchema) {
     }
 }
 
-/// Open the board at `path` as `board.open` does: queued as a document tab when a GUI is attached.
-pub(super) fn open_board(e: &mut Engine, docs: &DocumentsHandle, net_colours: &NetColoursHandle, path_str: &str) -> Reply {
-    let path = PathBuf::from(path_str);
-    if !path_str.is_empty() && docs.request_open(&path) {
-        return Reply::text(format!("board open requested {path_str}"));
+/// Open the board at `path` as `board.open` does, also for `project.open_file` and
+/// `project.open_recent`: queued as a document tab when a GUI is attached. `shown` names the
+/// board in the reply to a queued open.
+pub(super) fn open_board(
+    e: &mut Engine,
+    docs: &DocumentsHandle,
+    net_colours: &NetColoursHandle,
+    path: &Path,
+    shown: &str,
+) -> Reply {
+    if !shown.is_empty() && docs.request_open(path) {
+        return Reply::text(format!("board open requested {shown}"));
     }
-    let res = e.open(&path);
+    let res = e.open(path);
     if res.is_ok()
         && let Some(bp) = e.board_path()
     {
@@ -97,7 +104,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(move |e: &mut Engine, p| {
             let path_str = p.str("path").unwrap_or_default();
-            open_board(e, &docs_open, &net_colours_open, path_str)
+            open_board(e, &docs_open, &net_colours_open, &PathBuf::from(path_str), path_str)
         }),
     )?;
 
