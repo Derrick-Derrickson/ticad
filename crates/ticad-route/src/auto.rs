@@ -633,6 +633,8 @@ pub fn autoroute(b: &Board, idx: &CopperIndex, route: &mut Route, target: Point,
 pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, target: Point, target_layers: LayerSet, o: &AutoOptions, dispatch: Option<&Dispatch>) -> Result<Vec<Step>, String> {
     let steps = plan_dispatch(b, idx, route, target, target_layers, o, None, dispatch)?;
     let mark = route.pending_len();
+    // Return paths are added after the replay: the planned path does not know of them.
+    let return_via = std::mem::take(&mut route.settings.return_via);
     for s in &steps {
         let out = match s {
             Step::To(p) => route.to(b, idx, *p),
@@ -641,8 +643,11 @@ pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, targe
         if let Outcome::Rejected { blocker, .. } = out {
             let k = route.pending_len() - mark;
             route.undo(k);
+            route.settings.return_via = return_via;
             return Err(format!("planned path rejected by the exact checker at {s:?}: {} (try a finer pitch)", blocker.what));
         }
     }
+    route.settings.return_via = return_via;
+    crate::return_via::add_return_paths_from(route, b, idx, mark);
     Ok(steps)
 }

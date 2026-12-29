@@ -394,7 +394,7 @@ pub fn mm(nm: Nm) -> String {
 }
 
 /// Add `line` to the notes that go with `reply`.
-fn add_note(reply: &mut Reply, line: String) {
+pub(crate) fn add_note(reply: &mut Reply, line: String) {
     reply.warning = Some(match reply.warning.take() {
         Some(existing) => format!("{existing}\n{line}"),
         None => line,
@@ -5147,6 +5147,15 @@ impl Engine {
         ))
     }
 
+    /// `reply` with what the route's layer changes reported about return paths, which even a
+    /// terse reply carries (REQ_RTE_174).
+    fn with_step_notes(&mut self, mut reply: Reply) -> Reply {
+        for note in self.route.iter_mut().flat_map(|r| r.take_step_notes()) {
+            add_note(&mut reply, note);
+        }
+        reply
+    }
+
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {
         let b = &self.session.as_ref().unwrap().board;
         let r = self.route.as_ref().unwrap();
@@ -5161,7 +5170,8 @@ impl Engine {
                     let names: Vec<&str> = vios.iter().map(|v| v.what.as_str()).collect();
                     let _ = write!(m, " | {} violation(s) marked: {}", vios.len(), names.join("; "));
                 }
-                Ok(self.route_reply(m, false)?)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Outcome::Rejected { blocker, furthest } => {
                 let mut m = format!("REJECT: {}", blocker.what);
@@ -5210,7 +5220,8 @@ impl Engine {
                     r.layer,
                     reached.map(|p| format!(" | reached pad {p} (commit with .)")).unwrap_or_default()
                 );
-                self.route_reply(m, false)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Err(e) => self.route_reply(format!("AUTO FAILED: {e}"), true),
         }

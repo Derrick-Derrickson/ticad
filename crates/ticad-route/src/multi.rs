@@ -297,6 +297,9 @@ impl MultiRoute {
         let backup = self.routes.clone();
         let mut placed_vias: Vec<Via> = Vec::with_capacity(self.routes.len());
 
+        // Return paths are added below, once every member's signal via stands.
+        let steps: Vec<usize> = self.routes.iter().map(Route::pending_len).collect();
+        let wanted: Vec<bool> = self.routes.iter_mut().map(|r| std::mem::take(&mut r.settings.return_via)).collect();
         for i in 0..self.routes.len() {
             let v_before = self.routes[i].vias.len();
             match self.routes[i].via(eb, eidx, layer) {
@@ -360,6 +363,13 @@ impl MultiRoute {
                     }
                 }
             }
+        }
+
+        for (i, (&step, &on)) in steps.iter().zip(&wanted).enumerate() {
+            let others: Vec<Route> =
+                self.routes.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, r)| r.clone()).collect();
+            self.routes[i].settings.return_via = on;
+            crate::return_via::add_return_path(&mut self.routes[i], eb, eidx, step, &others);
         }
 
         self.history.push(MultiStepRecord {

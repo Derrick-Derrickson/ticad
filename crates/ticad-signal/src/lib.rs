@@ -17,5 +17,5 @@ pub use extnet::{Ambiguity, ExtNetConfig, ExtNetMetrics, ExtPath, ExtPathError, 
 pub use impedance::{impedance, solve_width, Impedance, ImpedanceError, Ohms};
 pub use package::{pad_package, package_velocity, Package};
 pub use pair::{pair_profile, pair_profile_with, PairProfile, PairRun};
-pub use refplane::{reference_planes, ReferencePlane, ReferencePlanes};
+pub use refplane::{plane_net_at, reference_planes, ReferencePlane, ReferencePlanes};
 pub use metrics::{track_length, MetricsCache, NetMetrics, PinId};
