@@ -10,6 +10,11 @@
 //! expression, and is computed again from the size and drill the item ends with. Settings a
 //! definition does not hold (clearance, zone connection) are never touched.
 //!
+//! An item that needs no property changed but records an older definition, as one does after its
+//! change was saved back to the library, is given the current record: else what it shares with
+//! the library would count as an override and stop following it. The report lists such items
+//! apart from the changed padstacks.
+//!
 //! Without a record (a name set by hand) the only overrides that can be told apart are the
 //! settings the item sets over the rules and board defaults: the margins, the paste ratio, the
 //! thermal gap and spoke width, the drill tolerance and the protection.
@@ -85,6 +90,14 @@ pub struct KeptOverride {
     pub properties: Vec<&'static str>,
 }
 
+/// An item with no property to change whose record of the definition was out of date.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RefreshedRecord {
+    pub name: String,
+    pub uuid: String,
+    pub item: String,
+}
+
 /// A recorded name that no library has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingPadstack {
@@ -106,6 +119,8 @@ pub struct UpdateReport {
     /// By name.
     pub changed: Vec<ChangedPadstack>,
     pub kept: Vec<KeptOverride>,
+    /// Items the update only brings the record of up to date.
+    pub refreshed: Vec<RefreshedRecord>,
     /// By name.
     pub missing: Vec<MissingPadstack>,
     pub skipped: Vec<SkippedItem>,
@@ -115,7 +130,11 @@ impl fmt::Display for UpdateReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut lines = Vec::new();
         if self.changed.is_empty() && self.missing.is_empty() && self.skipped.is_empty() {
-            lines.push(if self.kept.is_empty() { "no padstack differs from its library definition" } else { "nothing to update" }.to_owned());
+            if self.kept.is_empty() {
+                lines.push("no padstack differs from its library definition".to_owned());
+            } else if self.refreshed.is_empty() {
+                lines.push("nothing to update".to_owned());
+            }
         }
         for c in &self.changed {
             lines.push(format!("padstack {} ({} library): {}", c.name, c.library.as_str(), c.properties().join(", ")));
@@ -124,6 +143,10 @@ impl fmt::Display for UpdateReport {
         if !self.kept.is_empty() {
             lines.push("kept local overrides:".to_owned());
             lines.extend(self.kept.iter().map(|k| format!("\t{} ({}): {}", k.item, k.name, k.properties.join(", "))));
+        }
+        if !self.refreshed.is_empty() {
+            lines.push("library record updated, no property changes:".to_owned());
+            lines.extend(self.refreshed.iter().map(|r| format!("\t{} ({})", r.item, r.name)));
         }
         if !self.missing.is_empty() {
             lines.push("not found in any padstack library:".to_owned());
@@ -144,15 +167,18 @@ struct Update<'a> {
     changed: BTreeMap<String, ChangedPadstack>,
     missing: BTreeMap<String, Vec<String>>,
     kept: Vec<KeptOverride>,
+    refreshed: Vec<RefreshedRecord>,
     skipped: Vec<SkippedItem>,
     ops: Vec<Op>,
 }
 
-/// What an item becomes, the overrides it kept and the properties that changed.
+/// What an item becomes, the overrides it kept, the properties that changed and whether its
+/// record of the definition does.
 struct Next {
     item: Item,
     kept: Vec<&'static str>,
     changed: Vec<&'static str>,
+    stale: bool,
 }
 
 impl Update<'_> {
@@ -175,6 +201,10 @@ impl Update<'_> {
             self.kept.push(KeptOverride { name: name.to_owned(), uuid: uuid.to_owned(), item: label.clone(), properties: next.kept });
         }
         if next.changed.is_empty() {
+            if next.stale {
+                self.refreshed.push(RefreshedRecord { name: name.to_owned(), uuid: uuid.to_owned(), item: label });
+                self.ops.push(Op::Replace(next.item));
+            }
             return;
         }
         let entry = self.changed.entry(name.to_owned()).or_insert_with(|| ChangedPadstack { name: name.to_owned(), library: scope, items: Vec::new() });
@@ -190,7 +220,7 @@ impl Update<'_> {
 /// (REQ_LIB_034); nothing is changed until they are applied. An item that cannot take its
 /// definition is reported and left as it is.
 pub fn update_padstacks(board: &Board, libs: &PadstackLibs, scope: &UpdateScope, keep_overrides: bool) -> (Vec<Op>, UpdateReport) {
-    let mut u = Update { libs, read: BTreeMap::new(), changed: BTreeMap::new(), missing: BTreeMap::new(), kept: Vec::new(), skipped: Vec::new(), ops: Vec::new() };
+    let mut u = Update { libs, read: BTreeMap::new(), changed: BTreeMap::new(), missing: BTreeMap::new(), kept: Vec::new(), refreshed: Vec::new(), skipped: Vec::new(), ops: Vec::new() };
     for fp in board.footprints.iter() {
         for pad in &fp.pads {
             let name = pad.padstack.library.as_str();
@@ -203,7 +233,8 @@ pub fn update_padstacks(board: &Board, libs: &PadstackLibs, scope: &UpdateScope,
                 let kept = if keep_overrides { keep_pad(pad, &pad_base(fp, pad, board)?, &mut next) } else { Vec::new() };
                 let next = padstack_expr::resolve(&next).map_err(|e| format!("padstack `{name}`: {e}"))?;
                 let changed = pad_changes(pad, &next);
-                Ok(Next { item: Item::Pad(next), kept, changed })
+                let stale = next.padstack.applied != pad.padstack.applied;
+                Ok(Next { item: Item::Pad(next), kept, changed, stale })
             });
         }
     }
@@ -222,12 +253,14 @@ pub fn update_padstacks(board: &Board, libs: &PadstackLibs, scope: &UpdateScope,
                 hole_fits(&next)?;
             }
             let changed = via_changes(via, &next);
-            Ok(Next { item: Item::Via(next), kept, changed })
+            let stale = next.padstack.applied != via.padstack.applied;
+            Ok(Next { item: Item::Via(next), kept, changed, stale })
         });
     }
     let report = UpdateReport {
         changed: u.changed.into_values().collect(),
         kept: u.kept,
+        refreshed: u.refreshed,
         missing: u.missing.into_iter().map(|(name, items)| MissingPadstack { name, items }).collect(),
         skipped: u.skipped,
     };

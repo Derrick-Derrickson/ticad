@@ -271,6 +271,67 @@ fn req_lib_033_keep_or_replace_local_overrides() {
 
 // req: REQ_LIB_033
 #[test]
+fn req_lib_033_item_saved_back_to_the_library_keeps_following_it() {
+    for keep in [true, false] {
+        let mut p = project(if keep { "saved_back_keep" } else { "saved_back_replace" });
+        p.save(PadstackScope::Project, &smd("P", 1_200_000, 800_000));
+        p.save(PadstackScope::Project, &via_def("V", 600_000, 300_000));
+        for uuid in ["p1", "p2"] {
+            p.place("P", uuid);
+        }
+        for uuid in ["v1", "v2"] {
+            p.place("V", uuid);
+        }
+        // One pad and one via are edited and their padstacks saved from them.
+        p.edit_pad("p1", |x| x.size = (1_500_000, 800_000));
+        p.edit_via("v1", |v| v.size = 700_000);
+        p.save(PadstackScope::Project, &smd("P", 1_500_000, 800_000));
+        p.save(PadstackScope::Project, &via_def("V", 700_000, 300_000));
+
+        let (_, preview) = update_padstacks(&p.board, &p.libs, &UpdateScope::Board, keep);
+        let report = p.update(&UpdateScope::Board, keep);
+        assert_eq!(report, preview);
+        assert_eq!((items(&report, "P"), items(&report, "V")), (vec!["R1.2".to_owned()], vec!["via v2".to_owned()]));
+        let refreshed: Vec<&str> = report.refreshed.iter().map(|r| r.item.as_str()).collect();
+        assert_eq!(refreshed, ["R1.1", "via v1"]);
+        assert!(report.kept.is_empty(), "{report}");
+        assert!(report.to_string().contains("library record updated, no property changes:\n\tR1.1 (P)\n\tvia v1 (V)"), "{report}");
+        assert_eq!((p.pending(true), p.pending(false)), (0, 0));
+        p.reload();
+        assert_eq!((p.pending(true), p.pending(false)), (0, 0), "the new record is saved with the board");
+
+        p.save(PadstackScope::Project, &smd("P", 1_800_000, 800_000));
+        p.save(PadstackScope::Project, &via_def("V", 800_000, 300_000));
+        let report = p.update(&UpdateScope::Board, true);
+        assert!(report.kept.is_empty() && report.refreshed.is_empty(), "{report}");
+        for uuid in ["p1", "p2"] {
+            assert_eq!(p.pad(uuid).size, (1_800_000, 800_000), "{uuid}");
+        }
+        for uuid in ["v1", "v2"] {
+            assert_eq!(p.via(uuid).size, 800_000, "{uuid}");
+        }
+    }
+}
+
+// req: REQ_LIB_033
+#[test]
+fn req_lib_033_record_only_change_is_reported_apart_from_kept_overrides() {
+    let mut p = project("record_only");
+    p.save(PadstackScope::Project, &smd("P", 1_200_000, 800_000));
+    p.place("P", "p1");
+    p.edit_pad("p1", |x| x.size = (1_500_000, 800_000));
+    // The library changes only what the pad overrides.
+    p.save(PadstackScope::Project, &smd("P", 1_800_000, 800_000));
+    let report = p.update(&UpdateScope::Board, true);
+    assert!(report.changed.is_empty());
+    assert_eq!(report.to_string(), "kept local overrides:\n\tR1.1 (P): Size\nlibrary record updated, no property changes:\n\tR1.1 (P)");
+    let report = p.update(&UpdateScope::Board, true);
+    assert_eq!(report.to_string(), "nothing to update\nkept local overrides:\n\tR1.1 (P): Size");
+    assert_eq!((p.pending(true), p.pad("p1").size), (0, (1_500_000, 800_000)));
+}
+
+// req: REQ_LIB_033
+#[test]
 fn req_lib_033_library_value_set_before_still_follows_when_keeping() {
     let mut p = project("unedited");
     let mut pad = smd("P", 1_200_000, 800_000);
