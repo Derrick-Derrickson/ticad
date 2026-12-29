@@ -154,6 +154,37 @@ impl TextItem {
         format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", self.text, self.size, self.thickness, self.font, style, self.h, self.v)
     }
 
+    /// Where the text is drawn from: the anchor the stroke layout is justified about, and the
+    /// direction of reading in degrees (keep-upright applied). See [`TextItem::layout`].
+    pub fn placement(&self, parent_pos: Point, parent_angle: f64) -> (Point, f64) {
+        let angle = self.angle + parent_angle;
+        let flip = self.style.keep_upright && {
+            let a = angle.rem_euclid(360.0);
+            a > 90.0 && a <= 270.0
+        };
+        // Anchor in the frame's unrotated coordinates (box: x in [x0, x1], y in [0, h]).
+        let local = match self.frame {
+            None => Point::ZERO,
+            Some((w, h)) => {
+                let (x0, x1) = if self.style.mirrored { (-w, 0) } else { (0, w) };
+                let ox = match self.h {
+                    HAlign::Left => x0,
+                    HAlign::Center => (x0 + x1) / 2,
+                    HAlign::Right => x1,
+                };
+                let oy = match self.v {
+                    VAlign::Top => 0,
+                    VAlign::Center => h / 2,
+                    VAlign::Bottom => h,
+                };
+                // Turning the text 180 degrees about the frame centre maps the anchor p to 2c - p.
+                if flip { Point::new(x0 + x1 - ox, h - oy) } else { Point::new(ox, oy) }
+            }
+        };
+        let anchor = local.rotated(angle) + self.at.rotated(parent_angle) + parent_pos;
+        (anchor, if flip { angle + 180.0 } else { angle })
+    }
+
     /// The one layout function: the renderer, the checks and the outputs all draw these strokes.
     /// `parent_pos` and `parent_angle` place the item in its parent; on the board both are zero.
     /// The frame of a text box always uses the real rotation (own angle plus the parent's).
@@ -162,11 +193,7 @@ impl TextItem {
     /// nothing stored changes.
     pub fn layout(&self, parent_pos: Point, parent_angle: f64) -> TextLayout {
         let angle = self.angle + parent_angle;
-        let flip = self.style.keep_upright && {
-            let a = angle.rem_euclid(360.0);
-            a > 90.0 && a <= 270.0
-        };
-        let text_angle = if flip { angle + 180.0 } else { angle };
+        let (anchor, text_angle) = self.placement(parent_pos, parent_angle);
         let mirror = self.style.mirrored;
         let origin = self.at.rotated(parent_angle) + parent_pos;
         let m = self.size.0.min(self.size.1).max(0);
@@ -181,36 +208,15 @@ impl TextItem {
         let pen = raw_pen.min(m / 4);
         let just = format!("{} {}", self.h.name(), self.v.name());
 
-        // Anchor in the frame's unrotated coordinates (box: x in [x0, x1], y in [0, h]).
-        let (anchor_local, frame) = match self.frame {
-            None => (Point::ZERO, Vec::new()),
+        let frame = match self.frame {
+            None => Vec::new(),
             Some((w, h)) => {
                 let (x0, x1) = if mirror { (-w, 0) } else { (0, w) };
-                let ox = match self.h {
-                    HAlign::Left => x0,
-                    HAlign::Center => (x0 + x1) / 2,
-                    HAlign::Right => x1,
-                };
-                let oy = match self.v {
-                    VAlign::Top => 0,
-                    VAlign::Center => h / 2,
-                    VAlign::Bottom => h,
-                };
                 let corner = |x: Nm, y: Nm| Point::new(x, y).rotated(angle) + origin;
                 let c = [corner(x0, 0), corner(x1, 0), corner(x1, h), corner(x0, h)];
-                let frame = (0..4).map(|i| (c[i], c[(i + 1) % 4])).collect();
-                (Point::new(ox, oy), frame)
+                (0..4).map(|i| (c[i], c[(i + 1) % 4])).collect()
             }
         };
-        // Turning the text 180 degrees about the frame centre maps the anchor p to 2c - p.
-        let anchor_local = match self.frame {
-            Some((w, h)) if flip => {
-                let (x0, x1) = if mirror { (-w, 0) } else { (0, w) };
-                Point::new(x0 + x1 - anchor_local.x, h - anchor_local.y)
-            }
-            _ => anchor_local,
-        };
-        let anchor = anchor_local.rotated(angle) + origin;
         let (strokes, mut bbox) = stroke_styled(anchor, &self.text, self.size, pen, text_angle, mirror, &just, self.style.italic);
         // A cached outline is placed the same way as the text: it was written relative to the
         // anchor, so only a change of angle (keep-upright included) turns it.
