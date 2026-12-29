@@ -1,5 +1,12 @@
-//! Reusable via structures: definition from selection and whole-unit placement on layer change
-//! (T2.543, groundwork for REQ_RTE_115).
+//! Reusable via structures (REQ_RTE_115): definition from a selection (T2.543) and placement as
+//! one unit on a layer change, for a single via and for a differential via pair (T3.192).
+//!
+//! A single-via structure is placed as it was drawn. A pair structure is turned with the pair: it
+//! is taken to be drawn for a pair running towards +x (its signal vias one above the other) and is
+//! rotated so that this direction is the pair's. A structure drawn at a slant runs towards the side
+//! of the line through its signal vias that has the larger x; one drawn with the signal vias side
+//! by side runs towards +y. The drawing is never mirrored: each leg takes the signal via on its
+//! own side.
 
 use std::collections::HashSet;
 
@@ -11,8 +18,10 @@ use ticad_model::via_structure::{
     ReturnViaTemplate, SignalViaTemplate, TrackTemplate, ViaStructure, ViaStructureKind,
     VoidTemplate,
 };
+use ticad_model::padstack::Padstack;
 use ticad_model::{LayerId, NetId, Nm, Point, Track, TrackGeom, Via};
 
+use crate::line::{pt, F};
 use crate::session::{Blocker, Outcome, Route};
 
 fn is_return_net_name(name: &str) -> bool {
@@ -227,7 +236,18 @@ fn classify_vias<'a>(
         return Ok((non_ret, ret_named));
     }
 
-    // 3. First selected via's net vs other nets.
+    // 3. Two vias on the two nets of a differential pair are the signal pair.
+    for (i, a) in vias.iter().enumerate() {
+        let name = b.net_name(a.net);
+        let Some(pair) = ticad_rules::diffpair::pair_of(b, name) else { continue };
+        let Some(other) = pair.other(name).and_then(|n| b.net(n)) else { continue };
+        if let Some((j, c)) = vias.iter().enumerate().skip(i + 1).find(|(_, v)| v.net == other) {
+            let ret = vias.iter().enumerate().filter(|&(k, _)| k != i && k != j).map(|(_, v)| *v).collect();
+            return Ok((vec![a, c], ret));
+        }
+    }
+
+    // 4. First selected via's net vs other nets.
     let first_net = vias[0].net;
     let same_first: Vec<&Via> = vias.iter().copied().filter(|v| v.net == first_net).collect();
     let other: Vec<&Via> = vias.iter().copied().filter(|v| v.net != first_net).collect();
@@ -235,12 +255,12 @@ fn classify_vias<'a>(
         return Ok((same_first, other));
     }
 
-    // 4. Two vias total -> treat as a pair.
+    // 5. Two vias total -> treat as a pair.
     if vias.len() == 2 {
         return Ok((vec![vias[0], vias[1]], Vec::new()));
     }
 
-    // 5. Fallback: first via is signal, rest are return.
+    // 6. Fallback: first via is signal, rest are return.
     Ok((vec![vias[0]], vias[1..].to_vec()))
 }
 
@@ -272,6 +292,7 @@ fn track_prim(t: &Track) -> Prim {
     }
 }
 
+#[derive(Clone, Copy)]
 struct PrimRef<'a> {
     prim: &'a Prim,
     layers: &'a [LayerId],
@@ -325,9 +346,9 @@ fn check_void_zones(
     b: &Board,
     idx: &CopperIndex,
     stack: &[LayerId],
-    route: &Route,
-    placed_vias: &[Via],
-    placed_tracks: &[Track],
+    legs: &[Route],
+    placed_vias: &[&Via],
+    placed_tracks: &[&Track],
     placed_zones: &[Zone],
 ) -> Option<Blocker> {
     for z in placed_zones {
@@ -347,7 +368,7 @@ fn check_void_zones(
                     ItemRef::Track(_) => k.tracks,
                     ItemRef::Via(_) => k.vias,
                     ItemRef::Pad { .. } => k.pads,
-                    ItemRef::ZoneFill { .. } => k.copperpour,
+                    // A fill is no obstacle: the zone filler pours again round the void.
                     _ => false,
                 };
                 if forbidden && idx.gap_prims_item(std::slice::from_ref(&poly), l, j, 0.0) <= 0.0 {
@@ -380,7 +401,7 @@ fn check_void_zones(
                         });
                     }
                 }
-                for pv in &route.vias {
+                for pv in legs.iter().flat_map(|r| &r.vias) {
                     if !crate::via::span_layers_of(stack, pv.layers).contains(&l) {
                         continue;
                     }
@@ -412,7 +433,7 @@ fn check_void_zones(
                         });
                     }
                 }
-                for pt in &route.tracks {
+                for pt in legs.iter().flat_map(|r| &r.tracks) {
                     if pt.layer != l {
                         continue;
                     }
@@ -431,6 +452,286 @@ fn check_void_zones(
         }
     }
     None
+}
+
+/// The rotation from a structure's drawn frame to the board.
+#[derive(Clone, Copy)]
+struct Turn {
+    cos: f64,
+    sin: f64,
+}
+
+impl Turn {
+    const NONE: Turn = Turn { cos: 1.0, sin: 0.0 };
+
+    /// The rotation that takes the unit vector `from` to the unit vector `to`.
+    fn between(from: F, to: F) -> Turn {
+        Turn { cos: from.0 * to.0 + from.1 * to.1, sin: from.0 * to.1 - from.1 * to.0 }
+    }
+
+    fn apply(self, p: Point) -> Point {
+        let (x, y) = (p.x as f64, p.y as f64);
+        pt((self.cos * x - self.sin * y, self.sin * x + self.cos * y))
+    }
+
+    /// `padstack` turned by this rotation. A layer shape has no angle of its own, so only a
+    /// quarter turn changes one: its sides swap.
+    fn padstack(self, padstack: &Padstack) -> Padstack {
+        let mut out = padstack.clone();
+        if self.cos.abs() < 1e-6 {
+            for (_, extra) in &mut out.extra {
+                for shape in [&mut extra.anti_pad, &mut extra.thermal, &mut extra.keepout].into_iter().flatten() {
+                    shape.size = (shape.size.1, shape.size.0);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The direction a pair structure is drawn for (see the module documentation).
+fn drawn_direction(st: &ViaStructure) -> Option<F> {
+    let axis = st.signal_vias[1].offset - st.signal_vias[0].offset;
+    let len = (axis.x as f64).hypot(axis.y as f64);
+    if len < 1.0 {
+        return None;
+    }
+    let d = (-(axis.y as f64) / len, axis.x as f64 / len);
+    let flip = if d.0.abs() < 1e-3 { d.1 < 0.0 } else { d.0 < 0.0 };
+    Some(if flip { (-d.0, -d.1) } else { d })
+}
+
+/// The signal via of `st` that the signal track `t` belongs to: the one on the same side of the
+/// structure's centre line.
+fn signal_of(st: &ViaStructure, t: &TrackTemplate) -> usize {
+    if st.signal_vias.len() < 2 {
+        return 0;
+    }
+    let (a, c) = (st.signal_vias[0].offset, st.signal_vias[1].offset);
+    let mid = t.mid.unwrap_or_else(|| Point::new((t.start.x + t.end.x) / 2, (t.start.y + t.end.y) / 2));
+    let side = mid.x as f64 * (c.x - a.x) as f64 + mid.y as f64 * (c.y - a.y) as f64;
+    if side.abs() < 1.0 {
+        let near = |v: Point| t.start.dist(v).min(t.end.dist(v));
+        usize::from(near(c) < near(a))
+    } else {
+        usize::from(side > 0.0)
+    }
+}
+
+/// A structure's copper and voids on the board. Each via and track carries the leg that lays it;
+/// the signal vias come first, and return-path items belong to leg 0.
+struct Parts {
+    vias: Vec<(usize, Via)>,
+    tracks: Vec<(usize, Track)>,
+    zones: Vec<Zone>,
+}
+
+/// `st` turned by `turn` and put at `origin`. `signal` gives the leg and net of each signal via.
+/// Fails when a return net of the structure is not on the board.
+fn instantiate(
+    b: &Board,
+    st: &ViaStructure,
+    origin: Point,
+    turn: Turn,
+    signal: &[(usize, NetId)],
+) -> Result<Parts, (String, Point)> {
+    let at = |p: Point| origin + turn.apply(p);
+    let via = |pos, size, drill, layers, net, unused: &ticad_model::board::UnusedLayers, padstack: &Padstack| Via {
+        pos,
+        size,
+        drill,
+        layers,
+        net,
+        locked: false,
+        unused: unused.clone(),
+        padstack: turn.padstack(padstack),
+        uuid: new_uuid(),
+        drill_info: Default::default(),
+    };
+
+    let mut vias: Vec<(usize, Via)> = st
+        .signal_vias
+        .iter()
+        .zip(signal)
+        .map(|(t, &(leg, net))| (leg, via(at(t.offset), t.size, t.drill, t.layers, net, &t.unused, &t.padstack)))
+        .collect();
+    for rv in &st.return_vias {
+        let net = resolve_net(b, &rv.net_name).map_err(|msg| (msg, at(rv.offset)))?;
+        vias.push((0, via(at(rv.offset), rv.size, rv.drill, rv.layers, net, &rv.unused, &rv.padstack)));
+    }
+
+    let mut tracks = Vec::with_capacity(st.tracks.len());
+    for t in &st.tracks {
+        let (leg, net) = if t.is_signal {
+            signal[signal_of(st, t)]
+        } else {
+            (0, resolve_net(b, &t.net_name).map_err(|msg| (msg, at(t.start)))?)
+        };
+        let geom = match t.mid {
+            Some(mid) => TrackGeom::Arc { start: at(t.start), mid: at(mid), end: at(t.end) },
+            None => TrackGeom::Segment { a: at(t.start), b: at(t.end) },
+        };
+        tracks.push((leg, Track { geom, width: t.width, layer: t.layer, net, locked: false, uuid: new_uuid() }));
+    }
+
+    let zones = st
+        .voids
+        .iter()
+        .map(|v| Zone {
+            net: NetId::NONE,
+            layers: v.layers,
+            name: String::new(),
+            priority: 0,
+            outline: vec![v.outline.iter().map(|p| at(*p)).collect()],
+            fills: Default::default(),
+            clearance: 0,
+            min_thickness: 0,
+            thermal_gap: 0,
+            thermal_bridge_width: 0,
+            keepout: Some(v.keepout.clone()),
+            pad_connection: Default::default(),
+            island_removal: 0,
+            min_island_area: 0.0,
+            filled: false,
+            teardrop: false,
+            smoothing: None,
+            uuid: new_uuid(),
+        })
+        .collect();
+
+    Ok(Parts { vias, tracks, zones })
+}
+
+/// Check every part against the board, the pending items of every leg and the other parts.
+fn check_parts(b: &Board, idx: &CopperIndex, legs: &[Route], parts: &Parts) -> Result<(), Blocker> {
+    let res = ticad_rules::Resolver::new(b);
+    let stack = b.copper_stack();
+    let found = |blocker: Option<Blocker>| blocker.map_or(Ok(()), Err);
+    let pending_tracks: Vec<(&Track, Prim)> = legs.iter().flat_map(|r| &r.tracks).map(|t| (t, track_prim(t))).collect();
+    // A leg's own checks see its own pending vias and voids, so only the other legs' are added.
+    let others = |leg: usize| legs.iter().enumerate().filter(move |&(k, _)| k != leg).map(|(_, r)| r);
+
+    for (i, (leg, via)) in parts.vias.iter().enumerate() {
+        let mut siblings: Vec<Via> =
+            parts.vias.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, (_, v))| v.clone()).collect();
+        siblings.extend(others(*leg).flat_map(|r| r.vias.iter().cloned()));
+        legs[*leg].check_via_candidate_hits_for_net(b, idx, via, via.net, &siblings)?;
+        let prim = Prim::cap(via.pos, via.pos, via.size / 2);
+        let layers = crate::via::span_layers_of(&stack, via.layers);
+        let me = PrimRef { prim: &prim, layers: &layers, net: via.net, is_via: true };
+        let against_via = |other: &Via, what: &str| {
+            let prim = Prim::cap(other.pos, other.pos, other.size / 2);
+            let layers = crate::via::span_layers_of(&stack, other.layers);
+            found(check_cross_clearance(b, &res, me, PrimRef { prim: &prim, layers: &layers, net: other.net, is_via: true }, what, via.pos))
+        };
+        for (_, other) in &parts.vias[i + 1..] {
+            against_via(other, "via structure internal clearance")?;
+        }
+        for other in others(*leg).flat_map(|r| &r.vias) {
+            against_via(other, "pending via")?;
+        }
+        for (t, p) in &pending_tracks {
+            let them = PrimRef { prim: p, layers: std::slice::from_ref(&t.layer), net: t.net, is_via: false };
+            found(check_cross_clearance(b, &res, me, them, "pending track", via.pos))?;
+        }
+        found(void_forbids(others(*leg).flat_map(|r| &r.zones), &prim, &layers, true))?;
+    }
+
+    for (i, (leg, trk)) in parts.tracks.iter().enumerate() {
+        let prim = track_prim(trk);
+        let layers = std::slice::from_ref(&trk.layer);
+        found(legs[*leg].check_item_for_net(b, idx, trk.net, (&prim, &prim), layers, false))?;
+        let me = PrimRef { prim: &prim, layers, net: trk.net, is_via: false };
+        for (_, via) in &parts.vias {
+            let via_prim = Prim::cap(via.pos, via.pos, via.size / 2);
+            let via_layers = crate::via::span_layers_of(&stack, via.layers);
+            let them = PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true };
+            found(check_cross_clearance(b, &res, me, them, "via structure internal clearance", via.pos))?;
+        }
+        for (_, other) in &parts.tracks[i + 1..] {
+            let p = track_prim(other);
+            let them = PrimRef { prim: &p, layers: std::slice::from_ref(&other.layer), net: other.net, is_via: false };
+            found(check_cross_clearance(b, &res, me, them, "via structure internal clearance", trk.endpoints().0))?;
+        }
+        for (t, p) in &pending_tracks {
+            let them = PrimRef { prim: p, layers: std::slice::from_ref(&t.layer), net: t.net, is_via: false };
+            found(check_cross_clearance(b, &res, me, them, "pending track", trk.endpoints().0))?;
+        }
+        for other in others(*leg).flat_map(|r| &r.vias) {
+            let via_prim = Prim::cap(other.pos, other.pos, other.size / 2);
+            let via_layers = crate::via::span_layers_of(&stack, other.layers);
+            let them = PrimRef { prim: &via_prim, layers: &via_layers, net: other.net, is_via: true };
+            found(check_cross_clearance(b, &res, me, them, "pending via", trk.endpoints().0))?;
+        }
+        found(void_forbids(others(*leg).flat_map(|r| &r.zones), &prim, layers, false))?;
+    }
+
+    let vias: Vec<&Via> = parts.vias.iter().map(|(_, v)| v).collect();
+    let tracks: Vec<&Track> = parts.tracks.iter().map(|(_, t)| t).collect();
+    found(check_void_zones(b, idx, &stack, legs, &vias, &tracks, &parts.zones))
+}
+
+/// Whether a pending void of `zones` forbids a via or track with shape `prim` on `layers`.
+pub(crate) fn void_forbids<'a>(
+    zones: impl IntoIterator<Item = &'a Zone>,
+    prim: &Prim,
+    layers: &[LayerId],
+    is_via: bool,
+) -> Option<Blocker> {
+    zones.into_iter().find_map(|z| {
+        let k = z.keepout.as_ref()?;
+        let outer = z.outline.first().filter(|r| r.len() >= 3)?;
+        let l = *layers.iter().find(|&&l| z.layers.contains(l))?;
+        let poly = Prim::Poly { pts: outer.iter().map(|p| P::from(*p)).collect() };
+        ((if is_via { k.vias } else { k.tracks }) && gap(prim, &poly) <= 0.0).then(|| Blocker {
+            item: None,
+            what: format!("pending rule area on {l} (no {} allowed)", if is_via { "vias" } else { "tracks" }),
+            required: 0,
+            actual: 0,
+            at: outer[0],
+        })
+    })
+}
+
+/// Add the checked `parts` to the pending items of `legs` and switch every leg to `layer`: one
+/// step each, with the voids on the first leg and the group, which holds everything, on the last
+/// so that its members are committed before it.
+fn push_parts(b: &Board, legs: &mut [Route], st: &ViaStructure, parts: Parts, layer: LayerId) {
+    let members: Vec<String> = parts
+        .vias
+        .iter()
+        .map(|(_, v)| v.uuid.clone())
+        .chain(parts.tracks.iter().map(|(_, t)| t.uuid.clone()))
+        .chain(parts.zones.iter().map(|z| z.uuid.clone()))
+        .collect();
+    let number = legs.iter().map(|r| r.groups.len()).sum::<usize>() + 1;
+    let mut group = Some(Group { name: format!("{}_{number}", st.name), uuid: new_uuid(), members });
+    let mut zones = parts.zones;
+    let last = legs.len() - 1;
+    for (i, leg) in legs.iter_mut().enumerate() {
+        let tracks = parts.tracks.iter().filter(|(k, _)| *k == i).map(|(_, t)| t.clone()).collect();
+        let vias = parts.vias.iter().filter(|(k, _)| *k == i).map(|(_, v)| v.clone()).collect();
+        let group = if i == last { group.take() } else { None };
+        leg.push_structure_batch(b, tracks, vias, std::mem::take(&mut zones), group, layer);
+    }
+}
+
+fn check_span(b: &Board, st: &ViaStructure, from: LayerId, to: LayerId) -> Result<(), String> {
+    let stack = b.copper_stack();
+    for via in &st.signal_vias {
+        let span = crate::via::span_layers_of(&stack, via.layers);
+        if !span.contains(&from) || !span.contains(&to) {
+            return Err(format!(
+                "via structure '{}' span ({}..{}) does not connect {} to {}",
+                st.name,
+                b.layer_name(via.layers.0),
+                b.layer_name(via.layers.1),
+                b.layer_name(from),
+                b.layer_name(to)
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Place a single-via [`ViaStructure`] named `structure_name` at `route.head` on a layer change
@@ -457,282 +758,118 @@ pub fn place_single_via_structure(
         );
     }
 
+    let head = route.head;
     let res = ticad_rules::Resolver::new(b);
-    {
-        let via_prim = Prim::cap(route.head, route.head, 1);
-        if let Some(blocker) = crate::limits_region::check_permitted_layer(
-            b,
-            &res,
-            route.net,
-            layer,
-            route.head,
-            &via_prim,
-        ) {
-            return Outcome::Rejected {
-                blocker,
-                furthest: route.head,
-            };
-        }
+    let via_prim = Prim::cap(head, head, 1);
+    if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, route.net, layer, head, &via_prim) {
+        return Outcome::Rejected { blocker, furthest: head };
+    }
+    if let Err(why) = check_span(b, st, route.layer, layer) {
+        return reject(why, head);
     }
 
-    let stack = b.copper_stack();
-    let sig_tmpl = &st.signal_vias[0];
-    let sig_span = crate::via::span_layers_of(&stack, sig_tmpl.layers);
-    if !sig_span.contains(&route.layer) || !sig_span.contains(&layer) {
-        return reject(
-            format!(
-                "via structure '{structure_name}' span ({}..{}) does not connect {} to {}",
-                b.layer_name(sig_tmpl.layers.0),
-                b.layer_name(sig_tmpl.layers.1),
-                b.layer_name(route.layer),
-                b.layer_name(layer)
-            ),
-            route.head,
-        );
-    }
-
-    let pos = route.head;
-    let sig_via = Via {
-        pos: pos + sig_tmpl.offset,
-        size: sig_tmpl.size,
-        drill: sig_tmpl.drill,
-        layers: sig_tmpl.layers,
-        net: route.net,
-        locked: false,
-        unused: sig_tmpl.unused.clone(),
-        padstack: sig_tmpl.padstack.clone(),
-        uuid: new_uuid(),
-        drill_info: Default::default(),
+    let parts = match instantiate(b, st, head, Turn::NONE, &[(0, route.net)]) {
+        Ok(parts) => parts,
+        Err((why, at)) => return reject(why, at),
     };
-
-    let mut placed_vias = vec![sig_via];
-    for rv in &st.return_vias {
-        let rv_net = match resolve_net(b, &rv.net_name) {
-            Ok(n) => n,
-            Err(msg) => return reject(msg, pos + rv.offset),
-        };
-        placed_vias.push(Via {
-            pos: pos + rv.offset,
-            size: rv.size,
-            drill: rv.drill,
-            layers: rv.layers,
-            net: rv_net,
-            locked: false,
-            unused: rv.unused.clone(),
-            padstack: rv.padstack.clone(),
-            uuid: new_uuid(),
-            drill_info: Default::default(),
-        });
-    }
-
-    let mut placed_tracks = Vec::with_capacity(st.tracks.len());
-    for t in &st.tracks {
-        let t_net = if t.is_signal {
-            route.net
-        } else {
-            match resolve_net(b, &t.net_name) {
-                Ok(n) => n,
-                Err(msg) => return reject(msg, pos + t.start),
-            }
-        };
-        let geom = match t.mid {
-            Some(mid) => TrackGeom::Arc {
-                start: pos + t.start,
-                mid: pos + mid,
-                end: pos + t.end,
-            },
-            None => TrackGeom::Segment {
-                a: pos + t.start,
-                b: pos + t.end,
-            },
-        };
-        placed_tracks.push(Track {
-            geom,
-            width: t.width,
-            layer: t.layer,
-            net: t_net,
-            locked: false,
-            uuid: new_uuid(),
-        });
-    }
-
-    let mut placed_zones = Vec::with_capacity(st.voids.len());
-    for v in &st.voids {
-        placed_zones.push(Zone {
-            net: NetId::NONE,
-            layers: v.layers,
-            name: String::new(),
-            priority: 0,
-            outline: vec![v.outline.iter().map(|p| pos + *p).collect()],
-            fills: Default::default(),
-            clearance: 0,
-            min_thickness: 0,
-            thermal_gap: 0,
-            thermal_bridge_width: 0,
-            keepout: Some(v.keepout.clone()),
-            pad_connection: Default::default(),
-            island_removal: 0,
-            min_island_area: 0.0,
-            filled: false,
-            teardrop: false,
-            smoothing: None,
-            uuid: new_uuid(),
-        });
-    }
-
-    // Check every via in the structure against the board, pending route items, and sibling vias.
-    for (i, via) in placed_vias.iter().enumerate() {
-        let others: Vec<Via> = placed_vias
-            .iter()
-            .enumerate()
-            .filter(|&(j, _)| j != i)
-            .map(|(_, v)| v.clone())
-            .collect();
-        if let Err(blocker) = route.check_via_candidate_hits_for_net(b, idx, via, via.net, &others)
-        {
-            return Outcome::Rejected {
-                blocker,
-                furthest: route.head,
-            };
-        }
-        let via_prim = Prim::cap(via.pos, via.pos, via.size / 2);
-        let via_layers = crate::via::span_layers_of(&stack, via.layers);
-        for (j, other) in placed_vias.iter().enumerate() {
-            if j <= i {
-                continue;
-            }
-            let other_prim = Prim::cap(other.pos, other.pos, other.size / 2);
-            let other_layers = crate::via::span_layers_of(&stack, other.layers);
-            if let Some(blocker) = check_cross_clearance(
-                b,
-                &res,
-                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true },
-                PrimRef { prim: &other_prim, layers: &other_layers, net: other.net, is_via: true },
-                "via structure internal clearance",
-                via.pos,
-            ) {
-                return Outcome::Rejected {
-                    blocker,
-                    furthest: route.head,
-                };
-            }
-        }
-        for pt in &route.tracks {
-            let pt_prim = track_prim(pt);
-            if let Some(blocker) = check_cross_clearance(
-                b,
-                &res,
-                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true },
-                PrimRef { prim: &pt_prim, layers: &[pt.layer], net: pt.net, is_via: false },
-                "pending track",
-                via.pos,
-            ) {
-                return Outcome::Rejected {
-                    blocker,
-                    furthest: route.head,
-                };
-            }
-        }
-    }
-
-    // Check every track in the structure against the board, pending route items, and sibling items.
-    for (i, trk) in placed_tracks.iter().enumerate() {
-        let trk_prim = track_prim(trk);
-        if let Some(blocker) =
-            route.check_item_for_net(b, idx, trk.net, (&trk_prim, &trk_prim), &[trk.layer], false)
-        {
-            return Outcome::Rejected {
-                blocker,
-                furthest: route.head,
-            };
-        }
-        for via in &placed_vias {
-            let via_prim = Prim::cap(via.pos, via.pos, via.size / 2);
-            let via_layers = crate::via::span_layers_of(&stack, via.layers);
-            if let Some(blocker) = check_cross_clearance(
-                b,
-                &res,
-                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net, is_via: false },
-                PrimRef { prim: &via_prim, layers: &via_layers, net: via.net, is_via: true },
-                "via structure internal clearance",
-                via.pos,
-            ) {
-                return Outcome::Rejected {
-                    blocker,
-                    furthest: route.head,
-                };
-            }
-        }
-        for (j, other) in placed_tracks.iter().enumerate() {
-            if j <= i {
-                continue;
-            }
-            let other_prim = track_prim(other);
-            if let Some(blocker) = check_cross_clearance(
-                b,
-                &res,
-                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net, is_via: false },
-                PrimRef { prim: &other_prim, layers: &[other.layer], net: other.net, is_via: false },
-                "via structure internal clearance",
-                trk.endpoints().0,
-            ) {
-                return Outcome::Rejected {
-                    blocker,
-                    furthest: route.head,
-                };
-            }
-        }
-        for pt in &route.tracks {
-            let pt_prim = track_prim(pt);
-            if let Some(blocker) = check_cross_clearance(
-                b,
-                &res,
-                PrimRef { prim: &trk_prim, layers: &[trk.layer], net: trk.net, is_via: false },
-                PrimRef { prim: &pt_prim, layers: &[pt.layer], net: pt.net, is_via: false },
-                "pending track",
-                trk.endpoints().0,
-            ) {
-                return Outcome::Rejected {
-                    blocker,
-                    furthest: route.head,
-                };
-            }
-        }
-    }
-
-    // Check every anti-pad void zone against existing copper, structure items, and pending items.
-    if let Some(blocker) = check_void_zones(
-        b,
-        idx,
-        &stack,
-        route,
-        &placed_vias,
-        &placed_tracks,
-        &placed_zones,
-    ) {
-        return Outcome::Rejected {
-            blocker,
-            furthest: route.head,
-        };
+    if let Err(blocker) = check_parts(b, idx, std::slice::from_ref(route), &parts) {
+        return Outcome::Rejected { blocker, furthest: head };
     }
 
     // All checks passed: commit the whole structure as one group onto the pending route.
-    let mut members = Vec::with_capacity(
-        placed_vias.len() + placed_tracks.len() + placed_zones.len(),
-    );
-    members.extend(placed_vias.iter().map(|v| v.uuid.clone()));
-    members.extend(placed_tracks.iter().map(|t| t.uuid.clone()));
-    members.extend(placed_zones.iter().map(|z| z.uuid.clone()));
-
-    let group = Group {
-        name: format!("{}_{}", st.name, route.groups.len() + 1),
-        uuid: new_uuid(),
-        members,
-    };
-
-    route.push_structure_batch(b, placed_tracks, placed_vias, placed_zones, group, layer);
+    push_parts(b, std::slice::from_mut(route), st, parts, layer);
     Outcome::Accepted {
         head: route.head,
         reached_pad: route.pad_at(b, route.head),
+    }
+}
+
+/// A pair structure turned to a pair's direction, with its signal vias given to the legs.
+pub(crate) struct PairUnit {
+    st: ViaStructure,
+    turn: Turn,
+    /// The leg that takes each signal via.
+    leg_of: [usize; 2],
+    /// The signed offset (positive = left of the pair's direction) of each leg's signal via.
+    lanes: [Nm; 2],
+}
+
+impl PairUnit {
+    /// The structure `name` for a change from `from` to `to` of a pair running in `dir` with its
+    /// legs at the signed offsets `offs`.
+    pub(crate) fn new(
+        b: &Board,
+        name: &str,
+        from: LayerId,
+        to: LayerId,
+        dir: F,
+        offs: [Nm; 2],
+    ) -> Result<PairUnit, String> {
+        let st = b.via_structures.get(name).ok_or_else(|| format!("unknown via structure '{name}'"))?;
+        if st.kind() != ViaStructureKind::Pair || st.signal_vias.len() != 2 {
+            return Err(format!(
+                "via structure '{name}' is a single-via structure: a differential pair needs a via-pair structure"
+            ));
+        }
+        check_span(b, st, from, to)?;
+        let drawn = drawn_direction(st)
+            .ok_or_else(|| format!("via structure '{name}' has its two signal vias in one place"))?;
+        let turn = Turn::between(drawn, dir);
+        let side = |k: usize| {
+            let p = turn.apply(st.signal_vias[k].offset);
+            p.y as f64 * dir.0 - p.x as f64 * dir.1
+        };
+        let sides = [side(0), side(1)];
+        let first = usize::from((sides[0] > 0.0) != (offs[0] > 0));
+        let leg_of = [first, 1 - first];
+        let mut lanes = [0; 2];
+        for (k, &leg) in leg_of.iter().enumerate() {
+            lanes[leg] = sides[k].round() as Nm;
+        }
+        Ok(PairUnit { st: st.clone(), turn, leg_of, lanes })
+    }
+
+    pub(crate) fn lanes(&self) -> [Nm; 2] {
+        self.lanes
+    }
+
+    /// Where each leg's signal via lands with the structure at `origin`.
+    pub(crate) fn signal_positions(&self, origin: Point) -> [Point; 2] {
+        let mut out = [origin; 2];
+        for (via, &leg) in self.st.signal_vias.iter().zip(&self.leg_of) {
+            out[leg] = origin + self.turn.apply(via.offset);
+        }
+        out
+    }
+
+    /// Check the whole structure at `origin` and add it to the legs, which switch to `layer`; on
+    /// a refusal the legs are unchanged. Returns the UUIDs of the structure's tracks.
+    pub(crate) fn place(
+        &self,
+        b: &Board,
+        idx: &CopperIndex,
+        legs: &mut [Route],
+        origin: Point,
+        layer: LayerId,
+    ) -> Result<Vec<String>, Blocker> {
+        let refused = |blocker: Blocker| Blocker {
+            what: format!("via structure '{}': {}", self.st.name, blocker.what),
+            ..blocker
+        };
+        let res = ticad_rules::Resolver::new(b);
+        let probe = Prim::cap(origin, origin, 1);
+        for r in legs.iter() {
+            if let Some(blocker) = crate::limits_region::check_permitted_layer(b, &res, r.net, layer, origin, &probe) {
+                return Err(refused(blocker));
+            }
+        }
+        let signal = self.leg_of.map(|leg| (leg, legs[leg].net));
+        let parts = instantiate(b, &self.st, origin, self.turn, &signal).map_err(|(what, at)| {
+            refused(Blocker { item: None, what, required: 0, actual: 0, at })
+        })?;
+        check_parts(b, idx, legs, &parts).map_err(refused)?;
+        let tracks = parts.tracks.iter().map(|(_, t)| t.uuid.clone()).collect();
+        push_parts(b, legs, &self.st, parts, layer);
+        Ok(tracks)
     }
 }
