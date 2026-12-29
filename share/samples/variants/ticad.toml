@@ -1,0 +1,32 @@
+# The output job of this sample. `fab.export DIR` writes the Gerber, drill and position files and
+# the two files defined here.
+
+[fields]
+carry = ["*"]
+
+[[output]]
+name = "Bill of materials"
+file = "{board}-bom.csv"
+kind = "bom"
+group_by = ["{value}", "{footprint}", "{field:MPN}"]
+skip = ["dnp", "exclude_from_bom"]
+columns = [
+  ["Qty", "{qty}"],
+  ["References", "{refs}"],
+  ["Value", "{value}"],
+  ["Footprint", "{footprint_name}"],
+  ["MPN", "{field:MPN}"],
+]
+
+[[output]]
+name = "Placement"
+file = "{board}-placement.csv"
+kind = "placement"
+skip = ["dnp", "exclude_from_pos_files"]
+columns = [
+  ["Ref", "{ref}"],
+  ["X (mm)", "{x:.4}"],
+  ["Y (mm)", "{y:.4}"],
+  ["Rotation", "{rot}"],
+  ["Side", "{side}"],
+]

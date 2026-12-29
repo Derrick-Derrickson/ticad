@@ -53,6 +53,7 @@ pub fn run_in_pool<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 use ticad_geom::prim::P;
 use ticad_geom::{ItemRef, Prim};
 use ticad_drc::courtyard::{courtyard_box, courtyard_shape, shapes_overlap, CourtyardShape};
+use ticad_drc::variant_filter::alternates;
 pub use ticad_drc::courtyard::{courtyard_gaps, CourtyardGap, Hit, Trial};
 use ticad_model::*;
 use ticad_render::{overlay, Gpu, GpuScene, LayerFilter, Scene, TokenModel, View, ViewRequest};
@@ -82,6 +83,8 @@ pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
+pub mod idf;
+pub mod invocation;
 pub mod journal_writer;
 pub mod library_compare;
 pub mod markers;
@@ -91,6 +94,7 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_auto;
 pub mod place_region;
+pub mod report;
 pub mod reuse;
 pub mod room_move;
 mod route_pair;
@@ -237,6 +241,7 @@ pub struct Engine {
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
     drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
+    last_import_report: Option<ticad_interop::import::ImportReport>,
     /// Severities present in the board files when opened, so `drc` only tags `[warning]` on overrides.
     initial_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
     initial_custom_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
@@ -309,6 +314,13 @@ enum CheckStart {
     Running(ticad_core::jobs::JobHandle<Option<(Arc<pipeline::drc::DrcOut>, String)>>),
 }
 
+fn commit(s: &mut ticad_core::Session, ops: Vec<Op>, exchange: Option<&str>) -> Result<(), ticad_core::SessionError> {
+    match exchange {
+        Some(title) => s.apply_mechanical_exchange(title, ops),
+        None => s.apply(ops),
+    }
+}
+
 impl Engine {
     /// Allow (or not) the command about to run to answer later. Used by the commit thread.
     pub fn set_defer_ok(&mut self, on: bool) {
@@ -330,8 +342,33 @@ impl Engine {
 
     /// Like [`Engine::run_or_defer`], but runs `work` on the calling or helper thread instead of
     /// installing onto the job pool. Used when `work` queues and waits on its own scheduler job.
-    pub(crate) fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
+    pub fn run_or_defer_uninstalled<T: Send + 'static>(&mut self, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
         self.run_or_defer_with(false, work, done)
+    }
+
+    /// Run `work` as the foreground job `key`, which the status bar shows with its progress and
+    /// can cancel, then `done` with its result. Under the commit thread the reply comes when the
+    /// job ends and the commit thread is free meanwhile; otherwise the caller waits for it.
+    /// `done` gets an error if the job panicked or never delivered.
+    pub fn run_job<T: Send + 'static>(
+        &mut self,
+        key: &str,
+        title: &str,
+        work: impl FnOnce(&ticad_core::jobs::JobCtx) -> T + Send + 'static,
+        done: impl FnOnce(&mut Engine, Result<T, String>) -> Reply + Send + 'static,
+    ) -> Reply {
+        let jobs = self.jobs();
+        let (key, title) = (key.to_owned(), title.to_owned());
+        self.run_or_defer_uninstalled(
+            move || {
+                let handle = jobs.spawn_titled(ticad_core::jobs::JobClass::Foreground, key.clone(), title, work);
+                match handle.recv() {
+                    Some(Ok(out)) => Ok(out),
+                    Some(Err(_)) | None => Err(format!("the job {key} failed")),
+                }
+            },
+            done,
+        )
     }
 
     fn run_or_defer_with<T: Send + 'static>(&mut self, install: bool, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut Engine, T) -> Reply + Send + 'static) -> Reply {
@@ -365,6 +402,14 @@ pub fn mm(nm: Nm) -> String {
     fmt_mm(nm)
 }
 
+/// Add `line` to the notes that go with `reply`.
+pub(crate) fn add_note(reply: &mut Reply, line: String) {
+    reply.warning = Some(match reply.warning.take() {
+        Some(existing) => format!("{existing}\n{line}"),
+        None => line,
+    });
+}
+
 /// A netclass parameter: its value, or "-" when the class leaves it unset.
 pub(crate) fn opt_mm(nm: Option<Nm>) -> String {
     nm.map_or("-".to_owned(), fmt_mm)
@@ -393,7 +438,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -539,6 +584,13 @@ impl Engine {
     /// Resolve a layer name, mapping "L1".."Ln" to the copper stack.
     pub fn layer(&self, s: &str) -> R<LayerId> {
         resolve_layer(self.board()?, s)
+    }
+
+    /// Tell the front end that the project of the board at `path` was opened or saved.
+    fn note_project_used(&self, path: &Path) {
+        if let Some(d) = &self.dispatch {
+            d.project_used(path);
+        }
     }
 
     // ------------------------------------------------------------------ board
@@ -739,6 +791,7 @@ impl Engine {
             s.notes = notes.clone();
         }
         let info = self.info()?;
+        self.note_project_used(path);
         Ok(if notes.is_empty() { info } else { format!("{}\n{info}", notes.join("\n")) })
     }
 
@@ -753,9 +806,26 @@ impl Engine {
                 .map_err(EngineError)?;
         }
         let reg = ticad_interop::import::ImporterRegistry::with_builtins();
-        let (board, report) = reg
-            .import_file(path, format, &options)
-            .map_err(|e| EngineError(e.0))?;
+        // A scheduler job, so the import is listed with its title and can be cancelled.
+        let job = {
+            let path = path.to_path_buf();
+            let format = format.map(str::to_owned);
+            self.jobs().spawn_titled(
+                ticad_core::jobs::JobClass::Foreground,
+                "import.board",
+                "Importing board",
+                move |ctx| {
+                    let out = reg.import_file(&path, format.as_deref(), &options);
+                    (ctx.cancelled(), out)
+                },
+            )
+        };
+        let (board, report) = match job.recv() {
+            Some(Ok((true, _))) => return Err(EngineError("import cancelled".to_owned())),
+            Some(Ok((false, out))) => out.map_err(|e| EngineError(e.0))?,
+            Some(Err(_)) => return Err(EngineError("import.board panicked".to_owned())),
+            None => return Err(EngineError("import cancelled".to_owned())),
+        };
         let findings = ticad_model::integrity::check_integrity(&board);
         if !findings.is_empty() {
             return Err(EngineError(format!(
@@ -778,7 +848,13 @@ impl Engine {
         self.install(s)?;
         let info = self.info()?;
         let report_text = report.to_text();
+        self.last_import_report = Some(report);
         Ok(format!("{report_text}{info}"))
+    }
+
+    /// The translation report of the latest successful [`Engine::import_board`].
+    pub fn last_import_report(&self) -> Option<&ticad_interop::import::ImportReport> {
+        self.last_import_report.as_ref()
     }
 
     /// Export the open board as an Altium Designer ASCII `.PcbDoc` (`REQ_LIB_190`, `ARCH_IO_008`).
@@ -791,6 +867,34 @@ impl Engine {
         let reg = ticad_interop::export::ExporterRegistry::with_builtins();
         let report = reg
             .export_file(board, path, Some("altium"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
+    /// Export the open board as a P-CAD ASCII PCB file (`REQ_LIB_174`, `ARCH_IO_008`).
+    pub fn export_pcad(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("pcad"), &options)
+            .map_err(|e| EngineError(e.0))?;
+        Ok(report.to_text())
+    }
+
+    /// Export the open board as a SPECCTRA DSN design (`REQ_RTE_151`, `ARCH_IO_008`).
+    pub fn export_dsn(&self, path: &Path) -> R<String> {
+        if path.as_os_str().is_empty() {
+            return Err(EngineError("export file path must not be empty".into()));
+        }
+        let board = self.board()?;
+        let options = ticad_interop::export::ExportOptions::default();
+        let reg = ticad_interop::export::ExporterRegistry::with_builtins();
+        let report = reg
+            .export_file(board, path, Some("dsn"), &options)
             .map_err(|e| EngineError(e.0))?;
         Ok(report.to_text())
     }
@@ -858,6 +962,7 @@ impl Engine {
             out.push_str(&format!("\nWARNING: discarded journal cleanup failed: {e}"));
         }
         self.recovery_status = None;
+        self.note_project_used(&p);
         Ok(out)
     }
 
@@ -1201,6 +1306,8 @@ impl Engine {
             s.set_read_only();
         }
         s.set_pipeline(p.clone());
+        // Generated objects that follow the routing are updated in the commit that moves it.
+        s.set_follow_up(Arc::new(ticad_route::edit::teardrop_update::teardrop_updates));
         self.pipeline = Some(p);
         self.session = Some(s);
         self.scene = None;
@@ -1246,43 +1353,7 @@ impl Engine {
     }
 
     pub fn info(&self) -> R<String> {
-        let s = self.s()?;
-        let b = &s.board;
-        let bb = b.bbox();
-        let pads: usize = b.footprints.iter().map(|f| f.pads.len()).sum();
-        let mut o = String::new();
-        let _ = writeln!(o, "board: {}", s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-        let _ = writeln!(
-            o,
-            "outline: x {}..{} y {}..{} mm ({} x {} mm); +x right, +y DOWN",
-            mm(bb.min.x),
-            mm(bb.max.x),
-            mm(bb.min.y),
-            mm(bb.max.y),
-            mm(bb.width()),
-            mm(bb.height())
-        );
-        let stack: Vec<String> = b.copper_stack().iter().enumerate().map(|(i, l)| format!("L{}={}", i + 1, l)).collect();
-        let _ = writeln!(o, "copper: {}", stack.join(" "));
-        let _ = writeln!(o, "counts: {} footprints, {} pads, {} nets, {} tracks, {} vias, {} zones", b.footprints.len(), pads, b.nets.len() - 1, b.tracks.len(), b.vias.len(), b.zones.len());
-        let r = &b.rules;
-        let _ = writeln!(
-            o,
-            "rules: clearance {} track {} via {}/{} | min: track {} edge-clearance {} hole-to-hole {}",
-            mm(r.clearance),
-            mm(r.track_width),
-            mm(r.via_size),
-            mm(r.via_drill),
-            mm(r.min_track_width),
-            mm(r.min_copper_edge_clearance),
-            mm(r.min_hole_to_hole)
-        );
-        for c in r.netclasses() {
-            let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
-        }
-        let rn = self.connectivity()?;
-        let _ = writeln!(o, "unrouted connections: {}", rn.ratsnest.len());
-        Ok(o)
+        Ok(self.report(ticad_fab::report::ReportKind::Info, None)?.text())
     }
 
     /// Full design rules: board minimums, netclasses and any custom `.kicad_dru` rules.
@@ -1346,24 +1417,7 @@ impl Engine {
 
     // ------------------------------------------------------------------ queries
     pub fn footprints(&self, filter: Option<&str>, limit: usize) -> R<String> {
-        let b = self.board()?;
-        let mut o = String::new();
-        let mut n = 0;
-        for f in &b.footprints {
-            if let Some(q) = filter
-                && !f.reference.contains(q) && !f.value.contains(q) && !f.lib_id.contains(q) {
-                    continue;
-                }
-            n += 1;
-            if n > limit {
-                continue;
-            }
-            let _ = writeln!(o, "{} {} @{} r{} {}{} pads:{} {}", f.reference, f.value, f.pos, f.angle, if f.layer == LayerId::B_CU { "bottom" } else { "top" }, if f.locked { " locked" } else { "" }, f.pads.len(), f.lib_id);
-        }
-        if n > limit {
-            let _ = writeln!(o, "... {} more (raise limit or filter)", n - limit);
-        }
-        Ok(o)
+        Ok(ticad_fab::report::footprints(self.board()?, filter, limit).text())
     }
 
     pub fn footprint(&self, reference: &str) -> R<String> {
@@ -1396,6 +1450,12 @@ impl Engine {
     /// (ARCH_GEOM_002). Like `connectivity`, it never computes the index on this thread.
     pub fn item_index(&self) -> R<Arc<ticad_geom::ItemIndex>> {
         self.stage_part(pipeline::index::KEY)
+    }
+
+    /// Placement density and connection congestion grids of the newest revision, read from the
+    /// pipeline (ARCH_PLACE_002).
+    pub fn density_map(&self) -> R<Arc<place_auto::density::DensityMaps>> {
+        self.stage_part(place_auto::density::STAGE_KEY)
     }
 
     /// Stage `key`'s result for the newest revision. The snapshot is read first, so a result that
@@ -1472,32 +1532,12 @@ impl Engine {
     }
 
     fn anchor_name(&self, b: &Board, it: ItemRef, p: Point) -> String {
-        match it {
-            ItemRef::Pad { fp, pad } => {
-                let f = &b.footprints[fp as usize];
-                format!("{}.{}@{}", f.reference, f.pads[pad as usize].number, p)
-            }
-            ItemRef::Via(_) => format!("via@{p}"),
-            ItemRef::Track(_) => format!("track-end@{p}"),
-            _ => format!("{p}"),
-        }
+        ticad_fab::report::anchor_name(b, it, p)
     }
 
     pub fn unrouted(&self, limit: usize) -> R<String> {
-        let b = self.board()?;
         let conn = self.connectivity()?;
-        let rn = &conn.ratsnest;
-        let mut o = format!("{} unrouted connections\n", rn.len());
-        for e in rn.iter().take(limit) {
-            let a = self.anchor_name(b, e.a_item, e.a);
-            let b_name = self.anchor_name(b, e.b_item, e.b);
-            let (first, second) = if a <= b_name { (a, b_name) } else { (b_name, a) };
-            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), first, second, e.length / 1e6);
-        }
-        if rn.len() > limit {
-            let _ = writeln!(o, "... {} more", rn.len() - limit);
-        }
-        Ok(o)
+        Ok(ticad_fab::report::unrouted(self.board()?, &conn.ratsnest, limit).text())
     }
 
     /// Items touching a point (or within `radius` mm) on any or one layer.
@@ -1553,17 +1593,27 @@ impl Engine {
         }
     }
 
-    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
+    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, None)
+    }
+
+    /// [`Engine::apply`] for a change that comes from mechanical CAD, which may move and delete
+    /// mechanically owned objects (REQ_LIB_152). Object locks still apply.
+    pub fn apply_mechanical_exchange(&mut self, title: &str, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, Some(title))
+    }
+
+    fn apply_gated(&mut self, mut ops: Vec<Op>, exchange: Option<&str>) -> R<()> {
         self.clear_never_moved_for_ops(&mut ops);
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
-            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+            commit(self.s_mut()?, ops, exchange).map_err(|e| EngineError(e.0))?;
             self.sync_route_sizes();
             return Ok(());
         }
         let mark = self.s_mut()?.begin_scope();
-        if let Err(e) = self.s_mut()?.apply(ops) {
+        if let Err(e) = commit(self.s_mut()?, ops, exchange) {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
@@ -1576,7 +1626,9 @@ impl Engine {
             self.s_mut()?.abort_scope(mark);
             return Err(e);
         }
-        let scope_name = if !affected_splits.is_empty() {
+        let scope_name = if let Some(title) = exchange {
+            title
+        } else if !affected_splits.is_empty() {
             "Regenerate split plane"
         } else {
             "Regenerate copper thieving"
@@ -2205,7 +2257,19 @@ impl Engine {
         let shape = courtyard_shape(me, Trial::NONE);
         let mr = shape.rect;
         let neighbours = || b.footprints.iter().filter(|o| o.reference != reference && o.layer == me.layer);
-        let overlaps: Vec<&str> = neighbours().filter(|o| shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))).map(|o| o.reference.as_str()).collect();
+        let mine = b.footprints.iter().position(|f| f.uuid == me.uuid).expect("footprint is on the board");
+        let overlaps: Vec<&str> = b
+            .footprints
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                o.reference != reference
+                    && o.layer == me.layer
+                    && shapes_overlap(&shape, &courtyard_shape(o, Trial::NONE))
+                    && !alternates(b, mine, *i)
+            })
+            .map(|(_, o)| o.reference.as_str())
+            .collect();
         // An open outline is not checked: name it, with the neighbours whose box it may touch.
         let mut open: Vec<&str> = Vec::new();
         if courtyard_is_open(me) {
@@ -2579,6 +2643,27 @@ impl Engine {
     /// board, and its result is applied on the commit thread when it finishes. If the board moved
     /// on meanwhile nothing is applied: the routes were made for another board.
     pub fn finish_reply(&mut self, secs: f64, rip: bool) -> Reply {
+        let o = finish_options(secs, rip, self.auto_layers.clone());
+        self.finish_job("route.finish", o, |e, f, took| e.finish_apply(f, took))
+    }
+
+    /// Autoroute only the connections of `scope` (`route.auto scope=` and `route.selected`), as
+    /// one undoable change. Rip-up stays inside the scope unless `rip_outside`.
+    pub fn route_scope_reply(&mut self, command: &'static str, scope: ticad_route::RouteScope, secs: f64, rip: bool, rip_outside: bool) -> Reply {
+        if let Some(Err(why)) = self.s().ok().map(|s| scope.check(&s.board)) {
+            return Reply::error(format!("{command}: {why}"));
+        }
+        let o = ticad_route::finish::FinishOptions { scope, rip_outside, ..finish_options(secs, rip, self.auto_layers.clone()) };
+        self.finish_job(command, o, move |e, f, took| e.scope_apply(command, f, took))
+    }
+
+    /// Run the finishing router off the commit thread and `report` its result on it.
+    fn finish_job(
+        &mut self,
+        command: &'static str,
+        o: ticad_route::finish::FinishOptions,
+        report: impl FnOnce(&mut Engine, ticad_route::finish::Finished, std::time::Duration) -> R<String> + Send + 'static,
+    ) -> Reply {
         if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
         }
@@ -2586,7 +2671,6 @@ impl Engine {
             Ok(s) => (s.board.clone(), s.rev()),
             Err(e) => return Reply::error(e.0),
         };
-        let o = finish_options(secs, rip, self.auto_layers.clone());
         let caller = ticad_core::uuid_sequence();
         self.run_or_defer(
             move || {
@@ -2597,9 +2681,9 @@ impl Engine {
             move |e, (f, took)| {
                 let same_board = e.s().is_ok_and(|s| s.rev() == rev);
                 if !same_board || e.has_active_route() {
-                    return Reply::error("the board changed while route.finish ran, so nothing was changed: run route.finish again");
+                    return Reply::error(format!("the board changed while {command} ran, so nothing was changed: run {command} again"));
                 }
-                text_reply(e.finish_apply(f, took))
+                text_reply(report(e, f, took))
             },
         )
     }
@@ -2649,16 +2733,53 @@ impl Engine {
         )
     }
 
+    /// `route.sketch` as a command reply: the chosen connections are routed along the sketch off
+    /// the commit thread, on the layers auto-routing may use, and applied as one undoable change.
+    /// A sketch that routes nothing and reports a failure is an error.
+    pub fn route_sketch_reply(&mut self, mut params: ticad_route::sketch::SketchParams) -> Reply {
+        if self.has_active_route() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        params.layers = self.auto_layers.clone();
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || route_job_uuids(caller, rev, || ticad_route::sketch::route(&board, &params)),
+            move |e, routed| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.has_active_route() {
+                    return Reply::error("the board changed while route.sketch ran, so nothing was changed: run it again");
+                }
+                let done = match routed {
+                    Ok(done) => done,
+                    Err(why) => return Reply::error(format!("route.sketch: {why}")),
+                };
+                if !done.ops.is_empty()
+                    && let Err(err) = e.apply(done.ops)
+                {
+                    return Reply::error(err.0);
+                }
+                if done.routed.is_empty() && done.failed.is_empty() {
+                    return Reply::text("SKETCH: nothing to route: the chosen connections are already routed");
+                }
+                let mut o = format!("SKETCH: {} routed, {} not routed", done.routed.len(), done.failed.len());
+                for connection in &done.routed {
+                    let _ = write!(o, "\n  {connection}: routed");
+                }
+                for failure in &done.failed {
+                    let _ = write!(o, "\n  {failure}");
+                }
+                if done.routed.is_empty() && !done.failed.is_empty() { Reply::error(o) } else { Reply::text(o) }
+            },
+        )
+    }
+
     /// Apply the connections `finish` routed, as one undoable change, and report them.
     fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
-        let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
-        ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
-        ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
-        ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
-        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills: Arc::new(fills) }));
-        if !ops.is_empty() {
-            self.apply(ops)?;
-        }
+        self.apply_finished(&f)?;
         let mut o = format!(
             "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
             took,
@@ -2671,13 +2792,38 @@ impl Engine {
             f.added_tracks.len(),
             f.added_vias.len()
         );
-        for l in f.log.iter().take(40) {
-            let _ = writeln!(o, "  {l}");
-        }
-        if f.log.len() > 40 {
-            let _ = writeln!(o, "  ... {} more", f.log.len() - 40);
-        }
+        push_finish_log(&mut o, &f.log);
         Ok(o)
+    }
+
+    /// Apply a scoped run and report the routed, failed and ripped counts.
+    fn scope_apply(&mut self, command: &str, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+        self.apply_finished(&f)?;
+        let mut o = format!(
+            "{command} in {:.1?}: routed {}, failed {}, ripped up {} tracks and {} vias ({} routed by rip-up; unrouted {} -> {}). Run drc to check.\n",
+            took,
+            f.routed + f.routed_by_rip,
+            f.failed,
+            f.removed_tracks.len(),
+            f.removed_vias.len(),
+            f.routed_by_rip,
+            f.before,
+            f.after
+        );
+        push_finish_log(&mut o, &f.log);
+        Ok(o)
+    }
+
+    fn apply_finished(&mut self, f: &ticad_route::finish::Finished) -> R<()> {
+        let mut ops: Vec<Op> = f.removed_tracks.iter().map(|u| Op::RemoveTrack { uuid: u.clone() }).collect();
+        ops.extend(f.removed_vias.iter().map(|u| Op::RemoveVia { uuid: u.clone() }));
+        ops.extend(f.added_tracks.iter().cloned().map(Op::AddTrack));
+        ops.extend(f.added_vias.iter().cloned().map(Op::AddVia));
+        ops.extend(f.zone_fills.iter().cloned().map(|(uuid, fills)| Op::SetZoneFills { uuid, fills: Arc::new(fills) }));
+        if !ops.is_empty() {
+            self.apply(ops)?;
+        }
+        Ok(())
     }
 
     /// `route.optimise` as a command reply. Optimises `items` (or `selection` when `items` is
@@ -2735,13 +2881,26 @@ impl Engine {
     }
 
     /// Drag one track segment or corner by `delta` (`"dx,dy"` in mm), applying all moved and
-    /// shoved items as one undoable commit.
+    /// shoved items as one undoable commit. A coupled differential pair drags both legs.
     pub fn route_drag_reply(
         &mut self,
         item: &str,
         delta: &str,
         free_angle: bool,
         conflict_override: Option<ticad_route::ConflictMode>,
+    ) -> Reply {
+        self.route_drag_coupled_reply(item, delta, free_angle, conflict_override, true)
+    }
+
+    /// [`Engine::route_drag_reply`]; with `coupled` false one leg of a differential pair is
+    /// dragged alone.
+    pub fn route_drag_coupled_reply(
+        &mut self,
+        item: &str,
+        delta: &str,
+        free_angle: bool,
+        conflict_override: Option<ticad_route::ConflictMode>,
+        coupled: bool,
     ) -> Reply {
         if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
@@ -2773,6 +2932,10 @@ impl Engine {
                 .collect()
         };
         let rev = snap.rev;
+        // A drag on one leg of a differential pair reports the uncoupled lengths (REQ_RTE_050).
+        // It takes the other leg along where the two are coupled (REQ_RTE_051), else holds it
+        // (REQ_RTE_049).
+        let leg = ticad_route::dragged_leg(&snap.board, &drag_items);
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
         let drag_mode = ticad_route::drag::DragMode::new(conflict, free_angle);
         let delta_pt = Point::mm(dx, dy);
@@ -2780,7 +2943,7 @@ impl Engine {
         self.run_or_defer(
             move || {
                 route_job_uuids(caller, rev, || {
-                    ticad_route::drag::drag(&snap, &drag_items, delta_pt, drag_mode)
+                    ticad_route::drag_pair(&snap, &drag_items, delta_pt, drag_mode, coupled)
                 })
             },
             move |e, ops| {
@@ -2796,10 +2959,17 @@ impl Engine {
                     return Reply::text("dragged: no change");
                 }
                 let n = ops.len();
-                match e.apply(ops) {
-                    Ok(()) => Reply::text(format!("dragged: {n} operation(s) applied")),
-                    Err(err) => Reply::error(err.0),
+                if let Err(err) = e.apply(ops) {
+                    return Reply::error(err.0);
                 }
+                let mut reply = Reply::text(format!("dragged: {n} operation(s) applied"));
+                if let Some((net, layer, at)) = leg
+                    && let Ok(now) = e.snapshot()
+                    && let Some(readout) = ticad_route::LegReadout::of(&now, net, layer, at)
+                {
+                    add_note(&mut reply, readout.reply_line());
+                }
+                reply
             },
         )
     }
@@ -3100,7 +3270,7 @@ impl Engine {
         let mut lines = Vec::new();
         for idx in selected_track_indices {
             if visited[idx]
-                || board.tracks[idx].locked
+                || ticad_route::locked::is_protected(board, &board.tracks[idx])
                 || generated_uuids.contains(&board.tracks[idx].uuid)
             {
                 continue;
@@ -3112,7 +3282,7 @@ impl Engine {
             if line
                 .tracks
                 .iter()
-                .any(|&i| board.tracks[i].locked || generated_uuids.contains(&board.tracks[i].uuid))
+                .any(|&i| ticad_route::locked::is_protected(board, &board.tracks[i]) || generated_uuids.contains(&board.tracks[i].uuid))
             {
                 continue;
             }
@@ -3247,6 +3417,8 @@ impl Engine {
         extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
+        ticad_interop::export::register_generators(&mut reg).map_err(EngineError)?;
+        idf::register_generator(&mut reg).map_err(EngineError)?;
         ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
@@ -3255,6 +3427,15 @@ impl Engine {
             reg.register_arc(Arc::clone(g)).map_err(EngineError)?;
         }
         Ok(reg)
+    }
+
+    /// The output generators available to the open board: the built-in ones, the exporters of its
+    /// `ticad.toml` and `extra_generators` (ARCH_OUT_001).
+    pub fn output_registry(
+        &self,
+        extra_generators: &[Arc<dyn ticad_fab::framework::Generator>],
+    ) -> R<ticad_fab::framework::Registry> {
+        self.fab_registry(self.active_fab_config_path().as_deref(), extra_generators)
     }
 
     fn fab_preset_dirs(&self) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
@@ -3697,14 +3878,28 @@ impl Engine {
         self.sync_route_sizes();
         Ok(format!("restored '{name}'"))
     }
+    /// `diff`: the current board against the checkpoint `name` or, when there is no such
+    /// checkpoint, against the board file at `name` (ARCH_IO_009).
     pub fn diff(&self, name: &str) -> R<String> {
         let jobs = self.jobs.clone().unwrap_or_else(shared_jobs);
         let now_unrouted = self.connectivity()?.ratsnest.len();
         let s = self.s()?;
-        let a = s.checkpoint_board(name).ok_or_else(|| EngineError(format!("no checkpoint '{name}'")))?;
-        Ok(Self::format_board_diff(&format!("'{name}'"), a, &s.board, now_unrouted, &jobs))
+        let label = format!("'{name}'");
+        if let Some(a) = s.checkpoint_board(name) {
+            return Ok(Self::format_board_diff(&label, a, &s.board, now_unrouted, &jobs));
+        }
+        let path = Path::new(name);
+        if !(path.extension().is_some_and(|e| e == "kicad_pcb") && path.is_file()) {
+            return Err(EngineError(format!("no checkpoint '{name}'")));
+        }
+        let (mut a, _) = ticad_model::read::load(path).map_err(|e| EngineError(format!("{name}: {e}")))?;
+        // The open board has its generated tables rebuilt on open; the file gets the same.
+        ticad_model::annot::table_gen::refresh_all(&mut a);
+        Ok(Self::format_board_diff(&label, &a, &s.board, now_unrouted, &jobs))
     }
 
+    /// The `diff` reply, counted from the general comparison, so that a track deleted and
+    /// redrawn identically counts neither as removed nor as added.
     fn format_board_diff(
         label: &str,
         a: &Board,
@@ -3712,23 +3907,19 @@ impl Engine {
         now_unrouted: usize,
         jobs: &Arc<ticad_core::jobs::Jobs>,
     ) -> String {
-        let set = |v: &ticad_model::store::Store<Track>| {
-            v.iter()
-                .map(|t| t.uuid.clone())
-                .collect::<std::collections::HashSet<_>>()
+        use ticad_model::compare::{compare, Change, Section};
+        let d = install_carrying_uuids(jobs, || compare(a, b));
+        let objects = |kind: &'static str, change: Change| {
+            d.entries.iter().filter(move |e| e.section == Section::Object && e.kind == kind && e.change == change)
         };
-        let (ta, tb) = (set(&a.tracks), set(&b.tracks));
-        let moved = a
-            .footprints
-            .iter()
-            .zip(&b.footprints)
-            .filter(|(x, y)| x.pos != y.pos || x.angle != y.angle)
+        let moved = objects("footprint", Change::Changed)
+            .filter(|e| e.props.iter().any(|p| p.name == "Position" || p.name == "Orientation"))
             .count();
         let before_unrouted = install_carrying_uuids(jobs, || ticad_conn::ratsnest(a).len());
         format!(
             "vs {label}: tracks +{} -{}, vias {} -> {}, footprints moved {}, unrouted {} -> {}",
-            tb.difference(&ta).count(),
-            ta.difference(&tb).count(),
+            objects("track", Change::Added).count(),
+            objects("track", Change::Removed).count(),
             a.vias.len(),
             b.vias.len(),
             moved,
@@ -4601,6 +4792,12 @@ impl Engine {
 
     // ------------------------------------------------------------------ route mode
     pub fn route_begin(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>) -> R<Reply> {
+        self.route_begin_on(from, layer, width, net, false)
+    }
+
+    /// [`Engine::route_begin`]; `single` routes one leg of a differential pair alone, at the
+    /// pair's width and with the partner held (REQ_RTE_049).
+    pub fn route_begin_on(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>, single: bool) -> R<Reply> {
         let layer = match layer {
             Some(l) => Some(self.layer(l)?),
             None => None,
@@ -4614,12 +4811,16 @@ impl Engine {
         } else {
             Start::Pad(from.trim_start_matches('@'))
         };
-        let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
+        let begin = if single { Route::begin_leg } else { Route::begin_on };
+        let mut r = begin(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
         if layer.is_none() && r.start_pad.is_some() {
             let conn = self.connectivity()?;
             r.prefer_shared_start_layer(&conn);
+            if r.is_single_leg() {
+                r.refresh_sizes(b);
+            }
         }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
@@ -4655,7 +4856,20 @@ impl Engine {
         Ok(format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", ")))
     }
 
+    /// The reply of a route step, with the uncoupled lengths when the routed net is a leg of a
+    /// differential pair (REQ_RTE_050). They travel beside the reply text, which stays as it is
+    /// (empty for an accepted terse step).
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        let mut reply = self.route_view_reply(msg, is_error)?;
+        if let Some(r) = &self.route
+            && let Some(readout) = r.leg_readout(&*self.snapshot()?, &[])
+        {
+            add_note(&mut reply, readout.reply_line());
+        }
+        Ok(reply)
+    }
+
+    fn route_view_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
         if !is_error {
             self.persist_route_to_journal();
         }
@@ -4771,8 +4985,9 @@ impl Engine {
         }
         let ix = self.item_index()?;
         let idx = ix.copper();
-        let b = self.session.as_ref().unwrap().board.clone();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
+        // A single leg never moves its partner, whether pushed or ripped up.
+        let b = r.held_board(&self.session.as_ref().unwrap().board).into_owned();
         let first = r.to(&b, idx, target);
         if matches!(first, Outcome::Accepted { .. }) {
             return self.outcome_reply(first);
@@ -4851,8 +5066,10 @@ impl Engine {
         }
         // Repair the connections the rip-up broke, with our route as an obstacle.
         let nets: std::collections::BTreeSet<NetId> = removed.iter().map(|t| t.net).collect();
+        // Where what stays of the ripped lines may end up leading nowhere.
+        let loose = ticad_route::finish::stub_points(&b, &uuids.iter().map(|u| u.to_string()).collect(), &Default::default());
         let before: usize = self.connectivity()?.ratsnest.iter().filter(|e| nets.contains(&e.net)).count();
-        let (repairs, after) = install_carrying_uuids(&jobs, || {
+        let (repairs, stubs, stub_vias, after) = install_carrying_uuids(&jobs, || {
             let mut b3 = b2.clone();
             for t in &r2.tracks {
                 b3.tracks.push(t.clone());
@@ -4897,11 +5114,21 @@ impl Engine {
                     }
                 }
             }
+            // The repairs may not have rejoined every loose end: drop the dead copper.
             let mut b_check = b3;
+            ticad_route::finish::prune_stubs(&mut b_check, loose.clone());
+            let kept: std::collections::HashSet<&str> = b_check.tracks.iter().map(|t| t.uuid.as_str()).chain(b_check.vias.iter().map(|v| v.uuid.as_str())).collect();
+            repairs.retain(|op| match op {
+                Op::AddTrack(t) => kept.contains(t.uuid.as_str()),
+                Op::AddVia(v) => kept.contains(v.uuid.as_str()),
+                _ => true,
+            });
+            let stubs: Vec<String> = b2.tracks.iter().filter(|t| !kept.contains(t.uuid.as_str())).map(|t| t.uuid.clone()).collect();
+            let stub_vias: Vec<String> = b2.vias.iter().filter(|v| !kept.contains(v.uuid.as_str())).map(|v| v.uuid.clone()).collect();
             b_check.tracks.retain(|t| !r2.tracks.iter().any(|x| x.uuid == t.uuid));
             b_check.vias.retain(|v| !r2.vias.iter().any(|x| x.uuid == v.uuid));
             let after: usize = ticad_conn::ratsnest(&b_check).iter().filter(|e| nets.contains(&e.net)).count();
-            (repairs, after)
+            (repairs, stubs, stub_vias, after)
         });
         if after > before {
             let r = self.route.as_ref().unwrap();
@@ -4911,6 +5138,8 @@ impl Engine {
             return Ok(rep);
         }
         let mut ops: Vec<Op> = removed.iter().map(|t| Op::RemoveTrack { uuid: t.uuid.clone() }).collect();
+        ops.extend(stubs.into_iter().map(|uuid| Op::RemoveTrack { uuid }));
+        ops.extend(stub_vias.into_iter().map(|uuid| Op::RemoveVia { uuid }));
         let n_rep = repairs.len();
         ops.extend(repairs);
         self.apply(ops)?;
@@ -4939,9 +5168,6 @@ impl Engine {
             None => None,
         };
         if let Some(pair) = &self.pair_route {
-            if structure.is_some_and(|n| !n.trim().is_empty()) {
-                return Ok(Reply::error("via structures are not available while routing a pair"));
-            }
             let target = match l {
                 Some(id) => id,
                 None => self
@@ -4950,7 +5176,10 @@ impl Engine {
                     .toggle_target(pair.layer())
                     .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
             };
-            return self.pair_step(|p| p.via(target));
+            return self.pair_step(|p| match structure.map(str::trim).filter(|n| !n.is_empty()) {
+                Some(name) => p.via_structure(target, name),
+                None => p.via(target),
+            });
         }
         let ix = self.item_index()?;
         let idx = ix.copper();
@@ -4990,6 +5219,15 @@ impl Engine {
         ))
     }
 
+    /// `reply` with what the route's layer changes reported about return paths, which even a
+    /// terse reply carries (REQ_RTE_174).
+    fn with_step_notes(&mut self, mut reply: Reply) -> Reply {
+        for note in self.route.iter_mut().flat_map(|r| r.take_step_notes()) {
+            add_note(&mut reply, note);
+        }
+        reply
+    }
+
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {
         let b = &self.session.as_ref().unwrap().board;
         let r = self.route.as_ref().unwrap();
@@ -5004,7 +5242,8 @@ impl Engine {
                     let names: Vec<&str> = vios.iter().map(|v| v.what.as_str()).collect();
                     let _ = write!(m, " | {} violation(s) marked: {}", vios.len(), names.join("; "));
                 }
-                Ok(self.route_reply(m, false)?)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Outcome::Rejected { blocker, furthest } => {
                 let mut m = format!("REJECT: {}", blocker.what);
@@ -5053,7 +5292,8 @@ impl Engine {
                     r.layer,
                     reached.map(|p| format!(" | reached pad {p} (commit with .)")).unwrap_or_default()
                 );
-                self.route_reply(m, false)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Err(e) => self.route_reply(format!("AUTO FAILED: {e}"), true),
         }
@@ -5260,67 +5500,7 @@ impl CopperIndexHandle {
     }
 }
 
-/// Placement density over a region: pads plus airwire length per cell, normalised to 0..1.
-pub struct HeatGrid {
-    pub x0: f64,
-    pub y0: f64,
-    pub cell: f64,
-    pub nx: usize,
-    pub ny: usize,
-    pub values: Vec<f64>,
-}
-
-impl HeatGrid {
-    pub fn build(b: &Board, x0: f64, y0: f64, w: f64, h: f64) -> HeatGrid {
-        let cell = (w.max(h) / 24.0).max(0.5);
-        let (nx, ny) = ((w / cell).ceil().max(1.0) as usize, (h / cell).ceil().max(1.0) as usize);
-        let mut values = vec![0.0f64; nx * ny];
-        let mut add = |x: f64, y: f64, val: f64| {
-            let (i, j) = (((x - x0) / cell).floor(), ((y - y0) / cell).floor());
-            if i >= 0.0 && j >= 0.0 && (i as usize) < nx && (j as usize) < ny {
-                values[j as usize * nx + i as usize] += val;
-            }
-        };
-        for f in &b.footprints {
-            for p in &f.pads {
-                add(to_mm(p.pos.x), to_mm(p.pos.y), 1.0);
-            }
-        }
-        for (a, c, _, _) in airwire_edges(b).0 {
-            let (ax, ay, cx, cy) = (to_mm(a.x), to_mm(a.y), to_mm(c.x), to_mm(c.y));
-            let len = ((cx - ax).powi(2) + (cy - ay).powi(2)).sqrt();
-            let steps = (len / (cell / 2.0)).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                let t = k as f64 / steps as f64;
-                add(ax + (cx - ax) * t, ay + (cy - ay) * t, 0.5 * len / cell / (steps as f64 + 1.0));
-            }
-        }
-        let max = values.iter().cloned().fold(0.0, f64::max);
-        if max > 0.0 {
-            values.iter_mut().for_each(|v| *v /= max);
-        }
-        HeatGrid { x0, y0, cell, nx, ny, values }
-    }
-
-    /// Colour ramp blue (sparse) -> yellow -> red (crowded).
-    pub fn colour(v: f64) -> [u8; 3] {
-        if v < 0.5 {
-            let t = v * 2.0;
-            [(40.0 + 215.0 * t) as u8, (90.0 + 165.0 * t) as u8, (255.0 * (1.0 - t)) as u8]
-        } else {
-            [255, (255.0 * (1.0 - (v - 0.5) * 2.0)) as u8, 0]
-        }
-    }
-
-    /// Cells worth drawing: (x0, y0, x1, y1 in mm, value).
-    pub fn cells(&self) -> impl Iterator<Item = (f64, f64, f64, f64, f64)> + '_ {
-        (0..self.ny).flat_map(move |j| (0..self.nx).map(move |i| (i, j))).filter_map(move |(i, j)| {
-            let v = self.values[j * self.nx + i];
-            let (x, y) = (self.x0 + i as f64 * self.cell, self.y0 + j as f64 * self.cell);
-            (v > 0.02).then_some((x, y, x + self.cell, y + self.cell, v))
-        })
-    }
-}
+pub use place_auto::density::HeatGrid;
 
 /// Pad numbers (once a pad is big enough on screen to hold its label) and reference
 /// designators for both board sides (once the footprint is big enough), so a model can tell
@@ -5403,7 +5583,7 @@ pub fn courtyard_overlaps(b: &Board) -> Vec<(String, String)> {
     for i in 0..b.footprints.len() {
         for j in i + 1..b.footprints.len() {
             let (f, g) = (&b.footprints[i], &b.footprints[j]);
-            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) {
+            if f.layer == g.layer && shapes_overlap(&shapes[i], &shapes[j]) && !alternates(b, i, j) {
                 out.push((f.reference.clone(), g.reference.clone()));
             }
         }
@@ -5506,9 +5686,20 @@ pub(crate) fn text_reply(r: R<String>) -> Reply {
     }
 }
 
+/// The first lines of a finishing run's log, one per connection attempted.
+fn push_finish_log(o: &mut String, log: &[String]) {
+    for l in log.iter().take(40) {
+        let _ = writeln!(o, "  {l}");
+    }
+    if log.len() > 40 {
+        let _ = writeln!(o, "  ... {} more", log.len() - 40);
+    }
+}
+
 /// The routing options `route.finish` runs with.
 fn finish_options(secs: f64, rip: bool, layers: Option<Vec<LayerId>>) -> ticad_route::finish::FinishOptions {
-    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs.max(1.0)), rip, layers, ..Default::default() }
+    let secs = if secs.is_nan() { 1.0 } else { secs.clamp(1.0, 86_400.0) };
+    ticad_route::finish::FinishOptions { budget: std::time::Duration::from_secs_f64(secs), rip, layers, ..Default::default() }
 }
 
 /// The report of a fabrication export: where the files went and which came from templates.

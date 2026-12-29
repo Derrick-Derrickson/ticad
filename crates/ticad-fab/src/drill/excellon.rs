@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use crate::drill::spans::generate_drill_files;
 use crate::drill::{BackDrillInfo, DrillHit, DrillTable, DrillTool};
+use crate::drill_cbore::excellon_comment;
 use crate::framework::{Generator, OutputSink, Schema, SettingKind, Settings, Snapshot};
 use crate::origin::{relative_point, resolve_drill_origin, OutputOrigin};
 use ticad_model::padstack::Face;
@@ -294,7 +295,7 @@ pub fn render_excellon(
     let tools: Vec<&DrillTool> = table
         .tools()
         .iter()
-        .filter(|tool| tool.back_drill.is_none())
+        .filter(|tool| tool.back_drill.is_none() && tool.post_machining.is_none())
         .filter(|tool| filter.is_none_or(|plated| tool.plated == plated))
         .collect();
 
@@ -341,8 +342,12 @@ pub(crate) fn render_excellon_tools(
         if let Some(bd) = &tool.back_drill {
             let _ = writeln!(s, "{}", format_backdrill_comment(tool.number, bd, settings.units));
         }
+        if let Some(post) = &tool.post_machining {
+            let _ = writeln!(s, "{}", excellon_comment(tool.number, tool.finished_size, post, settings.units));
+        }
         let diam = fmt_tool_diameter(tool.tool_size, settings.units);
-        match tool.back_drill.as_ref().and_then(|bd| bd.depth) {
+        let controlled_depth = tool.back_drill.as_ref().and_then(|bd| bd.depth);
+        match controlled_depth.or(tool.post_machining.map(|p| p.depth)) {
             Some(depth) => {
                 let z = fmt_tool_diameter(depth, settings.units);
                 let _ = writeln!(s, "T{}C{diam}Z{z}", tool.number);

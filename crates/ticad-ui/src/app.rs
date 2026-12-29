@@ -78,18 +78,24 @@ pub struct RegionRects {
     pub status_bar: Option<egui::Rect>,
 }
 
+/// A command on the commit thread: its ID and parameters, whether a hotkey or the command line
+/// sent it, and where its reply arrives.
+type PendingReply = (String, Params, bool, bool, Receiver<Reply>);
+
 /// UI-thread editor state and latest board snapshot. Holds no `Engine` (ARCH_CORE_005).
 pub struct ShellState {
     pub handle: EngineHandle,
     pub snapshot: Option<Arc<Snapshot>>,
     pub board_path: Option<PathBuf>,
     changes_rx: Option<Receiver<Arc<ChangeSet>>>,
-    pending_replies: Vec<(String, bool, bool, Receiver<Reply>)>,
+    pending_replies: Vec<PendingReply>,
     pub log: Vec<String>,
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
+    /// The bug-report handle and the UI scale last reported to it (0 before the first frame).
+    bug_report: Option<(ticad_edit::bug_report::BugReportHandle, f32)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -99,6 +105,9 @@ pub struct ShellState {
     pub(crate) grid_settings: crate::overlays::GridSettingsHandle,
     pub(crate) hover_settings: crate::overlays::HoverSettingsHandle,
     pub(crate) hover_tracker: crate::overlays::HoverTrackerHandle,
+    /// Set by screenshot captures: the hover card waits on the wall clock, so whether it shows
+    /// would depend on how fast the machine is. The user's preference is left alone.
+    pub(crate) hover_card_suppressed: bool,
     pub fitted: bool,
     pub scrollbars: bool,
     pub rulers: bool,
@@ -181,7 +190,18 @@ pub struct ShellState {
     pub(crate) open_preferences_requested: bool,
     pub(crate) open_shortcuts_requested: bool,
     pub(crate) open_toolbars_requested: bool,
+    /// `(file, format)` of an `import.board` that waits for the Import Board dialog.
+    pub(crate) open_import_board_requested: Option<(Option<String>, Option<String>)>,
+    /// Translation report of the latest import, and a counter bumped with each one.
+    pub(crate) import_report: Option<Arc<ticad_interop::import::ImportReport>>,
+    pub(crate) import_report_gen: u64,
+    show_import_report: bool,
     pub(crate) open_cleanup_requested: bool,
+    pub(crate) open_update_footprints_requested: bool,
+    /// A reuse command whose partial mapping waits for the mapping dialog.
+    open_reuse_mapping_requested: Option<crate::dialogs::reuse_mapping::ReuseRequest>,
+    /// Footprint UUIDs the mapping dialog marks on the canvas.
+    pub reuse_highlight: Vec<String>,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) last_canvas_rect: Option<egui::Rect>,
@@ -253,6 +273,9 @@ impl ShellState {
             remote.push(Remote::watch(board_path.clone(), wake.clone()));
             status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
+        let bug_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.bug_report()));
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
@@ -384,6 +407,11 @@ impl ShellState {
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
+        editor.set_density_mode(
+            view_handle
+                .as_ref()
+                .map_or(Default::default(), ViewHandle::density_map),
+        );
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
@@ -408,6 +436,9 @@ impl ShellState {
                 .downcast_ref::<Registry>()
                 .map(|reg| reg.appearance())
         });
+        let analysis_handle = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(Registry::analysis)
+        });
         let mut state = Self {
             handle,
             snapshot,
@@ -419,9 +450,10 @@ impl ShellState {
             scene_cache: None,
             scene_worker: None,
             gpu: None,
+            bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
-                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                let mut reg = crate::overlays::OverlayRegistry::with_shell_settings(
                     label_settings.clone(),
                     cursor_settings.clone(),
                     clearance_settings.clone(),
@@ -431,6 +463,9 @@ impl ShellState {
                     cursor_readout.clone(),
                     appearance_handle.clone(),
                 );
+                if let Some(analysis) = analysis_handle {
+                    crate::overlays::analysis::register(&mut reg, analysis, cursor_readout.clone());
+                }
                 reg.set_wake(async_wake.clone());
                 reg
             },
@@ -441,6 +476,7 @@ impl ShellState {
             grid_settings,
             hover_settings,
             hover_tracker,
+            hover_card_suppressed: false,
             fitted: false,
             scrollbars: view_handle.as_ref().is_some_and(ViewHandle::scrollbars),
             rulers: view_handle.as_ref().is_some_and(ViewHandle::rulers),
@@ -518,7 +554,14 @@ impl ShellState {
             open_preferences_requested: false,
             open_shortcuts_requested: false,
             open_toolbars_requested: false,
+            open_import_board_requested: None,
+            import_report: None,
+            import_report_gen: 0,
+            show_import_report: false,
             open_cleanup_requested: false,
+            open_update_footprints_requested: false,
+            open_reuse_mapping_requested: None,
+            reuse_highlight: Vec::new(),
             unsaved_cached: false,
             canvas_layer_id: None,
             last_canvas_rect: None,
@@ -552,9 +595,22 @@ impl ShellState {
         self.messages.notify(msg)
     }
 
+    /// Wake callback for a worker whose result replaces what is on show: it asks for a frame
+    /// when the result is ready (UIG-108).
+    pub(crate) fn async_wake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.async_wake)
+    }
+
     /// The background job scheduler used by the attached engine.
     pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
         self.handle.jobs()
+    }
+
+    /// The analyses and latest results of the registry behind this shell (T3.114).
+    pub fn analysis(&self) -> Option<ticad_edit::commands::analysis::AnalysisHandle> {
+        self.handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(Registry::analysis))
     }
 
     /// Drain status bar interaction events emitted since the last call.
@@ -934,6 +990,7 @@ impl ShellState {
         let rulers = vh.rulers();
         let sheet = vh.sheet();
         let grid = vh.grid();
+        let density_map = vh.density_map();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
@@ -941,6 +998,7 @@ impl ShellState {
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
+            self.editor.set_density_mode(density_map);
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -967,6 +1025,10 @@ impl ShellState {
             if grid != self.editor.grid_visible() {
                 self.editor.set_grid_visible(grid);
                 self.status.grid_hidden = !grid;
+                changed = true;
+            }
+            if density_map != self.editor.density_mode() {
+                self.editor.set_density_mode(density_map);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1226,7 +1288,16 @@ impl ShellState {
                     self.messages.dismiss_key(crate::live::EXTERNAL_FILE_CHANGE_KEY);
                 }
             }
-            "board.open" | "board.save" if !reply.is_error => {
+            "board.open" | "board.save" | "import.board" if !reply.is_error => {
+                if cmd == "import.board" {
+                    self.import_report = self
+                        .handle
+                        .query(|e| e.last_import_report().cloned())
+                        .flatten()
+                        .map(Arc::new);
+                    self.import_report_gen += 1;
+                    self.show_import_report = true;
+                }
                 self.disk_diverged = false;
                 self.pending_save_params = None;
                 self.external_change_msg_id = None;
@@ -1243,6 +1314,8 @@ impl ShellState {
                     self.refresh_unsaved();
                 }
             }
+            // A missing page or missing documentation must be seen with the console closed.
+            "help.open" | "help.contents" => self.status.set_transient(reply.text.clone()),
             _ => {
                 if !reply.is_error {
                     self.refresh_unsaved();
@@ -1438,6 +1511,7 @@ impl ShellState {
         self.status.set_transient(summary.clone());
         self.log.push(summary);
         self.pick_menu.close();
+        crate::panels::violations_actions::open_library_differences(self, key.check, &key.item_uuids);
     }
 
     /// Activate an interactive canvas tool (any id in [`crate::menus::INTERACTIVE_TOOL_IDS`]) via `EditorState::activate_tool`.
@@ -1500,7 +1574,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
@@ -1534,6 +1609,17 @@ impl ShellState {
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 self.sync_tool_back_handler();
                 self.active_tool = crate::tr!("tool-drag", context: "Toolbox drag tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "sketch_route" => {
+                let selection = ticad_edit::selection::SelectionHandle::from_arc(selection);
+                let tool = ticad_edit::tools::SketchRouteTool::new(selection, appearance);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-sketch-route", context: "Toolbox sketch route tool name");
                 for cmd in step.commands {
                     self.send_command(&cmd.id, cmd.params);
                 }
@@ -1655,6 +1741,10 @@ impl ShellState {
             self.open_cleanup_requested = true;
             return;
         }
+        if id == "footprint.update" && params.0.is_empty() && !from_cmdline {
+            self.open_update_footprints_requested = true;
+            return;
+        }
         // The menu and palette start a pair on the canvas: the route tool in pair mode.
         if id == "route.pair" && params.0.is_empty() && !from_cmdline {
             if self.activate_interactive_tool("route")
@@ -1664,6 +1754,11 @@ impl ShellState {
                 let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
                 let _ = self.editor.on_input(&input, &snap);
             }
+            return;
+        }
+        // The menu and palette take the sketch from the canvas, with the sketch tool.
+        if id == "route.sketch" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("sketch_route");
             return;
         }
         // The menu and palette place bonds on the canvas, with the bonding tool.
@@ -1690,6 +1785,13 @@ impl ShellState {
                     return;
                 }
             }
+        }
+        // The layer mapping is a decision to make before the import runs (UIG-090). A typed
+        // command line, or a call that already carries `map`, runs as given.
+        if id == "import.board" && !from_cmdline && params.get("map").is_none() {
+            let text = |name| params.str(name).filter(|s| !s.is_empty()).map(str::to_owned);
+            self.open_import_board_requested = Some((text("file"), text("format")));
+            return;
         }
         if id == "board.open"
             && self.manage_documents
@@ -1791,12 +1893,22 @@ impl ShellState {
         }
         self.progress.note_pending_command(id);
         let rx = if from_cmdline {
-            self.handle.invoke_tl(id, params)
+            self.handle.invoke_tl(id, params.clone())
         } else {
-            self.handle.invoke(id, params)
+            self.handle.invoke(id, params.clone())
         };
         self.pending_replies
-            .push((id.to_owned(), from_hotkey, from_cmdline, rx));
+            .push((id.to_owned(), params, from_hotkey, from_cmdline, rx));
+    }
+
+    /// `true` while a board is being opened, or a command sent to the engine has not been answered.
+    pub(crate) fn has_pending_replies(&self) -> bool {
+        self.pending_open.is_some() || !self.pending_replies.is_empty()
+    }
+
+    /// `true` while command `id`, sent to the engine, has not been answered.
+    pub(crate) fn is_command_pending(&self, id: &str) -> bool {
+        self.pending_replies.iter().any(|p| p.0 == id)
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -1858,7 +1970,7 @@ impl ShellState {
         }
 
         let mut remaining = Vec::with_capacity(self.pending_replies.len());
-        for (cmd, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
+        for (cmd, params, from_hotkey, from_cmdline, rx) in std::mem::take(&mut self.pending_replies) {
             match rx.try_recv() {
                 Ok(reply) => {
                     if !reply.text.is_empty() {
@@ -1884,10 +1996,20 @@ impl ShellState {
                         &mut self.status,
                     );
                     self.handle_command_reply(&cmd, &reply);
+                    let partial = ticad_engine::reuse::PartialMapping::from_reply(&reply.text);
+                    if !partial.is_empty() {
+                        self.open_reuse_mapping_requested =
+                            Some(crate::dialogs::reuse_mapping::ReuseRequest {
+                                command: cmd,
+                                params,
+                                from_cmdline,
+                                partial,
+                            });
+                    }
                     changed = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
-                    remaining.push((cmd, from_hotkey, from_cmdline, rx));
+                    remaining.push((cmd, params, from_hotkey, from_cmdline, rx));
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if from_cmdline {
@@ -2117,6 +2239,9 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        if let Some(analysis) = s.analysis() {
+            crate::overlays::analysis::register(&mut s.overlays, analysis, s.cursor_readout.clone());
+        }
         s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
@@ -2332,7 +2457,10 @@ pub struct Shell {
     pub shortcuts: crate::dialogs::shortcuts::ShortcutsDialog,
     pub toolbars: crate::dialogs::toolbars::ToolbarsDialog,
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
+    pub import_board: crate::dialogs::import_board::ImportBoardDialog,
     pub cleanup: crate::dialogs::cleanup::CleanupDialog,
+    pub update_footprints: crate::dialogs::update_footprints::UpdateFootprintsDialog,
+    pub reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
     prev_menubar_visible: bool,
@@ -2420,7 +2548,10 @@ impl Shell {
             shortcuts: crate::dialogs::shortcuts::ShortcutsDialog::new(),
             toolbars: crate::dialogs::toolbars::ToolbarsDialog::new(),
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
+            import_board: crate::dialogs::import_board::ImportBoardDialog::new(),
             cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
+            update_footprints: Default::default(),
+            reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
             prev_menubar_visible: true,
@@ -2428,15 +2559,20 @@ impl Shell {
             last_canvas_id: None,
         };
         shell.palette.warm(&shell.state);
+        crate::panels::analysis::AnalysisPanel::register(&mut shell);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
+        crate::panels::library::LibrariesPanel::register(&mut shell);
+        crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
+        crate::panels::model_paths::ModelPathsPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::padstack_editor::PadstackEditorPanel::register(&mut shell);
         crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
@@ -2585,6 +2721,7 @@ impl Shell {
             self.preferences.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             match page_opt {
                 Some(page) => self.board_setup.open_page(&page),
                 None => self.board_setup.open(),
@@ -2594,6 +2731,7 @@ impl Shell {
             self.preferences.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             let snap = self.state.snapshot.clone();
             self.board_setup
                 .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
@@ -3015,6 +3153,7 @@ impl Shell {
         "shortcuts",
         "toolbars",
         "board_setup",
+        "import_board",
         "drc_prefill",
         "close_confirmation",
     ];
@@ -3028,6 +3167,7 @@ impl Shell {
             Box::new(crate::panels::eco_review::EcoReviewPanel::new()),
             crate::panels::DefaultPlacement::hidden(crate::panels::DockEdge::Trailing),
         );
+        crate::dialogs::import_board::ImportReportPanel::register(self);
     }
 
     pub fn set_menubar(&mut self, slot: RegionSlot) {
@@ -3078,29 +3218,75 @@ impl Shell {
             self.board_setup.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
+            self.reuse_mapping.close(&mut self.state);
             self.preferences.open();
         }
         if std::mem::take(&mut self.state.open_shortcuts_requested) {
             self.board_setup.close();
             self.preferences.close();
             self.toolbars.close();
+            self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
+            self.reuse_mapping.close(&mut self.state);
             self.shortcuts.open();
         }
         if std::mem::take(&mut self.state.open_toolbars_requested) {
             self.board_setup.close();
             self.preferences.close();
             self.shortcuts.close();
+            self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
+            self.reuse_mapping.close(&mut self.state);
             self.toolbars.open();
+        }
+        if let Some((file, format)) = self.state.open_import_board_requested.take() {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.cleanup.close();
+            self.update_footprints.close();
+            self.reuse_mapping.close(&mut self.state);
+            self.import_board.open(&self.state, file, format);
+        }
+        if std::mem::take(&mut self.state.show_import_report) {
+            self.workspace
+                .show_panel(crate::dialogs::import_board::REPORT_PANEL_ID);
         }
         if std::mem::take(&mut self.state.open_cleanup_requested) {
             self.board_setup.close();
             self.preferences.close();
             self.shortcuts.close();
             self.toolbars.close();
+            self.import_board.close();
+            self.reuse_mapping.close(&mut self.state);
+            self.update_footprints.close();
             self.cleanup.open();
+        }
+        if std::mem::take(&mut self.state.open_update_footprints_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.import_board.close();
+            self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
+            self.update_footprints.open();
+        }
+        if let Some(request) = self.state.open_reuse_mapping_requested.take() {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.import_board.close();
+            self.cleanup.close();
+            self.update_footprints.close();
+            self.reuse_mapping.open(&mut self.state, request);
         }
         self.frame_regions = FrameRegions::default();
         self.state.frame_phases = crate::latency::PhaseTimings::default();
@@ -3126,7 +3312,10 @@ impl Shell {
             || self.shortcuts.is_open()
             || self.toolbars.is_open()
             || self.board_setup.is_open()
+            || self.import_board.is_open()
             || self.cleanup.is_open()
+            || self.update_footprints.is_open()
+            || self.reuse_mapping.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
         let t_key = Instant::now();
@@ -4387,11 +4576,26 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        // What `help.version_info` reports about this window: the adapter once, the scale when it
+        // changes.
+        let scale = self.egui_ctx.pixels_per_point();
+        if let Some((bug_report, reported)) = &mut shell.state.bug_report
+            && *reported != scale
+        {
+            if *reported == 0.0 {
+                bug_report.set_gpu(&self.gpu.startup_summary());
+                bug_report.attach_window();
+            }
+            bug_report.set_ui_scale(scale);
+            *reported = scale;
+        }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
         let t_input = Instant::now();
         if !shell.palette.is_open()
             && !shell.preferences.is_open()
             && !shell.board_setup.is_open()
+            && !shell.import_board.is_open()
+            && !shell.reuse_mapping.is_open()
         {
             self.focus.preprocess_input(
                 &self.egui_ctx,
@@ -4456,6 +4660,7 @@ impl Core {
             if open_palette {
                 shell.palette.open();
             }
+            shell.palette.preload_glyphs(root.ctx(), &shell.state.ui_tokens);
             let res = shell.draw_ui(root, canvas_tex, &extra_textures);
             want_canvas = res.want_canvas;
             view_for_draw = res.view_for_draw;
@@ -4465,12 +4670,16 @@ impl Core {
             shell
                 .palette
                 .draw(root.ctx(), &mut shell.state, &shell.regions);
+            shell.palette.prepare(&shell.state);
             shell.state.dialog_bounds = shell.regions.dock_area;
             shell.preferences.draw(root.ctx(), &mut shell.state);
             shell.shortcuts.draw(root.ctx(), &mut shell.state);
             shell.toolbars.draw(root.ctx(), &mut shell.state, &mut shell.menus);
             shell.board_setup.draw(root.ctx(), &mut shell.state);
+            shell.import_board.draw(root.ctx(), &mut shell.state);
             shell.cleanup.draw(root.ctx(), &mut shell.state);
+            shell.update_footprints.draw(root.ctx(), &mut shell.state);
+            shell.reuse_mapping.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
                 .draw_close_confirmation(root.ctx(), &shell.state.ui_tokens)
@@ -4488,6 +4697,10 @@ impl Core {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
+            // `help.report_bug` offers its version block to the clipboard.
+            if let Some(text) = shell.state.bug_report.as_ref().and_then(|(h, _)| h.take_clipboard()) {
+                root.ctx().copy_text(text);
             }
         });
         drop(_host_guard);
@@ -4670,6 +4883,10 @@ fn render_egui_to_view(
     let shapes = std::mem::take(&mut out.shapes);
     let jobs = egui_ctx.tessellate(shapes, out.pixels_per_point);
     for (id, deltas) in &out.textures_delta.set {
+        // egui's font texture is its first managed texture.
+        if *id == egui::TextureId::default() {
+            crate::latency::record_font_texture_upload();
+        }
         for delta in deltas {
             egui_renderer.update_texture(&gpu.device, &gpu.queue, *id, delta);
         }
@@ -5489,6 +5706,23 @@ impl HeadlessShell {
         )
     }
 
+    /// [`Self::new_with_live`] with the isolated `Jobs` scheduler of
+    /// [`Self::new_with_private_jobs`].
+    pub fn new_with_live_and_private_jobs(
+        board: Option<PathBuf>,
+        size: [u32; 2],
+        live: Live,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_inner(
+            board,
+            size,
+            live,
+            None,
+            Some(Arc::new(ticad_core::jobs::Jobs::new(2))),
+            None,
+        )
+    }
+
     fn new_inner(
         board: Option<PathBuf>,
         size: [u32; 2],
@@ -5710,6 +5944,33 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
+    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
+    /// so the panel does not show its content yet.
+    pub fn is_panel_fetch_pending(&mut self) -> bool {
+        use crate::panels::{history, history_versions, library};
+        let workspace = &mut self.shell.workspace;
+        workspace
+            .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
+            .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<history_versions::VersionsPanel>(history_versions::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
+                .is_some_and(|p| p.is_pending_fetch())
+            || self.is_table_filter_pending()
+    }
+
+    /// `true` while the Search panel's table or filter is still being computed off the UI thread,
+    /// so the panel still shows the previous rows (UIG-108).
+    pub fn is_table_filter_pending(&self) -> bool {
+        use crate::panels::search;
+        self.shell
+            .workspace
+            .panel::<search::SearchPanel>(search::PANEL_ID)
+            .is_some_and(search::SearchPanel::is_pending)
+    }
+
     /// `true` while the scene or an overlay is still being built off the UI thread, so the
     /// canvas still shows the previous image (UIG-108).
     pub fn is_async_render_pending(&self) -> bool {
@@ -5726,13 +5987,7 @@ impl HeadlessShell {
         // immediately after `render_initial()` are deterministic even on slow runners.
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut frame = 4u64;
-        while self
-            .shell
-            .workspace
-            .panel_mut::<crate::panels::history::HistoryPanel>(crate::panels::history::PANEL_ID)
-            .is_some_and(|p| p.is_pending_fetch())
-            && Instant::now() < deadline
-        {
+        while self.is_panel_fetch_pending() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
             self.redraw.mark_change();
             self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
@@ -6072,6 +6327,13 @@ mod tests {
 
         let _ = app.shell.state.handle.close_clean();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn footprint_update_menu_opens_dialog_without_applying() {
+        let mut app = App::new(None);
+        app.shell.state.send_command("footprint.update", Params::new());
+        assert!(app.shell.state.open_update_footprints_requested);
     }
 
     #[test]

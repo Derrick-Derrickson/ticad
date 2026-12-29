@@ -62,7 +62,7 @@ pub fn register(reg: &mut Registry) {
     reg.register(DisabledLayerCheck);
 }
 
-fn padstack_defect(p: &Pad) -> Option<&'static str> {
+pub(crate) fn padstack_defect(p: &Pad) -> Option<&'static str> {
     if p.layers.is_empty() {
         return Some("pad has empty layer set");
     }

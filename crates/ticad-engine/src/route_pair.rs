@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use ticad_route::{ConflictMode, Outcome, PairRoute};
+use ticad_route::{ConflictMode, Outcome, PairOverride, PairRoute};
 
 use crate::{mm, Engine, EngineError, Reply, R};
 use ticad_model::{LayerId, Point};
@@ -40,6 +40,26 @@ impl Engine {
         self.route_reply(msg, false)
     }
 
+    /// Set the dimensions of the active pair route from its next step on, within the ranges of
+    /// its rules; with no value in `change`, report them.
+    pub fn route_pair_set(&mut self, change: PairOverride) -> R<Reply> {
+        let snap = self.route_snapshot()?;
+        let pair = self.pair_route.as_mut().ok_or_else(|| EngineError("no active differential pair route (start one with route.pair)".into()))?;
+        pair.rebase(&snap);
+        pair.set_override(change).map_err(EngineError)?;
+        let (d, l) = (pair.next_dims(), pair.limits());
+        Ok(Reply::text(format!(
+            "pair dimensions on {} from the next step: width {} ({}), gap {} ({}), via gap {} ({})",
+            pair.layer(),
+            mm(d.width),
+            l.width,
+            mm(d.gap),
+            l.gap,
+            mm(d.via_gap),
+            l.via_gap
+        )))
+    }
+
     /// Head of the route in progress: the centre line of a pair.
     pub fn route_head(&self) -> Option<Point> {
         self.route.as_ref().map(|r| r.head).or_else(|| self.pair_route.as_ref().map(PairRoute::head))
@@ -59,6 +79,7 @@ impl Engine {
         pair.rebase(&snap);
         pair.set_settings(settings);
         let out = step(pair);
+        let notes = pair.take_step_notes();
         let (head, layer) = (pair.head(), pair.layer());
         match out {
             Outcome::Accepted { reached_pad, .. } => {
@@ -66,7 +87,11 @@ impl Engine {
                 if let Some(p) = reached_pad {
                     let _ = write!(m, " | reached pads {p} (route_commit to finish)");
                 }
-                self.route_reply(m, false)
+                let mut reply = self.route_reply(m, false)?;
+                for note in notes {
+                    crate::add_note(&mut reply, note);
+                }
+                Ok(reply)
             }
             Outcome::Rejected { blocker, furthest } => {
                 let mut m = format!("REJECT: {}", blocker.what);

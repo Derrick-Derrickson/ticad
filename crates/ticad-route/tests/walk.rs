@@ -232,6 +232,7 @@ fn req_rte_003_stops_where_no_legal_path_exists() {
             footprints: false,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
         priority: 0,
         clearance: 0,

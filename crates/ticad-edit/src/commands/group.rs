@@ -4,6 +4,7 @@
 
 use crate::group_scope::{find_group, parent_of, unit_of};
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::mech_owner::skip_owned;
 use ticad_core::new_uuid;
 use ticad_core::ops::{find_item, ItemRef, Op};
 use ticad_engine::{Engine, Reply};
@@ -12,6 +13,7 @@ use ticad_model::group::Group;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::read::translate_graphic;
 use ticad_model::units::Point;
+use ticad_route::locked::{protection, Protection};
 
 fn done(r: Result<String, String>) -> Reply {
     match r {
@@ -136,13 +138,13 @@ fn shift_track(t: &mut Track, d: Point) {
 ///
 /// Zones, texts, dimensions and the other drawing kinds cannot be moved here yet (no operation
 /// moves them), so a group holding one cannot be moved as a whole (open gap, see stage1.md T1.106).
-fn move_op(item: Item, d: Point) -> Result<Op, String> {
+fn move_op(b: &Board, item: Item, d: Point) -> Result<Op, String> {
     Ok(match item {
         Item::Footprint(mut f) => {
             // Moved by UUID with a whole-footprint replace, not by reference: several footprints
             // may share a reference (unannotated parts, REF** mounting holes), and the reference
             // lookup would reach only the first.
-            if f.locked {
+            if protection(b, &f.uuid) == Some(Protection::Locked) {
                 return Err(format!("footprint {} is locked", f.uuid));
             }
             f.pos = f.pos + d;
@@ -156,14 +158,14 @@ fn move_op(item: Item, d: Point) -> Result<Op, String> {
             Op::Replace(Item::Footprint(f))
         }
         Item::Track(mut t) => {
-            if t.locked {
+            if protection(b, &t.uuid) == Some(Protection::Locked) {
                 return Err(format!("track {} is locked", t.uuid));
             }
             shift_track(&mut t, d);
             Op::Replace(Item::Track(t))
         }
         Item::Via(mut v) => {
-            if v.locked {
+            if protection(b, &v.uuid) == Some(Protection::Locked) {
                 return Err(format!("via {} is locked", v.uuid));
             }
             v.pos = v.pos + d;
@@ -177,18 +179,19 @@ fn move_op(item: Item, d: Point) -> Result<Op, String> {
     })
 }
 
-/// The operations that move `uuid` (a group, which moves every member, or one item) by `d`.
-fn collect_moves(b: &Board, uuid: &str, d: Point, ops: &mut Vec<Op>) -> Result<(), String> {
-    if let Some(g) = group_by_uuid(b, uuid) {
-        for m in &g.members {
-            collect_moves(b, m, d, ops)?;
-        }
-        return Ok(());
+/// The objects that `uuid` stands for: a group's members, at any depth, or the one item.
+fn collect_leaves(b: &Board, uuid: &str, out: &mut Vec<String>) {
+    match group_by_uuid(b, uuid) {
+        Some(g) => g.members.iter().for_each(|m| collect_leaves(b, m, out)),
+        None => out.push(uuid.to_owned()),
     }
+}
+
+/// The operation that moves the one item `uuid` by `d`.
+fn move_leaf(b: &Board, uuid: &str, d: Point) -> Result<Op, String> {
     for kind in ItemKind::ALL {
         if let Some(item) = find_item(b, &ItemRef::new(kind, uuid)) {
-            ops.push(move_op(item, d)?);
-            return Ok(());
+            return move_op(b, item, d);
         }
     }
     Err(format!("no object {uuid}"))
@@ -196,20 +199,23 @@ fn collect_moves(b: &Board, uuid: &str, d: Point, ops: &mut Vec<Op>) -> Result<(
 
 /// Moves a group, or the object a target resolves to, as one commit. A group named or given by
 /// UUID moves all of its members; any other target resolves through the editor's group stack.
+/// Mechanically owned members stay where they are (REQ_LIB_152).
 fn move_group(e: &mut Engine, target: &str, dx: i64, dy: i64) -> Result<String, String> {
     let b = board(e)?;
     let unit = match find_group(b, target) {
         Some(g) => g.uuid.clone(),
         None => unit_of(b, &e.group_scope, target),
     };
-    let mut ops = Vec::new();
-    collect_moves(b, &unit, Point::new(dx, dy), &mut ops)?;
+    let mut members = Vec::new();
+    collect_leaves(b, &unit, &mut members);
+    let owned = skip_owned(b, &mut members, |u| u);
+    let ops = members.iter().map(|u| move_leaf(b, u, Point::new(dx, dy))).collect::<Result<Vec<_>, _>>()?;
     if ops.is_empty() {
         return Err(format!("{unit} has no members to move"));
     }
     let n = ops.len();
     e.apply(ops).map_err(|x| x.0)?;
-    Ok(format!("moved {n} objects"))
+    Ok(format!("moved {n} objects{}", super::transform::owned_note(&owned)))
 }
 
 fn enter(e: &mut Engine, key: &str) -> Result<String, String> {

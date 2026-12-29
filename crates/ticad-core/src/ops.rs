@@ -3,6 +3,7 @@
 use ticad_model::store::ItemId;
 use ticad_model::*;
 use ticad_model::layerdefs::LayerPairs;
+use ticad_model::padstack::Face;
 use ticad_model::padshape::{CORNER_BL, CORNER_BR, CORNER_TL, CORNER_TR};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,10 +115,16 @@ pub enum BoardPart {
     Guides(ticad_model::guides::GuideSet),
     /// Named reusable via structures (T2.543).
     ViaStructures(ticad_model::via_structure::ViaStructureSet),
+    /// Replacement footprint nodes (`Board::footprint_nodes`), keyed by footprint uuid.
+    FootprintNodes(std::collections::BTreeMap<String, String>),
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     NeverMoved(std::collections::BTreeSet<String>),
+    /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`).
+    MechanicalOwner(std::collections::BTreeSet<String>),
     /// Routing bundles (REQ_RTE_055).
     Bundles(Vec<ticad_model::bundle::Bundle>),
+    /// The 3D model paths of footprints, keyed by footprint uuid (REQ_BRD_192).
+    ModelPaths(std::collections::BTreeMap<String, Vec<String>>),
 }
 
 impl BoardPart {
@@ -144,7 +151,10 @@ impl BoardPart {
             BoardPart::Guides(_) => "guides",
             BoardPart::ViaStructures(_) => "via_structures",
             BoardPart::NeverMoved(_) => "never_moved",
+            BoardPart::FootprintNodes(_) => "footprint_nodes",
+            BoardPart::MechanicalOwner(_) => "mechanical_owner",
             BoardPart::Bundles(_) => "bundles",
+            BoardPart::ModelPaths(_) => "model_paths",
         }
     }
 }
@@ -171,7 +181,10 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
         BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
+        BoardPart::FootprintNodes(n) => BoardPart::FootprintNodes(std::mem::replace(&mut b.footprint_nodes, n)),
+        BoardPart::MechanicalOwner(m) => BoardPart::MechanicalOwner(std::mem::replace(&mut b.mechanical_owner, m)),
         BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
+        BoardPart::ModelPaths(m) => BoardPart::ModelPaths(std::mem::replace(&mut b.model_paths, m)),
     }
 }
 
@@ -640,13 +653,16 @@ fn pred<T>(v: &[T], i: usize, uuid_of: impl Fn(&T) -> &str) -> (Option<String>, 
 }
 
 /// Pad and graphic uuids inside `f` must be unique on the board (except the footprint `f` replaces).
+/// Within `f`, pads of one number may share a uuid: KiCad writes stacked pads that way, and the
+/// reader keeps them (`dedup_uuids`).
 fn check_footprint_children(b: &Board, f: &Footprint) -> Result<(), OpError> {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     let others = || b.footprints.iter().filter(|o| o.uuid != f.uuid);
-    let mut pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
+    let pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
     let mut gfx: HashSet<&str> = b.graphics.iter().chain(others().flat_map(|o| &o.graphics)).map(|g| g.uuid.as_str()).collect();
+    let mut own: HashMap<&str, &str> = HashMap::new();
     for p in &f.pads {
-        if !p.uuid.is_empty() && !pads.insert(&p.uuid) {
+        if !p.uuid.is_empty() && (pads.contains(p.uuid.as_str()) || own.insert(&p.uuid, &p.number).is_some_and(|n| n != p.number)) {
             return Err(dup(ItemKind::Pad, &p.uuid));
         }
     }
@@ -1149,6 +1165,13 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.custom_rules, text))
         }
+        // The project revision and its history (`.kicad_pro`), as JSON text.
+        "project.revision" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            let json = serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
+            let next = ticad_model::RevisionInfo::from_json(&json);
+            Value::Str(std::mem::replace(&mut b.project_revision, next).to_json().to_string())
+        }
         // The named rule sets and their assignments, as JSON text, replaced as a whole.
         "rules.sets" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
@@ -1158,6 +1181,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "drc.config" => {
             let Value::Str(text) = value else { return Err(bad("expected text")) };
             Value::Str(std::mem::replace(&mut b.drc_config, text))
+        }
+        // Simulation setup records (ARCH_SIG_005), as JSON text, replaced as a whole.
+        "sim.setup" => {
+            let Value::Str(text) = value else { return Err(bad("expected text")) };
+            Value::Str(std::mem::replace(&mut b.sim_setup, text))
         }
         // Per-violation-type severities (REQ_RUL_014), as JSON text (`{kind: "error"|"warning"|"ignore"}`).
         "rules.severities" => {
@@ -1235,6 +1263,10 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
             let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
             Value::Bool(std::mem::replace(&mut b.auto_refill, v))
         }
+        "teardrops.auto_update" => {
+            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            Value::Bool(!std::mem::replace(&mut b.teardrop_update_off, !v))
+        }
         "sheet.size" => {
             let Value::Str(s) = value else { return Err(bad("expected text")) };
             let next = ticad_model::sheet::Sheet::parse(&s).map_err(|e| bad(&e))?;
@@ -1266,6 +1298,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
     matches!(
         path,
         "sheet.size"
+            | "sim.setup"
             | "board.extents"
             | "rules.pad_to_mask"
             | "rules.min_mask_web"
@@ -1275,6 +1308,7 @@ pub(crate) fn is_non_copper_setting(path: &str) -> bool {
             | "rules.tent_vias_front"
             | "rules.tent_vias_back"
             | "zones.auto_refill"
+            | "teardrops.auto_update"
     )
 }
 
@@ -1466,7 +1500,15 @@ pub fn flip_footprint_in_place(f: &mut Footprint, axis: FlipAxis, pairs: &LayerP
                 xf.shape(&mut s.shape);
             }
         }
+        p.padstack.map_sizing_layers(|d| d.on_layer(|l| xf.layer(l)));
         p.unused.zone_connections = xf.layers(p.unused.zone_connections);
+        // A counterbore or countersink moves to the other face with its pad, as in KiCad.
+        for m in &mut p.padstack.post_machining {
+            m.face = match m.face {
+                Face::Top => Face::Bottom,
+                Face::Bottom => Face::Top,
+            };
+        }
     }
     for g in &mut f.graphics {
         xf.graphic(g);

@@ -32,7 +32,7 @@ use ticad_model::numeric::LengthUnit;
 use ticad_model::pad::{FabProperty, MaskPaste, Pad, SideSetting};
 use ticad_model::padshape::PadShapeDef;
 use ticad_model::padstack::{
-    BackDrill, BackDrillCut, BackDrillStop, Face, IpcType, LayerExtra, LayerShape, Padstack,
+    BackDrill, BackDrillCut, BackDrillStop, Dependent, Face, HoleSlot, IpcType, LayerExtra, LayerShape, Padstack, SlotShape,
     PadstackMode, PostMachining, PostMachiningMode, Protection, SideProtection, TestPoint,
     TestPointKind,
 };
@@ -48,6 +48,7 @@ use ticad_model::stack::{
     LayerStack, LayerUid, ReferenceOverride, Roughness, RoughnessModel, Slab, StackKind,
     StackLayer, Stackup, UnresolvedSpan, ViaKind, ViaSpan,
 };
+use ticad_model::impedance_profile::{ImpedanceProfile, ProfileKind, ProfileLayer, ProfileStructure};
 use ticad_model::variant::{Overlay, Variant};
 use ticad_model::{Item, ItemKind, LayerId, LayerSet, NetId, Nm, Point};
 
@@ -56,7 +57,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 6;
+pub const CODEC_VERSION: u16 = 11;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -908,6 +909,12 @@ impl Codec for BoardPart {
                 n.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
             BoardPart::Bundles(v) => { enc.u8(20); ticad_model::bundle::to_value(v).encode().encode(enc); }
+            BoardPart::MechanicalOwner(m) => {
+                enc.u8(21);
+                m.iter().cloned().collect::<Vec<String>>().encode(enc);
+            }
+            BoardPart::FootprintNodes(n) => { enc.u8(22); n.encode(enc); }
+            BoardPart::ModelPaths(m) => { enc.u8(23); m.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -937,6 +944,9 @@ impl Codec for BoardPart {
                 let bundles = ticad_model::ext::Value::decode(&s).as_ref().and_then(ticad_model::bundle::from_value);
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
+            21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
+            22 => Ok(BoardPart::FootprintNodes(BTreeMap::<String, String>::decode(dec)?)),
+            23 => Ok(BoardPart::ModelPaths(BTreeMap::<String, Vec<String>>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -1412,6 +1422,7 @@ impl Codec for Keepout {
         self.footprints.encode(enc);
         self.keep_in.encode(enc);
         self.height.encode(enc);
+        self.stencil.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Keepout {
@@ -1422,6 +1433,7 @@ impl Codec for Keepout {
             footprints: bool::decode(dec)?,
             keep_in: Option::decode(dec)?,
             height: Option::decode(dec)?,
+            stencil: Option::decode(dec)?,
         })
     }
 }
@@ -1929,6 +1941,10 @@ impl Codec for Padstack {
         self.post_machining.encode(enc);
         self.protection.encode(enc);
         self.test_point.encode(enc);
+        self.library.encode(enc);
+        self.slot.encode(enc);
+        let sizing: BTreeMap<String, String> = self.sizing.iter().map(|(d, e)| (d.key(), e.clone())).collect();
+        sizing.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         Ok(Padstack {
@@ -1940,6 +1956,39 @@ impl Codec for Padstack {
             post_machining: Vec::decode(dec)?,
             protection: Protection::decode(dec)?,
             test_point: Option::decode(dec)?,
+            library: String::decode(dec)?,
+            slot: Option::decode(dec)?,
+            sizing: BTreeMap::<String, String>::decode(dec)?
+                .into_iter()
+                .map(|(k, e)| match Dependent::from_key(&k) {
+                    Some(d) => Ok((d, e)),
+                    None => Err(err(format!("invalid padstack dimension {k}"))),
+                })
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl Codec for HoleSlot {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self.shape {
+            SlotShape::Oval => 0,
+            SlotShape::Rect => 1,
+        });
+        self.length.encode(enc);
+        self.width.encode(enc);
+        self.rotation.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(HoleSlot {
+            shape: match u8::decode(dec)? {
+                0 => SlotShape::Oval,
+                1 => SlotShape::Rect,
+                v => return Err(err(format!("invalid SlotShape {v}"))),
+            },
+            length: Nm::decode(dec)?,
+            width: Nm::decode(dec)?,
+            rotation: f64::decode(dec)?,
         })
     }
 }
@@ -3220,6 +3269,82 @@ impl Codec for ReferenceOverride {
     }
 }
 
+impl Codec for ProfileKind {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            ProfileKind::SingleEnded => 0,
+            ProfileKind::Differential => 1,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ProfileKind::SingleEnded),
+            1 => Ok(ProfileKind::Differential),
+            v => Err(err(format!("invalid ProfileKind {v}"))),
+        }
+    }
+}
+
+impl Codec for ProfileStructure {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            ProfileStructure::Microstrip => 0,
+            ProfileStructure::Stripline => 1,
+            ProfileStructure::Coplanar => 2,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ProfileStructure::Microstrip),
+            1 => Ok(ProfileStructure::Stripline),
+            2 => Ok(ProfileStructure::Coplanar),
+            v => Err(err(format!("invalid ProfileStructure {v}"))),
+        }
+    }
+}
+
+impl Codec for ProfileLayer {
+    fn encode(&self, enc: &mut Encoder) {
+        self.layer.encode(enc);
+        self.structure.encode(enc);
+        self.above.encode(enc);
+        self.below.encode(enc);
+        self.width.encode(enc);
+        self.gap.encode(enc);
+        self.ground_gap.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ProfileLayer {
+            layer: String::decode(dec)?,
+            structure: ProfileStructure::decode(dec)?,
+            above: Option::decode(dec)?,
+            below: Option::decode(dec)?,
+            width: Option::decode(dec)?,
+            gap: Option::decode(dec)?,
+            ground_gap: Option::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ImpedanceProfile {
+    fn encode(&self, enc: &mut Encoder) {
+        self.name.encode(enc);
+        self.kind.encode(enc);
+        self.target.encode(enc);
+        self.tolerance.encode(enc);
+        self.layers.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ImpedanceProfile {
+            name: String::decode(dec)?,
+            kind: ProfileKind::decode(dec)?,
+            target: f64::decode(dec)?,
+            tolerance: f64::decode(dec)?,
+            layers: Vec::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for LayerStack {
     fn encode(&self, enc: &mut Encoder) {
         self.layers.encode(enc);
@@ -3233,6 +3358,7 @@ impl Codec for LayerStack {
         self.er_eff_override.encode(enc);
         self.package_er_eff.encode(enc);
         self.reference_override.encode(enc);
+        self.impedance_profiles.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -3247,6 +3373,7 @@ impl Codec for LayerStack {
         s.er_eff_override = BTreeMap::decode(dec)?;
         s.package_er_eff = Option::decode(dec)?;
         s.reference_override = BTreeMap::decode(dec)?;
+        s.impedance_profiles = Vec::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }
@@ -3625,6 +3752,9 @@ mod tests {
                 items: vec![ItemRef::new(ItemKind::Track, "t1")],
                 locked: true,
             },
+            Op::SetBoardPart(BoardPart::MechanicalOwner(["u1".to_string()].into())),
+            Op::SetBoardPart(BoardPart::FootprintNodes([("u1".to_string(), "(footprint)".to_string())].into())),
+            Op::SetBoardPart(BoardPart::ModelPaths([("u1".to_string(), vec!["a.step".to_string()])].into())),
         ];
 
         let encoded1 = encode_ops(&ops).unwrap();
@@ -3640,6 +3770,10 @@ mod tests {
         let mut bytes = encode_ops(&[Op::RemoveTrack { uuid: "a".into() }]).unwrap();
         bytes[4] = 99;
         assert!(decode_ops(&bytes).is_err());
+
+        // Bytes of the layout before padstacks named their library and slot are not misread.
+        bytes[4] = 7;
+        assert_eq!(decode_ops(&bytes).unwrap_err().0, "unsupported ops_codec version 7");
 
         bytes[0] = b'X';
         assert!(decode_ops(&bytes).is_err());
@@ -3687,5 +3821,13 @@ mod tests {
         let encoded = encode_ops(&ops).unwrap();
         let decoded = decode_ops(&encoded).unwrap();
         assert_eq!(decoded, ops);
+    }
+
+    #[test]
+    fn ops_codec_round_trip_keeps_stencil_thickness() {
+        let keepout = Keepout { tracks: true, stencil: Some(80_000), ..Keepout::default() };
+        let mut enc = Encoder::new();
+        keepout.encode(&mut enc);
+        assert_eq!(Keepout::decode(&mut Decoder::new(&enc.buf)).unwrap(), keepout);
     }
 }

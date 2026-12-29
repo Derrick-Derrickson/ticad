@@ -1,6 +1,7 @@
 //! Component move with attached tracks: stretch and re-route (T2.542, REQ_BRD_104,
 //! REQ_BRD_105, REQ_RTE_082, ARCH_ROUTE_002, ARCH_PLACE_001).
 
+use crate::locked::{protection, Protection};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ticad_core::{ops, Op, Snapshot};
@@ -98,9 +99,13 @@ pub fn drag_component(
             if da.is_none() && db.is_none() {
                 continue;
             }
-            if t.locked {
+            if let Some(held) = protection(orig, t) {
+                let why = match held {
+                    Protection::Locked => "locked",
+                    Protection::Owned => "mechanically owned",
+                };
                 out.warnings
-                    .push(format!("track '{}' is locked; left in place", t.uuid));
+                    .push(format!("track '{}' is {why}; left in place", t.uuid));
                 continue;
             }
             out.ops.push(Op::Replace(Item::Track(stretch_track(
@@ -155,9 +160,13 @@ pub fn drag_component(
             break;
         };
 
-        if t.locked {
+        if let Some(held) = protection(orig, &t) {
+            let why = match held {
+                Protection::Locked => "locked",
+                Protection::Owned => "mechanically owned",
+            };
             handled_tracks.insert(t.uuid.clone());
-            warnings.push(format!("track '{}' is locked; left in place", t.uuid));
+            warnings.push(format!("track '{}' is {why}; left in place", t.uuid));
             continue;
         }
 

@@ -200,11 +200,11 @@ impl OverlayProvider for ToolPreviewProvider {
                         line_clear_label_placement(pt, &line_segments_px, scale)
                     };
                     let display_text = if cursor_anchored {
-                        // The bonding tool's cursor text is its refusal reason (UIG-059).
-                        if editor.active_tool_id() == Some("wire_bond") {
+                        // These tools' cursor text is their refusal reason (UIG-059).
+                        if matches!(editor.active_tool_id(), Some("wire_bond" | "sketch_route")) {
                             crate::i18n::tool_hint(&text)
                         } else {
-                            text
+                            crate::i18n::overlay_text(&text)
                         }
                     } else {
                         crate::i18n::overlay_label(&text)
