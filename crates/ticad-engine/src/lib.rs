@@ -403,7 +403,7 @@ pub fn mm(nm: Nm) -> String {
 }
 
 /// Add `line` to the notes that go with `reply`.
-fn add_note(reply: &mut Reply, line: String) {
+pub(crate) fn add_note(reply: &mut Reply, line: String) {
     reply.warning = Some(match reply.warning.take() {
         Some(existing) => format!("{existing}\n{line}"),
         None => line,
@@ -2729,6 +2729,50 @@ impl Engine {
                     let _ = write!(o, "\n  {net}: not routed: {why}");
                 }
                 Reply::text(o)
+            },
+        )
+    }
+
+    /// `route.sketch` as a command reply: the chosen connections are routed along the sketch off
+    /// the commit thread, on the layers auto-routing may use, and applied as one undoable change.
+    /// A sketch that routes nothing and reports a failure is an error.
+    pub fn route_sketch_reply(&mut self, mut params: ticad_route::sketch::SketchParams) -> Reply {
+        if self.has_active_route() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        params.layers = self.auto_layers.clone();
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || route_job_uuids(caller, rev, || ticad_route::sketch::route(&board, &params)),
+            move |e, routed| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.has_active_route() {
+                    return Reply::error("the board changed while route.sketch ran, so nothing was changed: run it again");
+                }
+                let done = match routed {
+                    Ok(done) => done,
+                    Err(why) => return Reply::error(format!("route.sketch: {why}")),
+                };
+                if !done.ops.is_empty()
+                    && let Err(err) = e.apply(done.ops)
+                {
+                    return Reply::error(err.0);
+                }
+                if done.routed.is_empty() && done.failed.is_empty() {
+                    return Reply::text("SKETCH: nothing to route: the chosen connections are already routed");
+                }
+                let mut o = format!("SKETCH: {} routed, {} not routed", done.routed.len(), done.failed.len());
+                for connection in &done.routed {
+                    let _ = write!(o, "\n  {connection}: routed");
+                }
+                for failure in &done.failed {
+                    let _ = write!(o, "\n  {failure}");
+                }
+                if done.routed.is_empty() && !done.failed.is_empty() { Reply::error(o) } else { Reply::text(o) }
             },
         )
     }
@@ -5175,6 +5219,15 @@ impl Engine {
         ))
     }
 
+    /// `reply` with what the route's layer changes reported about return paths, which even a
+    /// terse reply carries (REQ_RTE_174).
+    fn with_step_notes(&mut self, mut reply: Reply) -> Reply {
+        for note in self.route.iter_mut().flat_map(|r| r.take_step_notes()) {
+            add_note(&mut reply, note);
+        }
+        reply
+    }
+
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {
         let b = &self.session.as_ref().unwrap().board;
         let r = self.route.as_ref().unwrap();
@@ -5189,7 +5242,8 @@ impl Engine {
                     let names: Vec<&str> = vios.iter().map(|v| v.what.as_str()).collect();
                     let _ = write!(m, " | {} violation(s) marked: {}", vios.len(), names.join("; "));
                 }
-                Ok(self.route_reply(m, false)?)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Outcome::Rejected { blocker, furthest } => {
                 let mut m = format!("REJECT: {}", blocker.what);
@@ -5238,7 +5292,8 @@ impl Engine {
                     r.layer,
                     reached.map(|p| format!(" | reached pad {p} (commit with .)")).unwrap_or_default()
                 );
-                self.route_reply(m, false)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Err(e) => self.route_reply(format!("AUTO FAILED: {e}"), true),
         }

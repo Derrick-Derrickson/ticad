@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update", "footprint.change"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -234,6 +234,7 @@ const CASES: &[Case] = &[
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.auto", setup: &["route.unroute board"], line: "route.auto scope=net:{NP}", setup_may_refuse: false },
     Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected {P0} {P1}", setup_may_refuse: false },
+    Case { id: "route.sketch", setup: &["route.unroute board"], line: "route.sketch \"74.705,95.915 76.405,95.915\" VR201.1-VR201.2", setup_may_refuse: false },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
     Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },
@@ -311,6 +312,7 @@ const CASES: &[Case] = &[
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
     Case { id: "footprint.update", setup: &[], line: "footprint.update reference {R0}", setup_may_refuse: false },
+    Case { id: "footprint.change", setup: &[], line: "footprint.change {R0} sweep_change:Changed", setup_may_refuse: false },
 ];
 
 /// A directory under the system temp dir, removed on drop.
@@ -510,7 +512,11 @@ fn write_library_footprint(e: &Engine, dir: &Scratch) {
         .map(|(i, p)| format!("  (pad \"{}\" smd rect (at {} 0) (size 1.3 1.1) (layers \"F.Cu\" \"F.Mask\"))\n", p.number, 2 * i))
         .collect();
     let source = format!("(footprint \"{name}\" (version 20241229) (generator \"pcbnew\")\n  (layer \"F.Cu\")\n  (attr smd)\n{pads})\n");
-    std::fs::write(folder.join(format!("{name}.kicad_mod")), source).expect("write library footprint");
+    std::fs::write(folder.join(format!("{name}.kicad_mod")), &source).expect("write library footprint");
+    // The other item `footprint.change` gives that footprint.
+    let other = dir.0.join("sweep_change.pretty");
+    std::fs::create_dir_all(&other).expect("library directory");
+    std::fs::write(other.join("Changed.kicad_mod"), source).expect("write library footprint");
 }
 
 /// The steps of the swept commands on `e`'s board: each case's lines, or the registry example.

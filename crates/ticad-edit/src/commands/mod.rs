@@ -92,6 +92,7 @@ pub mod route_layers;
 pub mod route_mode;
 pub mod route_optimise;
 pub mod route_scope;
+pub mod route_sketch;
 pub mod route_sizes;
 pub mod route_teardrop;
 pub mod route_unroute;
@@ -276,6 +277,7 @@ pub(crate) fn build_registry_with_macro(
     findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");
     route_bundle::register(&mut reg).expect("route bundle commands");
+    route_sketch::register(&mut reg).expect("route sketch command");
     route_bus::register(&mut reg).expect("route bus command");
     route_pair::register(&mut reg).expect("route pair command");
     route_drag::register(&mut reg).expect("route drag command");
