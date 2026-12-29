@@ -1,5 +1,6 @@
 //! Footprint, padstack, and design-block libraries and resolution.
 
+pub mod assoc;
 pub mod blocks;
 pub mod check;
 pub mod compare;

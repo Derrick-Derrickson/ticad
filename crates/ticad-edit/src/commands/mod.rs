@@ -44,6 +44,7 @@ pub mod import;
 pub mod job;
 pub mod layer_content;
 pub mod layers;
+pub mod lib_assoc;
 pub mod lib_compare;
 pub mod lib_update;
 pub mod lib_filter;
@@ -206,6 +207,7 @@ pub(crate) fn build_registry_with_macro(
     lib_table::register(&mut reg).expect("library table command family");
     lib_filter::register(&mut reg).expect("library filter command");
     lib_compare::register(&mut reg).expect("library comparison command");
+    lib_assoc::register(&mut reg).expect("footprint association report command");
     lib_update::register(&mut reg).expect("footprint update command");
     lib_search::register(&mut reg).expect("library search command family");
     model_paths::register(&mut reg).expect("model path command family");

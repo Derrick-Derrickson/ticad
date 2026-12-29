@@ -584,4 +584,6 @@ project.open_file
 route.sketch
 project.new
 project.templates
+# Footprint association report (T3.157).
+inspect.footprint_associations
 model.remap_paths
