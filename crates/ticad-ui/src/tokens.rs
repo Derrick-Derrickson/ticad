@@ -13,6 +13,19 @@ use ticad_edit::ThemePreference;
 /// Conversion factor from typographic points (1/72 in) to egui logical pixels (1/96 in at 96 dpi).
 pub const PT_TO_PX: f32 = 4.0 / 3.0;
 
+/// The colour ramp of the analysis overlay, low to high (T3.114): samples of viridis, which stays
+/// ordered by lightness for every kind of colour vision, each at least 3:1 on the canvas (UIG-043).
+pub const ANALYSIS_RAMP: [[u8; 4]; 5] = [
+    [49, 104, 142, 255],
+    [33, 144, 140, 255],
+    [53, 183, 121, 255],
+    [144, 215, 67, 255],
+    [253, 231, 37, 255],
+];
+/// Background and text of the analysis overlay's legend, the same on every canvas theme.
+pub const ANALYSIS_LEGEND_BG: [u8; 4] = [24, 26, 30, 230];
+pub const ANALYSIS_LEGEND_FG: [u8; 4] = [252, 252, 252, 255];
+
 /// Resolved appearance theme (dark or light).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThemeMode {

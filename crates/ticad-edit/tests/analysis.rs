@@ -87,3 +87,20 @@ fn analysis_commands_run_and_export_the_result_of_the_current_revision() {
     assert!(!line(&reg, &mut e, &format!("board.open {}", board.display())).is_error);
     assert!(reg.analysis().result("stub").is_none());
 }
+
+#[test]
+fn view_analysis_overlay_switches_the_shown_analysis() {
+    let reg = ticad_edit::commands::registry();
+    reg.analysis().register(Arc::new(Stub)).unwrap();
+    let mut e = Engine::new();
+    let r = line(&reg, &mut e, "view.analysis_overlay stub");
+    assert!(!r.is_error, "{}", r.text);
+    assert!(r.text.contains("analysis.run stub"), "says how to get a result: {}", r.text);
+    assert_eq!(reg.analysis().overlay().as_deref(), Some("stub"));
+    let r = line(&reg, &mut e, "view.analysis_overlay nope");
+    assert!(r.is_error && r.text.contains("unknown analysis"), "{}", r.text);
+    assert_eq!(reg.analysis().overlay().as_deref(), Some("stub"), "an error changes nothing");
+    let r = line(&reg, &mut e, "view.analysis_overlay off");
+    assert_eq!(r.text, "analysis overlay: off");
+    assert_eq!(reg.analysis().overlay(), None);
+}

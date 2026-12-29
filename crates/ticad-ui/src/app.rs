@@ -435,6 +435,9 @@ impl ShellState {
                 .downcast_ref::<Registry>()
                 .map(|reg| reg.appearance())
         });
+        let analysis_handle = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(Registry::analysis)
+        });
         let mut state = Self {
             handle,
             snapshot,
@@ -449,7 +452,7 @@ impl ShellState {
             bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
-                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                let mut reg = crate::overlays::OverlayRegistry::with_shell_settings(
                     label_settings.clone(),
                     cursor_settings.clone(),
                     clearance_settings.clone(),
@@ -459,6 +462,9 @@ impl ShellState {
                     cursor_readout.clone(),
                     appearance_handle.clone(),
                 );
+                if let Some(analysis) = analysis_handle {
+                    crate::overlays::analysis::register(&mut reg, analysis, cursor_readout.clone());
+                }
                 reg.set_wake(async_wake.clone());
                 reg
             },
@@ -596,6 +602,13 @@ impl ShellState {
     /// The background job scheduler used by the attached engine.
     pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
         self.handle.jobs()
+    }
+
+    /// The analyses and latest results of the registry behind this shell (T3.114).
+    pub fn analysis(&self) -> Option<ticad_edit::commands::analysis::AnalysisHandle> {
+        self.handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(Registry::analysis))
     }
 
     /// Drain status bar interaction events emitted since the last call.
@@ -1871,6 +1884,11 @@ impl ShellState {
         self.pending_open.is_some() || !self.pending_replies.is_empty()
     }
 
+    /// `true` while command `id`, sent to the engine, has not been answered.
+    pub(crate) fn is_command_pending(&self, id: &str) -> bool {
+        self.pending_replies.iter().any(|p| p.0 == id)
+    }
+
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
     /// Returns `true` if any state changed and a redraw is needed.
     pub fn poll_changes(&mut self) -> bool {
@@ -2199,6 +2217,9 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        if let Some(analysis) = s.analysis() {
+            crate::overlays::analysis::register(&mut s.overlays, analysis, s.cursor_readout.clone());
+        }
         s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
@@ -2514,6 +2535,7 @@ impl Shell {
             last_canvas_id: None,
         };
         shell.palette.warm(&shell.state);
+        crate::panels::analysis::AnalysisPanel::register(&mut shell);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);

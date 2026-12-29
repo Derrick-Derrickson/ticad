@@ -1757,3 +1757,18 @@ tour-violations-text = DRC results are listed here by rule. Choose a violation t
 tour-history-title = History
 # Text of the first-run tour step "History"
 tour-history-text = This panel lists your changes to the board. Go back to any of them from the list.
+
+panel-analysis-title = Analysis
+analysis-choose = Analysis
+analysis-run = Run
+analysis-show-overlay = Show Overlay
+analysis-cancel = Cancel
+analysis-param-label = { $name } ({ $unit })
+analysis-param-spaces = { $name } must not contain spaces.
+analysis-progress = Running analysis
+analysis-stale = Stale: the board changed since this ran.
+analysis-none = No analyses are available.
+analysis-empty-not-run = No results. Run the analysis to fill this table.
+analysis-empty-found-none = The analysis found nothing to report.
+analysis-legend-stale = Stale: the board changed
+analysis-legend-truncated = Showing { $shown } of { $total } items
