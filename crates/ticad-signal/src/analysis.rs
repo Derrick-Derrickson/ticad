@@ -213,6 +213,8 @@ impl Analyses {
         let mut all = Analyses::default();
         let decoupling = Arc::new(crate::analyses::decoupling::DecouplingAnalysis);
         all.0.insert(decoupling.id(), decoupling);
+        let quality = Arc::new(crate::analyses::quality::QualityAnalysis);
+        all.0.insert(quality.id(), quality);
         all
     }
     pub fn register(&mut self, analysis: Arc<dyn Analysis>) -> Result<(), String> {

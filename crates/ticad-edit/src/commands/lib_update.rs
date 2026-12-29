@@ -1,5 +1,8 @@
 //! `footprint.update` (T3.155, `REQ_BRD_178` to `REQ_BRD_180`, `REQ_LIB_107`): replace placed
 //! footprints with their current library versions. The work is `ticad_lib::update`.
+//!
+//! `footprint.change` (T3.156, `REQ_BRD_181`, `REQ_LIB_110`): change placed footprints for a
+//! different library footprint. The work is `ticad_lib::swap`.
 
 use std::collections::BTreeSet;
 
@@ -9,6 +12,7 @@ use crate::selection::SelectionHandle;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_lib::library::FootprintLibs;
+use ticad_lib::swap::{swap, Scope as ChangeScope};
 use ticad_lib::update::{update, Keep, Options, Scope, Update};
 
 const DEFAULT_LIMIT: i64 = 200;
@@ -130,11 +134,83 @@ fn run(e: &mut Engine, p: &Params, selection: &SelectionHandle) -> Result<String
     Ok(lines.join("\n"))
 }
 
+/// The keep options that both commands take.
+fn keep_params() -> Vec<ParamSpec> {
+    let keep = Keep::default();
+    let flag = |name: &str, default: bool, doc: &str| ParamSpec::optional(name, ParamType::Bool, Value::Bool(default)).doc(doc);
+    vec![
+        flag("keep_text_positions", keep.text_positions, "Keep where the fields and texts are."),
+        flag("keep_text_content", keep.text_content, "Keep the words of the library's own fields and texts."),
+        flag("keep_text_effects", keep.text_effects, "Keep the layers, size, style and visibility of fields and texts."),
+        flag("keep_fabrication", keep.fabrication, "Keep the fabrication attributes and pad fabrication properties."),
+        flag("keep_overrides", keep.overrides, "Keep the clearance, mask, paste, zone connection and thermal overrides."),
+        flag("keep_models", keep.models, "Keep the 3D models."),
+        flag("remove_missing", false, "Remove the fields and texts that the library footprint does not have."),
+    ]
+}
+
+fn change(e: &mut Engine, p: &Params) -> Result<String, String> {
+    let text = |name: &str| p.str(name).unwrap_or_default().trim().to_owned();
+    let (reference, new_id) = (text("reference"), text("footprint"));
+    let scope = match text("scope").to_ascii_lowercase().as_str() {
+        "" | "one" => ChangeScope::Component(reference),
+        "value" => ChangeScope::SameValue(reference),
+        "footprint" => ChangeScope::SameFootprint(reference),
+        other => return Err(format!("unknown scope `{other}` (one, value or footprint)")),
+    };
+    let libs = FootprintLibs::new(&[], e.board_path().as_deref());
+    let session = e.s().map_err(|e| e.to_string())?;
+    let result = swap(session, &libs, &scope, &new_id, &options(p)).map_err(|e| e.to_string())?;
+    let mut lines = vec![format!(
+        "changed {} footprint(s) to {new_id}; {} already there, {} skipped",
+        result.update.changed.len(),
+        result.update.unchanged,
+        result.update.skipped.len()
+    )];
+    for c in &result.update.changed {
+        // An unnumbered hole with no net has nothing to lose.
+        for pad in c.lost_pads.iter().filter(|p| !p.number.is_empty() || !p.net.is_empty()) {
+            let net = if pad.net.is_empty() { String::new() } else { format!(" (net {})", pad.net) };
+            lines.push(format!("{}: pad {}{net} has no counterpart and loses its net; its copper stays", c.reference, pad.number));
+        }
+    }
+    lines.extend(result.new_pads.iter().map(|(reference, number)| format!("{reference}: new pad {number} has no counterpart and no net")));
+    lines.extend(result.update.skipped.iter().map(|(reference, why)| format!("skipped {reference}: {why}")));
+    if !result.update.ops.is_empty() {
+        e.apply(result.update.ops).map_err(|e| e.to_string())?;
+    }
+    Ok(lines.join("\n"))
+}
+
+fn register_change(reg: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("footprint.change", "Change Footprint");
+    s.description = "Change placed footprints for a different library footprint, keeping position, rotation, side, reference and the nets of pads with the same number.".into();
+    s.keywords = ["footprint", "change", "swap", "replace", "package", "library"].map(str::to_owned).to_vec();
+    s.params = vec![
+        ParamSpec::required("reference", ParamType::Text).doc("The component whose footprint to change."),
+        ParamSpec::required("footprint", ParamType::Text).doc("The new library footprint, `Library:Name`."),
+        ParamSpec::optional("scope", ParamType::Text, Value::Text("one".into()))
+            .choices(["one", "value", "footprint"])
+            .doc("Which components: that one, all with its value, or all with its current footprint."),
+    ];
+    s.params.extend(keep_params());
+    s.menu = Some("File/Libraries".into());
+    s.mcp_name = Some("footprint_change".into());
+    s.example = Some("footprint.change R1 Resistor_SMD:R_0603_1608Metric".into());
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p: &Params| match change(e, p) {
+            Ok(text) => Reply::text(text),
+            Err(message) => Reply::error(message),
+        }),
+    )
+}
+
 pub fn register(reg: &mut Registry) -> Result<(), String> {
+    register_change(reg)?;
     let mut s = CommandSpec::new("footprint.update", "Update Footprints from Library");
     s.description = "Replace placed footprints with their current library versions, keeping position, rotation, side, reference and nets, with a preview of every difference.".into();
     s.keywords = ["footprint", "library", "update", "refresh", "replace", "lib"].map(str::to_owned).to_vec();
-    let keep = Keep::default();
     let flag = |name: &str, default: bool, doc: &str| ParamSpec::optional(name, ParamType::Bool, Value::Bool(default)).doc(doc);
     s.params = vec![
         ParamSpec::optional("scope", ParamType::Text, Value::Text("all".into()))
@@ -143,17 +219,12 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("match", ParamType::Text, Value::Text(String::new()))
             .doc("With scope reference, value or library_id: the patterns (* and ?), separated by commas."),
         flag("preview", false, "List the differences without changing the board."),
-        flag("keep_text_positions", keep.text_positions, "Keep where the fields and texts are."),
-        flag("keep_text_content", keep.text_content, "Keep the words of the library's own fields and texts."),
-        flag("keep_text_effects", keep.text_effects, "Keep the layers, size, style and visibility of fields and texts."),
-        flag("keep_fabrication", keep.fabrication, "Keep the fabrication attributes and pad fabrication properties."),
-        flag("keep_overrides", keep.overrides, "Keep the clearance, mask, paste, zone connection and thermal overrides."),
-        flag("keep_models", keep.models, "Keep the 3D models."),
-        flag("remove_missing", false, "Remove the fields and texts that the library footprint does not have."),
         ParamSpec::optional("limit", ParamType::Int, Value::Int(DEFAULT_LIMIT)).doc("The most differences a preview lists."),
         ParamSpec::optional("expected_rev", ParamType::Int, Value::Int(-1))
             .doc("Expected board revision from a preview; fails if the board changed."),
     ];
+    let preview = s.params.iter().position(|p| p.name == "preview").map_or(s.params.len(), |i| i + 1);
+    s.params.splice(preview..preview, keep_params());
     s.menu = Some("File/Libraries".into());
     s.mcp_name = Some("footprint_update".into());
     s.example = Some("footprint.update reference R*".into());

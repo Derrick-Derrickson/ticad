@@ -339,7 +339,7 @@ fn commands_not_applicable_are_disabled_not_hidden() {
     let tmp = TempDir::new("disabled");
     let path = write_library(&tmp.0, "Part", "", "");
     let shell = open_in_shell(&path);
-    let off = ["route.begin", "route.auto_layers", "zone.fill_all", "zone.fill", "netlist.import", "netlist.apply", "via.place", "place.move", "stack.set_copper_count"];
+    let off = ["route.begin", "route.auto_layers", "zone.fill_all", "zone.fill", "netlist.import", "netlist.apply", "via.place", "place.move", "stack.set_copper_count", "footprint.change", "block.save"];
     let on = ["draw.line", "dimension.add", "edit.undo", "board.save", "check.drc", "zone.add", "select.all"];
     shell.shell.state.handle.read(|e| {
         let dispatch = e.dispatcher().expect("registry");

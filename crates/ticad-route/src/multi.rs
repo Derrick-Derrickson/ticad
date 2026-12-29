@@ -390,6 +390,20 @@ impl MultiRoute {
         }
     }
 
+    /// Record as one step a change to `layer` that the members made themselves (a pair's via
+    /// structure).
+    pub(crate) fn push_layer_step(&mut self, layer: LayerId) {
+        self.history.push(MultiStepRecord {
+            prev_centre: self.centre,
+            prev_layer: self.layer,
+            prev_dir: self.prev_dir,
+            prev_member_ends: vec![None; self.routes.len()],
+            prev_offsets: self.offsets.clone(),
+        });
+        self.layer = layer;
+        self.prev_dir = None;
+    }
+
     /// Undo the last `n` steps across all member routes.
     pub fn undo(&mut self, n: usize) -> usize {
         let mut undone = 0;

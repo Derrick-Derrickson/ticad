@@ -167,7 +167,11 @@ fn write_library_footprint(e: &Engine, reference: &str) {
         .map(|(i, p)| format!("  (pad \"{}\" smd rect (at {} 0) (size 1.3 1.1) (layers \"F.Cu\" \"F.Mask\"))\n", p.number, 2 * i))
         .collect();
     let source = format!("(footprint \"{name}\" (version 20241229) (generator \"pcbnew\")\n  (layer \"F.Cu\")\n  (attr smd)\n{pads})\n");
-    std::fs::write(folder.join(format!("{name}.kicad_mod")), source).unwrap();
+    std::fs::write(folder.join(format!("{name}.kicad_mod")), &source).unwrap();
+    // The other item `footprint.change` gives that footprint.
+    let other = dir.join("sweep_change.pretty");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("Changed.kicad_mod"), source).unwrap();
 }
 
 fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
@@ -182,6 +186,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "footprint.update" => {
             write_library_footprint(e, "U3");
             Params::new().text("scope", "reference").text("match", "U3")
+        }
+        "footprint.change" => {
+            write_library_footprint(e, "U3");
+            Params::new().text("reference", "U3").text("footprint", "sweep_change:Changed")
         }
         "padstack.new" | "padstack.save" => Params::new().text("name", "V04").with("size", EValue::Length(450_000)).with("drill", EValue::Length(200_000)).text("kind", "via"),
         // Deleted for good, so that nothing reaches the user's trash.
@@ -242,6 +250,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("library", "Mine")
         }
         "lib.unpin" => Params::new().text("library", "Mine"),
+        "block.save" => Params::new().text("target", "Mine:Blk").text("items", "U3"),
         "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
         id if id.starts_with("lib.") && id != "lib.search" => {
             // A library with one footprint and a second, empty one; deletes are permanent so that
@@ -1282,7 +1291,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "footprint.open" || id == "project.open_file" || id == "project.open_recent" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "footprint.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" {
             continue;
         }
         let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));

@@ -27,8 +27,9 @@ const BOARD_FAMILIES: &[&str] = &[
 
 /// Other commands that need a board.
 const BOARD_COMMANDS: &[&str] = &[
-    "barcode.add", "board.outline", "board.save_template", "board.setup", "check.unwaive", "check.waive",
-    "check.waive_rule", "edit.rip_net", "edit.test_point", "edit.wire_bond", "footprint.update", "group.add",
+    "barcode.add", "block.save", "board.outline", "board.save_template", "board.setup", "check.unwaive", "check.waive",
+    "check.waive_rule", "edit.rip_net", "edit.test_point", "edit.wire_bond", "footprint.change", "footprint.update",
+    "group.add",
     "group.create", "import.idf", "import.stack", "layer.add_user", "layer.pair", "layer.rename", "lib.from_board",
     "mech.release", "pads.unused_layers", "panel.add_instance", "panel.array", "panel.new", "plane.split",
     "project.add_revision_entry", "project.set_revision", "setup.import", "setup.origin", "setup.set",
