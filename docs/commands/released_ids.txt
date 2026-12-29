@@ -563,10 +563,12 @@ panel.new
 import.stack
 help.tour
 help.tour_skip
+view.analysis_overlay
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
 # Usage data (T5.011).
 usage.show
 usage.reset_id
+calc.tline
 model.remap_paths

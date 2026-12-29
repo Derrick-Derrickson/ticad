@@ -27,6 +27,7 @@ pub const INDEX_PAGE: &str = "index.html";
 
 /// The IDs of the built-in panels, sorted.
 pub const PANEL_IDS: &[&str] = &[
+    "analysis",
     "console",
     "constraints",
     "design_status",
