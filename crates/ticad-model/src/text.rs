@@ -59,7 +59,7 @@ pub fn line_width(s: &str) -> f64 {
 /// KiCad text markup: `_{sub}`, `^{super}` (0.7 size, baseline +0.15 / -0.35 of the small
 /// size) and `~{overbar}` (normal size, a bar above). Returns (text, size factor, baseline
 /// offset factor, overbar) runs.
-fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
+pub fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
     const SUB: f64 = 0.7;
     let mut out: Vec<(String, f64, f64, bool)> = Vec::new();
     let mut cur = String::new();
@@ -90,6 +90,41 @@ fn runs(line: &str) -> Vec<(String, f64, f64, bool)> {
     out
 }
 
+/// Where each line of `text` starts in the stroke layout: (x of its left end, y of its baseline),
+/// nm from the anchor, before italic shear, mirroring and rotation.
+pub fn line_origins(text: &str, size: (Nm, Nm), thickness: Nm, justify: &str) -> Vec<(f64, f64)> {
+    let (sy, sx) = (size.0 as f64, size.1 as f64);
+    let count = text.lines().count();
+    // KiCad FONT::getLinePositions (stroke font): interline = 1.68 * 0.9583 * h; first line
+    // counts 1.17 * h; baseline offset = h - 0.052 * stroke; left text shifts by stroke / 1.52.
+    let t_w = thickness as f64;
+    let interline = sy * 1.68 * 0.9583;
+    let height = sy * 1.17 + interline * (count as f64 - 1.0);
+    let y0 = sy - t_w * 0.052
+        - if justify.contains("top") {
+            0.0
+        } else if justify.contains("bottom") {
+            height
+        } else {
+            height / 2.0
+        };
+    text.lines()
+        .enumerate()
+        .map(|(li, line)| {
+            let w = line_width(line) * sx;
+            let x = if justify.contains("left") {
+                t_w / 1.52
+            } else if justify.contains("right") {
+                // Mirror of the left shift (checked against KiCad's stroked shapes).
+                -w - t_w / 1.52
+            } else {
+                -w / 2.0
+            };
+            (x, y0 + li as f64 * interline)
+        })
+        .collect()
+}
+
 /// Stroked text: polylines in board coordinates (each inner Vec is one pen-down stroke),
 /// plus the text's bounding box corners (4 points, rotated) including the stroke thickness.
 /// KiCad's italic shear: horizontal shift per unit of height above the baseline (about 7 degrees).
@@ -107,36 +142,14 @@ pub fn stroke_styled(at: Point, text: &str, size: (Nm, Nm), thickness: Nm, angle
     // KiCad writes (size HEIGHT WIDTH).
     let (sy, sx) = (size.0 as f64, size.1 as f64);
     let lines: Vec<&str> = text.lines().collect();
-    // KiCad FONT::getLinePositions (stroke font): interline = 1.68 * 0.9583 * h; first line
-    // counts 1.17 * h; baseline offset = h - 0.052 * stroke; left text shifts by stroke / 1.52.
-    let t_w = thickness as f64;
-    let interline = sy * 1.68 * 0.9583;
-    let height = sy * 1.17 + interline * (lines.len() as f64 - 1.0);
-    let y0 = sy - t_w * 0.052
-        - if justify.contains("top") {
-            0.0
-        } else if justify.contains("bottom") {
-            height
-        } else {
-            height / 2.0
-        };
+    let origins = line_origins(text, size, thickness, justify);
     let mut out = Vec::new();
     let (mut lx, mut ly, mut hx, mut hy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     let xf = |x: f64, y: f64| {
         let px = if mirror { -x } else { x };
         Point::new(px.round() as Nm, y.round() as Nm).rotated(angle) + at
     };
-    for (li, line) in lines.iter().enumerate() {
-        let w = line_width(line) * sx;
-        let mut x = if justify.contains("left") {
-            t_w / 1.52
-        } else if justify.contains("right") {
-            // Mirror of the left shift (checked against KiCad's stroked shapes).
-            -w - t_w / 1.52
-        } else {
-            -w / 2.0
-        };
-        let base = y0 + li as f64 * interline;
+    for (line, &(mut x, base)) in lines.iter().zip(&origins) {
         for (run, k, off, bar) in runs(line) {
             let (rsx, rsy) = (sx * k, sy * k);
             let rbase = base + off * rsy;

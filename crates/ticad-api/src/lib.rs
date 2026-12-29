@@ -42,9 +42,9 @@
 //! ```
 //!
 //! - `id`: any JSON value, repeated in the reply; `null` when absent or unreadable.
-//! - `command`: the ID or alias of a registry command (`docs/commands/released_ids.txt`), or
-//!   `api.version`. The commands are the board's queries and modifications; there is no other way
-//!   in.
+//! - `command`: the ID or alias of a registry command (`docs/commands/released_ids.txt`),
+//!   `api.version`, `commands.list`, or one of the selection requests below. The commands are the
+//!   board's queries and modifications; there is no other way in.
 //! - `params`: an object of the command's parameters by name, optional. A number for a length is
 //!   millimetres, whatever the display unit; a string is parsed as in tl and may name a unit
 //!   (`"50mil"`). Numbers, booleans and strings are otherwise themselves; a list is an array
@@ -54,6 +54,41 @@
 //!
 //! A request that cannot be read (not UTF-8, not a JSON object, longer than
 //! [`MAX_REQUEST_BYTES`]) gets an error reply and the connection stays open.
+//!
+//! # Commands
+//!
+//! Every command of the registry runs by its ID, including the interactive ones: the points and
+//! choices a user would pick on the canvas are parameters (`route.begin`, then `route.to` with
+//! `x` and `y` or a `pad`, then `route.commit`). A command that cannot run now is refused with the
+//! reason the palette shows: `<id>: not available: <why>`. Each command that runs is echoed to the
+//! console as its tl line.
+//!
+//! `commands.list` gives what there is to run, sorted by ID. Each entry has `id`, `title`,
+//! `description`, `aliases`, `read_only` and `params_schema`, the JSON Schema of its `params`.
+//! A property also has `x-type`, the registry's name of the type, and `x-choices` where the
+//! command names its values. A list given as a string is written as in tl.
+//!
+//! ```text
+//! -> {"id":5,"command":"commands.list"}
+//! <- {"id":5,"ok":true,"commands":[{"id":"align.bottom","title":"...","params_schema":{...}},...]}
+//! ```
+//!
+//! # Selection
+//!//!
+//! `selection.get`, `selection.set`, `selection.add`, `selection.remove` and `selection.clear`
+//! read and change the selection of the served board, the one an editor of this session shows.
+//! `set`, `add` and `remove` take `items`: a list of UUIDs or footprint references. Every reply
+//! carries the resulting selection, in selection order, as `selection`:
+//!
+//! ```text
+//! -> {"id":6,"command":"selection.set","params":{"items":["R1"]}}
+//! <- {"id":6,"ok":true,"selection":[{"uuid":"...","kind":"footprint","reference":"R1"}]}
+//! ```
+//!
+//! An object has its `uuid` and `kind`, a `reference` if it is a footprint or part of one (`R1.2`
+//! for a pad), and a `net` if it is on one. An item that is not on the board is an error naming
+//! it, and the selection is left as it was. A change is made by the command `select.set`, so the
+//! user's selection filter applies to it, and it deselects DRC markers (`kind` `marker`).
 //!
 //! # Version
 //!
@@ -66,7 +101,9 @@
 //! command, query or modification, is queued to the board's commit thread as from tl, and the
 //! service thread waits for the reply; the commit thread never waits for a socket.
 
+mod invoke;
 mod json;
+mod selection;
 mod server;
 
 pub use server::{serve, session_token, MAX_REQUEST_BYTES};

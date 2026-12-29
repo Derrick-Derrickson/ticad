@@ -10,9 +10,11 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-render = { path = "../ticad-render" }
+miniz_oxide = "0.8"
 toml = "0.8"
 
 [dev-dependencies]
+hayro = "0.10"
 rayon = "1"
 ticad-edit = { path = "../ticad-edit" }
 ticad-engine = { path = "../ticad-engine" }
