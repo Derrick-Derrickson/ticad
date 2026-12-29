@@ -915,6 +915,9 @@ route-settings-opt-width = [Ŧřåčķ ŵīđŧħ: ····]
 route-settings-opt-via = [Vīå şīžē: ···]
 route-settings-opt-arc-radius = [Åřč řåđīŭş: ···]
 route-settings-opt-neck-down = [Ñēčķ-đøŵñ: ···]
+route-settings-opt-return-via = [Ŗēŧŭřñ vīåş: ····]
+route-settings-opt-return-via-distance = [Ŗēŧŭřñ vīå đīşŧåñčē: ······]
+route-settings-opt-return-via-capacitor = [Şŧīŧčħīñğ čåƥåčīŧøř: ······]
 route-settings-disabled-reason = [Ñøŧ ŷēŧ řēğīşŧēřēđ þŷ ŧħē īñŧēřåčŧīvē řøŭŧēř. ···············]
 
 ## Board view arrangement (T2.137)

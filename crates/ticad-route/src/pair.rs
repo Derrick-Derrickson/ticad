@@ -461,6 +461,11 @@ impl PairRoute {
         self.multi.routes()
     }
 
+    /// What the legs' layer changes reported about return paths since the last call.
+    pub fn take_step_notes(&mut self) -> Vec<String> {
+        self.multi.routes_mut().iter_mut().flat_map(Route::take_step_notes).collect()
+    }
+
     /// The pair values of the active layer.
     pub fn dims(&self) -> PairDims {
         self.dims
