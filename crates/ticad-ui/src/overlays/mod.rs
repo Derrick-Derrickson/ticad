@@ -5,6 +5,7 @@
 //! [`OverlayProvider`] in its own submodule. Both the interactive canvas and offscreen views call
 //! [`OverlayRegistry::assemble`] so people and agents see the same overlays.
 
+pub mod analysis;
 pub mod backdrill;
 pub mod clearance;
 pub mod cursor;
@@ -22,6 +23,7 @@ pub mod sheet;
 pub mod state_marks;
 pub mod tool_preview;
 
+pub use analysis::AnalysisOverlayProvider;
 pub use backdrill::BackdrillProvider;
 pub use clearance::{
     ClearanceOutlineMode, ClearanceProvider, ClearanceSettings, ClearanceSettingsHandle,
@@ -449,6 +451,19 @@ impl OverlayRegistry {
             budget,
             provider,
         });
+    }
+
+    /// Register a provider so it draws under provider `above` (last when there is none).
+    pub fn register_under(
+        &mut self,
+        above: &str,
+        name: &'static str,
+        budget: usize,
+        provider: Box<dyn OverlayProvider>,
+    ) {
+        let at = self.providers.iter().position(|p| p.name == above);
+        let at = at.unwrap_or(self.providers.len());
+        self.providers.insert(at, ProviderEntry { name, budget, provider });
     }
 
     /// Number of registered providers.

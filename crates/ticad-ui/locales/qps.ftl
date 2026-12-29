@@ -1779,3 +1779,18 @@ tour-violations-text = [ĐŘČ řēşŭŀŧş åřē ŀīşŧēđ ħēřē þŷ 
 tour-history-title = [Ħīşŧøřŷ ···]
 # Text of the first-run tour step "History"
 tour-history-text = [Ŧħīş påñēŀ ŀīşŧş ŷøŭř čħåñğēş ŧø ŧħē þøåřđ. Ğø þåčķ ŧø åñŷ øf ŧħēm fřøm ŧħē ŀīşŧ. ········································]
+
+panel-analysis-title = [Åñåłŷşīş ···]
+analysis-choose = [Åñåłŷşīş ···]
+analysis-run = [Řŭñ ··]
+analysis-show-overlay = [Şħøŵ Øvēřłåŷ ·····]
+analysis-cancel = [Ćåñcēł ··]
+analysis-param-label = [{ $name } ({ $unit }) ··]
+analysis-param-spaces = [{ $name } mŭşŧ ñøŧ cøñŧåīñ şpåcēş. ··········]
+analysis-progress = [Řŭññīñğ åñåłŷşīş ······]
+analysis-stale = [Şŧåłē: ŧħē ƀøåřđ cħåñğēđ şīñcē ŧħīş řåñ. ················]
+analysis-none = [Ñø åñåłŷşēş åřē åvåīłåƀłē. ··········]
+analysis-empty-not-run = [Ñø řēşŭłŧş. Řŭñ ŧħē åñåłŷşīş ŧø fīłł ŧħīş ŧåƀłē. ···················]
+analysis-empty-found-none = [Ŧħē åñåłŷşīş føŭñđ ñøŧħīñğ ŧø řēpøřŧ. ···············]
+analysis-legend-stale = [Şŧåłē: ŧħē ƀøåřđ cħåñğēđ ··········]
+analysis-legend-truncated = [Şħøŵīñğ { $shown } øf { $total } īŧēmş ·······]
