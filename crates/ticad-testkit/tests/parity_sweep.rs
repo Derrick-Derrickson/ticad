@@ -40,6 +40,7 @@ struct Case {
 const CASES: &[Case] = &[
     Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
+    Case { id: "view.analysis_overlay", pre: &["analysis.run stub"], line: Some("view.analysis_overlay stub") },
     Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
@@ -47,6 +48,7 @@ const CASES: &[Case] = &[
     Case { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
     Case { id: "project.open_recent", pre: &["board.save"], line: Some("project.open_recent 1") },
     Case { id: "board.save_template", pre: &[], line: Some("board.save_template {DIR}/templates/mine") },
+    Case { id: "samples.open", pre: &["samples.open blinker {DIR}/samples"], line: Some("samples.open blinker {DIR}/samples") },
     Case { id: "checkpoint.diff", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "checkpoint.restore", pre: &["checkpoint.save before_swap", "place.move U1 x=12.5 y=30 rotation=90"], line: None },
     Case { id: "file.history_restore", pre: &["board.save", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("file.history_restore id=latest") },
@@ -145,6 +147,7 @@ const CASES: &[Case] = &[
     Case { id: "place.wire_bond", pre: &["object.set J1.1 Net=GND"], line: Some("place.wire_bond U1:1 J1:1 0.025mm gold standard:0.15mm") },
     Case { id: "edit.wire_bond", pre: &["object.set J1.1 Net=GND", "place.wire_bond U1:1 J1:1"], line: Some("edit.wire_bond 0 diameter=0.03mm material=copper") },
     Case { id: "region.bend_line", pre: &["region.add flex_tail flex 10,10,40,30"], line: None },
+    Case { id: "reuse.append", pre: &[], line: Some("reuse.append {DIR}/module.kicad_pcb 200,200") },
     Case { id: "reuse.copy_pattern", pre: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2"], line: Some("reuse.copy_pattern RP_A1,RP_A2 RP_B1,RP_B2 RP_A1 map=RP_A1:RP_B1,RP_A2:RP_B2") },
     Case { id: "reuse.replicate_placement", pre: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: Some("reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2") },
     Case { id: "reuse.replicate_routing", pre: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: Some("reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}") },
@@ -214,6 +217,9 @@ const CASES: &[Case] = &[
     Case { id: "plane.split", pre: &[], line: Some("plane.split B.Cu 0.5mm {G0UUID} {NP}") },
     Case { id: "thieving.add", pre: &[], line: Some("thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm") },
     Case { id: "stack.add_span", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
+    Case { id: "stack.impedance_edit", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
+    Case { id: "stack.impedance_remove", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
+    Case { id: "stack.impedance_solve", pre: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: None },
     Case { id: "stack.load_template", pre: &["stack.save_template {DIR}/stack.toml"], line: Some("stack.load_template {DIR}/stack.toml") },
     Case { id: "stack.move_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1"], line: None },
     Case { id: "stack.remove_layer", pre: &["stack.insert_layer In1.Cu copper 0.035mm 1", "stack.insert_layer In2.Cu copper 0.035mm 2"], line: Some("stack.remove_layer In2.Cu") },
@@ -454,6 +460,8 @@ const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet G
 
 /// A two-copper IPC-2581 stack-up for `import.stack`.
 const IPC_STACK: &str = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
+/// A board with one track for `reuse.append` to read.
+const MODULE_BOARD: &str = "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))\n";
 
 /// The input files the examples read, written into `dir`, and the placeholders that name the
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
@@ -462,6 +470,7 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
     std::fs::write(dir.join("stack.xml"), IPC_STACK).expect("write IPC-2581 stack");
+    std::fs::write(dir.join("module.kicad_pcb"), MODULE_BOARD).expect("write module board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
     let mut e = Engine::new();

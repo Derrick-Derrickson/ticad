@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern"];
+const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -43,6 +43,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("import.board", "opens an imported board as a new board: it is not an edit of one"),
     ("board.save", "writes a file outside the board"),
     ("board.save_template", "writes a template directory"),
+    ("samples.open", "copies a shipped sample to a folder and opens it: it is not an edit of a board"),
     ("fab.", "writes fabrication output files"),
     ("job.", "writes an output job file beside the board: the file is not part of the board or its history"),
     ("rules.export", "writes a rule file"),
@@ -240,6 +241,7 @@ const CASES: &[Case] = &[
     Case { id: "group.leave", setup: &[GROUP, "group.enter pair"], line: "group.leave", setup_may_refuse: false },
     Case { id: "group.move", setup: &[GROUP], line: "group.move pair 1 2", setup_may_refuse: false },
     Case { id: "group.remove", setup: &[GROUP], line: "group.remove pair {U1}", setup_may_refuse: false },
+    Case { id: "reuse.append", setup: &["board.save {DIR}/append_src.kicad_pcb"], line: "reuse.append {DIR}/append_src.kicad_pcb 200,200", setup_may_refuse: false },
     Case { id: "reuse.copy_pattern", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2"], line: "reuse.copy_pattern RP_A1,RP_A2 RP_B1,RP_B2 RP_A1 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
     Case { id: "reuse.replicate_placement", setup: &["object.add footprint Reference=RP_A1", "object.add footprint Reference=RP_A2", "object.add footprint Reference=RP_B1", "object.add footprint Reference=RP_B2", "edit.move 10,10 items=RP_A1", "edit.move 15,10 items=RP_A2", "edit.move 30,30 items=RP_B1", "edit.move 50,40 items=RP_B2", "select.set RP_A1 RP_A2"], line: "reuse.replicate_placement selection RP_A1 targets=RP_B1,RP_B2 map=RP_A1:RP_B1,RP_A2:RP_B2", setup_may_refuse: false },
     Case { id: "reuse.replicate_routing", setup: &["object.add track \"{TWIN_TRACK}\"", "select.set {TWIN_A}"], line: "reuse.replicate_routing selection {TWIN_A} targets={TWIN_B}", setup_may_refuse: true },
@@ -282,6 +284,8 @@ const CASES: &[Case] = &[
     Case { id: "zone.set_priority", setup: &["zone.add {N0} F.Cu 10,10 20,20 name=zp1"], line: "zone.set_priority zp1 3", setup_may_refuse: true },
     Case { id: "zone.unfill", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zu1"], line: "zone.unfill zu1", setup_may_refuse: true },
     Case { id: "zone.unfill_all", setup: &["zone.add {N0} F.Cu 10,10 25,25 name=zua1"], line: "zone.unfill_all", setup_may_refuse: true },
+    Case { id: "stack.impedance_edit", setup: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: "stack.impedance_edit SE50 target=55", setup_may_refuse: false },
+    Case { id: "stack.impedance_remove", setup: &["stack.impedance_add SE50 50 F.Cu microstrip"], line: "stack.impedance_remove SE50", setup_may_refuse: false },
     Case { id: "import.stack", setup: &[], line: "import.stack {DIR}/stack.xml", setup_may_refuse: false },
     Case { id: "stack.load_template", setup: &["stack.save_template {DIR}/stack.toml", "stack.fit_thickness 2.0mm"], line: "stack.load_template {DIR}/stack.toml", setup_may_refuse: false },
     Case { id: "stack.remove_layer", setup: &["stack.insert_layer In3.Cu copper 0.035mm 2"], line: "stack.remove_layer In3.Cu", setup_may_refuse: false },

@@ -795,22 +795,13 @@ pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
 
 /// Whether the footprint `f`, as changed from `o` (`None` for a new one), can be written. Pads,
 /// drawings, fields, texts, settings and the pose are all written. The string of a text must be
-/// the same (a move or a flip carries the text; its string is not written yet). A custom pad shape
-/// is written for a new footprint when its primitives are polygons; a new or changed one on a
-/// footprint already in the file is not.
+/// the same (a move or a flip carries the text; its string is not written yet), and the changed
+/// primitives of a custom pad shape are written only for a new footprint.
 fn footprint_writable(o: Option<&Footprint>, f: &Footprint) -> Result<(), String> {
     let custom = |p: &Pad| matches!(p.shape, PadShape::Custom { .. });
     match o {
-        None => {
-            let polygons = |p: &Pad| match &p.shape {
-                PadShape::Custom { prims, .. } => prims.iter().all(|g| matches!(g.geom, GraphicGeom::Poly(_))),
-                _ => true,
-            };
-            if let Some(p) = f.pads.iter().find(|p| !polygons(p)) {
-                return Err(format!("pad {}: a custom pad shape cannot be written", p.number));
-            }
-            Ok(())
-        }
+        // Every pad of a new footprint is written whole, custom primitives included.
+        None => Ok(()),
         Some(o) => {
             let m = match_by_uuid(&o.pads, &f.pads, |p| &p.uuid);
             for (p, mi) in f.pads.iter().zip(&m) {
@@ -1514,11 +1505,6 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
     if ch(&|o| o.shape != p.shape || o.size != p.size) {
         put(node, &["roundrect_rratio", "chamfer_ratio", "chamfer", "rect_delta"], pad_shape_nodes(&p.shape, p.size).1, &PAD_TAIL);
     }
-    if o.is_none()
-        && let PadShape::Custom { anchor_circle, prims } = &p.shape
-    {
-        put(node, &["options", "primitives"], custom_pad_nodes(p, *anchor_circle, prims), &["uuid"]);
-    }
     if ch(&|o| o.net != p.net) {
         let v = if p.net.is_none() { vec![] } else { vec![nf.0.pad_node(b.net_name(p.net))] };
         put(node, &["net"], v, &PAD_TAIL[1..]);
@@ -1597,31 +1583,28 @@ fn patch_pad(node: &mut Sexpr, b: &Board, nf: &NetFmtHandle, fp: &Footprint, o: 
         };
         put(node, &["zone_layer_connections"], zc, &PAD_TAIL[17..]);
     }
+    if let (None, PadShape::Custom { anchor_circle, prims }) = (o, &p.shape) {
+        let anchor = a(if *anchor_circle { "circle" } else { "rect" });
+        let options = l(vec![a("options"), l(vec![a("clearance"), a("outline")]), l(vec![a("anchor"), anchor])]);
+        put(node, &["options"], vec![options], &PAD_TAIL[18..]);
+        let mut primitives = vec![a("primitives")];
+        primitives.extend(prims.iter().filter_map(|g| primitive_node(b, nf, &localize(g, p.pos, p.angle))));
+        put(node, &["primitives"], vec![l(primitives)], &PAD_TAIL[19..]);
+    }
     if o.is_none() && !p.uuid.is_empty() {
         put(node, &["uuid"], vec![l(vec![a("uuid"), st(&p.uuid)])], &[]);
     }
 }
 
-/// The `options` and `primitives` of a custom pad. The primitives are held in board coordinates
-/// and written in the pad's own frame, the inverse of the reader. Only polygons are written.
-fn custom_pad_nodes(p: &Pad, anchor_circle: bool, prims: &[Graphic]) -> Vec<Sexpr> {
-    let shift = p.drill.as_ref().filter(|d| d.offset != Point::ZERO).map_or(Point::ZERO, |d| (-d.offset).rotated(p.angle));
-    let origin = p.pos - shift;
-    let anchor = if anchor_circle { "circle" } else { "rect" };
-    let options = l(vec![a("options"), l(vec![a("clearance"), a("outline")]), l(vec![a("anchor"), a(anchor)])]);
-    let mut primitives = vec![a("primitives")];
-    for g in prims {
-        let GraphicGeom::Poly(pts) = &g.geom else { continue };
-        let mut points = vec![a("pts")];
-        points.extend(pts.iter().map(|q| xy("xy", (*q - origin).rotated(-p.angle))));
-        primitives.push(l(vec![
-            a("gr_poly"),
-            l(points),
-            l(vec![a("width"), a(fmt_mm(g.width))]),
-            l(vec![a("fill"), a(if g.filled { "yes" } else { "no" })]),
-        ]));
-    }
-    vec![options, l(primitives)]
+/// A custom pad primitive, given in the pad's own frame: a drawing with a plain width and no
+/// layer, net or uuid.
+fn primitive_node(b: &Board, nf: &NetFmtHandle, g: &Graphic) -> Option<Sexpr> {
+    let mut n = graphic_node(b, nf, g, None)?;
+    let v = n.as_list_mut()?;
+    v.retain(|c| !["stroke", "width", "layer", "net", "locked", "uuid"].iter().any(|h| c.is(h)));
+    let at = v.iter().position(|c| c.is("fill")).unwrap_or(v.len());
+    v.insert(at, l(vec![a("width"), a(fmt_mm(g.width))]));
+    Some(n)
 }
 
 fn pad_node(b: &Board, nf: &NetFmtHandle, fp: &Footprint, p: &Pad) -> Sexpr {

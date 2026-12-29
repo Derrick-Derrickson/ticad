@@ -1,7 +1,7 @@
 //! Multi-track (and multi-item) drag with spacing preservation and push-and-shove
 //! (ARCH_ROUTE_002, REQ_RTE_081).
 
-use ticad_core::mech_owner::is_owned;
+use crate::locked::{is_protected, protection, Protection};
 use std::collections::HashSet;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::CopperIndex;
@@ -107,11 +107,10 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
                     return Err(format!("track '{uuid}' not found"));
                 };
                 let t = &b.tracks[idx];
-                if t.locked {
-                    return Err(format!("cannot drag locked track '{uuid}'"));
-                }
-                if is_owned(b, uuid) {
-                    return Err(format!("cannot drag mechanically owned track '{uuid}'"));
+                match protection(b, t) {
+                    Some(Protection::Locked) => return Err(format!("cannot drag locked track '{uuid}'")),
+                    Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned track '{uuid}'")),
+                    None => {}
                 }
                 if !matches!(t.geom, TrackGeom::Segment { .. }) {
                     return Err(format!(
@@ -130,11 +129,10 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
                     return Err(format!("via '{uuid}' not found"));
                 };
                 let v = &b.vias[idx];
-                if v.locked {
-                    return Err(format!("cannot drag locked via '{uuid}'"));
-                }
-                if is_owned(b, uuid) {
-                    return Err(format!("cannot drag mechanically owned via '{uuid}'"));
+                match protection(b, v) {
+                    Some(Protection::Locked) => return Err(format!("cannot drag locked via '{uuid}'")),
+                    Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned via '{uuid}'")),
+                    None => {}
                 }
                 if selected_via_uuids.insert(v.uuid.clone()) {
                     via_indices.push(idx);
@@ -175,8 +173,7 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
             }
             if at.len() != 2
                 || at.iter().any(|&i| {
-                    b.tracks[i].locked
-                        || is_owned(b, &b.tracks[i].uuid)
+                    is_protected(b, &b.tracks[i])
                         || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
                 })
             {
@@ -216,15 +213,13 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
             .map(|(i, _)| i)
             .collect();
         for &i in &attached_tracks {
-            if is_owned(b, &b.tracks[i].uuid) {
+            if let Some(held) = protection(b, &b.tracks[i]) {
+                let why = match held {
+                    Protection::Locked => "locked",
+                    Protection::Owned => "mechanically owned",
+                };
                 return Err(format!(
-                    "cannot drag via '{}': attached track '{}' is mechanically owned",
-                    via.uuid, b.tracks[i].uuid
-                ));
-            }
-            if b.tracks[i].locked {
-                return Err(format!(
-                    "cannot drag via '{}': attached track '{}' is locked",
+                    "cannot drag via '{}': attached track '{}' is {why}",
                     via.uuid, b.tracks[i].uuid
                 ));
             }

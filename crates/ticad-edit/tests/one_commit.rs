@@ -147,6 +147,10 @@ fn pads_on(e: &Engine, net: &str) -> Vec<(String, String)> {
     b.footprints.iter().flat_map(|f| f.pads.iter().filter(move |p| p.net == id && !p.uuid.is_empty()).map(move |p| (f.reference.clone(), p.number.clone()))).collect()
 }
 
+fn impedance_profile_params() -> Params {
+    Params::new().text("name", "SE50").with("target", EValue::Num(50.0)).text("layers", "F.Cu").text("structure", "microstrip")
+}
+
 fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     let t = first_track(e);
     write_inputs(dir);
@@ -468,6 +472,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "area.add" => Params::new().text("kind", "keepout").text("layers", "F.Cu").text("settings", "tracks=no"),
+        "reuse.append" => {
+            let module = dir.join("module.kicad_pcb");
+            std::fs::write(&module, "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))").expect("write module board");
+            Params::new().text("file", &module.display().to_string()).text("at", "200,200")
+        }
         "reuse.copy_pattern" => {
             for (reference, at) in [("RP_A1", "10,10"), ("RP_A2", "15,10"), ("RP_B1", "30,30"), ("RP_B2", "50,40")] {
                 let r = e.invoke("object.add", Params::new().text("kind", "footprint").text("props", &format!("Reference={reference}")));
@@ -575,6 +584,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "stack.remove_layer" => Params::new().text("name", "Core 1"),
                 _ => Params::new().text("name", "Core 1").text("material", "Generic FR-4").text("library", &generic_library()),
             }
+        }
+        "stack.impedance_add" => impedance_profile_params(),
+        "stack.impedance_edit" | "stack.impedance_remove" | "stack.impedance_solve" => {
+            let r = e.invoke("stack.impedance_add", impedance_profile_params());
+            assert!(!r.is_error, "setup stack.impedance_add: {}", r.text);
+            let p = Params::new().text("name", "SE50");
+            if id == "stack.impedance_edit" { p.with("target", EValue::Num(55.0)) } else { p }
         }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
         "stack.set_copper_count" => Params::new().with("count", EValue::Int(4)),
@@ -1224,12 +1240,12 @@ const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "rou
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_each_operation_is_one_undo_step() {
-    // Commands that write output files are not board edits checked here.
+    // Commands that write output files or open a board (samples.open) are not board edits checked here.
     let mut edited = Vec::new();
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "project.open_recent" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_recent" {
             continue;
         }
         let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));
@@ -1260,7 +1276,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
+    for id in ["reuse.append", "reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }

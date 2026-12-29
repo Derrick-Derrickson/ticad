@@ -1,4 +1,5 @@
 screen_id,kind,source_module,review_task
+analysis,Panel,crates/ticad-ui/src/panels/analysis.rs,T5.063
 board_setup,Dialog,crates/ticad-ui/src/dialogs/board_setup.rs,T5.069
 board_setup.design_rules,DialogPage,crates/ticad-ui/src/dialogs/board_setup.rs,T5.069
 board_setup.formatting,DialogPage,crates/ticad-ui/src/dialogs/board_setup.rs,T5.069

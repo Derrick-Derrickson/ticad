@@ -417,6 +417,7 @@ fn option_label(tool_id: &str, name: &str) -> String {
             context: "Tool option: Free-angle modifier"
         ),
         (_, "free_angle") => tr!("tool-opt-free-angle", context: "Tool option: Free angle"),
+        ("drag", "coupled") => tr!("tool-opt-drag-coupled", context: "Tool option: drag both legs of a differential pair together"),
         (_, "arc") => tr!("tool-opt-arc", context: "Tool option: Arc"),
         (_, "pick_radius") => tr!("tool-opt-pick-radius", context: "Tool option: Pick radius"),
         (_, "pick_anchor") => tr!("tool-opt-pick-anchor", context: "Tool option: Pick anchor"),

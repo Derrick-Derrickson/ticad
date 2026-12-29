@@ -379,6 +379,32 @@ impl UiTestKit {
         corpus_pcb: &Path,
         size: [u32; 2],
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on_board_copy(corpus_pcb, |copy| Self::new(Some(copy), size))
+    }
+
+    /// [`Self::with_corpus_board`] with a scheduler of its own, so that jobs of other tests in the
+    /// process (which the shell shows, and which disable controls) do not reach this shell.
+    pub fn with_corpus_board_private_jobs(
+        corpus_pcb: &Path,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on_board_copy(corpus_pcb, |copy| {
+            let adapter = Self::preferred_adapter();
+            let headless = HeadlessShell::new_with_adapter_and_jobs(
+                Some(copy.to_path_buf()),
+                size,
+                Some(adapter.as_str()),
+                std::sync::Arc::new(ticad_core::jobs::Jobs::new(2)),
+            )?;
+            Self::from_headless(headless, size)
+        })
+    }
+
+    /// Start a kit on a copy of `corpus_pcb` in a temporary directory that the kit removes.
+    fn on_board_copy(
+        corpus_pcb: &Path,
+        start: impl FnOnce(&Path) -> Result<Self, Box<dyn std::error::Error>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let temp_dir = std::env::temp_dir().join(format!("ticad-ui-testkit-{}-{id}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -390,7 +416,7 @@ impl UiTestKit {
         let copy_path = temp_dir.join(file_name);
         std::fs::copy(corpus_pcb, &copy_path)?;
 
-        let mut kit = match Self::new(Some(&copy_path), size) {
+        let mut kit = match start(&copy_path) {
             Ok(kit) => kit,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&temp_dir);
@@ -461,19 +487,23 @@ impl UiTestKit {
     }
 
     /// Drain pending egui settle frames (bounded to 16 frames per pass), then keep stepping
-    /// while the scene or an overlay is still being built off the UI thread or the canvas is
-    /// still redrawing its layers, so screenshots show the settled board (bounded to 30 s).
+    /// while the scene, an overlay or a filtered table is still being built off the UI thread or
+    /// the canvas is still redrawing its layers, so screenshots show the settled board (bounded
+    /// to 30 s).
     pub fn settle(&mut self) {
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let pending = |shell: &HeadlessShell| {
+            shell.is_async_render_pending() || shell.is_table_filter_pending()
+        };
         loop {
             // Workers wake the shell before they stop counting as pending, so a result that
             // finished before this sample is drawn by the pass below.
-            let was_pending = self.headless.is_async_render_pending();
+            let was_pending = pending(&self.headless);
             let mut frames = 0;
             while frames < 16 && self.step_frame() {
                 frames += 1;
             }
-            let now_pending = self.headless.is_async_render_pending();
+            let now_pending = pending(&self.headless);
             // A layer redraw spread over frames keeps presenting; idle means the canvas is hidden.
             let canvas_busy = frames == 16 && self.headless.is_canvas_rerender_pending();
             if (!was_pending && !now_pending && !canvas_busy)
