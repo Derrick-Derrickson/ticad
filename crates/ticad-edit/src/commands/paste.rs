@@ -1,9 +1,11 @@
-//! Paste command: `edit.paste` (T2.435, REQ_UI_166, REQ_UI_167, REQ_BRD_112, REQ_BRD_113).
+//! Paste command: `edit.paste` (T2.435, REQ_UI_166, REQ_UI_167, REQ_BRD_112, REQ_BRD_113;
+//! T3.085, REQ_BRD_176).
 
 use super::reply;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
-use ticad_engine::clipboard_paste::{paste, NetMode, PasteOptions, RefMode};
+use ticad_engine::clipboard_paste::{paste_with, PasteOptions, RefMode};
 use ticad_engine::command::Value;
+use ticad_engine::reuse::append::NetOption;
 use ticad_engine::{Engine, EngineError};
 use ticad_model::numeric::LengthUnit;
 
@@ -13,16 +15,6 @@ fn parse_ref_mode(s: &str) -> Result<RefMode, EngineError> {
         "reset" => Ok(RefMode::Reset),
         other => Err(EngineError(format!(
             "refs: expected 'keep' or 'reset', got '{other}'"
-        ))),
-    }
-}
-
-fn parse_net_mode(s: &str) -> Result<NetMode, EngineError> {
-    match s.trim() {
-        "keep" => Ok(NetMode::Keep),
-        "reset" => Ok(NetMode::Reset),
-        other => Err(EngineError(format!(
-            "nets: expected 'keep' or 'reset', got '{other}'"
         ))),
     }
 }
@@ -44,16 +36,16 @@ fn run_paste(
     let options = PasteOptions {
         at: at_pt,
         refs: parse_ref_mode(refs)?,
-        nets: parse_net_mode(nets)?,
         original_location,
+        ..PasteOptions::default()
     };
-    let n = paste(e, text, options)?;
-    Ok(format!("pasted {n} object(s)"))
+    let done = paste_with(e, text, options, &NetOption::parse(nets)?)?;
+    Ok(format!("pasted {} object(s){}", done.count, done.notes()))
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("edit.paste", "Paste Objects from Clipboard");
-    s.description = "Paste board objects from clipboard text at a point or their original location, keeping or resetting references and nets.".into();
+    s.description = "Paste board objects from clipboard text at a point or their original location, keeping or resetting references and keeping, resetting or remapping nets.".into();
     s.keywords = vec!["paste".into(), "clipboard".into(), "special".into()];
     s.menu = Some("Edit/Paste".into());
     s.aliases = vec!["paste".into()];
@@ -70,7 +62,9 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional("refs", ParamType::Text, Value::Text("reset".into()))
             .doc("Reference designator handling: 'keep' or 'reset' (default 'reset')."),
         ParamSpec::optional("nets", ParamType::Text, Value::Text("keep".into()))
-            .doc("Net handling: 'keep' or 'reset' (default 'keep')."),
+            .doc(
+            "Net handling: 'keep' (default: the net of the same name, else that of a matching component, else a new one), 'reset' (no nets), 'prefix:P' (every net new, with this prefix) or 'map:SRC=DST,...' (pairs chosen by hand, the rest as keep; '*=prefix:P' or '*=none' for the nets not found).",
+        ),
         ParamSpec::optional("original_location", ParamType::Bool, Value::Bool(false))
             .doc("Place pasted items at their original coordinates (default false)."),
     ];

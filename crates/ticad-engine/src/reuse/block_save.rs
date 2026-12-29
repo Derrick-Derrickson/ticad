@@ -154,9 +154,12 @@ fn local_names(nets: &BTreeSet<&str>, sheet: Option<&str>) -> BTreeMap<String, S
     out
 }
 
+/// A pad's name after its natural sort key.
+type PadKey = (Vec<(String, u64, usize)>, String);
+
 /// The pads of every net of the block, by block-local name.
 fn netlist(sub: &Board) -> BTreeMap<String, Vec<String>> {
-    let mut out: BTreeMap<String, BTreeSet<(Vec<(String, u64, usize)>, String)>> =
+    let mut out: BTreeMap<String, BTreeSet<PadKey>> =
         sub.nets.iter().filter(|n| !n.is_empty()).map(|n| (n.clone(), BTreeSet::new())).collect();
     for f in sub.footprints.iter() {
         for p in &f.pads {
@@ -234,10 +237,10 @@ fn build(engine: &Engine, request: &BlockRequest, present_anchor: Option<&str>) 
             sub.zone_cutouts.insert(uuid.clone(), v.clone());
         }
         if let Some(v) = b.zone_fill_styles.get(uuid) {
-            sub.zone_fill_styles.insert(uuid.clone(), v.clone());
+            sub.zone_fill_styles.insert(uuid.clone(), *v);
         }
         if let Some(v) = b.zone_degassing.get(uuid) {
-            sub.zone_degassing.insert(uuid.clone(), v.clone());
+            sub.zone_degassing.insert(uuid.clone(), *v);
         }
         if let Some(v) = b.rooms.get(uuid) {
             sub.rooms.insert(uuid.clone(), v.clone());

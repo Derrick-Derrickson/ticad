@@ -1,16 +1,21 @@
 //! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167),
 //! `reuse.replicate_routing` (T3.082, REQ_BRD_168, REQ_RTE_094), `reuse.copy_pattern`
-//! (T3.084, REQ_BRD_177) and `block.save` (T3.100, REQ_BRD_171, REQ_LIB_187).
+//! (T3.084, REQ_BRD_177), `reuse.append` (T3.085, REQ_BRD_175) and `block.save` (T3.100,
+//! REQ_BRD_171, REQ_LIB_187).
 
 use super::reply;
 use super::transform::resolve_uuids;
 use crate::context::{ContextSpec, SelectionState};
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use std::path::Path;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::reuse::block_save::{save_block, BlockRequest};
+use ticad_engine::reuse::append::{append, NetOption};
 use ticad_engine::reuse::pattern::{copy_pattern, PatternRequest};
 use ticad_engine::reuse::replicate::{replicate_placement, ReplicationRequest, ReplicationSource};
 use ticad_engine::reuse::replicate_routing::RoutingRequest;
+use ticad_engine::EngineError;
+use ticad_model::numeric::LengthUnit;
 
 /// The parameters that name the reference channel and its targets, which both replications take.
 fn channel_params() -> Vec<ParamSpec> {
@@ -88,7 +93,7 @@ fn register_copy_pattern(r: &mut Registry) -> Result<(), String> {
 
 fn register_block_save(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("block.save", "Save as Design Block");
-    s.description = "Write the selected components, tracks, vias, zones, graphics and rule areas to a design block library as a new block, or as the next revision of the block of that name. The board is not changed, and the library write cannot be undone.".into();
+    s.description = "Write the selected components, tracks, vias, zones, graphics and rule areas to a design block library as a new block, or as the next revision of the block of that name; the board is not changed and the library write cannot be undone.".into();
     s.keywords = vec!["design".into(), "block".into(), "reuse".into(), "snippet".into(), "module".into(), "library".into(), "save".into()];
     s.menu = Some("Place/Save as Design Block".into());
     s.mcp_name = Some("block_save".into());
@@ -125,8 +130,41 @@ fn register_block_save(r: &mut Registry) -> Result<(), String> {
     )
 }
 
+fn register_append(r: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("reuse.append", "Append Board");
+    s.description = "Add the layout of another board file as a group, on the layers of this board and with its nets remapped, in one undo step; the file is only read.".into();
+    s.keywords = vec!["reuse".into(), "append".into(), "merge".into(), "board".into(), "import".into()];
+    s.menu = Some("File/Import".into());
+    s.mcp_name = Some("reuse_append".into());
+    s.example = Some("reuse.append module.kicad_pcb 120,80 prefix:PSU_".into());
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text).doc("Path to the board file to append (.kicad_pcb)."),
+        ParamSpec::optional_keep("at", ParamType::Text).doc(
+            "Target position 'X,Y' in mm for the centre of the appended layout; default its own coordinates.",
+        ),
+        ParamSpec::optional("nets", ParamType::Text, Value::Text("keep".into())).doc(
+            "Net handling: 'keep' (the net of the same name, else that of a matching component, else a new one), 'prefix:P' (every net new, with this prefix), 'map:SRC=DST,...' (pairs chosen by hand, the rest as keep; '*=prefix:P' or '*=none' for the nets not found) or 'reset' (no nets).",
+        ),
+    ];
+    r.register(
+        s,
+        Box::new(|e, p| {
+            let res = (|| {
+                let at = p
+                    .str("at")
+                    .map(|raw| crate::guides::parse_typed_point(e.board()?, raw, LengthUnit::Mm).map_err(EngineError))
+                    .transpose()?;
+                let nets = NetOption::parse(p.str("nets").unwrap_or("keep"))?;
+                append(e, Path::new(p.str("file").unwrap_or_default()), at, &nets).map(|done| done.text)
+            })();
+            reply(res)
+        }),
+    )
+}
+
 pub fn register(r: &mut Registry) -> Result<(), String> {
     register_block_save(r)?;
+    register_append(r)?;
     register_copy_pattern(r)?;
     let selection = r.selection();
     let mut s = CommandSpec::new("reuse.replicate_placement", "Replicate Placement");

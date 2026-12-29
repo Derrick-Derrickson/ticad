@@ -94,6 +94,8 @@ pub struct ShellState {
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
+    /// The bug-report handle and the UI scale last reported to it (0 before the first frame).
+    bug_report: Option<(ticad_edit::bug_report::BugReportHandle, f32)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -270,6 +272,9 @@ impl ShellState {
             remote.push(Remote::watch(board_path.clone(), wake.clone()));
             status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
+        let bug_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.bug_report()));
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
@@ -401,6 +406,11 @@ impl ShellState {
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
+        editor.set_density_mode(
+            view_handle
+                .as_ref()
+                .map_or(Default::default(), ViewHandle::density_map),
+        );
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
@@ -425,6 +435,9 @@ impl ShellState {
                 .downcast_ref::<Registry>()
                 .map(|reg| reg.appearance())
         });
+        let analysis_handle = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(Registry::analysis)
+        });
         let mut state = Self {
             handle,
             snapshot,
@@ -436,9 +449,10 @@ impl ShellState {
             scene_cache: None,
             scene_worker: None,
             gpu: None,
+            bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
-                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                let mut reg = crate::overlays::OverlayRegistry::with_shell_settings(
                     label_settings.clone(),
                     cursor_settings.clone(),
                     clearance_settings.clone(),
@@ -448,6 +462,9 @@ impl ShellState {
                     cursor_readout.clone(),
                     appearance_handle.clone(),
                 );
+                if let Some(analysis) = analysis_handle {
+                    crate::overlays::analysis::register(&mut reg, analysis, cursor_readout.clone());
+                }
                 reg.set_wake(async_wake.clone());
                 reg
             },
@@ -576,9 +593,22 @@ impl ShellState {
         self.messages.notify(msg)
     }
 
+    /// Wake callback for a worker whose result replaces what is on show: it asks for a frame
+    /// when the result is ready (UIG-108).
+    pub(crate) fn async_wake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.async_wake)
+    }
+
     /// The background job scheduler used by the attached engine.
     pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
         self.handle.jobs()
+    }
+
+    /// The analyses and latest results of the registry behind this shell (T3.114).
+    pub fn analysis(&self) -> Option<ticad_edit::commands::analysis::AnalysisHandle> {
+        self.handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(Registry::analysis))
     }
 
     /// Drain status bar interaction events emitted since the last call.
@@ -958,6 +988,7 @@ impl ShellState {
         let rulers = vh.rulers();
         let sheet = vh.sheet();
         let grid = vh.grid();
+        let density_map = vh.density_map();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
@@ -965,6 +996,7 @@ impl ShellState {
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
+            self.editor.set_density_mode(density_map);
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -991,6 +1023,10 @@ impl ShellState {
             if grid != self.editor.grid_visible() {
                 self.editor.set_grid_visible(grid);
                 self.status.grid_hidden = !grid;
+                changed = true;
+            }
+            if density_map != self.editor.density_mode() {
+                self.editor.set_density_mode(density_map);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1848,6 +1884,11 @@ impl ShellState {
         self.pending_open.is_some() || !self.pending_replies.is_empty()
     }
 
+    /// `true` while command `id`, sent to the engine, has not been answered.
+    pub(crate) fn is_command_pending(&self, id: &str) -> bool {
+        self.pending_replies.iter().any(|p| p.0 == id)
+    }
+
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
     /// Returns `true` if any state changed and a redraw is needed.
     pub fn poll_changes(&mut self) -> bool {
@@ -2176,6 +2217,9 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        if let Some(analysis) = s.analysis() {
+            crate::overlays::analysis::register(&mut s.overlays, analysis, s.cursor_readout.clone());
+        }
         s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
@@ -2491,6 +2535,7 @@ impl Shell {
             last_canvas_id: None,
         };
         shell.palette.warm(&shell.state);
+        crate::panels::analysis::AnalysisPanel::register(&mut shell);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
@@ -4488,6 +4533,19 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        // What `help.version_info` reports about this window: the adapter once, the scale when it
+        // changes.
+        let scale = self.egui_ctx.pixels_per_point();
+        if let Some((bug_report, reported)) = &mut shell.state.bug_report
+            && *reported != scale
+        {
+            if *reported == 0.0 {
+                bug_report.set_gpu(&self.gpu.startup_summary());
+                bug_report.attach_window();
+            }
+            bug_report.set_ui_scale(scale);
+            *reported = scale;
+        }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
         let t_input = Instant::now();
         if !shell.palette.is_open()
@@ -4595,6 +4653,10 @@ impl Core {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
+            // `help.report_bug` offers its version block to the clipboard.
+            if let Some(text) = shell.state.bug_report.as_ref().and_then(|(h, _)| h.take_clipboard()) {
+                root.ctx().copy_text(text);
             }
         });
         drop(_host_guard);
@@ -5852,6 +5914,17 @@ impl HeadlessShell {
             || workspace
                 .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
+            || self.is_table_filter_pending()
+    }
+
+    /// `true` while the Search panel's table or filter is still being computed off the UI thread,
+    /// so the panel still shows the previous rows (UIG-108).
+    pub fn is_table_filter_pending(&self) -> bool {
+        use crate::panels::search;
+        self.shell
+            .workspace
+            .panel::<search::SearchPanel>(search::PANEL_ID)
+            .is_some_and(search::SearchPanel::is_pending)
     }
 
     /// `true` while the scene or an overlay is still being built off the UI thread, so the

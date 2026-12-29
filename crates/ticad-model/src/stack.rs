@@ -18,6 +18,7 @@
 
 use crate::board::Board;
 use crate::ext::{self, Value};
+use crate::impedance_profile::ImpedanceProfile;
 use crate::units::{fmt_mm, parse_mm, Nm};
 use std::collections::BTreeMap;
 use ticad_project::materials::{MaterialKind, Selection};
@@ -294,6 +295,8 @@ pub struct LayerStack {
     /// Per-layer override of the reference planes, by copper layer name (REQ_RTE_171). The planes
     /// themselves are derived, never stored.
     pub reference_override: BTreeMap<String, ReferenceOverride>,
+    /// Named impedance targets (REQ_BRD_038), in the order they were added.
+    pub impedance_profiles: Vec<ImpedanceProfile>,
 }
 
 impl PartialEq for LayerStack {
@@ -309,6 +312,7 @@ impl PartialEq for LayerStack {
             && self.er_eff_override == o.er_eff_override
             && self.package_er_eff == o.package_er_eff
             && self.reference_override == o.reference_override
+            && self.impedance_profiles == o.impedance_profiles
             && self.layers == o.layers
             && self.unresolved_spans == o.unresolved_spans
             && self.span_keys() == o.span_keys()
@@ -373,6 +377,7 @@ impl LayerStack {
             er_eff_override: BTreeMap::new(),
             package_er_eff: None,
             reference_override: BTreeMap::new(),
+            impedance_profiles: Vec::new(),
         };
         st.assign_uids();
         st
@@ -642,6 +647,9 @@ pub fn read(b: &mut Board, root: &Sexpr, general: Nm) {
                 }
             }
         }
+        if let Some(Value::List(ps)) = m.get("impedance") {
+            st.impedance_profiles = ps.iter().filter_map(ImpedanceProfile::from_value).collect();
+        }
         if let Some(Value::List(ls)) = m.get("layers") {
             for e in ls {
                 let Value::Map(e) = e else { continue };
@@ -795,6 +803,9 @@ pub fn write(b: &Board, root: &mut Sexpr) -> Result<(), ext::ExtError> {
             (name.clone(), Value::Map(v))
         });
         m.insert("reference".to_string(), Value::Map(o.collect()));
+    }
+    if !st.impedance_profiles.is_empty() {
+        m.insert("impedance".to_string(), Value::List(st.impedance_profiles.iter().map(ImpedanceProfile::to_value).collect()));
     }
     let mut extras = Vec::new();
     for l in &st.layers {

@@ -163,7 +163,11 @@ pub(crate) fn subset(b: &Board, selection: &[String], rename: &dyn Fn(&str) -> S
 pub(crate) fn board_tree(sub: &Board) -> Sexpr {
     let mut empty = Board::new();
     empty.version = sub.version;
-    empty.layers = sub.layers.clone();
+    // Without the functions, so that they are written: paste pairs user layers by function.
+    empty.layers = sub.layers.iter().cloned().map(|mut d| {
+        d.function = None;
+        d
+    }).collect();
     empty.origins = sub.origins;
     empty.stack = sub.stack.clone();
     update_tree(&base_tree(sub), &empty, sub)
