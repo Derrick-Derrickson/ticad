@@ -140,7 +140,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 .map_err(|err| format!("recent projects: {err}"))
                 .and_then(|entries| entry_path(&entries, p.int("n").unwrap_or_default()));
             match path {
-                Ok(path) => super::board::open_board(e, &docs, &net_colours, &path),
+                Ok(path) => super::board::open_board(e, &docs, &net_colours, Path::new(&path), &path),
                 Err(m) => Reply::error(m),
             }
         }),

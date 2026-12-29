@@ -244,6 +244,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
         }
     }
     let nf = NetFmtHandle(NetFmt { legacy });
+    let replaced = replaced_footprints(b);
 
     let orig_tracks: HashMap<&str, &Track> = orig_board.tracks.iter().map(|t| (t.uuid.as_str(), t)).collect();
     let orig_vias: HashMap<&str, &Via> = orig_board.vias.iter().map(|v| (v.uuid.as_str(), v)).collect();
@@ -410,6 +411,7 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
+                (Some(f), Some(_)) if replaced.contains_key(uuid) => out.push(replaced_node(b, &nf, f, &replaced[uuid])),
                 (Some(f), Some(o)) if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) => out.push(it.clone()),
                 (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)),
                 (None, Some(_)) => {} // removed
@@ -440,7 +442,11 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
     let mut new: Vec<(String, Sexpr)> = Vec::new();
     for f in &b.footprints {
         if !orig_fps.contains_key(f.uuid.as_str()) {
-            new.push((f.uuid.clone(), footprint_node(b, &nf, f)));
+            let node = match replaced.get(f.uuid.as_str()) {
+                Some(r) => replaced_node(b, &nf, f, r),
+                None => footprint_node(b, &nf, f),
+            };
+            new.push((f.uuid.clone(), node));
         }
     }
     for z in &b.zones {
@@ -755,6 +761,7 @@ pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
         m
     }
     let (ofp, bfp) = (group(orig.footprints.iter(), |f| &f.uuid), group(b.footprints.iter(), |f| &f.uuid));
+    let replaced = replaced_footprints(b);
     for (uuid, now) in &bfp {
         let was = ofp.get(uuid).map_or(&[][..], Vec::as_slice);
         if now.len() > 1 || was.len() > 1 {
@@ -764,6 +771,13 @@ pub fn unwritable(orig: &Board, b: &Board) -> Vec<String> {
             continue;
         }
         let f = now[0];
+        // A replaced footprint is written from its replacement node, so it is compared with that.
+        if let Some((_, base)) = replaced.get(uuid) {
+            if f != base && let Err(why) = footprint_writable(Some(base), f) {
+                out.push(format!("footprint {}: {why}", f.uuid));
+            }
+            continue;
+        }
         match was.first() {
             None => {
                 if let Err(why) = footprint_writable(None, f) {
@@ -1615,6 +1629,39 @@ fn pad_node(b: &Board, nf: &NetFmtHandle, fp: &Footprint, p: &Pad) -> Sexpr {
 
 // ---- footprints ----
 
+/// The nodes that take the place of loaded footprint nodes (`Board::footprint_nodes`) by
+/// footprint uuid, each with the footprint it reads as.
+fn replaced_footprints(b: &Board) -> HashMap<&str, (Sexpr, Footprint)> {
+    if b.footprint_nodes.is_empty() {
+        return HashMap::new();
+    }
+    // Reading a node interns its net names; the board's own come out with the board's ids.
+    let mut scratch = b.clone();
+    let legacy = HashMap::new();
+    b.footprint_nodes
+        .iter()
+        .filter_map(|(uuid, text)| {
+            let node = ticad_sexpr::parse(text).ok()?;
+            match ticad_model::read::item_from_node(&mut scratch, &node, &legacy)? {
+                Item::Footprint(f) => Some((uuid.as_str(), (node, f))),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// `f` written from its replacement node: the node as it is, patched for what has changed since,
+/// with the pads' nets in the file's own format.
+fn replaced_node(b: &Board, nf: &NetFmtHandle, f: &Footprint, (node, base): &(Sexpr, Footprint)) -> Sexpr {
+    let mut n = if f == base { node.clone() } else { patch_footprint_node(node, b, nf, f, base, &b.stack) };
+    let Some(children) = n.as_list_mut() else { return n };
+    for (pad, p) in children.iter_mut().filter(|c| c.is("pad")).zip(&f.pads) {
+        let net = if p.net.is_none() { vec![] } else { vec![nf.0.pad_node(b.net_name(p.net))] };
+        put(pad, &["net"], net, &PAD_TAIL[1..]);
+    }
+    n
+}
+
 const FP_TAIL: [&str; 10] = ["tags", "property", "path", "attr", "net_tie_pad_groups", "fp_", "pad", "model", "zone", "group"];
 const FP_GRAPHICS: [&str; 5] = ["fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly"];
 
@@ -1667,15 +1714,18 @@ fn is_text(g: &Graphic) -> bool {
 }
 
 /// For each item of `new`, the index of the item of `old` it replaces: matched by uuid, or in
-/// order among the items with no uuid.
+/// order among the items with no uuid. Items that share a uuid (stacked pads) pair in order too.
 fn match_by_uuid<'a, T>(old: &'a [T], new: &'a [T], uuid: impl Fn(&T) -> &str) -> Vec<Option<usize>> {
     let mut bare = (0..old.len()).filter(|&i| uuid(&old[i]).is_empty());
+    let mut used = vec![false; old.len()];
     new.iter()
         .map(|n| {
             if uuid(n).is_empty() {
                 bare.next()
             } else {
-                old.iter().position(|o| uuid(o) == uuid(n))
+                let i = (0..old.len()).find(|&i| !used[i] && uuid(&old[i]) == uuid(n))?;
+                used[i] = true;
+                Some(i)
             }
         })
         .collect()

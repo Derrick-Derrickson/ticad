@@ -572,7 +572,11 @@ usage.show
 usage.reset_id
 calc.tline
 reuse.append
+# Update footprints from the library (T3.155).
+footprint.update
 export.idf
 import.idf
+project.files
+project.open_file
 project.new
 project.templates
