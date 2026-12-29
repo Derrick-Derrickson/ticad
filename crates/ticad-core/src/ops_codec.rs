@@ -913,6 +913,7 @@ impl Codec for BoardPart {
                 enc.u8(21);
                 m.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
+            BoardPart::FootprintNodes(n) => { enc.u8(22); n.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -943,6 +944,7 @@ impl Codec for BoardPart {
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
             21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
+            22 => Ok(BoardPart::FootprintNodes(BTreeMap::<String, String>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
