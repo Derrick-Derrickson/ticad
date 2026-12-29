@@ -80,6 +80,7 @@ pub fn board_from_tree(tree: &Sexpr, path: Option<&Path>) -> Result<Board, ReadE
         // `.kicad_pro` or `ticad.toml` leaves only that file's settings at the defaults.
         if let Ok(p) = ticad_project::Project::open_lenient(path) {
             apply_settings(&mut b, &p.settings());
+            b.project_revision = p.revision_info();
             if let Some(r) = p.rules_text() {
                 b.custom_rules = r.to_owned();
             }
@@ -499,6 +500,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::area::read(&mut b, root);
     crate::footprint::read_lib_texts(&mut b, root);
     crate::footprint::read_never_moved(&mut b, root);
+    crate::mech_owner::read(&mut b, root);
     crate::defaults::read_zone_defaults(&mut b, root);
     crate::padstack::read_board(&mut b, root);
     crate::padstack::read_drills(&mut b, root);
@@ -507,6 +509,7 @@ pub fn from_sexpr(root: &Sexpr) -> Result<Board, ReadError> {
     crate::pinpair::read(&mut b, root);
     crate::rule_sets::read(&mut b, root);
     crate::drc_config::read(&mut b, root);
+    crate::sim_setup::read(&mut b, root);
     crate::rule_origins::read(&mut b, root);
     crate::swap_log::read(&mut b, root);
     crate::waivers::read(&mut b, root);
@@ -1151,6 +1154,7 @@ fn read_zone(ctx: &mut Ctx, e: &Sexpr) -> Zone {
 /// `ticad-project`, which owns the project files).
 pub fn apply_settings(b: &mut Board, s: &ticad_project::Settings) {
     b.auto_refill = s.auto_refill;
+    b.teardrop_update_off = s.teardrop_update_off;
     let mm = crate::units::mm_f64;
     let rules = std::sync::Arc::make_mut(&mut b.rules);
     rules.ignored = s.ignored_checks.to_vec();

@@ -268,3 +268,136 @@ fn dynamic_ratsnest_call_time_on_densest_footprint() {
         assert!(worst < budget, "{name}: footprint {fi} with {pads} netted pads took {worst:?} per call, budget {budget:?}");
     }
 }
+
+/// Equal-length edges are chosen by where their ends are, not by the order of the items: a board
+/// whose footprints and pads are listed backwards has the same ratsnest.
+#[test]
+fn ratsnest_ties_do_not_depend_on_item_order() {
+    for name in BOARDS {
+        let mut b = load(name);
+        b.tracks.retain(|_| false);
+        b.vias.retain(|_| false);
+        let mut reversed = b.clone();
+        let footprints: Vec<_> = b.footprints.iter().cloned().collect();
+        reversed.footprints.clear();
+        for mut f in footprints.into_iter().rev() {
+            f.pads.reverse();
+            reversed.footprints.push(f);
+        }
+        let lines = |b: &Board| {
+            let mut v: Vec<(NetId, Point, Point)> = connectivity(b).1.ratsnest.iter().map(|e| (e.net, e.a.min(e.b), e.a.max(e.b))).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(lines(&b), lines(&reversed), "{name}");
+    }
+}
+
+/// What a ratsnest line names at one end: the point and the item by what it is, not by its index.
+fn end_of(b: &Board, at: Point, item: ItemRef) -> (Point, String) {
+    let what = match item {
+        ItemRef::Track(i) => {
+            let t = &b.tracks[i as usize];
+            let (p, q) = t.endpoints();
+            format!("track {:?} {:?} {:?} {}", t.layer, p.min(q), p.max(q), t.width)
+        }
+        ItemRef::Via(i) => {
+            let v = &b.vias[i as usize];
+            format!("via {:?} {} {}", v.layers, v.size, v.drill)
+        }
+        ItemRef::Pad { fp, pad } => format!("pad {}.{}", b.footprints[fp as usize].reference, b.footprints[fp as usize].pads[pad as usize].number),
+        other => format!("{other:?}"),
+    };
+    (at, what)
+}
+
+/// Who drew a line (0 for the full ratsnest, footprint index + 1 for the dynamic one), its net
+/// and its two ends.
+type NamedLine = (usize, NetId, (Point, String), (Point, String));
+
+/// The lines of the full ratsnest, and of the dynamic ratsnest of every footprint moved on its
+/// own, in an order and direction that do not depend on item indices.
+fn named_lines(b: &Board) -> Vec<NamedLine> {
+    let (idx, c) = connectivity(b);
+    let name = |who: usize, e: &ticad_conn::RatsnestEdge| {
+        let (p, q) = (end_of(b, e.a, e.a_item), end_of(b, e.b, e.b_item));
+        if p <= q { (who, e.net, p, q) } else { (who, e.net, q, p) }
+    };
+    let mut out: Vec<_> = c.ratsnest.iter().map(|e| name(0, e)).collect();
+    let dynamic = DynamicRatsnest::new(b, &idx);
+    for fi in 0..b.footprints.len() {
+        out.extend(dynamic.lines(b, &[fi as u32], Point::new(300_000, 200_000)).iter().map(|e| name(fi + 1, e)));
+    }
+    out.sort();
+    out
+}
+
+/// The same board with its track and via stores rebuilt in reverse order.
+fn reversed_copper(b: &Board) -> Board {
+    let mut r = b.clone();
+    let tracks: Vec<_> = b.tracks.iter().cloned().collect();
+    r.tracks = Default::default();
+    for t in tracks.into_iter().rev() {
+        r.tracks.push(t);
+    }
+    let vias: Vec<_> = b.vias.iter().cloned().collect();
+    r.vias = Default::default();
+    for v in vias.into_iter().rev() {
+        r.vias.push(v);
+    }
+    r
+}
+
+/// Tracks, and vias, that end at one point are told apart by their geometry: a board whose tracks
+/// and vias are listed backwards names the same items in its ratsnest.
+#[test]
+fn ratsnest_ties_do_not_depend_on_track_or_via_order() {
+    // Some copper removed, so that there are lines that end on the rest of it.
+    for name in BOARDS {
+        let mut b = load(name);
+        let mut n = 0;
+        b.tracks.retain(|_| {
+            n += 1;
+            n % 3 != 0
+        });
+        assert_eq!(named_lines(&b), named_lines(&reversed_copper(&b)), "{name}");
+    }
+
+    // Built by hand on a net of two pads P and Q: two tracks, and two vias, at a point J between
+    // them.
+    let mut b = load(BOARDS[0]);
+    b.tracks = Default::default();
+    b.vias = Default::default();
+    for z in b.zones.iter_mut() {
+        std::sync::Arc::make_mut(&mut z.fills).clear();
+    }
+    let template = load(BOARDS[0]).tracks[0].clone();
+    let mut pads: BTreeMap<NetId, Vec<Point>> = BTreeMap::new();
+    for p in b.footprints.iter().flat_map(|f| f.pads.iter()).filter(|p| !p.net.is_none() && p.layers.contains(template.layer)) {
+        pads.entry(p.net).or_default().push(p.pos);
+    }
+    let (net, ends) = pads.into_iter().find(|(_, v)| v.len() == 2 && v[0].dist(v[1]) > 2_000_000.0).expect("a net of two pads");
+    let (p, q) = (ends[0], ends[1]);
+    let j = Point::new(p.x + (q.x - p.x) / 4, p.y + (q.y - p.y) / 4);
+    let k = Point::new(p.x - (q.x - p.x) / 8, p.y - (q.y - p.y) / 8);
+    let track = |from: Point, to: Point, width: i64, uuid: &str| {
+        let mut t = template.clone();
+        t.geom = ticad_model::board::TrackGeom::Segment { a: from, b: to };
+        (t.width, t.net, t.uuid) = (width, net, uuid.to_string());
+        t
+    };
+    let mut tracks_only = b.clone();
+    tracks_only.tracks.push(track(p, j, 200_000, "a"));
+    tracks_only.tracks.push(track(p, k, 200_000, "b"));
+    tracks_only.tracks.push(track(k, j, 300_000, "c"));
+    assert_eq!(named_lines(&tracks_only), named_lines(&reversed_copper(&tracks_only)), "two tracks at one point");
+
+    let mut with_vias = b.clone();
+    let mut via = load("pic_programmer/pic_programmer.kicad_pcb").vias.iter().next().expect("a via").clone();
+    (via.pos, via.net) = (j, net);
+    for (size, uuid) in [(600_000, "d"), (800_000, "e")] {
+        (via.size, via.uuid) = (size, uuid.to_string());
+        with_vias.vias.push(via.clone());
+    }
+    assert_eq!(named_lines(&with_vias), named_lines(&reversed_copper(&with_vias)), "two vias at one point");
+}

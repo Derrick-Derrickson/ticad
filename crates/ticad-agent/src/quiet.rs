@@ -592,13 +592,9 @@ pub type ProcTable = HashMap<u32, (u32, u64, char)>;
 
 pub fn read_proc_table() -> ProcTable {
     let mut m = ProcTable::new();
-    if let Ok(rd) = std::fs::read_dir("/proc") {
-        for e in rd.flatten() {
-            if let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
-                && let Ok(t) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                    && let Some(x) = parse_pid_stat(&t) {
-                        m.insert(pid, x);
-                    }
+    for pid in ticad_platform::process_ids() {
+        if let Some(x) = ticad_platform::process_stat(pid).and_then(|t| parse_pid_stat(&t)) {
+            m.insert(pid, x);
         }
     }
     m
@@ -625,13 +621,10 @@ pub fn own_tree(table: &ProcTable, root: u32) -> HashSet<u32> {
 pub fn own_running_threads(tree: &HashSet<u32>) -> u32 {
     let mut n = 0;
     for pid in tree {
-        let Ok(rd) = std::fs::read_dir(format!("/proc/{pid}/task")) else { continue };
-        for t in rd.flatten() {
-            let Some(tid) = t.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-            if let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat"))
-                && parse_pid_stat(&text).is_some_and(|x| x.2 == 'R') {
-                    n += 1;
-                }
+        for tid in ticad_platform::thread_ids(*pid) {
+            if ticad_platform::thread_stat(*pid, tid).and_then(|t| parse_pid_stat(&t)).is_some_and(|x| x.2 == 'R') {
+                n += 1;
+            }
         }
     }
     n
@@ -706,29 +699,17 @@ pub struct RunQueueSplit {
 pub fn read_proc_scan() -> (ProcTable, HashMap<u32, u32>) {
     let mut table = ProcTable::new();
     let mut runnable = HashMap::new();
-    if let Ok(rd) = std::fs::read_dir("/proc") {
-        for e in rd.flatten() {
-            let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
-                continue;
-            };
-            if let Ok(t) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                && let Some(x) = parse_pid_stat(&t)
-            {
-                table.insert(pid, x);
-            }
-            let mut r = 0u32;
-            if let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) {
-                for task in tasks.flatten() {
-                    if let Some(tid) = task.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
-                        && let Ok(text) = std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/stat"))
-                        && parse_pid_stat(&text).is_some_and(|x| x.2 == 'R')
-                    {
-                        r += 1;
-                    }
-                }
-            }
-            runnable.insert(pid, r);
+    for pid in ticad_platform::process_ids() {
+        if let Some(x) = ticad_platform::process_stat(pid).and_then(|t| parse_pid_stat(&t)) {
+            table.insert(pid, x);
         }
+        let mut r = 0u32;
+        for tid in ticad_platform::thread_ids(pid) {
+            if ticad_platform::thread_stat(pid, tid).and_then(|t| parse_pid_stat(&t)).is_some_and(|x| x.2 == 'R') {
+                r += 1;
+            }
+        }
+        runnable.insert(pid, r);
     }
     (table, runnable)
 }
@@ -883,7 +864,7 @@ impl Default for SystemSampler {
 
 impl Sampler for SystemSampler {
     fn sample(&mut self) -> Sample {
-        let cur = std::fs::read_to_string("/proc/stat").ok().and_then(|t| parse_proc_stat(&t)).unwrap_or_default();
+        let cur = ticad_platform::system_stat().and_then(|t| parse_proc_stat(&t)).unwrap_or_default();
         let (table, runnable) = read_proc_scan();
         let tree = own_tree(&table, self.root);
         let own_ticks = own_cpu_ticks(&table, &tree);

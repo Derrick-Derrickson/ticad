@@ -436,6 +436,14 @@ impl PropertyForm {
         edits
     }
 
+    /// Show the committed text of the named field as invalid, saying why; Escape goes back to
+    /// `valid` (UIG-098).
+    pub(crate) fn reject_field(&mut self, name: &str, valid: String, why: String) {
+        if let Some(state) = self.states.get_mut(name) {
+            state.reject(valid, why);
+        }
+    }
+
     /// Screen rectangle of the named field's primary control from the last frame.
     pub fn field_rect(&self, name: &str) -> Option<Rect> {
         self.states.get(name).and_then(FieldState::rect)

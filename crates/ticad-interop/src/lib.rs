@@ -3,6 +3,7 @@
 
 pub mod cfb;
 pub mod export;
+pub mod idf;
 pub mod idx;
 pub mod import;
 pub mod lib_allegro;

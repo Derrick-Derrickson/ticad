@@ -4,7 +4,7 @@ use crate::library::{LibError, LibId, Library};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use ticad_model::{Board, Footprint};
+use ticad_model::{Board, Footprint, PadShape};
 use ticad_sexpr::{FormatMode, Sexpr};
 
 const KICAD_MOD_VERSION: u32 = 20241229;
@@ -143,8 +143,33 @@ fn render_footprint_sexpr(orig: Option<(&Sexpr, &Footprint)>, name: &str, item: 
         .next()
         .cloned()
         .ok_or_else(|| LibError::Parse("failed to serialise footprint s-expression".into()))?;
+    if orig.is_none() {
+        add_custom_shapes(&mut fp_tree, item);
+    }
     normalize_kicad_mod_tree(&mut fp_tree, name, orig_header);
     Ok(fp_tree)
+}
+
+/// The board writer only keeps the custom pad shapes of a tree it patches, so the pads of a
+/// footprint written from scratch get their options and primitives here.
+fn add_custom_shapes(tree: &mut Sexpr, item: &Footprint) {
+    let Some(list) = tree.as_list_mut() else {
+        return;
+    };
+    for (node, pad) in list.iter_mut().filter(|c| c.is("pad")).zip(&item.pads) {
+        if matches!(pad.shape, PadShape::Custom { .. })
+            && let Some(children) = node.as_list_mut()
+        {
+            let at = children.iter().position(|c| c.is("uuid")).unwrap_or(children.len());
+            children.splice(at..at, ticad_model::padshape::shape_nodes(pad));
+        }
+    }
+}
+
+/// The file text of a footprint that has no earlier file: what `save` writes for a new one.
+pub(crate) fn new_footprint_text(name: &str, item: &Footprint) -> Result<String, LibError> {
+    let tree = render_footprint_sexpr(None, name, item)?;
+    Ok(ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal))
 }
 
 impl Library<Footprint> for PrettyLibrary {

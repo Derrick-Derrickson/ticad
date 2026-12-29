@@ -3765,6 +3765,7 @@ dependencies = [
  "ticad-core",
  "ticad-geom",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
 ]
 
@@ -3841,10 +3842,12 @@ dependencies = [
  "serde_json",
  "ticad-conn",
  "ticad-drc",
+ "ticad-engine",
  "ticad-fab",
  "ticad-geom",
  "ticad-model",
  "ticad-platform",
+ "ticad-route",
  "ticad-sexpr",
  "uuid",
 ]
@@ -3854,6 +3857,8 @@ name = "ticad-doc"
 version = "0.3.0"
 dependencies = [
  "ticad-core",
+ "ticad-drc",
+ "ticad-fab",
  "ticad-model",
  "ticad-project",
  "ticad-sexpr",
@@ -3897,11 +3902,13 @@ dependencies = [
  "serde_json",
  "ticad-conn",
  "ticad-core",
+ "ticad-doc",
  "ticad-drc",
  "ticad-dsl",
  "ticad-engine",
  "ticad-fab",
  "ticad-geom",
+ "ticad-interop",
  "ticad-lib",
  "ticad-mcp",
  "ticad-model",
@@ -3916,6 +3923,7 @@ dependencies = [
  "ticad-signal",
  "ticad-testkit",
  "toml",
+ "uuid",
 ]
 
 [[package]]
@@ -3998,6 +4006,7 @@ dependencies = [
  "bytemuck",
  "pollster",
  "rayon",
+ "ticad-platform",
  "wgpu",
 ]
 
@@ -4011,6 +4020,7 @@ dependencies = [
  "serde_json",
  "ticad-core",
  "ticad-drc",
+ "ticad-engine",
  "ticad-fab",
  "ticad-geom",
  "ticad-lib",
@@ -4027,11 +4037,16 @@ dependencies = [
  "serde",
  "serde_json",
  "ticad-core",
+ "ticad-drc",
+ "ticad-edit",
+ "ticad-engine",
  "ticad-fab",
+ "ticad-geom",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
  "ticad-sexpr",
+ "toml",
 ]
 
 [[package]]
@@ -4084,6 +4099,7 @@ version = "0.3.0"
 dependencies = [
  "libc",
  "trash",
+ "wgpu",
 ]
 
 [[package]]
@@ -4107,9 +4123,12 @@ version = "0.3.0"
 dependencies = [
  "flate2",
  "git2",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
+ "ticad-core",
+ "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
  "ticad-model",
@@ -4135,6 +4154,7 @@ dependencies = [
  "ticad-geom",
  "ticad-gpu",
  "ticad-model",
+ "ticad-platform",
  "ticad-sexpr",
  "wgpu",
 ]
@@ -4155,6 +4175,7 @@ dependencies = [
  "ticad-model",
  "ticad-rules",
  "ticad-sexpr",
+ "ticad-signal",
  "ticad-testkit",
  "ticad-zone",
 ]
@@ -4178,6 +4199,8 @@ name = "ticad-script"
 version = "0.3.0"
 dependencies = [
  "pyo3",
+ "semver",
+ "serde",
  "serde_json",
  "ticad-core",
  "ticad-dsl",
@@ -4185,6 +4208,7 @@ dependencies = [
  "ticad-engine",
  "ticad-mcp",
  "ticad-model",
+ "toml",
 ]
 
 [[package]]
@@ -4195,6 +4219,7 @@ version = "0.3.0"
 name = "ticad-signal"
 version = "0.3.0"
 dependencies = [
+ "serde",
  "serde_json",
  "ticad-conn",
  "ticad-core",
@@ -4218,8 +4243,10 @@ dependencies = [
  "ticad-edit",
  "ticad-engine",
  "ticad-geom",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
+ "ticad-platform",
  "ticad-project",
  "ticad-rules",
  "ticad-script",
@@ -4248,12 +4275,14 @@ dependencies = [
  "ticad-engine",
  "ticad-geom",
  "ticad-interop",
+ "ticad-lib",
  "ticad-mcp",
  "ticad-model",
  "ticad-platform",
  "ticad-project",
  "ticad-render",
  "ticad-rules",
+ "ticad-signal",
  "ticad-testkit",
  "ticad-ui",
  "ticad-zone",
