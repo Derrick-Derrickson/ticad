@@ -4165,6 +4165,7 @@ version = "0.3.0"
 dependencies = [
  "rayon",
  "serde",
+ "serde_json",
  "ticad-conn",
  "ticad-core",
  "ticad-drc",

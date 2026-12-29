@@ -173,13 +173,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         spec(
             "route.via",
             "Place Via",
-            "Drop a via (or named single-via structure) at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
+            "Drop a via (or named via structure) at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
             "v",
             "route_via",
             &["v"],
             vec![
                 text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair."),
-                text("structure").doc("Optional named single-via structure to place as one group at the route head."),
+                text("structure").doc("Optional named via structure to place as one group at the route head: a single-via structure when routing one net, a via-pair structure when routing a differential pair."),
             ],
             "Route/Via",
             "route.via B.Cu",
