@@ -16,6 +16,7 @@ pub mod pretty;
 pub mod provider;
 pub mod recent;
 pub mod search;
+pub mod swap;
 pub mod table;
 pub mod update;
 pub mod watch;
