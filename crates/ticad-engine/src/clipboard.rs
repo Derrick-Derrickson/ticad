@@ -29,7 +29,11 @@ pub fn copy(snapshot: &Snapshot, selection: &[String]) -> String {
 
     let mut orig_board = Board::new();
     orig_board.version = version;
-    orig_board.layers = b.layers.clone();
+    // Without the functions, so that they are written: paste pairs user layers by function.
+    orig_board.layers = b.layers.iter().cloned().map(|mut d| {
+        d.function = None;
+        d
+    }).collect();
     orig_board.origins = b.origins;
     orig_board.stack = b.stack.clone();
 

@@ -11,6 +11,7 @@ mod array;
 pub mod ipc7351;
 mod smd;
 mod tht;
+mod touch;
 
 /// The row letters of a ball grid, for whatever else numbers pads that way.
 pub use array::row_letters;
@@ -265,6 +266,7 @@ impl GeneratorRegistry {
         smd::register(&mut registry)
             .and_then(|()| array::register(&mut registry))
             .and_then(|()| tht::register(&mut registry))
+            .and_then(|()| touch::register(&mut registry))
             .expect("the built-in generators have distinct IDs and parameters");
         registry
     }
