@@ -99,6 +99,7 @@ pub mod shape;
 pub mod silk;
 pub mod sim;
 pub mod stack;
+pub mod stack_impedance;
 pub mod stack_symmetry;
 pub mod stack_template;
 pub mod stack_thickness;
@@ -157,6 +158,9 @@ pub fn registry_from_environment() -> Registry {
     }
     if let Some(file) = ticad_lib::UserLibraries::default_path() {
         reg.user_libraries().attach(file);
+    }
+    if let Some(path) = crate::usage::UsageHandle::default_path() {
+        reg.usage().attach(path);
     }
     reg
 }
@@ -306,6 +310,7 @@ pub(crate) fn build_registry_with_macro(
     stack_symmetry::register(&mut reg).expect("stack symmetry command family");
     stack_template::register(&mut reg).expect("stack template command family");
     stack_thickness::register(&mut reg).expect("stack thickness command family");
+    stack_impedance::register(&mut reg).expect("stack impedance command family");
     layers::register(&mut reg).expect("layer and origin command family");
     layer_content::register(&mut reg).expect("layer content command family");
     calc::register(&mut reg).expect("calculator command family");
@@ -356,6 +361,7 @@ pub(crate) fn build_registry_with_macro(
     crate::next_unrouted::register(&mut reg).expect("next unrouted command family");
     crate::tools::steps::register(&mut reg).expect("tool steps command family");
     crate::macro_rec::register(&mut reg).expect("macro command family");
+    crate::usage::register(&mut reg).expect("usage data command family");
     script::register(&mut reg, plugins.clone()).expect("script command family");
     crate::bug_report::register(&mut reg, plugins.clone()).expect("help command family");
     menus_part_b::apply(&mut reg);

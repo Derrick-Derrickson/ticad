@@ -23,6 +23,7 @@ pub mod geom;
 pub mod grid;
 pub mod group;
 pub mod guides;
+pub mod impedance_profile;
 pub mod item;
 pub mod items;
 pub mod layer;
