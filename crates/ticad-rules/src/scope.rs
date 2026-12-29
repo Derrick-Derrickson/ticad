@@ -9,7 +9,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-pub const BOARD_PROPS: [&str; 12] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass", "Mechanical_Owner"];
+pub const BOARD_PROPS: [&str; 17] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass", "Mechanical_Owner", "Model_Offset", "Model_Rotation", "Model_Scale", "Model_Opacity", "Model_Visible"];
 
 /// Is `name` a property a condition may read (board-aware, derived, or in some item's `Reflect` table)?
 pub fn is_property(name: &str) -> bool {
@@ -700,6 +700,15 @@ impl Ctx<'_> {
                 };
                 uuid.map_or(Val::Null, |u| Val::B(b.mechanical_owner.contains(u)))
             }
+            // Held by the board: a footprint's 3D model settings, one entry per model.
+            "Model_Offset" | "Model_Rotation" | "Model_Scale" | "Model_Opacity" | "Model_Visible" => match s.item {
+                ItemRef::Footprint(fp) => b
+                    .footprints
+                    .nth(fp as usize)
+                    .and_then(|f| ticad_model::model_pose::text(name, &ticad_model::model_pose::of_footprint(b, &f.uuid)))
+                    .map_or(Val::Null, Val::S),
+                _ => Val::Null,
+            },
             "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
             // The differential pair of the net (its name, the positive net's name when inferred)
             // and the pair class (the net class of the pair's nets); null when the net is in no pair.

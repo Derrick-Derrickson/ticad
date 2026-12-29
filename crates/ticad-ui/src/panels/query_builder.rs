@@ -218,6 +218,11 @@ pub fn query_property_catalog() -> Vec<QueryProperty> {
             "NetGroup" => ("Net Group", QueryPropKind::Str),
             "ComponentClass" => ("Component Class", QueryPropKind::Str),
             "Mechanical_Owner" => ("Mechanically Owned", QueryPropKind::Bool),
+            "Model_Offset" => ("Model Offsets", QueryPropKind::Str),
+            "Model_Rotation" => ("Model Rotations", QueryPropKind::Str),
+            "Model_Scale" => ("Model Scales", QueryPropKind::Str),
+            "Model_Opacity" => ("Model Opacities", QueryPropKind::Str),
+            "Model_Visible" => ("Models Visible", QueryPropKind::Str),
             other => (other, QueryPropKind::Str),
         };
         out.push(QueryProperty {

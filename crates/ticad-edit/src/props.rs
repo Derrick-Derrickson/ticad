@@ -12,6 +12,7 @@ use ticad_geom::prim::{ArcC, Prim};
 use ticad_geom::ItemRef;
 use ticad_model::board::{Board, NetId, Track, TrackGeom, Zone};
 use ticad_model::item::{ItemId, ItemKind};
+use ticad_model::model_pose;
 use ticad_model::reflect::{Unit, Value, ValueError, ValueType};
 use ticad_model::units::{Nm, Point};
 use ticad_rules::{Resolver, Subject};
@@ -45,6 +46,7 @@ fn section_rank(section: &str) -> u8 {
         "Electrical" => 3,
         "Manufacturing" => 4,
         "Text" => 5,
+        "3D Models" => 7,
         _ => 6,
     }
 }
@@ -225,6 +227,7 @@ fn derived_descriptors(kind: ItemKind) -> &'static [PropertyDesc] {
 pub fn has_explicit_descriptor(kind: ItemKind, name: &str) -> bool {
     try_presentation(kind, name).is_some() || derived_descriptors(kind).iter().any(|d| d.name == name)
         || (name == mech_owner::PROPERTY && mech_owner::can_be_owned(kind))
+        || (kind == ItemKind::Footprint && model_pose::PROPERTIES.contains(&name))
 }
 
 /// All property descriptors for `kind`, built from stage 1's `object::kind_props` table
@@ -262,6 +265,23 @@ pub fn descriptors(kind: ItemKind) -> Vec<PropertyDesc> {
             read_only: false,
             derived: false,
         });
+    }
+    // Held by the board too, one entry per 3D model of the footprint (REQ_LIB_115).
+    if kind == ItemKind::Footprint {
+        const TITLES: [&str; 5] = ["Model Offsets (mm)", "Model Rotations (deg)", "Model Scales", "Model Opacities", "Models Visible"];
+        for ((name, title), order) in model_pose::PROPERTIES.into_iter().zip(TITLES).zip([10, 20, 30, 40, 50]) {
+            out.push(PropertyDesc {
+                name,
+                title,
+                // Sorted after every other section, so that it moves no other row of the panel.
+                section: "3D Models",
+                order,
+                ty: ValueType::Str,
+                unit: Unit::None,
+                read_only: false,
+                derived: false,
+            });
+        }
     }
     out.sort_by_key(|d| (section_rank(d.section), d.order, d.name));
     out

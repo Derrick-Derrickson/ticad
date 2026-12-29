@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use ticad_core::mech_owner;
-use ticad_core::ops::{find_item, ItemRef};
+use ticad_core::ops::{find_item, BoardPart, ItemRef};
 use ticad_core::{Op, Snapshot};
 use ticad_lib::padstack_expr;
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
@@ -13,6 +13,7 @@ use ticad_model::expr::{eval, eval_angle, eval_ratio};
 use ticad_model::fab::FabNote;
 use ticad_model::group::{Generated, Group};
 use ticad_model::item::{Item, ItemKind};
+use ticad_model::model_pose;
 use ticad_model::layer::LayerSet;
 use ticad_model::netclass::{Captures, Regex};
 use ticad_model::numeric::{parse_angle, parse_length, LengthUnit, Udeg, UDEG_PER_DEG};
@@ -672,6 +673,9 @@ pub fn bulk_set(
     if name == mech_owner::PROPERTY {
         return bulk_set_owned(b, selection, raw_value, default_unit);
     }
+    if model_pose::PROPERTIES.contains(&name) {
+        return bulk_set_model_pose(b, selection, name, raw_value);
+    }
     let mut seen = HashSet::new();
     let mut ops = Vec::new();
     let mut updated = 0usize;
@@ -715,6 +719,29 @@ pub fn bulk_set(
         skipped,
         property: name.to_owned(),
     })
+}
+
+/// A 3D model property across a selection (REQ_LIB_115). The board holds the poses, so the whole
+/// selection is one operation; items with no 3D model are skipped.
+fn bulk_set_model_pose(b: &Board, selection: &[String], name: &str, raw_value: &str) -> Result<BulkSetOutcome, EngineError> {
+    let mut seen = HashSet::new();
+    let mut poses = b.model_poses.clone();
+    let mut updated = 0usize;
+    let mut skipped = 0usize;
+    for uuid in selection {
+        if !seen.insert(uuid.as_str()) {
+            continue;
+        }
+        let item = find_any_item(b, uuid).ok_or_else(|| EngineError(format!("no object {uuid}")))?;
+        if item.kind() == ItemKind::Footprint && b.model_paths.contains_key(uuid) {
+            model_pose::set_of_footprint(b, &mut poses, uuid, name, raw_value).map_err(|m| EngineError(format!("edit.set: {m}")))?;
+            updated += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    let ops = if poses == b.model_poses { vec![] } else { vec![Op::SetBoardPart(BoardPart::ModelPoses(poses))] };
+    Ok(BulkSetOutcome { ops, updated, skipped, property: name.to_owned() })
 }
 
 /// The mechanically owned flag across a selection. It is held by the board, so the whole selection
