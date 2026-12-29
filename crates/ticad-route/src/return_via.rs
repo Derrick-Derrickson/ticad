@@ -188,7 +188,7 @@ fn arrival(route: &Route, at: Point, layer: LayerId) -> Option<F> {
     };
     let (x, y) = ((at.x - from.x) as f64, (at.y - from.y) as f64);
     let len = x.hypot(y);
-    (len >= 1.0).then(|| (x / len, y / len))
+    (len >= 1.0).then_some((x / len, y / len))
 }
 
 /// The room the onward tracks need: whatever comes nearer to one than the clearance would stop
