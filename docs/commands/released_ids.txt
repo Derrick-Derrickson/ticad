@@ -578,3 +578,4 @@ export.idf
 import.idf
 project.files
 project.open_file
+route.sketch

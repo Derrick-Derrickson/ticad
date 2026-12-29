@@ -46,6 +46,7 @@ pub mod session_state;
 pub mod settings;
 pub mod shove;
 pub mod sizes;
+pub mod sketch;
 pub mod stitch;
 pub mod via;
 pub mod via_in_pad;
