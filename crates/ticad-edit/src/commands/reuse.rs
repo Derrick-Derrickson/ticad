@@ -1,11 +1,15 @@
 //! Layout reuse command family: `reuse.replicate_placement` (T3.081, REQ_BRD_167),
 //! `reuse.replicate_routing` (T3.082, REQ_BRD_168, REQ_RTE_094), `reuse.copy_pattern`
-//! (T3.084, REQ_BRD_177) and `reuse.append` (T3.085, REQ_BRD_175).
+//! (T3.084, REQ_BRD_177), `reuse.append` (T3.085, REQ_BRD_175) and `block.save` (T3.100,
+//! REQ_BRD_171, REQ_LIB_187).
 
 use super::reply;
+use super::transform::resolve_uuids;
+use crate::context::{ContextSpec, SelectionState};
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
 use std::path::Path;
 use ticad_engine::command::{Params, Value};
+use ticad_engine::reuse::block_save::{save_block, BlockRequest};
 use ticad_engine::reuse::append::{append, NetOption};
 use ticad_engine::reuse::pattern::{copy_pattern, PatternRequest};
 use ticad_engine::reuse::replicate::{replicate_placement, ReplicationRequest, ReplicationSource};
@@ -87,6 +91,45 @@ fn register_copy_pattern(r: &mut Registry) -> Result<(), String> {
     )
 }
 
+fn register_block_save(r: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("block.save", "Save as Design Block");
+    s.description = "Write the selected components, tracks, vias, zones, graphics and rule areas to a design block library as a new block, or as the next revision of the block of that name; the board is not changed and the library write cannot be undone.".into();
+    s.keywords = vec!["design".into(), "block".into(), "reuse".into(), "snippet".into(), "module".into(), "library".into(), "save".into()];
+    s.menu = Some("Place/Save as Design Block".into());
+    s.mcp_name = Some("block_save".into());
+    s.example = Some("block.save Reuse:Block U1".into());
+    s.context = Some(ContextSpec { selection: SelectionState::NonEmpty, ..Default::default() });
+    s.acts_on_selection = true;
+    s.params = vec![
+        ParamSpec::required("target", ParamType::Text).doc(
+            "The block, as library:name. A library no design-block-lib-table lists is the directory <library>.kicad_blocks beside the board.",
+        ),
+        ParamSpec::optional_keep("items", ParamType::Text).doc("UUIDs or references, separated by commas; default the selection."),
+        ParamSpec::optional_keep("anchor", ParamType::Text)
+            .doc("Component placed at the block's origin; default the block's present anchor, else the first by reference."),
+        ParamSpec::optional_keep("description", ParamType::Text).doc("What the block is; default the block's present description."),
+        ParamSpec::optional_keep("keywords", ParamType::Text).doc("Words to find it by, separated by spaces."),
+    ];
+    let selection = r.selection();
+    r.register(
+        s,
+        Box::new(move |e, p| {
+            let res = (|| {
+                let items = resolve_uuids(e, &selection, p.str("items").unwrap_or(""))?;
+                let request = BlockRequest {
+                    target: p.str("target").unwrap_or(""),
+                    items: &items,
+                    anchor: p.str("anchor").unwrap_or("").trim(),
+                    description: p.str("description"),
+                    keywords: p.str("keywords"),
+                };
+                save_block(e, &request)
+            })();
+            reply(res)
+        }),
+    )
+}
+
 fn register_append(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("reuse.append", "Append Board");
     s.description = "Add the layout of another board file as a group, on the layers of this board and with its nets remapped, in one undo step; the file is only read.".into();
@@ -120,6 +163,7 @@ fn register_append(r: &mut Registry) -> Result<(), String> {
 }
 
 pub fn register(r: &mut Registry) -> Result<(), String> {
+    register_block_save(r)?;
     register_append(r)?;
     register_copy_pattern(r)?;
     let selection = r.selection();

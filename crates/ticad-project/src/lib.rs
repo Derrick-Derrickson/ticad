@@ -15,6 +15,7 @@ mod revision;
 mod samples;
 mod settings;
 mod template;
+pub mod template_catalogue;
 pub mod update_feed;
 mod vcs;
 mod vcs_git2;

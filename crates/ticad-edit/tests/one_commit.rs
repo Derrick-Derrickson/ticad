@@ -250,6 +250,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("library", "Mine")
         }
         "lib.unpin" => Params::new().text("library", "Mine"),
+        "block.save" => Params::new().text("target", "Mine:Blk").text("items", "U3"),
         "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
         id if id.starts_with("lib.") && id != "lib.search" => {
             // A library with one footprint and a second, empty one; deletes are permanent so that
@@ -1290,7 +1291,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" {
             continue;
         }
         let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));

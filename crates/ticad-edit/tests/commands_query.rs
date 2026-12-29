@@ -807,6 +807,7 @@ fn commands_query_make_no_commit() {
         ("inspect.footprint_associations", Params::new()),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
+        ("project.templates", Params::new()),
         ("guide.list", Params::new()),
         ("help.contents", Params::new()),
         ("help.open", Params::new().text("id", "route.begin")),

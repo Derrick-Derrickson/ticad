@@ -402,8 +402,40 @@ fn param_text(analysis: &str, param: &Param) -> (String, String) {
             tr!("analysis-decoupling-distance", context: "Decoupling analysis parameter: farthest capacitor"),
             tr!("analysis-decoupling-distance-help", context: "Tooltip of the decoupling farthest capacitor"),
         ),
-        _ => (capitalise_first(&param.name.replace('_', " ")), param.doc.to_owned()),
+        ("quality", "manhattan") => (
+            tr!("analysis-quality-manhattan", context: "Route quality parameter: measure lengths with right angles"),
+            tr!("analysis-quality-manhattan-help", context: "Tooltip of the route quality right-angle option"),
+        ),
+        _ => (analysis == "quality")
+            .then(|| quality_limit_text(param.name))
+            .flatten()
+            .unwrap_or_else(|| (capitalise_first(&param.name.replace('_', " ")), param.doc.to_owned())),
     }
+}
+
+/// The name and tooltip of a route quality grade threshold, `measure_grade`.
+fn quality_limit_text(name: &str) -> Option<(String, String)> {
+    let (measure, letter) = name.rsplit_once('_')?;
+    let grade = letter.to_ascii_uppercase();
+    Some(match measure {
+        "detour" => (
+            tr!("analysis-quality-detour", context: "Route quality parameter: detour ratio threshold", grade = grade.clone()),
+            tr!("analysis-quality-detour-help", context: "Tooltip of a detour ratio threshold", grade = grade),
+        ),
+        "via" => (
+            tr!("analysis-quality-via", context: "Route quality parameter: excess via threshold", grade = grade.clone()),
+            tr!("analysis-quality-via-help", context: "Tooltip of an excess via threshold", grade = grade),
+        ),
+        "segment" => (
+            tr!("analysis-quality-segment", context: "Route quality parameter: segment ratio threshold", grade = grade.clone()),
+            tr!("analysis-quality-segment-help", context: "Tooltip of a segment ratio threshold", grade = grade),
+        ),
+        "phase" => (
+            tr!("analysis-quality-phase", context: "Route quality parameter: pair length mismatch threshold", grade = grade.clone()),
+            tr!("analysis-quality-phase-help", context: "Tooltip of a pair length mismatch threshold", grade = grade),
+        ),
+        _ => return None,
+    })
 }
 
 /// A parameter's default as its field shows it.

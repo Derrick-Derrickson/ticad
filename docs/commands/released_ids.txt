@@ -4,6 +4,7 @@
 # Stage 1 command IDs, as recorded by the parity sweep (T1.147).
 area.add
 barcode.add
+block.save
 board.close
 board.info
 board.new
@@ -581,5 +582,7 @@ footprint.change
 project.files
 project.open_file
 route.sketch
+project.new
+project.templates
 # Footprint association report (T3.157).
 inspect.footprint_associations
