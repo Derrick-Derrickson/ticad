@@ -79,6 +79,9 @@ pub fn answer(handle: &EngineHandle, line: &[u8]) -> Json {
             None => json!({ "id": id, "ok": true, "api_version": API_VERSION, "ticad_version": TICAD_VERSION }),
         };
     }
+    if command.starts_with("selection.") {
+        return crate::selection::answer(handle, &id, command, params);
+    }
     let dispatcher = handle.dispatcher();
     let spec = dispatcher.as_ref().and_then(|d| d.as_any().downcast_ref::<Registry>()).and_then(|r| r.get(command));
     let params = match to_params(spec, params) {
