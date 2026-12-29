@@ -22,6 +22,7 @@ pub mod nets;
 pub mod nets_actions;
 pub mod object_list;
 pub mod overview;
+pub mod padstack_editor;
 pub mod properties;
 pub mod query_builder;
 pub mod route_settings;
