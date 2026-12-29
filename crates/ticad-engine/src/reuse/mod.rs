@@ -2,6 +2,7 @@
 //! and appending another board.
 
 pub mod append;
+pub mod block_save;
 pub mod matching;
 pub mod partial;
 pub mod pattern;

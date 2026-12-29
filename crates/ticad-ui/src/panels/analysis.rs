@@ -14,7 +14,7 @@ use ticad_edit::view_fit::{fit_margin_from_prefs, selection_bounds, DEFAULT_FIT_
 use ticad_engine::command::{Params, Value};
 use ticad_geom::ItemRef;
 use ticad_model::{Board, Nm, Point, Rect};
-use ticad_signal::analysis::{AnalysisResult, Cell, ParamValue, Schema, JOB_KEY};
+use ticad_signal::analysis::{AnalysisResult, Cell, Param, ParamValue, Schema, JOB_KEY};
 
 use crate::app::{Shell, ShellState};
 use crate::icons::IconSize;
@@ -205,14 +205,14 @@ impl AnalysisPanel {
     ) -> Option<String> {
         let mut invalid = None;
         for param in schema {
-            let name = capitalise_first(&param.name.replace('_', " "));
+            let (name, help) = param_text(analysis, param);
             let draft = self
                 .drafts
                 .entry((analysis.to_owned(), param.name))
                 .or_insert_with(|| default_text(&param.default));
             if matches!(param.default, ParamValue::Bool(_)) {
                 let mut on = draft == "true";
-                if ui.checkbox(&mut on, name).on_hover_text(param.doc).changed() {
+                if ui.checkbox(&mut on, name).on_hover_text(help).changed() {
                     *draft = on.to_string();
                 }
                 continue;
@@ -231,7 +231,7 @@ impl AnalysisPanel {
             ui.label(RichText::new(&label).font(tokens.text_body.clone()));
             let field = ui
                 .add(egui::TextEdit::singleline(draft).desired_width(64.0))
-                .on_hover_text(param.doc);
+                .on_hover_text(help);
             crate::a11y::label_response(&field, egui::accesskit::Role::TextInput, label);
             if matches!(param.default, ParamValue::Text(_)) && draft.trim().contains(char::is_whitespace) {
                 invalid = Some(name);
@@ -377,6 +377,33 @@ fn message_label(ui: &mut egui::Ui, tokens: &Tokens, text: String, colour: egui:
 
 fn show_overlay(state: &mut ShellState, id: &str) {
     state.send_command("view.analysis_overlay", Params::new().with("id", Value::Text(id.to_owned())));
+}
+
+/// The name and tooltip of a parameter: a shipped analysis' in the locale, any other's as declared.
+fn param_text(analysis: &str, param: &Param) -> (String, String) {
+    match (analysis, param.name) {
+        ("decoupling", "components") => (
+            tr!("analysis-decoupling-components", context: "Decoupling analysis parameter: parts analysed"),
+            tr!("analysis-decoupling-components-help", context: "Tooltip of the decoupling parts analysed"),
+        ),
+        ("decoupling", "capacitor_prefix") => (
+            tr!("analysis-decoupling-prefix", context: "Decoupling analysis parameter: capacitor references"),
+            tr!("analysis-decoupling-prefix-help", context: "Tooltip of the decoupling capacitor references"),
+        ),
+        ("decoupling", "capacitor_class") => (
+            tr!("analysis-decoupling-class", context: "Decoupling analysis parameter: capacitor classes"),
+            tr!("analysis-decoupling-class-help", context: "Tooltip of the decoupling capacitor classes"),
+        ),
+        ("decoupling", "ground_nets") => (
+            tr!("analysis-decoupling-grounds", context: "Decoupling analysis parameter: ground nets"),
+            tr!("analysis-decoupling-grounds-help", context: "Tooltip of the decoupling ground nets"),
+        ),
+        ("decoupling", "max_distance") => (
+            tr!("analysis-decoupling-distance", context: "Decoupling analysis parameter: farthest capacitor"),
+            tr!("analysis-decoupling-distance-help", context: "Tooltip of the decoupling farthest capacitor"),
+        ),
+        _ => (capitalise_first(&param.name.replace('_', " ")), param.doc.to_owned()),
+    }
 }
 
 /// A parameter's default as its field shows it.

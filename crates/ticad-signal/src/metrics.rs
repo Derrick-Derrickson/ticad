@@ -91,25 +91,125 @@ pub fn track_length(t: &Track) -> Nm {
     }
 }
 
+/// What a node of a [`NetGraph`] stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Node {
+    /// A point of the copper on one layer.
+    Point(LayerId),
+    Pad,
+    /// The barrel of a via, by its board index.
+    Via(u32),
+}
+
+/// One piece of a [`Walk`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Track { layer: LayerId, width: Nm, length: Nm },
+    /// Through a via barrel from one layer to another.
+    Via { via: u32, from: LayerId, to: LayerId },
+}
+
+/// The shortest copper path from a pad to another node.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Walk {
+    pub length: Nm,
+    pub steps: Vec<Step>,
+    /// The node reached, and the layer of the copper it was reached on.
+    pub end: Option<Node>,
+    pub end_layer: Option<LayerId>,
+}
+
 /// Copper connectivity graph of a single net for pin-to-pin path queries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct NetGraph {
-    adj: Vec<Vec<(usize, Nm)>>,
+    /// Neighbour, length and track width (zero for a join) of each edge.
+    adj: Vec<Vec<(usize, Nm, Nm)>>,
+    nodes: Vec<Node>,
     pad_nodes: BTreeMap<PinId, usize>,
 }
 
 impl NetGraph {
-    fn add_node(&mut self) -> usize {
+    fn add_node(&mut self, node: Node) -> usize {
         let id = self.adj.len();
         self.adj.push(Vec::new());
+        self.nodes.push(node);
         id
     }
 
     fn add_edge(&mut self, u: usize, v: usize, w: Nm) {
+        self.add_track(u, v, w, 0);
+    }
+
+    fn add_track(&mut self, u: usize, v: usize, length: Nm, width: Nm) {
         if u != v {
-            self.adj[u].push((v, w));
-            self.adj[v].push((u, w));
+            self.adj[u].push((v, length, width));
+            self.adj[v].push((u, length, width));
         }
+    }
+
+    /// Dijkstra from `start` until `goal` accepts a node: the distances found, the edge each
+    /// node was reached by and the accepted node.
+    #[allow(clippy::type_complexity)]
+    fn search(&self, start: usize, goal: impl Fn(usize, Node) -> bool) -> (Vec<Nm>, Vec<Option<(usize, Nm, Nm)>>, Option<usize>) {
+        let mut dist = vec![Nm::MAX; self.adj.len()];
+        let mut prev: Vec<Option<(usize, Nm, Nm)>> = vec![None; self.adj.len()];
+        dist[start] = 0;
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse((0_i64, start)));
+
+        while let Some(Reverse((d, u))) = heap.pop() {
+            if d > dist[u] {
+                continue;
+            }
+            if goal(u, self.nodes[u]) {
+                return (dist, prev, Some(u));
+            }
+            for &(v, w, width) in &self.adj[u] {
+                let nd = d.saturating_add(w);
+                if nd < dist[v] {
+                    dist[v] = nd;
+                    prev[v] = Some((u, w, width));
+                    heap.push(Reverse((nd, v)));
+                }
+            }
+        }
+        (dist, prev, None)
+    }
+
+    /// The shortest path from `pin` to the nearest node `goal` accepts.
+    fn walk(&self, pin: PinId, goal: impl Fn(usize, Node) -> bool) -> Option<Walk> {
+        let &start = self.pad_nodes.get(&pin)?;
+        let (dist, prev, end) = self.search(start, goal);
+        let end = end?;
+
+        let mut path = vec![(end, 0, 0)];
+        let mut at = end;
+        while let Some((u, length, width)) = prev[at] {
+            path.push((u, length, width));
+            at = u;
+        }
+        path.reverse();
+
+        let mut walk = Walk { length: dist[end], end: Some(self.nodes[end]), ..Walk::default() };
+        let mut via = None;
+        for &(node, length, width) in &path {
+            match self.nodes[node] {
+                Node::Point(layer) => {
+                    if let (Some(via), Some(from)) = (via.take(), walk.end_layer)
+                        && from != layer
+                    {
+                        walk.steps.push(Step::Via { via, from, to: layer });
+                    }
+                    walk.end_layer = Some(layer);
+                    if length > 0 {
+                        walk.steps.push(Step::Track { layer, width, length });
+                    }
+                }
+                Node::Via(v) => via = Some(v),
+                Node::Pad => via = None,
+            }
+        }
+        Some(walk)
     }
 
     fn shortest_path(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
@@ -131,7 +231,7 @@ impl NetGraph {
             if d > dist[u] {
                 continue;
             }
-            for &(v, w) in &self.adj[u] {
+            for &(v, w, _) in &self.adj[u] {
                 let nd = d.saturating_add(w);
                 if nd < dist[v] {
                     dist[v] = nd;
@@ -251,6 +351,31 @@ impl NetMetrics {
     pub fn path(&self, pin_a: PinId, pin_b: PinId) -> Option<Nm> {
         self.graph.shortest_path(pin_a, pin_b)
     }
+
+    /// The metrics of the copper of `net` alone, without the connectivity pass behind
+    /// `unrouted_count` (which is left zero).
+    pub(crate) fn copper(board: &Board, net: NetId) -> Self {
+        compute_net_metrics(board, net, 0)
+    }
+
+    /// [`NetMetrics::path`] from `from` to every pad it reaches, in one search.
+    pub(crate) fn paths_from(&self, from: PinId) -> BTreeMap<PinId, Nm> {
+        let Some(&start) = self.graph.pad_nodes.get(&from) else { return BTreeMap::new() };
+        let (dist, ..) = self.graph.search(start, |_, _| false);
+        let pads = self.graph.pad_nodes.iter();
+        pads.filter_map(|(&pin, &node)| (dist[node] != Nm::MAX).then_some((pin, dist[node]))).collect()
+    }
+
+    /// The pieces of the path of [`NetMetrics::path`].
+    pub(crate) fn walk_to_pin(&self, from: PinId, to: PinId) -> Option<Walk> {
+        let &end = self.graph.pad_nodes.get(&to)?;
+        self.graph.walk(from, |node, _| node == end)
+    }
+
+    /// The path from a pad to the nearest via whose board index `wanted` accepts.
+    pub(crate) fn walk_to_via(&self, from: PinId, wanted: impl Fn(u32) -> bool) -> Option<Walk> {
+        self.graph.walk(from, |_, node| matches!(node, Node::Via(v) if wanted(v)))
+    }
 }
 
 fn count_unrouted(conn: &Connectivity, net: NetId) -> usize {
@@ -314,9 +439,11 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
     }
 
     let mut net_vias = Vec::new();
-    for v in board.vias.iter() {
+    let mut via_ids = Vec::new();
+    for (i, v) in board.vias.iter().enumerate() {
         if v.net == net {
             net_vias.push(v);
+            via_ids.push(i as u32);
         }
     }
 
@@ -348,7 +475,7 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
     let mut get_point_node = |g: &mut NetGraph, layer: LayerId, pt: Point| -> usize {
         *point_nodes
             .entry((layer, pt))
-            .or_insert_with(|| g.add_node())
+            .or_insert_with(|| g.add_node(Node::Point(layer)))
     };
 
     // Collect all anchor points per layer (sorted by (x, y)) for T-junction and pad/via hits.
@@ -413,32 +540,32 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
                 if splits.is_empty() {
                     let u = get_point_node(&mut graph, t.layer, a);
                     let v = get_point_node(&mut graph, t.layer, b);
-                    graph.add_edge(u, v, integer_seg_len(a, b));
+                    graph.add_track(u, v, integer_seg_len(a, b), t.width);
                 } else {
                     splits.sort_unstable_by_key(|&(dot, p)| (dot, p.x, p.y));
                     let mut prev = a;
                     let mut prev_node = get_point_node(&mut graph, t.layer, prev);
                     for &(_, pt) in &splits {
                         let cur_node = get_point_node(&mut graph, t.layer, pt);
-                        graph.add_edge(prev_node, cur_node, integer_seg_len(prev, pt));
+                        graph.add_track(prev_node, cur_node, integer_seg_len(prev, pt), t.width);
                         prev = pt;
                         prev_node = cur_node;
                     }
                     let end_node = get_point_node(&mut graph, t.layer, b);
-                    graph.add_edge(prev_node, end_node, integer_seg_len(prev, b));
+                    graph.add_track(prev_node, end_node, integer_seg_len(prev, b), t.width);
                 }
             }
             TrackGeom::Arc { start, end, .. } => {
                 let u = get_point_node(&mut graph, t.layer, start);
                 let v = get_point_node(&mut graph, t.layer, end);
-                graph.add_edge(u, v, track_length(t));
+                graph.add_track(u, v, track_length(t), t.width);
             }
         }
     }
 
     // Add via hub nodes connecting all layers in each via's span.
-    for v in &net_vias {
-        let hub = graph.add_node();
+    for (v, &id) in net_vias.iter().zip(&via_ids) {
+        let hub = graph.add_node(Node::Via(id));
         let span = via_layers(&stack, v);
         let layers: Vec<LayerId> = if span.is_empty() {
             vec![v.layers.0, v.layers.1]
@@ -469,7 +596,7 @@ fn compute_net_metrics(board: &Board, net: NetId, unrouted_count: usize) -> NetM
 
     // Add pad nodes connecting all copper layers of each pad.
     for &(pin_id, pad) in &net_pads {
-        let pad_node = graph.add_node();
+        let pad_node = graph.add_node(Node::Pad);
         graph.pad_nodes.insert(pin_id, pad_node);
         let r = pad.size.0.max(pad.size.1) / 2;
         let r2 = (r as u128) * (r as u128);

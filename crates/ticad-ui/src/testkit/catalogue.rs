@@ -386,6 +386,13 @@ impl ScreenCatalogue {
             deactivate: clear_tool_and_selection,
         });
         entries.push(ScreenEntry {
+            id: "sketch_route",
+            kind: ScreenKind::Tool,
+            title: "Sketch Route",
+            activate: activate_sketch_route_mid_op,
+            deactivate: clear_tool_and_selection,
+        });
+        entries.push(ScreenEntry {
             id: "draw",
             kind: ScreenKind::Tool,
             title: "Draw",
@@ -1076,6 +1083,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "select.lasso" => tool!("select_shapes.rs", "T5.073"),
         "route" => tool!("route.rs", "T5.074"),
         "route_settings" => ui!("panels/route_settings.rs", "T5.074"),
+        "sketch_route" => tool!("sketch_route.rs", "T5.074"),
         "move" => tool!("move_tool.rs", "T5.075"),
         "drag" => tool!("drag.rs", "T5.075"),
         "draw" => tool!("draw.rs", "T5.075"),
@@ -1482,6 +1490,7 @@ fn rejected_state(tool: &str) -> Option<fn(&mut HeadlessShell)> {
     Some(match tool {
         "route" => reject_route,
         "drag" => reject_drag,
+        "sketch_route" => reject_sketch_route,
         "draw" => reject_draw,
         "move" => reject_move,
         "vertex" => reject_vertex,
@@ -1507,6 +1516,32 @@ fn reject_route(shell: &mut HeadlessShell) {
             .is_some_and(|t| t.operation_in_progress())
     });
     send_pointer_move(shell, end);
+    expect_error_preview(shell);
+}
+
+/// Click the first two points of a sketch, so the path and its channel follow the pointer.
+fn activate_sketch_route_mid_op(shell: &mut HeadlessShell) {
+    activate_tool(shell, "sketch_route");
+    let from = pad_mm(shell, "U1", "1");
+    let from = board_to_egui_pos(shell, from.0, from.1);
+    click(shell, from);
+    let corner = board_to_egui_pos(shell, 20.0, 30.0);
+    click(shell, corner);
+    let next = board_to_egui_pos(shell, 34.0, 30.0);
+    send_pointer_move(shell, next);
+    let tool = shell.shell.state.editor.active_tool().expect("sketch tool active");
+    assert!(tool.operation_in_progress() && !tool.preview().is_empty(), "a path must be under way");
+}
+
+/// Sketch from empty board, so there is nothing to route.
+fn reject_sketch_route(shell: &mut HeadlessShell) {
+    activate_tool(shell, "sketch_route");
+    let start = board_to_egui_pos(shell, 30.0, 34.0);
+    let end = board_to_egui_pos(shell, 42.0, 34.0);
+    send_pointer_move(shell, start);
+    send_pointer_button(shell, start, true);
+    send_pointer_move(shell, end);
+    send_pointer_button(shell, end, false);
     expect_error_preview(shell);
 }
 

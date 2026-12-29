@@ -6,7 +6,8 @@
 //! to either; only the user's override is stored, in [`LayerStack::reference_override`].
 
 use ticad_model::stack::{LayerStack, StackKind, StackLayer, NO_REFERENCE};
-use ticad_model::{LayerDef, LayerId, Nm};
+use ticad_geom::prim::{pt_in_poly, P};
+use ticad_model::{Board, LayerDef, LayerId, NetId, Nm, Point};
 
 /// One reference layer of a copper layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,4 +75,17 @@ pub fn reference_planes(stack: &LayerStack, types: &[LayerDef], layer: LayerId) 
         above: side(&mut stack.layers[..at].iter().rev(), over.and_then(|o| o.above.as_deref())),
         below: side(&mut stack.layers[at + 1..].iter(), over.and_then(|o| o.below.as_deref())),
     }
+}
+
+/// The net of the plane copper on `layer` under `at`: that of the highest-priority copper zone
+/// (not a rule area or a teardrop) with a net whose outline, less its cut-outs, holds the point.
+pub fn plane_net_at(b: &Board, layer: LayerId, at: Point) -> Option<NetId> {
+    let p = P::from(at);
+    let holds = |ring: &[Point]| pt_in_poly(p, &ring.iter().map(|&q| P::from(q)).collect::<Vec<_>>());
+    b.zones
+        .iter()
+        .filter(|z| z.keepout.is_none() && !z.teardrop && !z.net.is_none() && z.layers.contains(layer))
+        .filter(|z| z.outline.split_first().is_some_and(|(outer, cutouts)| holds(outer) && !cutouts.iter().any(|c| holds(c))))
+        .max_by_key(|z| z.priority)
+        .map(|z| z.net)
 }

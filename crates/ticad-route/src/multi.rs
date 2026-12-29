@@ -9,6 +9,7 @@ use ticad_model::*;
 
 use crate::drag::{DragItem, DragMode};
 use crate::line::{pt, F};
+use crate::return_via::Onward;
 use crate::session::{Blocker, Outcome, Route, RouteError};
 use crate::settings::ConflictMode;
 use crate::shove;
@@ -297,6 +298,9 @@ impl MultiRoute {
         let backup = self.routes.clone();
         let mut placed_vias: Vec<Via> = Vec::with_capacity(self.routes.len());
 
+        // Return paths are added below, once every member's signal via stands.
+        let steps: Vec<usize> = self.routes.iter().map(Route::pending_len).collect();
+        let wanted: Vec<bool> = self.routes.iter_mut().map(|r| std::mem::take(&mut r.settings.return_via)).collect();
         for i in 0..self.routes.len() {
             let v_before = self.routes[i].vias.len();
             match self.routes[i].via(eb, eidx, layer) {
@@ -360,6 +364,15 @@ impl MultiRoute {
                     }
                 }
             }
+        }
+
+        // The members go on together past all their vias, the way the centre line was heading.
+        let onward = self.prev_dir.map(|heading| Onward { heading, from: placed_vias.iter().map(|v| v.pos).collect() });
+        for (i, (&step, &on)) in steps.iter().zip(&wanted).enumerate() {
+            let others: Vec<Route> =
+                self.routes.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, r)| r.clone()).collect();
+            self.routes[i].settings.return_via = on;
+            crate::return_via::add_return_path(&mut self.routes[i], eb, eidx, step, &others, onward.as_ref());
         }
 
         self.history.push(MultiStepRecord {
@@ -426,9 +439,16 @@ impl MultiRoute {
         self.shoves.push((self.history.len(), pushed));
     }
 
-    /// The board with the pushes of this route applied, when there are any.
+    /// The board with the pushes of this route applied and every member's pending stitching
+    /// capacitors placed, when there are any.
     pub(crate) fn effective_board(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
-        if self.shoves.is_empty() {
+        let mut capacitors = self
+            .routes
+            .iter()
+            .flat_map(Route::pending_footprints)
+            .filter(|f| b.footprints.by_uuid(&f.uuid).is_none())
+            .peekable();
+        if self.shoves.is_empty() && capacitors.peek().is_none() {
             return None;
         }
         let mut out = b.clone();
@@ -447,6 +467,9 @@ impl MultiRoute {
             for v in &pushed.added_vias {
                 out.vias.push(v.clone());
             }
+        }
+        for f in capacitors {
+            out.footprints.push(f.clone());
         }
         let idx = CopperIndex::build(&out);
         Some(Arc::new((out, idx)))
@@ -587,6 +610,40 @@ impl MultiRoute {
             let prim = Prim::cap(starts[i], targets[i], rad);
             if let Some(blk) = r.check(b, idx, &prim, &[self.layer]) {
                 return Some((i, blk));
+            }
+            // Return vias stand off their member's lane, so the other members must clear them too.
+            let stack = b.copper_stack();
+            for (j, other) in self.routes.iter().enumerate().filter(|&(j, _)| j != i) {
+                for v in other.return_vias().filter(|v| v.net != r.net) {
+                    if !crate::via::span_layers_of(&stack, v.layers).contains(&self.layer) {
+                        continue;
+                    }
+                    let pv = Prim::cap(v.pos, v.pos, v.size / 2);
+                    let subj = ticad_rules::Subject {
+                        item: ticad_geom::ItemRef::Track(u32::MAX),
+                        net: r.net,
+                        prims: std::slice::from_ref(&prim),
+                    };
+                    let them = ticad_rules::Subject {
+                        item: ticad_geom::ItemRef::Via(u32::MAX),
+                        net: v.net,
+                        prims: std::slice::from_ref(&pv),
+                    };
+                    let req = res.clearance(b, subj, them, Some(self.layer));
+                    let g = gap(&prim, &pv);
+                    if g < req as f64 - ticad_drc::DRC_EPSILON {
+                        return Some((
+                            i,
+                            Blocker {
+                                item: None,
+                                what: format!("pending via ({}) of member {j}", b.net_name(v.net)),
+                                required: req,
+                                actual: g.max(0.0) as Nm,
+                                at: v.pos,
+                            },
+                        ));
+                    }
+                }
             }
             // Check against other members' proposed and pending segments on this layer.
             for j in 0..self.routes.len() {

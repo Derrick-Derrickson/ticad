@@ -13,6 +13,7 @@ mod route_live;
 pub mod select;
 pub mod select_rect;
 pub mod select_shapes;
+pub mod sketch_route;
 pub mod steps;
 pub mod target;
 pub mod vertex;
@@ -37,6 +38,7 @@ pub use select_rect::{
     register_select_rect_prefs, RectMode, SelectModifiers, SelectionOp,
     DEFAULT_OFF_THREAD_THRESHOLD, PREF_MOD_ADD, PREF_MOD_REMOVE, PREF_MOD_TOGGLE,
 };
+pub use sketch_route::{SketchRouteTool, SKETCH_ROUTE_TOOL_ID};
 pub use steps::{Segment, StepList, ToolBackHandle};
 pub use target::{TargetEvent, TargetPhase, TargetPickTool, Targets};
 pub use vertex::{VertexTool, VERTEX_TOOL_ID};
@@ -47,6 +49,7 @@ pub const ALL_TOOL_TITLES: &[&str] = &[
     "Select",
     "Move",
     "Route",
+    "Sketch Route",
     "Draw",
     "Drag",
     "Vertex Editor",

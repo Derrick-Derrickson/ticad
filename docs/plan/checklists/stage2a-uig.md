@@ -52,6 +52,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `select.lasso` | Tool | Lasso Select | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `move` | Tool | Move | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `route` | Tool | Route | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `sketch_route` | Tool | Sketch Route | [ ] | [ ] | [ ] | [ ] | |
 | `draw` | Tool | Draw | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `drag` | Tool | Drag | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `vertex` | Tool | Vertex Editor | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

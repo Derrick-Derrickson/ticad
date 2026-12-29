@@ -167,6 +167,7 @@ tool-vertex = Vertex Editor
 tool-lasso = Lasso Select
 tool-measure = Measure
 tool-wire-bond = Wire Bond
+tool-sketch-route = Sketch Route
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -913,6 +914,9 @@ route-settings-opt-width = Track width:
 route-settings-opt-via = Via size:
 route-settings-opt-arc-radius = Arc radius:
 route-settings-opt-neck-down = Neck-down:
+route-settings-opt-return-via = Return vias:
+route-settings-opt-return-via-distance = Return via distance:
+route-settings-opt-return-via-capacitor = Stitching capacitor:
 route-settings-disabled-reason = Not yet registered by the interactive router.
 
 ## Board view arrangement (T2.137)
@@ -1267,6 +1271,14 @@ tool-hint-bond-wrong-net = Wire bond needs net { $need }, pad is on { $found }
 tool-opt-bond-diameter = Diameter
 tool-opt-bond-material = Material
 tool-opt-bond-loop = Loop profile
+tool-hint-drag-or-click-a-path = Drag or click a path
+tool-hint-release-to-route = Release to route
+tool-hint-click-the-next-point = Click the next point
+tool-hint-sketch-at-least-two-points = Sketch at least two points
+tool-hint-select-pads-or-start-on-a-pad = Select pads or start on a pad
+tool-hint-tolerance-must-be-positive = Tolerance must be positive
+tool-opt-sketch-tolerance = Tolerance
+tool-opt-sketch-connections = Connections
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-click-a-pad-of-a-pair-to-route-one-leg = Click a pad of a pair to route one leg
 tool-hint-drag-to-position = Drag to position
@@ -1822,6 +1834,17 @@ analysis-empty-not-run = No results. Run the analysis to fill this table.
 analysis-empty-found-none = The analysis found nothing to report.
 analysis-legend-stale = Stale: the board changed
 analysis-legend-truncated = Showing { $shown } of { $total } items
+analysis-title-decoupling = Decoupling
+analysis-decoupling-components = Components
+analysis-decoupling-components-help = Reference patterns, comma-separated, of the parts whose power pins are analysed; empty for all.
+analysis-decoupling-prefix = Capacitor prefix
+analysis-decoupling-prefix-help = Reference prefixes, comma-separated, of capacitors: a prefix followed by a number.
+analysis-decoupling-class = Capacitor class
+analysis-decoupling-class-help = Component classes, comma-separated, whose parts are capacitors too.
+analysis-decoupling-grounds = Ground nets
+analysis-decoupling-grounds-help = Patterns, comma-separated, of the ground nets; empty for names holding GND, starting VSS or equal to 0V.
+analysis-decoupling-distance = Max distance
+analysis-decoupling-distance-help = A power pin with no capacitor within this distance is listed as lacking one.
 
 # Padstack Editor panel (T3.149)
 panel-padstack-editor-title = Padstack Editor
