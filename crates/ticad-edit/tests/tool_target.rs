@@ -479,6 +479,10 @@ fn all_acts_on_selection_commands_run_via_target_pick_tool() {
             "place.arrange" => {
                 params.0.insert("target".into(), Value::Text("outside".into()));
             }
+            // An unlisted library is a directory beside the temp board.
+            "block.save" => {
+                params.0.insert("target".into(), Value::Text("Tool:Blk".into()));
+            }
             _ => {}
         }
         let spec_sel = if spec.id.starts_with("distribute.") {
