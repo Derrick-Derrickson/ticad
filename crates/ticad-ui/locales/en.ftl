@@ -63,6 +63,27 @@ notif-zones-stale = { $count ->
 # Action button on stale zone fills message bar to refill out-of-date zones
 notif-action-refill = Refill
 
+# Status bar title of the auto-routing job
+status-job-autoroute = Auto-routing
+
+# Message bar above the canvas while auto-routing runs
+notif-autoroute-running = Auto-routing: { $done } of { $total } connections, { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Message bar above the canvas when a cancelled auto-routing run waits for a decision
+notif-autoroute-stopped = Auto-routing stopped with { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Action button that stops auto-routing and adds its tracks to the board
+notif-action-route-stop-keep = Stop and keep
+
+# Action button that stops auto-routing and drops its tracks
+notif-action-route-stop-discard = Stop and discard
+
+# Action button that adds the auto-routed tracks to the board
+notif-action-route-keep = Keep routes
+
+# Action button that drops the auto-routed tracks
+notif-action-route-discard = Discard routes
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = Watching { $file }
 
@@ -1539,6 +1560,19 @@ density-legend-congestion = Connection congestion
 density-legend-low = Low (dotted)
 density-legend-medium = Medium (dashed)
 density-legend-high = High (solid)
+
+# Model Paths panel (T4.034)
+panel-model-paths-title = Model Paths
+panel-model-paths-no-board = Open a board to view its 3D model paths.
+model-paths-loading = Checking model files…
+model-paths-empty = No footprint on this board has a 3D model.
+model-paths-col-reference = Reference
+model-paths-col-status = Status
+model-paths-col-path = Model path
+model-paths-found = Found
+model-paths-embedded = Embedded
+model-paths-missing = Missing
+model-paths-unresolved = Undefined variable
 
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = Unplaced Components

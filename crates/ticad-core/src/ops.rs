@@ -123,6 +123,8 @@ pub enum BoardPart {
     MechanicalOwner(std::collections::BTreeSet<String>),
     /// Routing bundles (REQ_RTE_055).
     Bundles(Vec<ticad_model::bundle::Bundle>),
+    /// The 3D model paths of footprints, keyed by footprint uuid (REQ_BRD_192).
+    ModelPaths(std::collections::BTreeMap<String, Vec<String>>),
 }
 
 impl BoardPart {
@@ -152,6 +154,7 @@ impl BoardPart {
             BoardPart::FootprintNodes(_) => "footprint_nodes",
             BoardPart::MechanicalOwner(_) => "mechanical_owner",
             BoardPart::Bundles(_) => "bundles",
+            BoardPart::ModelPaths(_) => "model_paths",
         }
     }
 }
@@ -181,6 +184,7 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::FootprintNodes(n) => BoardPart::FootprintNodes(std::mem::replace(&mut b.footprint_nodes, n)),
         BoardPart::MechanicalOwner(m) => BoardPart::MechanicalOwner(std::mem::replace(&mut b.mechanical_owner, m)),
         BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
+        BoardPart::ModelPaths(m) => BoardPart::ModelPaths(std::mem::replace(&mut b.model_paths, m)),
     }
 }
 

@@ -10,6 +10,7 @@ pub mod identity;
 pub mod index;
 pub mod library;
 pub mod managed;
+pub mod model_paths;
 pub mod ops;
 pub mod package;
 pub mod padstack_expr;
