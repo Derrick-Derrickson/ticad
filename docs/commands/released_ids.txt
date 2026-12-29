@@ -579,3 +579,4 @@ import.idf
 project.files
 project.open_file
 route.sketch
+footprint.open

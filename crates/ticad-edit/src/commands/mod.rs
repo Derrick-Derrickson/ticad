@@ -37,6 +37,7 @@ pub mod file_history;
 pub mod find_text;
 pub mod findings;
 pub mod flip;
+pub mod footprint_doc;
 pub mod git;
 mod global_edit;
 pub mod group;
@@ -204,6 +205,7 @@ pub(crate) fn build_registry_with_macro(
     lib_filter::register(&mut reg).expect("library filter command");
     lib_compare::register(&mut reg).expect("library comparison command");
     lib_update::register(&mut reg).expect("footprint update command");
+    footprint_doc::register(&mut reg).expect("footprint document command");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_gen::register(&mut reg).expect("footprint generator command family");

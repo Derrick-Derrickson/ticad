@@ -30,11 +30,47 @@ impl PrettyLibrary {
         &self.dir
     }
 
-    fn item_path(&self, name: &str) -> Result<PathBuf, LibError> {
+    pub(crate) fn item_path(&self, name: &str) -> Result<PathBuf, LibError> {
         if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
             return Err(LibError::InvalidId(name.to_owned()));
         }
         Ok(self.dir.join(format!("{name}.kicad_mod")))
+    }
+
+    /// The tree and the model of `name` as its file has them.
+    pub(crate) fn load_tree(&self, name: &str) -> Result<(Sexpr, Footprint), LibError> {
+        let path = self.item_path(name)?;
+        let src = match std::fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(LibError::NotFound(name.to_owned())),
+            Err(e) => return Err(LibError::Io(e)),
+        };
+        let mut tree = ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()))?;
+        let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| LibError::Parse(e.to_string()))?;
+        ticad_model::read::dedup_uuids(&mut tree);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.insert(name.to_owned(), (tree.clone(), fp.clone()));
+        Ok((tree, fp))
+    }
+
+    /// Write `item` as `name`, patched from `orig` (the tree and model of the file it was read
+    /// from), then passed through `finish`, which adds what the footprint model does not hold.
+    pub(crate) fn save_from(
+        &self,
+        name: &str,
+        item: &Footprint,
+        orig: Option<(&Sexpr, &Footprint)>,
+        finish: &dyn Fn(&mut Sexpr),
+    ) -> Result<(), LibError> {
+        let path = self.item_path(name)?;
+        let mut tree = render_footprint_sexpr(orig, name, item)?;
+        finish(&mut tree);
+        let text = ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal);
+        std::fs::create_dir_all(&self.dir)?;
+        std::fs::write(&path, text.as_bytes())?;
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.insert(name.to_owned(), (tree, item.clone()));
+        Ok(())
     }
 }
 
@@ -195,25 +231,13 @@ impl Library<Footprint> for PrettyLibrary {
     }
 
     fn load(&self, name: &str) -> Result<Footprint, LibError> {
-        let path = self.item_path(name)?;
-        let src = match std::fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(LibError::NotFound(name.to_owned())),
-            Err(e) => return Err(LibError::Io(e)),
-        };
-        let mut tree = ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()))?;
-        let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| LibError::Parse(e.to_string()))?;
-        ticad_model::read::dedup_uuids(&mut tree);
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        cache.insert(name.to_owned(), (tree, fp.clone()));
-        Ok(fp)
+        self.load_tree(name).map(|(_, fp)| fp)
     }
 
     fn save(&self, name: &str, item: &Footprint) -> Result<(), LibError> {
-        let path = self.item_path(name)?;
-        let tree = {
+        let orig = {
             let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            let orig = cache
+            cache
                 .get(name)
                 .or_else(|| {
                     if item.lib_id.is_empty() {
@@ -224,15 +248,9 @@ impl Library<Footprint> for PrettyLibrary {
                         cache.get(bare)
                     })
                 })
-                .map(|(t, f)| (t, f));
-            render_footprint_sexpr(orig, name, item)?
+                .cloned()
         };
-        let text = ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal);
-        std::fs::create_dir_all(&self.dir)?;
-        std::fs::write(&path, text.as_bytes())?;
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        cache.insert(name.to_owned(), (tree, item.clone()));
-        Ok(())
+        self.save_from(name, item, orig.as_ref().map(|(t, f)| (t, f)), &|_| {})
     }
 
     fn delete(&self, name: &str) -> Result<(), LibError> {

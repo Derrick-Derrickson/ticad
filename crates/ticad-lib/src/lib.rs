@@ -2,6 +2,7 @@
 
 pub mod check;
 pub mod compare;
+pub mod fpdoc;
 pub mod r#gen;
 pub mod harvest;
 pub mod identity;
@@ -20,6 +21,7 @@ pub mod table;
 pub mod update;
 pub mod watch;
 
+pub use fpdoc::FootprintDoc;
 pub use ops::Disposal;
 pub use identity::{identity_of, load_stamped, stamp_identity, RevisionSource};
 pub use index::{FootprintMeta, LibraryIndex, RefreshStats};

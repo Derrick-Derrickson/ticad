@@ -1807,6 +1807,19 @@ fn patch_footprint_zones(n: &mut Sexpr, b: &Board, nf: &NetFmtHandle, f: &Footpr
         return;
     }
     let Some(v) = n.as_list_mut() else { return };
+    // Zones removed from the footprint go; new ones follow the last child that precedes them.
+    v.retain(|c| {
+        !c.is("zone")
+            || !c.child_str("uuid").is_some_and(|u| o.zones.iter().any(|z| z.uuid == u) && !f.zones.iter().any(|z| z.uuid == u))
+    });
+    let added: Vec<Sexpr> = f
+        .zones
+        .iter()
+        .filter(|z| !o.zones.iter().any(|x| x.uuid == z.uuid))
+        .map(|z| zone_node(b, nf, &f.zone_on_board(z), None))
+        .collect();
+    let at = (1..v.len()).find(|&i| v[i].head().is_some_and(|h| head_in(h, &["model", "group"]))).unwrap_or(v.len());
+    v.splice(at..at, added);
     for c in v.iter_mut().skip(1) {
         if !c.is("zone") {
             continue;
@@ -1851,6 +1864,14 @@ fn patch_footprint_attrs(n: &mut Sexpr, f: &Footprint, o: Option<&Footprint>) {
         let words = f.attrs.to_words();
         let v = if words.is_empty() { vec![] } else { vec![l([vec![a("attr")], words.into_iter().map(a).collect()].concat())] };
         put(n, &["attr"], v, &FP_TAIL[4..]);
+    }
+    if ch(&|o| o.private_layers != f.private_layers) {
+        let v = if f.private_layers.is_empty() {
+            vec![]
+        } else {
+            vec![l([vec![a("private_layers")], f.private_layers.iter().map(|x| st(x.name())).collect()].concat())]
+        };
+        put(n, &["private_layers"], v, &FP_TAIL[4..]);
     }
     if ch(&|o| o.net_tie_groups != f.net_tie_groups) {
         let v = if f.net_tie_groups.is_empty() {
@@ -2046,6 +2067,16 @@ fn patch_footprint_texts(n: &mut Sexpr, f: &Footprint, o: &Footprint) {
     let fields = f.fields_for_save();
     let mut added = Vec::new();
     let v = n.as_list_mut().unwrap();
+    // A user text that is gone takes its node with it.
+    let gone: HashSet<&str> = o
+        .graphics
+        .iter()
+        .filter(|x| is_text(x) && !x.uuid.is_empty() && !f.graphics.iter().any(|g| g.uuid == x.uuid))
+        .map(|x| x.uuid.as_str())
+        .collect();
+    v.retain(|c| {
+        !c.head().is_some_and(|h| h == "fp_text" || h == "fp_text_box") || !c.child_str("uuid").is_some_and(|u| gone.contains(u))
+    });
     for g in f.graphics.iter().filter(|g| is_text(g)) {
         if g.uuid.is_empty() {
             continue;
