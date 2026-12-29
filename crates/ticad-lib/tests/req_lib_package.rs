@@ -219,6 +219,82 @@ fn req_lib_106_model_reference_points_to_copied_file() {
 
 // req: REQ_LIB_106
 #[test]
+fn req_lib_106_each_footprint_gets_the_model_it_references() {
+    let s = Scratch::new("referenced");
+    // The models are named neither like the footprints nor in the footprints' order.
+    let soic = footprint("SOIC-8", "(model \"${X}/OPA_D.step\" (offset (xyz 0 0 0.25)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))");
+    // The reference that matches is the second one, written as on Windows, in another case.
+    let dfn = footprint(
+        "DFN-8",
+        "(model \"${X}/other.step\" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))\n  (model \"C:\\\\3d\\\\opa_a.wrl\" (offset (xyz 0 0 0.75)) (scale (xyz 1 1 1)) (rotate (xyz 0 0 180)))",
+    );
+    let bare = footprint("TO-92", "");
+    let zip = s.archive(&[
+        ("SOIC-8.kicad_mod", &soic),
+        ("DFN-8.kicad_mod", &dfn),
+        ("TO-92.kicad_mod", &bare),
+        ("OPA_A.step", b"the DFN body"),
+        ("OPA_D.step", b"the SOIC body"),
+    ]);
+    let r = s.import(&zip, &[]);
+    assert!(!r.is_error, "{}", r.text);
+    let lib = s.library();
+    for (name, body) in [("SOIC-8", "the SOIC body"), ("DFN-8", "the DFN body")] {
+        assert_eq!(models(&lib.join(format!("{name}.kicad_mod"))), [format!("${{KIPRJMOD}}/lib.pretty/{name}.step")]);
+        assert_eq!(std::fs::read(lib.join(format!("{name}.step"))).unwrap(), body.as_bytes(), "{name}");
+    }
+    let dfn = std::fs::read_to_string(lib.join("DFN-8.kicad_mod")).unwrap();
+    assert!(dfn.contains("(xyz 0 0 0.75)") && dfn.contains("(xyz 0 0 180)"), "the matching node's placement lost:\n{dfn}");
+    // Nothing says which of the two the third footprint has, so it gets neither, and the summary says so.
+    assert!(models(&lib.join("TO-92.kicad_mod")).is_empty());
+    assert!(!lib.join("TO-92.step").exists());
+    let note = r.text.lines().find(|l| l.starts_with("note: no 3D model attached to TO-92:")).unwrap_or_else(|| panic!("{}", r.text));
+    assert!(note.contains("OPA_A.step") && note.contains("OPA_D.step"), "{note}");
+}
+
+// req: REQ_LIB_106
+#[test]
+fn req_lib_106_shared_model_stored_once() {
+    let s = Scratch::new("shared");
+    let body = vec![0u8; 1 << 20];
+    let names: Vec<String> = (0..20).map(|i| format!("R{i:02}")).collect();
+    let footprints: Vec<(String, Vec<u8>)> = names.iter().map(|n| (format!("{n}.kicad_mod"), footprint(n, ""))).collect();
+    let mut entries: Vec<(&str, &[u8])> = footprints.iter().map(|(n, b)| (n.as_str(), b.as_slice())).collect();
+    entries.push(("body.step", &body));
+    let zip = s.archive(&entries);
+
+    // What is written counts against the limit, before anything is.
+    let library = PrettyLibrary::open(s.library());
+    let table = LayoutTable::builtin();
+    let none = |format: &str, _: &Path| -> Result<Vec<ForeignFootprint>, LibError> { Err(LibError::Parse(format!("no reader for {format}"))) };
+    let request = |max_bytes| ImportRequest {
+        archive: &zip,
+        library: &library,
+        model_dir: "${LIB}",
+        overwrite: false,
+        max_bytes,
+        layouts: &table,
+        foreign: &none,
+    };
+    let before = s.files();
+    for limit in [body.len() as u64 - 1, body.len() as u64 + 1000] {
+        let error = package::import_package(&request(limit)).unwrap_err().to_string();
+        assert!(error.contains("too much"), "{error}");
+        assert_eq!(s.files(), before, "nothing is written");
+    }
+
+    // One copy of the model fits a limit that twenty would not.
+    let report = package::import_package(&request(2 * body.len() as u64)).unwrap();
+    assert_eq!(report.footprints.len(), 20);
+    let stored: Vec<String> = s.files().into_iter().filter(|f| f.ends_with(".step")).collect();
+    assert_eq!(stored, ["project/lib.pretty/R00.step"]);
+    for name in &names {
+        assert_eq!(models(&s.library().join(format!("{name}.kicad_mod"))), ["${LIB}/R00.step"]);
+    }
+}
+
+// req: REQ_LIB_106
+#[test]
 fn req_lib_106_unrecognised_archive_reports_contents() {
     let s = Scratch::new("unrecognised");
     let zip = s.archive(&[("notes/readme.md", b"hello"), ("drawing.dxf", b"0\nEOF\n")]);
@@ -297,7 +373,15 @@ fn layout_rows_of_the_user_come_first() {
     let zip = s.archive(&[("other.kicad_mod", &other), ("land/chosen.fp", &mine), ("body/x.bin", STEP), ("meta.ini", b"[part]\nOrdering Code=\"Z9\"\n")]);
     let library = PrettyLibrary::open(s.library());
     let none = |format: &str, _: &Path| -> Result<Vec<ForeignFootprint>, LibError> { Err(LibError::Parse(format!("no reader for {format}"))) };
-    let request = ImportRequest { archive: &zip, library: &library, model_dir: "${LIB}/", overwrite: false, layouts: &table, foreign: &none };
+    let request = ImportRequest {
+        archive: &zip,
+        library: &library,
+        model_dir: "${LIB}/",
+        overwrite: false,
+        max_bytes: package::MAX_OUTPUT_BYTES,
+        layouts: &table,
+        foreign: &none,
+    };
     let report = package::import_package(&request).unwrap();
     assert_eq!(report.layout, "mine");
     assert_eq!(library.list().unwrap(), ["chosen"]);

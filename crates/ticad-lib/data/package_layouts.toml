@@ -6,7 +6,8 @@
 # and `?` one character within a folder or file name, `**/` is any number of folders. The layouts
 # are tried in order; the first whose `footprint` patterns match an entry is used. `format` is
 # `kicad` for a native footprint, or a foreign format ticad reads: eagle, altium, pads, allegro.
-# The patterns of `model` are in order of preference. `metadata` files are JSON objects or lines of
+# The patterns of `model` are in order of preference. A footprint gets the model that it references,
+# else the one named like it, else the only one of the package. `metadata` files are JSON objects or lines of
 # `key: value` or `key=value`.
 
 # The metadata keys of each footprint field, in order of preference. Case, spaces, `_` and `-` do

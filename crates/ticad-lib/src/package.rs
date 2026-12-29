@@ -5,6 +5,8 @@
 //! The footprint goes into the library (a foreign one is converted by the reader the caller
 //! passes), the model beside it with the footprint's model reference set to it, and the metadata
 //! into the footprint's fields. Everything is checked and prepared before anything is written.
+//! A footprint's model is the one it references, else the one named like it, else the only one;
+//! a model that several footprints use is stored once, and what is written is limited.
 //!
 //! Archive entries are never extracted under their own paths: the names written are footprint
 //! names, checked to be one path component. An archive with an entry that names a place outside
@@ -23,6 +25,8 @@ use ticad_sexpr::{FormatMode, Sexpr};
 const MAX_ARCHIVE_BYTES: u64 = 256 << 20;
 const MAX_ENTRY_BYTES: u64 = 64 << 20;
 const MAX_TOTAL_BYTES: u64 = 512 << 20;
+/// The most that an import writes, as a request's `max_bytes` normally sets it.
+pub const MAX_OUTPUT_BYTES: u64 = MAX_TOTAL_BYTES;
 /// A larger metadata file is not read.
 const MAX_METADATA_BYTES: u64 = 1 << 20;
 /// Entries named in the report of an unrecognised archive.
@@ -309,6 +313,8 @@ pub struct ImportRequest<'a> {
     pub model_dir: &'a str,
     /// Replace footprints and models that the library has already.
     pub overwrite: bool,
+    /// Refuse an import that would write more than this: see [`MAX_OUTPUT_BYTES`].
+    pub max_bytes: u64,
     pub layouts: &'a LayoutTable,
     pub foreign: &'a ForeignReader<'a>,
 }
@@ -328,7 +334,7 @@ impl ImportReport {
     pub fn to_text(&self, nickname: &str) -> String {
         let mut out = format!("imported {} footprint(s) (layout {})", self.footprints.len(), self.layout);
         for (name, model) in &self.footprints {
-            out.push_str(&format!("\n{nickname}:{name}, 3D model {}", model.as_deref().unwrap_or("none in the package")));
+            out.push_str(&format!("\n{nickname}:{name}, 3D model {}", model.as_deref().unwrap_or("none attached")));
         }
         for (field, value) in &self.fields {
             out.push_str(&format!("\n{field}: {value}"));
@@ -472,14 +478,54 @@ fn set_fields(fp: &mut Footprint, fields: &[(&'static str, String)]) {
     }
 }
 
-/// Point the footprint's model at `reference`. The node of a model of the same kind, or else the
-/// first, keeps its placement; other model nodes named files that are not imported.
-fn set_model(tree: &mut Sexpr, reference: &str) {
+/// The file name of a path as an archive or a footprint of any system writes it, in lower case.
+fn file_name_lower(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_lowercase()
+}
+
+/// The file name that a `(model ...)` node refers to, in lower case.
+fn model_name(node: &Sexpr) -> Option<String> {
+    node.arg(0).and_then(|a| a.as_str()).map(file_name_lower)
+}
+
+/// The archive model of a footprint: one that it references, else one named like it, else the
+/// only one; of several kinds, the one of the best rank. `None` when the package has no model, or
+/// has different ones and none is referenced or named so.
+fn choose_model<'a>(models: &[(&'a Entry, usize)], footprint: &str, referenced: &[String]) -> Option<&'a Entry> {
+    let stem = |name: &str| stem_and_extension(&file_name_lower(name)).0.to_owned();
+    let kind = |name: &str| stem_and_extension(&file_name_lower(name)).1.to_owned();
+    let footprint = footprint.to_lowercase();
+    let class = |e: &Entry| {
+        let own = stem(&e.name);
+        if referenced.iter().any(|r| stem(r) == own) {
+            0
+        } else if own == footprint {
+            1
+        } else {
+            2
+        }
+    };
+    let &(best, _) = models.iter().min_by_key(|(e, rank)| (class(e), *rank, !referenced.contains(&file_name_lower(&e.name))))?;
+    // The same body as several kinds of file is one model.
+    let one = models.iter().all(|(e, _)| {
+        stem(&e.name) == stem(&best.name) && (kind(&e.name) != kind(&best.name) || (e.crc, e.size) == (best.crc, best.size))
+    });
+    (class(best) < 2 || one).then_some(best)
+}
+
+/// Point the footprint's model at `reference`, a copy of the archive's file `source`. The node
+/// that referred to that file keeps its placement, else one of the same name, else of the same
+/// kind, else the first; other model nodes named files that are not imported.
+fn set_model(tree: &mut Sexpr, reference: &str, source: &str) {
     let Some(list) = tree.as_list_mut() else { return };
-    let ext = stem_and_extension(reference).1;
-    let same_kind = |c: &Sexpr| c.arg(0).and_then(|a| a.as_str()).is_some_and(|p| stem_and_extension(p).1.eq_ignore_ascii_case(ext));
+    let source = file_name_lower(source);
+    let (stem, ext) = stem_and_extension(&source);
     let models: Vec<usize> = (0..list.len()).filter(|&i| list[i].is("model")).collect();
-    let keep = models.iter().copied().find(|&i| same_kind(&list[i])).or_else(|| models.first().copied());
+    let keep = models.iter().copied().min_by_key(|&i| {
+        let name = model_name(&list[i]).unwrap_or_default();
+        let (other_stem, other_ext) = stem_and_extension(&name);
+        (name != source, other_stem != stem, other_ext != ext)
+    });
     let mut node = match keep {
         Some(i) => list[i].clone(),
         None => {
@@ -498,6 +544,16 @@ fn set_model(tree: &mut Sexpr, reference: &str) {
     list.insert(at.min(list.len()), node);
 }
 
+/// The first `LISTED` of the names, and how many more there are.
+fn listed<'a>(names: impl ExactSizeIterator<Item = &'a str>) -> String {
+    let more = names.len().saturating_sub(LISTED);
+    let mut out = names.take(LISTED).collect::<Vec<_>>().join(", ");
+    if more > 0 {
+        out.push_str(&format!(", and {more} more"));
+    }
+    out
+}
+
 /// Import the package: every footprint its layout finds, each with the model beside it and the
 /// metadata in its fields. Nothing is written unless all of it can be.
 pub fn import_package(req: &ImportRequest<'_>) -> Result<ImportReport, LibError> {
@@ -506,16 +562,11 @@ pub fn import_package(req: &ImportRequest<'_>) -> Result<ImportReport, LibError>
     let matching = |l: &Layout| archive.entries.iter().filter(|e| rank(&l.footprint, &e.name).is_some()).collect::<Vec<_>>();
     let Some((layout, matched)) = req.layouts.layouts.iter().map(|l| (l, matching(l))).find(|(_, m)| !m.is_empty()) else {
         let looked: Vec<&str> = req.layouts.layouts.iter().flat_map(|l| l.footprint.iter().map(String::as_str)).collect();
-        let mut names: Vec<&str> = archive.entries.iter().take(LISTED).map(|e| e.name.as_str()).collect();
-        let more = format!("and {} more", archive.entries.len().saturating_sub(LISTED));
-        if archive.entries.len() > LISTED {
-            names.push(&more);
-        }
         return Err(bad(format!(
             "no package layout finds a footprint (looked for {}); the archive holds {} file(s): {}",
             looked.join(", "),
             archive.entries.len(),
-            names.join(", ")
+            listed(archive.entries.iter().map(|e| e.name.as_str()))
         )));
     };
 
@@ -527,37 +578,63 @@ pub fn import_package(req: &ImportRequest<'_>) -> Result<ImportReport, LibError>
     report.fields = metadata(&archive, layout, &req.layouts.keys, &mut report.notes)?;
 
     let staging = Staging::new()?;
-    let staged = PrettyLibrary::open(&staging.0);
     let model_dir = req.model_dir.trim_end_matches('/');
+    let models: Vec<(&Entry, usize)> = archive.entries.iter().filter_map(|e| Some((e, rank(&layout.model, &e.name)?))).collect();
+    // The file each archive model is stored as: one, however many footprints use it.
+    let mut stored: BTreeMap<&str, String> = BTreeMap::new();
+    let mut unmatched: Vec<String> = Vec::new();
     let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+    let mut total = 0u64;
+    let mut count = |bytes: u64| {
+        total = total.saturating_add(bytes);
+        if total > req.max_bytes { Err(bad(format!("the import would write too much (over {} bytes)", req.max_bytes))) } else { Ok(()) }
+    };
     for f in found {
         let file = format!("{}.kicad_mod", f.name);
-        std::fs::write(staging.0.join(&file), &f.text)?;
+        let path = staging.0.join(&file);
+        std::fs::write(&path, &f.text)?;
+        // A library of its own, so that no footprint stays cached.
+        let staged = PrettyLibrary::open(&staging.0);
         let mut footprint = staged.load(&f.name)?;
         set_fields(&mut footprint, &report.fields);
         staged.save(&f.name, &footprint)?;
-        let text = std::fs::read_to_string(staging.0.join(&file))?;
+        let text = std::fs::read_to_string(&path)?;
+        std::fs::remove_file(&path)?;
         let mut tree = ticad_sexpr::parse(&text).map_err(|e| bad(e.to_string()))?;
 
-        // The model named like the footprint, else the first of the preferred kind.
-        let model = archive
-            .entries
-            .iter()
-            .filter_map(|e| Some((e, rank(&layout.model, &e.name)?)))
-            .min_by_key(|(e, rank)| (!stem_and_extension(&e.name).0.eq_ignore_ascii_case(&f.name), *rank));
+        let referenced: Vec<String> = tree.children("model").filter_map(model_name).collect();
         let mut model_file = None;
-        if let Some((entry, _)) = model {
-            let ext = stem_and_extension(&entry.name).1.to_lowercase();
-            if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
-                return Err(bad(format!("{}: not a 3D model file name", entry.name)));
-            }
-            let name = format!("{}.{ext}", f.name);
-            set_model(&mut tree, &format!("{model_dir}/{name}"));
-            files.push((req.library.dir().join(&name), archive.read(entry)?));
+        if let Some(entry) = choose_model(&models, &f.name, &referenced) {
+            let name = match stored.get(entry.name.as_str()) {
+                Some(name) => name.clone(),
+                None => {
+                    let ext = stem_and_extension(&entry.name).1.to_lowercase();
+                    if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+                        return Err(bad(format!("{}: not a 3D model file name", entry.name)));
+                    }
+                    let name = format!("{}.{ext}", f.name);
+                    count(entry.size)?;
+                    files.push((req.library.dir().join(&name), archive.read(entry)?));
+                    stored.insert(&entry.name, name.clone());
+                    name
+                }
+            };
+            set_model(&mut tree, &format!("{model_dir}/{name}"), &entry.name);
             model_file = Some(name);
+        } else if !models.is_empty() {
+            unmatched.push(f.name.clone());
         }
-        files.push((req.library.dir().join(file), ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal).into_bytes()));
+        let bytes = ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal).into_bytes();
+        count(bytes.len() as u64)?;
+        files.push((req.library.dir().join(file), bytes));
         report.footprints.push((f.name, model_file));
+    }
+    if !unmatched.is_empty() {
+        report.notes.push(format!(
+            "no 3D model attached to {}: none of the package's model files ({}) is referenced by it or named like it",
+            listed(unmatched.iter().map(String::as_str)),
+            listed(models.iter().map(|(e, _)| e.name.as_str()))
+        ));
     }
 
     let existing: Vec<String> =

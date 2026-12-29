@@ -14,7 +14,7 @@ use ticad_interop::lib_altium::AltiumLibrary;
 use ticad_interop::lib_eagle::EagleLibrary;
 use ticad_interop::lib_pads::PadsLibrary;
 use ticad_interop::loss::LossLog;
-use ticad_lib::package::{ForeignFootprint, ImportRequest, LayoutTable, import_package};
+use ticad_lib::package::{ForeignFootprint, ImportRequest, LayoutTable, MAX_OUTPUT_BYTES, import_package};
 use ticad_lib::{LibError, Library, PrettyLibrary, Resolver, TableScope};
 use ticad_model::Footprint;
 
@@ -96,6 +96,7 @@ fn run(e: &mut Engine, p: &Params) -> Result<String, String> {
             library: &library,
             model_dir: &model_dir,
             overwrite,
+            max_bytes: MAX_OUTPUT_BYTES,
             layouts: &layouts,
             foreign: &read_foreign,
         })
