@@ -1809,6 +1809,17 @@ analysis-empty-not-run = No results. Run the analysis to fill this table.
 analysis-empty-found-none = The analysis found nothing to report.
 analysis-legend-stale = Stale: the board changed
 analysis-legend-truncated = Showing { $shown } of { $total } items
+analysis-title-decoupling = Decoupling
+analysis-decoupling-components = Components
+analysis-decoupling-components-help = Reference patterns, comma-separated, of the parts whose power pins are analysed; empty for all.
+analysis-decoupling-prefix = Capacitor prefix
+analysis-decoupling-prefix-help = Reference prefixes, comma-separated, of capacitors: a prefix followed by a number.
+analysis-decoupling-class = Capacitor class
+analysis-decoupling-class-help = Component classes, comma-separated, whose parts are capacitors too.
+analysis-decoupling-grounds = Ground nets
+analysis-decoupling-grounds-help = Patterns, comma-separated, of the ground nets; empty for names holding GND, starting VSS or equal to 0V.
+analysis-decoupling-distance = Max distance
+analysis-decoupling-distance-help = A power pin with no capacitor within this distance is listed as lacking one.
 
 # Padstack Editor panel (T3.149)
 panel-padstack-editor-title = Padstack Editor
