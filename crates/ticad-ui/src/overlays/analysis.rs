@@ -66,6 +66,7 @@ pub fn format_value(v: f64) -> String {
 pub(crate) fn analysis_title(id: &str) -> String {
     match id {
         "decoupling" => tr!("analysis-title-decoupling", context: "Name of the decoupling placement analysis"),
+        "quality" => tr!("analysis-title-quality", context: "Name of the route quality grading analysis"),
         _ => crate::widgets::fields::capitalise_first(&id.replace('_', " ")),
     }
 }
