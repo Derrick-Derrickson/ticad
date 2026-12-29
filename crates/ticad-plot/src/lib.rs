@@ -7,6 +7,7 @@
 
 mod generator;
 pub mod options;
+pub mod pdf;
 pub mod plotter;
 pub mod record;
 pub mod traverse;
