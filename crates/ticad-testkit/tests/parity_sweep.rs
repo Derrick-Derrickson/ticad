@@ -77,6 +77,7 @@ const CASES: &[Case] = &[
     Case { id: "panel.add_instance", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.add_instance sweep.ticad_panel pic_programmer.kicad_pcb x=300 rotation=90 mirror=true") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
+    Case { id: "footprint.update", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.update library_id footprints:TO-92") },
     Case { id: "lib.pin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.pin Mine") },
     Case { id: "lib.unpin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty", "lib.pin Mine"], line: Some("lib.unpin Mine") },
     Case { id: "lib.rename", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
@@ -466,6 +467,16 @@ const IPC_STACK: &str = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIM
 /// A board with one track for `reuse.append` to read.
 const MODULE_BOARD: &str = "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))\n";
 
+/// The library item `footprint.update` updates the board's `footprints:TO-92` from.
+const LIBRARY_TO92: &str = r#"(footprint "TO-92" (version 20241229) (generator "pcbnew")
+  (layer "F.Cu")
+  (attr through_hole)
+  (pad "1" thru_hole rect (at 0 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "2" thru_hole circle (at 2.54 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "3" thru_hole circle (at 5.08 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+)
+"#;
+
 /// The input files the examples read, written into `dir`, and the placeholders that name the
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
@@ -476,6 +487,8 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("module.kicad_pcb"), MODULE_BOARD).expect("write module board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
+    std::fs::create_dir_all(dir.join("footprints.pretty")).expect("library directory");
+    std::fs::write(dir.join("footprints.pretty/TO-92.kicad_mod"), LIBRARY_TO92).expect("write library footprint");
     let mut e = Engine::new();
     e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
     let b = e.board().expect("a board is open");

@@ -349,6 +349,18 @@ fn ops_footprint_child_uuids_must_be_unique() {
     clash_gfx.graphics[0].uuid = "fpg-1".into(); // belongs to fp-1
     assert!(s.apply(vec![Op::Add(Item::Footprint(clash_gfx))]).is_err());
 
+    // Within one footprint, pads of one number may share a uuid (stacked pads); others may not.
+    let mut stacked = fp.clone();
+    stacked.uuid = "fp-3".into();
+    reid(&mut stacked, "fp-3");
+    let mut second = stacked.pads[0].clone();
+    stacked.pads.push(second.clone());
+    s.apply(vec![Op::Add(Item::Footprint(stacked.clone()))]).unwrap();
+    assert!(s.undo());
+    second.number = "99".into();
+    *stacked.pads.last_mut().unwrap() = second;
+    assert!(s.apply(vec![Op::Add(Item::Footprint(stacked))]).is_err());
+
     // Replace: a pad uuid owned by another footprint is rejected, its own are fine.
     let mut rep = fp.clone();
     rep.pads[0].uuid = "pad-2".into();
