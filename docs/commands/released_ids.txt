@@ -571,3 +571,4 @@ samples.open
 usage.show
 usage.reset_id
 calc.tline
+reuse.append
