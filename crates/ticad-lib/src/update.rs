@@ -163,6 +163,7 @@ pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&F
     let mut replaced = board.footprint_nodes.clone();
     let mut lib_texts = board.lib_texts.clone();
     let mut model_paths = board.model_paths.clone();
+    let mut model_poses = board.model_poses.clone();
     for f in board.footprints.iter().filter(|f| holds(f)) {
         let mut skip = |why| out.skipped.push((f.reference.clone(), why));
         if is_locked(board, &f.uuid) {
@@ -222,8 +223,10 @@ pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&F
         let paths = ticad_model::footprint::model_paths_of(&node);
         if paths.is_empty() {
             model_paths.remove(&f.uuid);
+            model_poses.remove(&f.uuid);
         } else {
             model_paths.insert(f.uuid.clone(), paths);
+            model_poses.insert(f.uuid.clone(), ticad_model::model_pose::poses_of(&node));
         }
         replaced.insert(f.uuid.clone(), ticad_sexpr::to_kicad_string(&node, FormatMode::Normal));
         out.changed.push(Changed {
@@ -242,6 +245,9 @@ pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&F
         }
         if model_paths != board.model_paths {
             out.ops.push(Op::SetBoardPart(BoardPart::ModelPaths(model_paths)));
+        }
+        if model_poses != board.model_poses {
+            out.ops.push(Op::SetBoardPart(BoardPart::ModelPoses(model_poses)));
         }
     }
     out

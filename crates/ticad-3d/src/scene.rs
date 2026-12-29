@@ -1,5 +1,5 @@
 //! The scene graph: one node per board body and per layer, its parts keyed by the uuid of the
-//! object that drew them.
+//! object that drew them, then one per component model and per wire bond.
 //!
 //! A node is rebuilt part by part. [`Scene3d::update`] tessellates again only the layers the 2D
 //! renderer would, and extrudes again only the parts whose shape, height or drill holes changed.
@@ -11,6 +11,7 @@
 //! - every drill hole cuts the mask, so vias are never shown tented;
 //! - silkscreen is not clipped by the mask openings;
 //! - every body uses the board's main stack, not the stacks of board regions;
+//! - a footprint in an embedded-component cavity has its models on the outer face;
 //! - large boards give many triangles, mostly from round ends.
 
 use std::any::Any;
@@ -34,6 +35,8 @@ use ticad_render::scene::{build_objects, SceneLayer};
 use ticad_render::update::dirty_scene_layers;
 
 use crate::extrude::{bbox, extrude, footprint, polys, rings, Mesh, Rings};
+use crate::models::{self, Finish, MissingModel, Models, Placed, Transform};
+use crate::wire_bond::{self, Run};
 
 /// Thickness given to silkscreen when the stack states none, nm.
 pub const SILK_THICKNESS: i64 = 10_000;
@@ -49,6 +52,10 @@ pub enum NodeKey {
     Body(usize),
     /// A copper, mask, silkscreen or paste layer.
     Layer(LayerId),
+    /// A component model: the footprint's place among the board's and the model's among its.
+    Model(u32, u32),
+    /// A wire bond, by its place among the board's.
+    WireBond(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +67,23 @@ pub struct Node {
     /// Uuids of the objects the node is made from: the parts' objects; for a body its outline
     /// graphics and drill holes; for a mask the objects that open it.
     pub sources: BTreeSet<String>,
+    /// Where the parts go, for meshes held in their own coordinates (component models, which
+    /// share one mesh between instances); `None` when they are in the scene's.
+    pub placement: Option<Transform>,
+    /// The materials of a node that does not take its colour from its layer.
+    pub finish: Option<Finish>,
+}
+
+impl Node {
+    /// The lowest and highest corner of the placed parts, mm; `None` with no vertices.
+    pub fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+        let place = self.placement.unwrap_or(Transform::IDENTITY);
+        let points = self.parts.values().flat_map(|m| m.positions.iter()).map(|p| place.apply(p.map(f64::from)));
+        points.fold(None, |found, p| {
+            let (lo, hi) = found.unwrap_or((p, p));
+            Some((std::array::from_fn(|i| lo[i].min(p[i])), std::array::from_fn(|i| hi[i].max(p[i]))))
+        })
+    }
 }
 
 /// The 2D shape of one object on one layer.
@@ -90,6 +114,27 @@ pub struct Scene3d {
     shapes: BTreeMap<(SceneLayer, String), Arc<Shape2>>,
     holes: BTreeMap<String, Hole>,
     bodies: Vec<BodyShape>,
+    /// Where component models come from; `None` shows none.
+    models: Attached,
+    placed: BTreeMap<NodeKey, Placed>,
+    missing: Vec<MissingModel>,
+    wires: BTreeMap<NodeKey, Run>,
+}
+
+/// The model source a scene keeps for its updates. It is not part of what the scene shows.
+#[derive(Default)]
+struct Attached(Option<Arc<Models>>);
+
+impl fmt::Debug for Attached {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_some() { "Models" } else { "None" })
+    }
+}
+
+impl PartialEq for Attached {
+    fn eq(&self, _: &Attached) -> bool {
+        true
+    }
 }
 
 /// A scene being built on the worker pool.
@@ -156,9 +201,19 @@ impl PendingScene3d {
 }
 
 impl Scene3d {
-    /// The scene of `snapshot`'s board.
+    /// The scene of `snapshot`'s board, without component models.
     pub fn build(snapshot: &Snapshot) -> Scene3d {
-        let mut scene = Scene3d::default();
+        Scene3d::from_source(snapshot, Attached::default())
+    }
+
+    /// The scene with the component models that `models` finds; updates keep them current. Loads
+    /// model files, so not for the UI thread.
+    pub fn build_with(snapshot: &Snapshot, models: Arc<Models>) -> Scene3d {
+        Scene3d::from_source(snapshot, Attached(Some(models)))
+    }
+
+    fn from_source(snapshot: &Snapshot, models: Attached) -> Scene3d {
+        let mut scene = Scene3d { models, ..Scene3d::default() };
         scene.refresh(&snapshot.board, None);
         scene.rev = snapshot.rev;
         scene
@@ -182,6 +237,11 @@ impl Scene3d {
         PendingScene3d::spawn(move || Scene3d::build(&snapshot))
     }
 
+    /// [`Scene3d::build_with`] on the worker pool.
+    pub fn spawn_build_with(snapshot: Arc<Snapshot>, models: Arc<Models>) -> PendingScene3d {
+        PendingScene3d::spawn(move || Scene3d::build_with(&snapshot, models))
+    }
+
     /// [`Scene3d::update`] on the worker pool; the scene comes back through the handle.
     pub fn spawn_update(mut self, snapshot: Arc<Snapshot>, changes: Arc<ChangeSet>) -> PendingScene3d {
         PendingScene3d::spawn(move || {
@@ -197,6 +257,11 @@ impl Scene3d {
 
     pub fn nodes(&self) -> &BTreeMap<NodeKey, Node> {
         &self.nodes
+    }
+
+    /// The shown model references that have no node, in footprint order.
+    pub fn missing_models(&self) -> &[MissingModel] {
+        &self.missing
     }
 
     /// Brings the parts into line with `b`. `dirty` is the layers that may have changed, `None`
@@ -269,7 +334,7 @@ impl Scene3d {
                 .collect();
             if !parts.is_empty() {
                 let sources = parts.keys().cloned().collect();
-                self.nodes.insert(NodeKey::Layer(layer), Node { z, parts, sources });
+                self.nodes.insert(NodeKey::Layer(layer), Node { z, parts, sources, placement: None, finish: None });
             }
         }
 
@@ -300,10 +365,24 @@ impl Scene3d {
                     z,
                     parts: BTreeMap::from([(String::new(), Arc::new(mesh))]),
                     sources: openings.keys().map(|u| (*u).to_owned()).collect(),
+                    placement: None,
+                    finish: None,
                 }
             });
             self.nodes.insert(NodeKey::Layer(layer), node);
         }
+
+        // Models and wire bonds stand on the outer copper. Each pass keeps the nodes it would
+        // make again.
+        let faces = (heights.of(LayerId::F_CU).1 as f64 / 1e6, heights.of(LayerId::B_CU).0 as f64 / 1e6);
+        let (model_nodes, placed, missing) = match &self.models.0 {
+            Some(source) => models::nodes(source, b, faces, &mut old, &self.placed),
+            None => Default::default(),
+        };
+        let (wire_nodes, wires) = wire_bond::nodes(b, faces, &model_nodes, &mut old, &self.wires);
+        (self.placed, self.missing, self.wires) = (placed, missing, wires);
+        self.nodes.extend(model_nodes);
+        self.nodes.extend(wire_nodes);
     }
 
     /// The shapes on `layer`, its zone fills included, by source object.
@@ -362,7 +441,7 @@ impl Scene3d {
             }
             let area = poly::difference(outline, poly::union_all(drilled), Rule::NonZero);
             let parts = BTreeMap::from([(String::new(), Arc::new(extrude(&rings(&area), z)))]);
-            self.nodes.insert(key, Node { z, parts, sources });
+            self.nodes.insert(key, Node { z, parts, sources, placement: None, finish: None });
         }
     }
 }
