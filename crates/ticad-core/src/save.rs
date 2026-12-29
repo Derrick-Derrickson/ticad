@@ -1667,6 +1667,10 @@ fn replaced_footprints(b: &Board) -> HashMap<&str, (Sexpr, Footprint)> {
 /// with the pads' nets in the file's own format.
 fn replaced_node(b: &Board, nf: &NetFmtHandle, f: &Footprint, (node, base): &(Sexpr, Footprint)) -> Sexpr {
     let mut n = if f == base { node.clone() } else { patch_footprint_node(node, b, nf, f, base, &b.stack) };
+    // The board's model paths are newer than the node's when they were remapped after it was made.
+    if let Some(paths) = b.model_paths.get(&f.uuid) {
+        ticad_model::footprint::write_model_paths(&mut n, paths);
+    }
     let Some(children) = n.as_list_mut() else { return n };
     for (pad, p) in children.iter_mut().filter(|c| c.is("pad")).zip(&f.pads) {
         let net = if p.net.is_none() { vec![] } else { vec![nf.0.pad_node(b.net_name(p.net))] };
