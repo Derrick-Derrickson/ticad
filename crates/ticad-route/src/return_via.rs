@@ -6,6 +6,8 @@
 //! planes' net beside the signal via where one net is on both sides, or else a mark for a
 //! stitching capacitor between the two nets and, where one is nominated, the capacitor itself.
 //! What is added belongs to the via step: it is committed with the route and undone with the step.
+//! Positions that leave the way ahead of the signal vias open are taken before any that would
+//! stand where the route, or a pair or bus laid with it, is heading.
 
 use ticad_core::new_uuid;
 use ticad_core::ops::place_footprint_in_place;
@@ -13,9 +15,10 @@ use ticad_geom::index::pad_prims;
 use ticad_geom::{gap, CopperIndex, ItemRef, Prim, P};
 use ticad_model::annot::TextItem;
 use ticad_model::units::to_mm;
-use ticad_model::{Board, Footprint, GraphicGeom, LayerId, NetId, Nm, Point, Via};
+use ticad_model::{Board, Footprint, GraphicGeom, LayerId, NetId, Nm, Point, TrackGeom, Via};
 use ticad_signal::{plane_net_at, reference_planes};
 
+use crate::line::{pt, F};
 use crate::session::Route;
 use crate::session_state::{CapacitorState, ReturnPathState};
 
@@ -28,6 +31,13 @@ const DIRECTIONS: u32 = 32;
 const VIA_STEP: Nm = 50_000;
 /// Ring spacing of the capacitor search.
 const CAPACITOR_STEP: Nm = 100_000;
+
+/// Where the copper goes on after a layer change: past each of the signal vias `from`, in
+/// direction `heading` (a unit vector).
+pub(crate) struct Onward {
+    pub(crate) heading: F,
+    pub(crate) from: Vec<Point>,
+}
 
 /// What one pending via step added for the return current.
 #[derive(Clone, Debug)]
@@ -49,6 +59,14 @@ impl Route {
     /// Stitching capacitors the pending layer changes place.
     pub fn pending_footprints(&self) -> impl Iterator<Item = &Footprint> {
         self.returns.iter().filter_map(|r| r.capacitor.as_ref()?.footprint.as_ref())
+    }
+
+    /// The pending return vias, which are among the route's pending vias.
+    pub(crate) fn return_vias(&self) -> impl Iterator<Item = &Via> {
+        self.returns.iter().filter_map(|r| {
+            let uuid = r.via.as_ref()?;
+            self.vias.iter().find(|v| v.uuid == *uuid)
+        })
     }
 
     /// Marks of the spots where the pending layer changes call for a stitching capacitor.
@@ -138,7 +156,7 @@ pub(crate) fn add_return_paths_from(route: &mut Route, b: &Board, idx: &CopperIn
             Some(arc) => (&arc.0, &arc.1),
             None => (b, idx),
         };
-        add_return_path(route, b, idx, step, &[]);
+        add_return_path(route, b, idx, step, &[], None);
     }
 }
 
@@ -161,11 +179,68 @@ fn netted_planes(b: &Board, layer: LayerId, at: Point) -> Vec<Plane> {
     planes
 }
 
+/// The direction in which the route arrives at `at` on `layer`.
+fn arrival(route: &Route, at: Point, layer: LayerId) -> Option<F> {
+    let track = route.tracks.iter().rev().find(|t| t.layer == layer && t.endpoints().1 == at)?;
+    let from = match track.geom {
+        TrackGeom::Segment { a, .. } => a,
+        TrackGeom::Arc { mid, .. } => mid,
+    };
+    let (x, y) = ((at.x - from.x) as f64, (at.y - from.y) as f64);
+    let len = x.hypot(y);
+    (len >= 1.0).then(|| (x / len, y / len))
+}
+
+/// The room the onward tracks need: whatever comes nearer to one than the clearance would stop
+/// the route going straight on.
+struct Lanes {
+    tracks: Vec<Prim>,
+    clearance: Nm,
+}
+
+impl Lanes {
+    fn new(route: &Route, onward: Option<&Onward>) -> Self {
+        // Far enough to pass everything a search around the signal via can put down.
+        let length = (2 * route.settings.return_via_distance + 1_000_000) as f64;
+        let tracks = onward.map_or_else(Vec::new, |o| {
+            o.from
+                .iter()
+                .map(|&p| {
+                    let end = pt((p.x as f64 + o.heading.0 * length, p.y as f64 + o.heading.1 * length));
+                    Prim::cap(p, end, route.width / 2)
+                })
+                .collect()
+        });
+        Self { tracks, clearance: route.clearance }
+    }
+
+    fn blocked_by(&self, prim: &Prim) -> bool {
+        self.tracks.iter().any(|t| gap(prim, t) < self.clearance as f64 - ticad_drc::DRC_EPSILON)
+    }
+
+    /// The search passes: first only positions that leave the lanes open, then any.
+    fn passes(&self) -> &'static [bool] {
+        if self.tracks.is_empty() {
+            &[false]
+        } else {
+            &[true, false]
+        }
+    }
+}
+
 /// If `step` is a via step that changes the reference plane and the setting is on, add its return
 /// path. `b` and `idx` are the board the step was checked against; `others` are routes laid with
-/// this one (the other members of a pair or bus), whose pending copper must be cleared too.
+/// this one (the other members of a pair or bus), whose pending copper must be cleared too, and
+/// `onward` says where they all go from here (by default, `route` alone straight on).
 /// The signal via stands whatever happens here: what does not fit is noted on the route.
-pub(crate) fn add_return_path(route: &mut Route, b: &Board, idx: &CopperIndex, step: usize, others: &[Route]) {
+pub(crate) fn add_return_path(
+    route: &mut Route,
+    b: &Board,
+    idx: &CopperIndex,
+    step: usize,
+    others: &[Route],
+    onward: Option<&Onward>,
+) {
     if !route.settings.return_via || route.net.is_none() || route.returns.iter().any(|r| r.step == step) {
         return;
     }
@@ -199,9 +274,14 @@ pub(crate) fn add_return_path(route: &mut Route, b: &Board, idx: &CopperIndex, s
     });
     let (b, idx) = held.as_ref().map_or((b, idx), |(b, i)| (b, i));
 
+    let own = arrival(&probe, at, from).map(|heading| Onward { heading, from: vec![at] });
+    let onward = onward.or(own.as_ref());
+    let lanes = Lanes::new(&probe, onward);
+    let heading = onward.map(|o| o.heading);
+
     let shared = old.iter().find_map(|p| new.iter().find(|q| q.net == p.net).map(|q| (p, q)));
     match shared {
-        Some((p, q)) => match return_via(&probe, b, idx, at, p.net, (p.layer, q.layer)) {
+        Some((p, q)) => match return_via(&probe, b, idx, (at, heading, &lanes), p.net, (p.layer, q.layer)) {
             Ok(via) => {
                 route.returns.push(ReturnPath { step, via: Some(via.uuid.clone()), capacitor: None });
                 route.vias.push(via);
@@ -216,7 +296,7 @@ pub(crate) fn add_return_path(route: &mut Route, b: &Board, idx: &CopperIndex, s
             let nets = (old[0].net, new[0].net);
             let spot = format!("between {} and {} at {at}", b.net_name(nets.0), b.net_name(nets.1));
             let footprint = match route.settings.return_via_capacitor.as_deref() {
-                Some(name) => capacitor(&probe, b, idx, at, name, nets),
+                Some(name) => capacitor(&probe, b, idx, (at, heading, &lanes), name, nets),
                 None => Err("no capacitor footprint is nominated".to_owned()),
             };
             route.step_notes.push(match &footprint {
@@ -233,25 +313,35 @@ pub(crate) fn add_return_path(route: &mut Route, b: &Board, idx: &CopperIndex, s
     }
 }
 
-/// The points around `at`, ring by ring outwards from radius `from` to `to`.
-fn rings(at: Point, from: Nm, to: Nm, step: Nm) -> impl Iterator<Item = Point> {
+/// The points around `at`, ring by ring outwards from radius `from` to `to`. With a `heading`,
+/// each ring starts behind and works round both sides to straight ahead.
+fn rings(at: Point, heading: Option<F>, from: Nm, to: Nm, step: Nm) -> impl Iterator<Item = Point> {
     let count = if to < from { 0 } else { (to - from) / step + 1 };
+    let behind = heading.map(|h| (-h.1).atan2(-h.0));
     (0..count).flat_map(move |i| {
         let r = (from + i * step) as f64;
         (0..DIRECTIONS).map(move |k| {
-            let a = f64::from(k) * std::f64::consts::TAU / f64::from(DIRECTIONS);
+            let turn = std::f64::consts::TAU / f64::from(DIRECTIONS);
+            let a = match behind {
+                // 0, 1, -1, 2, -2, ... turns from straight behind.
+                Some(behind) => {
+                    let side = if k % 2 == 1 { 1.0 } else { -1.0 };
+                    behind + side * f64::from(k.div_ceil(2)) * turn
+                }
+                None => f64::from(k) * turn,
+            };
             Point::new(at.x + (r * a.cos()).round() as Nm, at.y + (r * a.sin()).round() as Nm)
         })
     })
 }
 
 /// The nearest legal via of `net` to the signal via at `at` that lands on the planes of both
-/// `layers`, or why there is none.
+/// `layers`, or why there is none. The nearest one clear of the onward `lanes` comes first.
 fn return_via(
     route: &Route,
     b: &Board,
     idx: &CopperIndex,
-    at: Point,
+    (at, heading, lanes): (Point, Option<F>, &Lanes),
     net: NetId,
     layers: (LayerId, LayerId),
 ) -> Result<Via, String> {
@@ -259,16 +349,21 @@ fn return_via(
     let signal = route.vias.iter().filter(|v| v.pos == at).map(|v| v.size).min().unwrap_or(route.via_size);
     let mut why = "the copper of the two nets would overlap".to_owned();
     // Nearer than this the pads of the two vias overlap.
-    for p in rings(at, (signal + pad.size) / 2, route.settings.return_via_distance, VIA_STEP) {
-        if [layers.0, layers.1].iter().any(|&l| plane_net_at(b, l, p) != Some(net)) {
-            why = "outside the plane copper".to_owned();
-            continue;
-        }
-        let via = pad.to_via(p, net, new_uuid());
-        match route.check_via_candidate_hits_for_net(b, idx, &via, net, &[]) {
-            Ok(hits) if hits.is_empty() => return Ok(via),
-            Ok(_) => why = "in a pad".to_owned(),
-            Err(blocker) => why = blocker.what,
+    for &open_only in lanes.passes() {
+        for p in rings(at, heading, (signal + pad.size) / 2, route.settings.return_via_distance, VIA_STEP) {
+            if open_only && lanes.blocked_by(&Prim::cap(p, p, pad.size / 2)) {
+                continue;
+            }
+            if [layers.0, layers.1].iter().any(|&l| plane_net_at(b, l, p) != Some(net)) {
+                why = "outside the plane copper".to_owned();
+                continue;
+            }
+            let via = pad.to_via(p, net, new_uuid());
+            match route.check_via_candidate_hits_for_net(b, idx, &via, net, &[]) {
+                Ok(hits) if hits.is_empty() => return Ok(via),
+                Ok(_) => why = "in a pad".to_owned(),
+                Err(blocker) => why = blocker.what,
+            }
         }
     }
     Err(why)
@@ -345,23 +440,29 @@ fn next_reference(b: &Board, route: &Route, template: &str) -> String {
 }
 
 /// The nominated capacitor at the nearest legal position to `at`, or why it cannot be placed.
+/// The nearest one clear of the onward `lanes` comes first.
 fn capacitor(
     route: &Route,
     b: &Board,
     idx: &CopperIndex,
-    at: Point,
+    (at, heading, lanes): (Point, Option<F>, &Lanes),
     name: &str,
     nets: (NetId, NetId),
 ) -> Result<Footprint, String> {
     let template = nominated(b, name).ok_or_else(|| format!("no footprint '{name}' on the board"))?;
     let proto = instance(template, next_reference(b, route, &template.reference), nets)?;
     let reach = route.settings.return_via_distance;
-    for p in rings(at, route.via_size / 2, reach, CAPACITOR_STEP) {
-        for turn in [0.0, 90.0] {
-            let mut f = proto.clone();
-            place_footprint_in_place(&mut f, p, template.angle + turn);
-            if fits(route, b, idx, &f) {
-                return Ok(f);
+    for &open_only in lanes.passes() {
+        for p in rings(at, heading, route.via_size / 2, reach, CAPACITOR_STEP) {
+            for turn in [0.0, 90.0] {
+                let mut f = proto.clone();
+                place_footprint_in_place(&mut f, p, template.angle + turn);
+                if open_only && f.pads.iter().any(|pad| pad_prims(pad).iter().any(|x| lanes.blocked_by(x))) {
+                    continue;
+                }
+                if fits(route, b, idx, &f) {
+                    return Ok(f);
+                }
             }
         }
     }

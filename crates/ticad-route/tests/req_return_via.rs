@@ -9,7 +9,7 @@ use ticad_engine::{Engine, Reply};
 use ticad_geom::CopperIndex;
 use ticad_model::{Board, Item, LayerId, LayerSet, Point, Via};
 use ticad_route::auto::{autoroute, AutoOptions};
-use ticad_route::{MultiRoute, Outcome, Route, RouteSettings, Start};
+use ticad_route::{ConflictMode, MultiRoute, Outcome, PairRoute, Route, RouteSettings, Start};
 
 fn pt(x: f64, y: f64) -> Point {
     Point::mm(x, y)
@@ -18,7 +18,7 @@ fn pt(x: f64, y: f64) -> Point {
 /// A four-layer 30 x 30 mm board with planes of `in1` and `in2` on the inner layers (an empty
 /// name leaves that layer a signal layer without copper), and capacitor C1 in a far corner.
 fn pcb(in1: &str, in2: &str) -> String {
-    let nets = ["SIG", "GND", "+3V3", "SIG2"];
+    let nets = ["SIG", "GND", "+3V3", "SIG2", "D_P", "D_N"];
     let code = |n: &str| nets.iter().position(|&x| x == n).unwrap() + 1;
     let kind = |n: &str| if n.is_empty() { "signal" } else { "power" };
     let zone = |n: &str, layer: &str, id: u32| {
@@ -33,8 +33,17 @@ fn pcb(in1: &str, in2: &str) -> String {
     let pad = |n: u32, x: f64| {
         format!("    (pad \"{n}\" smd rect (at {x} 0) (size 0.5 0.6) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\") (uuid \"00000000-0000-4000-8000-0000000000a{n}\"))\n")
     };
+    // J1 starts the differential pair D_P / D_N.
+    let pair_pad = |n: u32, y: f64, net: &str| {
+        format!("    (pad \"{n}\" smd rect (at 0 {y}) (size 0.5 0.3) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\") (net {} \"{net}\") (uuid \"00000000-0000-4000-8000-0000000000b{n}\"))\n", code(net))
+    };
+    let connector = format!(
+        "  (footprint \"Test:J\" (layer \"F.Cu\") (uuid \"00000000-0000-4000-8000-0000000000d1\") (at 5 10)\n    (property \"Reference\" \"J1\" (at 0 -1.5) (layer \"F.SilkS\") (uuid \"00000000-0000-4000-8000-0000000000d2\"))\n{}{}  )\n",
+        pair_pad(1, -0.4, "D_P"),
+        pair_pad(2, 0.4, "D_N"),
+    );
     format!(
-        "(kicad_pcb (version 20240108) (generator \"pcbnew\")\n  (general (thickness 1.6))\n  (paper \"A4\")\n  (layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" {}) (6 \"In2.Cu\" {}) (2 \"B.Cu\" signal) (19 \"Cmts.User\" user) (25 \"Edge.Cuts\" user) (31 \"F.CrtYd\" user))\n  (net 0 \"\")\n  (net 1 \"SIG\")\n  (net 2 \"GND\")\n  (net 3 \"+3V3\")\n  (net 4 \"SIG2\")\n  (footprint \"Capacitor_SMD:C_0402\" (layer \"F.Cu\") (uuid \"00000000-0000-4000-8000-0000000000c1\") (at 25 25)\n    (property \"Reference\" \"C1\" (at 0 -1) (layer \"F.SilkS\") (uuid \"00000000-0000-4000-8000-0000000000c2\"))\n    (property \"Value\" \"100n\" (at 0 1) (layer \"F.Fab\") (uuid \"00000000-0000-4000-8000-0000000000c3\"))\n    (fp_rect (start -0.9 -0.5) (end 0.9 0.5) (stroke (width 0.05) (type default)) (fill none) (layer \"F.CrtYd\") (uuid \"00000000-0000-4000-8000-0000000000c4\"))\n{}{}  )\n  (gr_rect (start 0 0) (end 30 30) (stroke (width 0.1) (type default)) (fill none) (layer \"Edge.Cuts\") (uuid \"00000000-0000-4000-8000-0000000000e1\"))\n{}{})\n",
+        "(kicad_pcb (version 20240108) (generator \"pcbnew\")\n  (general (thickness 1.6))\n  (paper \"A4\")\n  (layers (0 \"F.Cu\" signal) (4 \"In1.Cu\" {}) (6 \"In2.Cu\" {}) (2 \"B.Cu\" signal) (19 \"Cmts.User\" user) (25 \"Edge.Cuts\" user) (31 \"F.CrtYd\" user))\n  (net 0 \"\")\n  (net 1 \"SIG\")\n  (net 2 \"GND\")\n  (net 3 \"+3V3\")\n  (net 4 \"SIG2\")\n  (net 5 \"D_P\")\n  (net 6 \"D_N\")\n{connector}  (footprint \"Capacitor_SMD:C_0402\" (layer \"F.Cu\") (uuid \"00000000-0000-4000-8000-0000000000c1\") (at 25 25)\n    (property \"Reference\" \"C1\" (at 0 -1) (layer \"F.SilkS\") (uuid \"00000000-0000-4000-8000-0000000000c2\"))\n    (property \"Value\" \"100n\" (at 0 1) (layer \"F.Fab\") (uuid \"00000000-0000-4000-8000-0000000000c3\"))\n    (fp_rect (start -0.9 -0.5) (end 0.9 0.5) (stroke (width 0.05) (type default)) (fill none) (layer \"F.CrtYd\") (uuid \"00000000-0000-4000-8000-0000000000c4\"))\n{}{}  )\n  (gr_rect (start 0 0) (end 30 30) (stroke (width 0.1) (type default)) (fill none) (layer \"Edge.Cuts\") (uuid \"00000000-0000-4000-8000-0000000000e1\"))\n{}{})\n",
         kind(in1),
         kind(in2),
         pad(1, -0.48),
@@ -115,8 +124,12 @@ fn req_rte_174_return_via_added_near_signal_via_when_reference_plane_changes() {
     // Part of the route's commit.
     let uuid = ret.uuid.clone();
     assert!(r.commit_ops().iter().any(|op| matches!(op, Op::AddVia(v) if v.uuid == uuid)));
-    // The route carries on past it.
-    assert!(matches!(r.to(b, snap.index().unwrap(), pt(10.0, 12.0)), Outcome::Accepted { .. }));
+    // The route carries straight on past it, or turns.
+    let idx = snap.index().unwrap();
+    for to in [pt(15.0, 5.0), pt(10.0, 12.0)] {
+        let out = r.clone().to(b, idx, to);
+        assert!(matches!(out, Outcome::Accepted { .. }), "{to}: {out:?}");
+    }
 
     // Off unless asked.
     let mut r = route(&snap, RouteSettings::default());
@@ -273,8 +286,104 @@ fn req_rte_174_tracks_routed_together_get_return_vias_clear_of_each_other() {
         }
     }
     assert!(multi.routes().iter().all(|r| r.settings.return_via));
+    // The members carry straight on past the return vias.
+    let out = multi.to(b, idx, pt(15.0, 5.5));
+    assert!(matches!(out, Outcome::Accepted { .. }), "{out:?}");
+    assert_eq!(multi.undo(1), 1);
+
+    // One member's return via is an obstacle for the other: round the loop and north, member 0
+    // would run through the return via of member 1.
+    let theirs = multi.routes()[1].vias.iter().find(|v| v.net == b.net("GND").unwrap()).unwrap().pos;
+    let x = theirs.x as f64 / 1e6 + 0.5;
+    for at in [pt(14.0, 5.5), pt(14.0, 12.0), pt(x, 12.0)] {
+        let out = multi.to(b, idx, at);
+        assert!(matches!(out, Outcome::Accepted { .. }), "{at}: {out:?}");
+    }
+    match multi.to(b, idx, pt(x, theirs.y as f64 / 1e6 - 0.3)) {
+        Outcome::Rejected { blocker, .. } => assert!(blocker.what.contains("pending via (GND) of member 1"), "{}", blocker.what),
+        out => panic!("{out:?}"),
+    }
+    assert_eq!(multi.undo(3), 3);
     assert_eq!(multi.undo(1), 1);
     assert!(multi.routes().iter().all(|r| r.vias.is_empty()));
+}
+
+/// The pair D_P / D_N routed from J1 on F.Cu to (10, 10).
+fn pair(snap: &Arc<Snapshot>, settings: RouteSettings) -> PairRoute {
+    let mut pair = PairRoute::begin(snap, "J1.1", Some(LayerId::F_CU), settings).unwrap();
+    let out = pair.to(pt(10.0, 10.0));
+    assert!(matches!(out, Outcome::Accepted { .. }), "{out:?}");
+    pair
+}
+
+// req: REQ_RTE_174
+#[test]
+fn req_rte_174_pair_carries_on_past_its_return_vias() {
+    let snap = snapshot(board("GND", "GND", "pair"));
+    let b = &snap.board;
+    for conflict_mode in [ConflictMode::Reject, ConflictMode::Walkaround] {
+        let mut p = pair(&snap, RouteSettings { conflict_mode, ..settings(None) });
+        let out = p.via(LayerId::B_CU);
+        assert!(matches!(out, Outcome::Accepted { .. }), "{out:?}");
+        let vias: Vec<Via> = p.routes().iter().flat_map(|r| r.vias.clone()).collect();
+        assert_eq!(of_net(b, &vias, "GND").len(), 2, "{:?}", p.take_step_notes());
+        for to in [pt(16.0, 10.0), pt(12.0, 16.0), pt(12.0, 4.0)] {
+            let out = p.clone().to(to);
+            assert!(matches!(out, Outcome::Accepted { .. }), "{conflict_mode:?} {to}: {out:?}");
+        }
+    }
+}
+
+// req: REQ_RTE_174
+#[test]
+fn req_rte_174_capacitors_of_tracks_routed_together_are_obstacles() {
+    let snap = snapshot(board("GND", "+3V3", "together"));
+    let (b, idx) = (&snap.board, snap.index().unwrap());
+    // Run at the first placed capacitor from above, on its own layer.
+    let approach = |cap: Point| [pt(14.0, 10.0), pt(14.0, 2.0), pt(cap.x as f64 / 1e6, 2.0)];
+
+    // A pair: down to B.Cu, round, and back up.
+    let mut p = pair(&snap, settings(Some("C1")));
+    assert!(matches!(p.via(LayerId::B_CU), Outcome::Accepted { .. }));
+    let caps: Vec<_> = p.routes().iter().flat_map(|r| r.pending_footprints().cloned()).collect();
+    assert_eq!(caps.len(), 2, "{:?}", p.take_step_notes());
+    let cap = caps.iter().min_by_key(|f| f.pos.y).unwrap();
+    let out = p.to(pt(16.0, 10.0));
+    assert!(matches!(out, Outcome::Accepted { .. }), "onward: {out:?}");
+    assert_eq!(p.undo(1), 1);
+    for at in [pt(14.0, 10.0), pt(17.0, 13.0), pt(17.0, 15.0), pt(15.0, 17.0), pt(14.0, 17.0)] {
+        let out = p.to(at);
+        assert!(matches!(out, Outcome::Accepted { .. }), "{at}: {out:?}");
+    }
+    p.set_settings(RouteSettings::default());
+    let out = p.via(LayerId::F_CU);
+    assert!(matches!(out, Outcome::Accepted { .. }), "{out:?}");
+    match p.to(cap.pos) {
+        Outcome::Rejected { blocker, .. } => assert!(blocker.what.contains(&cap.reference), "{}", blocker.what),
+        out => panic!("pair over {}: {out:?}", cap.reference),
+    }
+
+    // Two tracks of a bus: up from B.Cu to F.Cu, where the capacitors are placed.
+    let members = [("SIG", 9.5), ("SIG2", 10.5)].map(|(net, y)| {
+        let start = Start::Point { at: pt(5.0, y), layer: LayerId::B_CU, net: Some(net) };
+        let mut r = Route::begin_on(snap.clone(), start, None, None, settings(Some("C1"))).unwrap();
+        assert!(matches!(r.to(b, idx, pt(10.0, y)), Outcome::Accepted { .. }));
+        r
+    });
+    let mut multi = MultiRoute::new(members.to_vec(), vec![-500_000, 500_000], pt(10.0, 10.0)).unwrap();
+    assert!(matches!(multi.via(b, idx, LayerId::F_CU), Outcome::Accepted { .. }));
+    let caps: Vec<_> = multi.routes().iter().flat_map(|r| r.pending_footprints().cloned()).collect();
+    assert_eq!(caps.len(), 2);
+    let cap = caps.iter().min_by_key(|f| f.pos.y).unwrap();
+    let [first, second, third] = approach(cap.pos);
+    for at in [first, second, third] {
+        let out = multi.to(b, idx, at);
+        assert!(matches!(out, Outcome::Accepted { .. }), "{at}: {out:?}");
+    }
+    match multi.to(b, idx, cap.pos) {
+        Outcome::Rejected { blocker, .. } => assert!(blocker.what.contains(&cap.reference), "{}", blocker.what),
+        out => panic!("bus over {}: {out:?}", cap.reference),
+    }
 }
 
 fn run(reg: &ticad_edit::Registry, e: &mut Engine, line: &str) -> Reply {
@@ -302,7 +411,7 @@ fn req_rte_174_route_options_turns_return_vias_on_for_scripted_routes() {
     assert!(r.warning.as_deref().is_some_and(|w| w.contains("stitching capacitor C2")), "{:?}", r.warning);
     run(&reg, &mut e, "route.commit");
     let b = e.board().unwrap();
-    assert_eq!((b.footprints.len(), b.texts.len(), b.vias.len()), (2, 1, 1));
+    assert_eq!((b.footprints.len(), b.texts.len(), b.vias.len()), (before.footprints.len() + 1, 1, 1));
     // One undo step for the whole route.
     run(&reg, &mut e, "undo");
     let b = e.board().unwrap();

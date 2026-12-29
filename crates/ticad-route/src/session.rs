@@ -1127,7 +1127,9 @@ impl Route {
     /// `b` with the pending pushes applied and the pending stitching capacitors placed, when
     /// there are any.
     pub(crate) fn effective_board_and_index(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
-        if self.step_shoves.is_empty() && self.pending_footprints().next().is_none() {
+        // A board that already holds the capacitors (a pair's or a bus's) is used as it is, and
+        // stays out of the cache, which tells boards apart by address.
+        if self.step_shoves.is_empty() && self.pending_footprints().all(|f| b.footprints.by_uuid(&f.uuid).is_some()) {
             return None;
         }
         let shove_len = self.step_shoves.len();
@@ -1961,7 +1963,7 @@ impl Route {
             let step = self.steps.len();
             let out = self.place_microvia_chain(b, idx, layer, style);
             if matches!(out, Outcome::Accepted { .. }) {
-                crate::return_via::add_return_path(self, b, idx, step, &[]);
+                crate::return_via::add_return_path(self, b, idx, step, &[], None);
             }
             return out;
         }
@@ -2007,7 +2009,7 @@ impl Route {
         self.layer = layer;
         self.refresh_sizes(b);
         self.on_fixed_point();
-        crate::return_via::add_return_path(self, b, idx, self.steps.len() - 1, &[]);
+        crate::return_via::add_return_path(self, b, idx, self.steps.len() - 1, &[], None);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
