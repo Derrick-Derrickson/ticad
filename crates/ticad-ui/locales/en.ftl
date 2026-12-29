@@ -1835,6 +1835,7 @@ analysis-empty-found-none = The analysis found nothing to report.
 analysis-legend-stale = Stale: the board changed
 analysis-legend-truncated = Showing { $shown } of { $total } items
 analysis-title-decoupling = Decoupling
+analysis-title-quality = Route quality
 analysis-decoupling-components = Components
 analysis-decoupling-components-help = Reference patterns, comma-separated, of the parts whose power pins are analysed; empty for all.
 analysis-decoupling-prefix = Capacitor prefix
@@ -1845,6 +1846,16 @@ analysis-decoupling-grounds = Ground nets
 analysis-decoupling-grounds-help = Patterns, comma-separated, of the ground nets; empty for names holding GND, starting VSS or equal to 0V.
 analysis-decoupling-distance = Max distance
 analysis-decoupling-distance-help = A power pin with no capacitor within this distance is listed as lacking one.
+analysis-quality-manhattan = Right angles only
+analysis-quality-manhattan-help = Measure the shortest length with right angles only, not with 45 degree runs.
+analysis-quality-detour = Detour, grade { $grade }
+analysis-quality-detour-help = Largest routed length over shortest length graded { $grade }.
+analysis-quality-via = Excess vias, grade { $grade }
+analysis-quality-via-help = Most vias beyond those needed graded { $grade }.
+analysis-quality-segment = Segments, grade { $grade }
+analysis-quality-segment-help = Largest segment count over segments needed graded { $grade }.
+analysis-quality-phase = Phase mismatch, grade { $grade }
+analysis-quality-phase-help = Largest differential pair length mismatch along the route graded { $grade }.
 
 # Padstack Editor panel (T3.149)
 panel-padstack-editor-title = Padstack Editor
