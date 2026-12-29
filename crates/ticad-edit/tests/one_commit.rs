@@ -250,6 +250,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("library", "Mine")
         }
         "lib.unpin" => Params::new().text("library", "Mine"),
+        "block.save" => Params::new().text("target", "Mine:Blk").text("items", "U3"),
         "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
         id if id.starts_with("lib.") && id != "lib.search" => {
             // A library with one footprint and a second, empty one; deletes are permanent so that

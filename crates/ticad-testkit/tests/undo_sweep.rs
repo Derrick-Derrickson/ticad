@@ -37,6 +37,7 @@ const DRAW_LIMIT: usize = 200;
 
 /// Commands the sweep does not run, each with its reason. A dotted entry covers every ID under it.
 const NOT_SWEPT: &[(&str, &str)] = &[
+    ("block.save", "writes a design block into a library: it is not part of the board or its history"),
     ("board.open", "opens a board: it is not an edit of one"),
     ("project.open_recent", "opens a board: it is not an edit of one"),
     ("board.new", "replaces the open board with a new file"),

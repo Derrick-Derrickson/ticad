@@ -42,6 +42,7 @@ const CASES: &[Case] = &[
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
     Case { id: "view.analysis_overlay", pre: &["analysis.run stub"], line: Some("view.analysis_overlay stub") },
     Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
+    Case { id: "block.save", pre: &[], line: Some("block.save Reuse:Block U1 description=\"one part\"") },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
