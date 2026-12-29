@@ -378,7 +378,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::FlipFootprint { reference, axis } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
             if b.footprints[id].locked {
-                return Err(OpError(format!("{reference} is locked")));
+                return Err(OpError(format!("{reference} is locked: unlock it first")));
             }
             let pairs = b.layer_pairs.clone();
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
@@ -388,7 +388,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::PlaceFootprint { reference, pos, angle } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
             if b.footprints[id].locked {
-                return Err(OpError(format!("{reference} is locked")));
+                return Err(OpError(format!("{reference} is locked: unlock it first")));
             }
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
             let inv = Op::PlaceFootprint { reference: reference.clone(), pos: f.pos, angle: f.angle };
@@ -1130,16 +1130,16 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.pad_to_paste_ratio" => {
             let Value::Float(r) = value else { return Err(bad("expected a number")) };
             if !r.is_finite() || !(-1.0..=1.0).contains(&r) {
-                return Err(bad("paste clearance ratio must be between -1.0 and 1.0"));
+                return Err(bad(&format!("paste clearance ratio must be between -1.0 and 1.0, got {r}")));
             }
             Value::Float(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio, r))
         }
         "rules.tent_vias_front" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_front, v))
         }
         "rules.tent_vias_back" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_back, v))
         }
         "rules.min_silk_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance),
@@ -1157,7 +1157,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         }
         "stack.via_plating" => length!(b.stack.via_plating),
         "stack.symmetric" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut b.stack.symmetric, v))
         }
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
@@ -1260,11 +1260,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         p if p.starts_with("defaults.zone.") => apply_zone_default(b, p, value)?,
         p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
         "zones.auto_refill" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut b.auto_refill, v))
         }
         "teardrops.auto_update" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(!std::mem::replace(&mut b.teardrop_update_off, !v))
         }
         "sheet.size" => {
@@ -1352,11 +1352,11 @@ fn apply_tg_default(b: &mut Board, path: &str, value: Value) -> Result<Value, Op
             Value::Length(std::mem::replace(&mut cls.text_thickness, n))
         }
         "italic" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut cls.italic, v))
         }
         "keep_upright" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut cls.keep_upright, v))
         }
         _ => return Err(bad("unknown setting")),

@@ -7,6 +7,7 @@ use ticad_geom::par::{Cancelled, TaskCtx};
 use ticad_geom::ItemRef;
 use ticad_model::numeric::{format_length, LengthUnit};
 use ticad_model::{fmt_mm, Board, Graphic, GraphicGeom, LayerId, Nm, Point, Shape};
+use ticad_rules::profile::ASPECT_SCALE;
 
 use crate::par_chunks;
 
@@ -147,20 +148,24 @@ impl Violation {
     }
 
     fn format_values(&self) -> String {
-        if self.kind == "starved_thermal" {
-            return match (self.required, self.actual) {
-                (Some(req), Some(act)) => format!("required {req} spokes, actual {act} spokes"),
-                (Some(req), None) => format!("required {req} spokes"),
-                (None, Some(act)) => format!("actual {act} spokes"),
-                (None, None) => String::new(),
-            };
-        }
+        let text = |v| fmt_non_length(self.kind, v).unwrap_or_else(|| fmt_mm_readout(v));
         match (self.required, self.actual) {
-            (Some(req), Some(act)) => format!("rule {}, actual {}", fmt_mm_readout(req), fmt_mm_readout(act)),
-            (Some(req), None) => format!("rule {}", fmt_mm_readout(req)),
-            (None, Some(act)) => format!("actual {}", fmt_mm_readout(act)),
+            (Some(req), Some(act)) => format!("required {}, actual {}", text(req), text(act)),
+            (Some(req), None) => format!("required {}", text(req)),
+            (None, Some(act)) => format!("actual {}", text(act)),
             (None, None) => String::new(),
         }
+    }
+}
+
+/// The text, with its unit, of a `required` or `actual` value of check `kind` that is not a length
+/// in nanometres: a spoke count, an angle in millidegrees or an aspect ratio. `None` for a length.
+pub fn fmt_non_length(kind: &str, v: Nm) -> Option<String> {
+    match kind {
+        "starved_thermal" => Some(format!("{v} spokes")),
+        "track_angle" | "flex_bend_track_angle" => Some(format!("{:.1}°", v as f64 / 1000.0)),
+        "aspect_ratio" => Some(format!("{:.2}:1", v as f64 / ASPECT_SCALE)),
+        _ => None,
     }
 }
 

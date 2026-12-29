@@ -170,8 +170,8 @@ impl Session {
             for r in &branch.touched {
                 if ops::find_item(&branch.base, r) != ops::find_item(&self.board, r) {
                     return Err(SessionError(format!(
-                        "branch not accepted: {:?} {} changed on the main line since the branch started",
-                        r.kind, r.uuid
+                        "branch not accepted: {} {} changed on the main line since the branch started; start a new branch",
+                        r.kind.name(), r.uuid
                     )));
                 }
             }

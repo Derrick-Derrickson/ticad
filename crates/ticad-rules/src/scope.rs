@@ -111,7 +111,7 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
                 j += 1;
             }
             if j >= c.len() {
-                return Err(ScopeError { message: "unterminated string literal".into(), position: start });
+                return Err(ScopeError { message: "a quoted string has no closing quote".into(), position: start });
             }
             out.push(Tok::Str(c[i + 1..j].iter().collect()));
             i = j + 1;
@@ -332,7 +332,7 @@ impl Parser {
                     }
                     let at = self.here();
                     if self.next() != Some(Tok::RParen) {
-                        return Err(ScopeError { message: "expected ) after args".into(), position: at });
+                        return Err(ScopeError { message: "expected ) after the arguments".into(), position: at });
                     }
                     Ok(Expr::Call(target, name, args))
                 } else if is_property(&name) || (self.allow_query_props && is_query_property(&name)) {
@@ -357,7 +357,7 @@ impl Expr {
         let mut p = Parser { t, pos, i: 0, end, allow_query_props };
         let e = p.or()?;
         if p.i < p.t.len() {
-            return Err(p.err("trailing tokens"));
+            return Err(p.err("unexpected text after the expression"));
         }
         Ok(e)
     }

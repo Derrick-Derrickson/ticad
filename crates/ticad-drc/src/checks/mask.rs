@@ -346,7 +346,7 @@ fn mask_web_in(b: &Board, scope: Region, ctx: &dyn TaskCtx) -> Result<Vec<Violat
                         v.push(Violation::new(
                             b,
                             "mask_web",
-                            "Minimum solder mask web",
+                            "minimum solder mask web",
                             vec![a.item, op_b.item],
                             midpoint(a.center, op_b.center),
                             Some(mask_layer),
@@ -410,7 +410,7 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                 out.push(Violation::new(
                     b,
                     "solder_mask_bridge",
-                    "Solder mask bridge",
+                    "solder mask bridge",
                     vec![ia, ib],
                     pos,
                     Some(mask_layer),
@@ -467,7 +467,7 @@ fn mask_bridge_in(ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancel
                 out.push(Violation::new(
                     b,
                     "solder_mask_bridge",
-                    "Solder mask bridge",
+                    "solder mask bridge",
                     vec![ia, ib],
                     pos,
                     Some(mask_layer),
