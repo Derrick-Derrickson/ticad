@@ -12,9 +12,12 @@ use ticad_engine::clipboard_paste::{paste, paste_with, PasteOptions, RefMode};
 use ticad_engine::reuse::append::{append, NetOption};
 use ticad_engine::Engine;
 use ticad_model::annot::{Anchor, DimKind, Dimension};
+use ticad_model::area::RoomBinding;
 use ticad_model::board::{PadShape, TrackGeom};
+use ticad_model::group::{Generated, Group};
 use ticad_model::layer::LayerId;
 use ticad_model::read::translate_graphic;
+use ticad_model::region::{BendLine, BoardRegion, RegionKind};
 use ticad_model::units::{mm_f64, Point};
 use ticad_model::Item;
 
@@ -220,6 +223,19 @@ fn req_brd_175_append_board_remaps_nets_by_option() {
         expected(["DSIG", ""], ["AUX", ""], "DSIG", "AUX", "")
     );
     assert_eq!(append_with("reset", &["OTHER"]), expected(["", ""], ["", ""], "", "", ""));
+    // A declared net with nothing on it that a source net goes to by name is not free for a
+    // prefixed name: the source's AUX and B_AUX stay apart.
+    let dir = TempDir::new("declared");
+    let declared = "(net 1 \"B_AUX\")\n".to_owned() + &footprint(2, "X1", "l:X", (60.0, 50.0), &["OTHER"]);
+    let dst = dir.write("dst.kicad_pcb", &pcb(TWO_LAYERS, &declared));
+    let two = track(1, 30.0, 0.2, "F.Cu", "B_AUX") + &track(2, 32.0, 0.3, "F.Cu", "AUX");
+    let src = dir.write("two.kicad_pcb", &pcb(TWO_LAYERS, &two));
+    let mut e = open(&dst);
+    assert!(e.board().expect("board").net("B_AUX").is_some(), "the net is declared");
+    let before = uuids(&e);
+    let option = NetOption::parse("map:*=prefix:B_").expect("option");
+    append(&mut e, &src, None, &option).expect("append");
+    assert_eq!(added(&e, &before).tracks, BTreeMap::from([(200, "B_AUX".to_owned()), (300, "B_AUX_2".to_owned())]));
 
     let dir = TempDir::new("refused");
     let (dst, src) = (destination(&dir, &["OTHER"]), source(&dir));
@@ -375,6 +391,116 @@ fn req_brd_175_layer_mismatch_reported() {
         .vias
         .iter()
         .any(|v| v.layers.1 != LayerId::B_CU), "no via to a layer the board lacks");
+}
+
+/// A through via and a through pad, 0.6 mm on the outer layers and 1.2 mm on the inner ones.
+fn front_inner_back_source(dir: &TempDir) -> PathBuf {
+    let stack = "(padstack (mode front_inner_back) (layer \"Inner\" (size 1.2 1.2)) (layer \"B.Cu\" (size 0.6 0.6)))";
+    let pad_stack = "(padstack (mode front_inner_back) (layer \"Inner\" (shape circle) (size 1.2 1.2)) \
+         (layer \"B.Cu\" (shape circle) (size 0.6 0.6)))";
+    let body = format!(
+        "(footprint \"l:J\" (layer \"F.Cu\") (uuid \"{}\") (at 40 40)\n\
+         (property \"Reference\" \"J1\" (at 0 -2) (layer \"F.SilkS\"))\n\
+         (pad \"1\" thru_hole circle (at 0 0) (size 0.6 0.6) (drill 0.3) (layers \"*.Cu\") (net \"GND\") {pad_stack} (uuid \"{}\")))\n\
+         (via (at 25 30) (size 0.6) (drill 0.3) (layers \"F.Cu\" \"B.Cu\") (net \"GND\") {stack} (uuid \"{}\"))\n",
+        uuid(1, 9),
+        uuid(0x2000, 0),
+        uuid(3, 1)
+    );
+    dir.write("fib.kicad_pcb", &pcb(SOURCE_LAYERS, &body))
+}
+
+// req: REQ_BRD_175
+#[test]
+fn req_brd_175_front_inner_back_padstacks_keep_their_inner_size() {
+    let dir = TempDir::new("fib");
+    let src = front_inner_back_source(&dir);
+    let swapped = "(0 \"F.Cu\" signal) (4 \"In1.Cu\" power \"PWR\") (6 \"In2.Cu\" signal \"SIG\") (2 \"B.Cu\" signal)";
+    let one_plane = "(0 \"F.Cu\" signal) (4 \"In1.Cu\" power \"3V3\") (2 \"B.Cu\" signal)";
+    for (name, layers, inner) in [("swapped", swapped, 2), ("plane", one_plane, 1), ("two", TWO_LAYERS, 0)] {
+        let mut e = open(&dir.write(&format!("{name}.kicad_pcb"), &pcb(layers, "")));
+        let done = append(&mut e, &src, None, &NetOption::Keep).expect("append");
+        assert!(!done.text.contains("left out"), "{name}: {}", done.text);
+        let check = |e: &Engine| {
+            let b = e.board().expect("board");
+            let (via, pad) = (&b.vias[0], &b.footprints[0].pads[0]);
+            for n in 1..=inner {
+                assert_eq!(via.size_on(LayerId::inner(n)), mm_f64(1.2), "{name}: via on inner {n}");
+                assert_eq!(pad.size_on(LayerId::inner(n)).0, mm_f64(1.2), "{name}: pad on inner {n}");
+            }
+            for outer in [LayerId::F_CU, LayerId::B_CU] {
+                assert_eq!(via.size_on(outer), mm_f64(0.6), "{name}: via on {outer}");
+                assert_eq!(pad.size_on(outer).0, mm_f64(0.6), "{name}: pad on {outer}");
+            }
+        };
+        check(&e);
+        e.save(None).expect("save");
+        check(&open(&e.board_path().expect("path")));
+    }
+}
+
+// req: REQ_BRD_175
+#[test]
+fn req_brd_175_append_board_keeps_rooms_and_bend_lines_and_names_generators() {
+    let dir = TempDir::new("extras");
+    let zone = format!(
+        "(zone (net \"\") (layers \"F.Cu\") (uuid \"{}\") (name \"room\")\n\
+         (keepout (tracks allowed) (vias allowed) (pads allowed) (copperpour allowed) (footprints allowed))\n\
+         (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10) (xy 0 10))))\n",
+        uuid(4, 1)
+    );
+    let body = zone + &footprint(3, "R1", "l:R", (5.0, 5.0), &["SIG"]) + &track(1, 8.0, 0.2, "F.Cu", "SIG");
+    let src = dir.write("module.kicad_pcb", &pcb(TWO_LAYERS, &body));
+    // A room of a group, a flex region with a bend line, and a tuning pattern.
+    let at = |x: f64, y: f64| Point::new(mm_f64(x), mm_f64(y));
+    let mut e = open(&src);
+    let group = Group { name: "parts".to_owned(), uuid: uuid(7, 1), members: vec![uuid(1, 3)] };
+    let region = BoardRegion {
+        uuid: uuid(8, 1),
+        name: "flex".to_owned(),
+        outline: vec![at(0.0, 0.0), at(20.0, 0.0), at(20.0, 20.0), at(0.0, 20.0)],
+        kind: RegionKind::Flex,
+        ..BoardRegion::default()
+    };
+    let bend = BendLine { region: uuid(8, 1), line: (at(2.0, 2.0), at(2.0, 18.0)), angle: 90.0, radius: mm_f64(1.0), sequence: 1 };
+    let pattern = Generated {
+        uuid: uuid(9, 1),
+        kind: "tuning_pattern".to_owned(),
+        members: vec![uuid(2, 1)],
+        ..Generated::default()
+    };
+    e.apply(vec![
+        Op::Add(Item::Group(group)),
+        Op::Add(Item::Region(region)),
+        Op::Add(Item::Generated(pattern)),
+        Op::SetBoardPart(BoardPart::BendLines(vec![bend])),
+        Op::SetRooms(BTreeMap::from([(uuid(4, 1), RoomBinding::Group(uuid(7, 1)))])),
+    ])
+    .expect("set up the source");
+    e.save(None).expect("save");
+
+    let mut e = open(&dir.write("empty.kicad_pcb", &pcb(TWO_LAYERS, "")));
+    let before = e.s().expect("session").to_kicad_string();
+    let done = append(&mut e, &src, Some(at(110.0, 60.0)), &NetOption::Keep).expect("append");
+    assert!(done.text.contains("without their generator: tuning_pattern: 1"), "{}", done.text);
+    let check = |e: &Engine| {
+        let b = e.board().expect("board");
+        assert_eq!(b.regions.len(), 1);
+        assert_eq!(b.bend_lines.len(), 1);
+        assert_eq!(b.bend_lines[0].region, b.regions[0].uuid);
+        // The bend line moves with its region, whose first corner was at the origin.
+        let moved = b.regions[0].outline[0];
+        assert_ne!(moved, at(0.0, 0.0));
+        assert_eq!(b.bend_lines[0].line, (moved + at(2.0, 2.0), moved + at(2.0, 18.0)));
+        let parts = b.groups.iter().find(|g| g.name == "parts").expect("group");
+        assert_eq!(b.rooms, BTreeMap::from([(b.zones[0].uuid.clone(), RoomBinding::Group(parts.uuid.clone()))]));
+        assert_eq!(b.tracks.len(), 1);
+    };
+    check(&e);
+    e.save(None).expect("save");
+    check(&open(&e.board_path().expect("path")));
+    e.undo().expect("undo");
+    assert_eq!(e.s().expect("session").to_kicad_string(), before);
 }
 
 /// Gives a user layer a function, as `layer.add_user` records it.

@@ -12,7 +12,7 @@ use ticad_model::area::RuleArea;
 use ticad_model::board::{Board, GraphicGeom, NetId, PadKind};
 use ticad_model::footprint::Footprint;
 use ticad_model::layer::{LayerId, LayerSet};
-use ticad_model::padstack::{BackDrillStop, Padstack};
+use ticad_model::padstack::{BackDrillStop, Padstack, PadstackMode};
 use ticad_model::stack::LayerStack;
 use ticad_model::units::Point;
 
@@ -132,8 +132,9 @@ fn nets_in_use(b: &Board) -> HashSet<NetId> {
     used
 }
 
-/// `wanted`, or with the first suffix `_2`, `_3`, ... that no net in use and no name in `issued`
-/// has.
+/// `wanted`, or with the first suffix `_2`, `_3`, ... that no net in `used` and no name in `issued`
+/// has. `used` holds the destination nets that have something on them or are some source net's
+/// target.
 fn free_name(dst: &Board, used: &HashSet<NetId>, issued: &mut BTreeSet<String>, wanted: String) -> String {
     let taken = |name: &str, issued: &BTreeSet<String>| {
         issued.contains(name) || dst.net(name).is_some_and(|id| used.contains(&id))
@@ -184,7 +185,7 @@ fn through_components(src: &Board, dst: &Board, open: &BTreeSet<NetId>, taken: &
 
 /// What every net of `src` becomes on `dst` under `option`. A pure function of its arguments.
 pub fn remap_nets(src: &Board, dst: &Board, option: &NetOption) -> Result<NetRemap, EngineError> {
-    let used = nets_in_use(dst);
+    let mut used = nets_in_use(dst);
     let mut issued = BTreeSet::new();
     let mut targets = vec![NetTarget::NoNet; src.nets.len()];
     let mut through = Vec::new();
@@ -236,6 +237,9 @@ pub fn remap_nets(src: &Board, dst: &Board, option: &NetOption) -> Result<NetRem
         targets[s.0 as usize] = NetTarget::Existing(d);
         through.push((src.net_name(s).to_owned(), dst.net_name(d).to_owned()));
     }
+    // A declared net with nothing on it that a source net goes to is no longer free: a prefixed
+    // name must not land on it. (A net taken through a component has a pad, so it is in use.)
+    used.extend(taken);
     for n in open {
         let name = src.net_name(n);
         targets[n.0 as usize] = match rest {
@@ -384,10 +388,14 @@ impl Layers {
     }
 
     fn padstack(&mut self, stack: &mut Padstack, src: &LayerStack, dst: &LayerStack) {
-        stack.layers = std::mem::take(&mut stack.layers)
-            .into_iter()
-            .filter_map(|(l, shape)| self.one(l).map(|to| (to, shape)))
-            .collect();
+        // The keys of a front, inner and back stack name its three shapes, not layers: the inner
+        // one is `In1.Cu` whatever inner layers either board has.
+        if stack.mode != PadstackMode::FrontInnerBack {
+            stack.layers = std::mem::take(&mut stack.layers)
+                .into_iter()
+                .filter_map(|(l, shape)| self.one(l).map(|to| (to, shape)))
+                .collect();
+        }
         stack.extra = std::mem::take(&mut stack.extra)
             .into_iter()
             .filter_map(|(l, shape)| self.one(l).map(|to| (to, shape)))

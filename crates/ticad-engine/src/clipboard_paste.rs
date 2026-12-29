@@ -1,16 +1,18 @@
 //! Paste, paste special, and paste between boards (T2.435,
 //! REQ_UI_166, REQ_UI_167, REQ_BRD_112, REQ_BRD_113, ARCH_EDIT_004).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use ticad_core::ops::BoardPart;
 use ticad_core::{new_uuid, Op};
 use ticad_model::annot::Anchor;
+use ticad_model::area::RoomBinding;
 use ticad_model::board::{Board, Footprint, NetId, PadShape, TrackGeom};
 use ticad_model::group::Group;
 use ticad_model::units::{Point, Rect};
 use ticad_model::item::ItemKind;
 use ticad_model::read::{from_sexpr, translate_graphic};
+use ticad_model::region::BendLine;
 use ticad_model::Item;
 
 use crate::duplicate::{board_has_uuid, split_reference};
@@ -245,6 +247,10 @@ pub struct Pasted {
     pub renamed: String,
     /// The group made to hold the objects.
     pub group: Option<String>,
+    /// Generators not carried over (their items are added as plain items), as `kind: count, ...`.
+    pub generators: String,
+    /// Room bindings left out because the group they name is not added, as a count.
+    pub rooms_unbound: usize,
 }
 
 impl Pasted {
@@ -256,6 +262,12 @@ impl Pasted {
         }
         if !self.unmapped.is_empty() {
             text.push_str(&format!("; left out, the board has no such layer: {}", self.unmapped));
+        }
+        if !self.generators.is_empty() {
+            text.push_str(&format!("; added as plain items, without their generator: {}", self.generators));
+        }
+        if self.rooms_unbound > 0 {
+            text.push_str(&format!("; room bindings left out, their group is not added: {}", self.rooms_unbound));
         }
         text
     }
@@ -581,12 +593,45 @@ pub(crate) fn insert_board(engine: &mut Engine, mut src: Board, insert: Insert) 
         bonds += 1;
     }
 
+    // Rooms are bound by the uuid of their keep-out zone, and a room of a group names that group.
+    let mut rooms = dst.rooms.clone();
+    let mut rooms_unbound = 0;
+    for z in &src.zones {
+        let (Some(binding), Some(zone)) = (src.rooms.get(&z.uuid), uuid_map.get(&z.uuid)) else { continue };
+        let binding = match binding {
+            RoomBinding::Group(g) => uuid_map.get(g).cloned().map(RoomBinding::Group),
+            other => Some(other.clone()),
+        };
+        match binding {
+            Some(binding) => {
+                rooms.insert(zone.clone(), binding);
+            }
+            None => rooms_unbound += 1,
+        }
+    }
+    let mut bend_lines = dst.bend_lines.clone();
+    for bend in &src.bend_lines {
+        let Some(region) = uuid_map.get(&bend.region) else { continue };
+        let line = (bend.line.0 + delta, bend.line.1 + delta);
+        bend_lines.push(BendLine { region: region.clone(), line, ..bend.clone() });
+    }
+    // A generator's parameters hold its own positions, layers and names, which are not mapped.
+    let mut generators: BTreeMap<&str, usize> = BTreeMap::new();
+    for g in src.generated.iter().filter(|g| g.members.iter().any(|m| uuid_map.contains_key(m))) {
+        *generators.entry(&g.kind).or_default() += 1;
+    }
+    let generators: Vec<String> = generators.iter().map(|(kind, n)| format!("{kind}: {n}")).collect();
+    if rooms != dst.rooms {
+        ops.push(Op::SetRooms(rooms));
+    }
+
     // The tables kept beside the items, keyed by their uuids.
     let parts = [
         (cutouts != dst.zone_cutouts).then_some(BoardPart::ZoneCutouts(cutouts)),
         (fill_styles != dst.zone_fill_styles).then_some(BoardPart::ZoneFillStyles(fill_styles)),
         (degassing != dst.zone_degassing).then_some(BoardPart::ZoneDegassing(degassing)),
         (lib_texts != dst.lib_texts).then_some(BoardPart::LibTexts(lib_texts)),
+        (bend_lines != dst.bend_lines).then_some(BoardPart::BendLines(bend_lines)),
     ];
     ops.extend(parts.into_iter().flatten().map(Op::SetBoardPart));
 
@@ -600,5 +645,6 @@ pub(crate) fn insert_board(engine: &mut Engine, mut src: Board, insert: Insert) 
         return Err(e);
     }
 
-    Ok(Pasted { count: count + bonds, unmapped, renamed: renamed.join(", "), group })
+    let renamed = renamed.join(", ");
+    Ok(Pasted { count: count + bonds, unmapped, renamed, group, generators: generators.join(", "), rooms_unbound })
 }
