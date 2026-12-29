@@ -303,15 +303,29 @@ fn blocker(what: impl Into<String>, at: Point) -> Blocker {
     Blocker { item: None, what: what.into(), required: 0, actual: 0, at }
 }
 
-/// A track or via of either leg where a pending via structure's void forbids it. Each leg's own
-/// checks see only its own voids.
-fn void_conflict(a: &Route, c: &Route) -> Option<Blocker> {
-    [(a, c), (c, a)].into_iter().find_map(|(holder, other)| {
-        other.tracks.iter().find_map(|t| {
-            let prims = track_prims(t);
-            prims.iter().find_map(|p| crate::via_structure::void_forbids(&holder.zones, p, &[t.layer], false))
+/// A track or via of one leg where a pending via structure's void held by the other leg forbids
+/// it. Each leg's own checks see only its own voids, and a pair structure's are all on one leg.
+fn void_conflict(b: &Board, zones: [&[Zone]; 2], tracks: [&[Track]; 2], vias: [&[Via]; 2]) -> Option<Blocker> {
+    let stack = b.copper_stack();
+    (0..2).find_map(|i| {
+        let held = zones[1 - i];
+        let track = tracks[i]
+            .iter()
+            .find_map(|t| track_prims(t).iter().find_map(|p| crate::via_structure::void_forbids(held, p, &[t.layer], false)));
+        track.or_else(|| {
+            vias[i].iter().find_map(|v| {
+                let layers = crate::via::span_layers_of(&stack, v.layers);
+                crate::via_structure::void_forbids(held, &Prim::cap(v.pos, v.pos, v.size / 2), &layers, true)
+            })
         })
     })
+}
+
+/// The first clash between the pending copper of the two legs: clearance, or one leg in a void of
+/// the other's.
+fn legs_conflict(b: &Board, a: &Route, c: &Route) -> Option<Blocker> {
+    leg_conflict(b, &a.tracks, &a.vias, &c.tracks, &c.vias)
+        .or_else(|| void_conflict(b, [&a.zones, &c.zones], [&a.tracks, &c.tracks], [&a.vias, &c.vias]))
 }
 
 /// The first clearance violation between the copper of one leg and the other.
@@ -828,7 +842,7 @@ impl PairRoute {
         let cur = self.current();
         let b: &Board = cur.as_ref().map_or(&snap.board, |c| &c.0);
         let (a, c) = (&self.multi.routes()[0], &self.multi.routes()[1]);
-        if let Some(blk) = leg_conflict(b, &a.tracks, &a.vias, &c.tracks, &c.vias).or_else(|| void_conflict(a, c)) {
+        if let Some(blk) = legs_conflict(b, a, c) {
             return Err(blk);
         }
         let on_path = |t: &&Track| !self.unit_tracks.contains(&t.uuid);
@@ -976,7 +990,7 @@ impl PairRoute {
             (t, v)
         };
         let ((ta, va), (tc, vc)) = (legs(0, a), legs(1, c));
-        if let Some(blk) = leg_conflict(b, &ta, &va, &tc, &vc) {
+        if let Some(blk) = leg_conflict(b, &ta, &va, &tc, &vc).or_else(|| void_conflict(b, [&a.zones, &c.zones], [&ta, &tc], [&va, &vc])) {
             return Err(blk);
         }
         let shove = matches!(mode, ConflictMode::Shove | ConflictMode::HugAndPush);
@@ -1124,7 +1138,7 @@ impl PairRoute {
         let cur = self.current();
         let b: &Board = cur.as_ref().map_or(&snap.board, |c| &c.0);
         let (a, c) = (&self.multi.routes()[0], &self.multi.routes()[1]);
-        if let Some(blk) = leg_conflict(b, &a.tracks, &a.vias, &c.tracks, &c.vias) {
+        if let Some(blk) = legs_conflict(b, a, c) {
             return Err(Fail::Breakout(blk));
         }
         self.dims = next;

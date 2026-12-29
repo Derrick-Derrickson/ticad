@@ -161,10 +161,22 @@ fn define_single(reg: &Registry, e: &mut Engine, name: &str) {
     });
 }
 
+/// A void of a structure from `lo` to `hi` in the drawn frame, forbidding what `keepout` says.
+fn draw_rule_void(lo: (f64, f64), hi: (f64, f64), layers: &[&str], keepout: Keepout) -> Zone {
+    let layers = layers.iter().fold(LayerSet::EMPTY, |s, n| s.union(LayerSet::single(LayerId::from_name(n).expect("layer"))));
+    let outline = vec![vec![off(lo.0, lo.1), off(hi.0, lo.1), off(hi.0, hi.1), off(lo.0, hi.1)]];
+    Zone { layers, outline, keepout: Some(keepout), ..draw_void(0.7, 0.7) }
+}
+
 /// A via pair drawn for a pair running to the right, D_P above: a return via on each side, a
 /// third one ahead on the D_N side joined by a short track, a stub in each signal via and one
 /// void round both.
 fn define_pair(reg: &Registry, e: &mut Engine, name: &str) {
+    define_pair_with(reg, e, name, || draw_void(0.7, 1.1));
+}
+
+/// [`define_pair`] with another void.
+fn define_pair_with(reg: &Registry, e: &mut Engine, name: &str, void: impl FnOnce() -> Zone) {
     with_uuid_sequence((0x7061_6972, 0), || {
         let b = e.board().expect("board");
         let vias = vec![
@@ -179,7 +191,7 @@ fn define_pair(reg: &Registry, e: &mut Engine, name: &str) {
             draw_track(b, "D_P", LayerId::B_CU, off(0.0, -0.5), off(0.15, -0.5)),
             draw_track(b, "D_N", LayerId::B_CU, off(0.0, 0.5), off(0.15, 0.5)),
         ];
-        define(reg, e, name, vias, tracks, draw_void(0.7, 1.1));
+        define(reg, e, name, vias, tracks, void());
     });
 }
 
@@ -200,11 +212,34 @@ fn finish_pair(reg: &Registry, e: &mut Engine) {
 
 /// ticad's DRC finds nothing, apart from the two planes against the void: the filler's corner
 /// rounding leaves a few micrometres of fill inside the corners of any "no copper pour" rule area,
-/// which ticad reports and KiCad does not (see `assert_kicad_clean`).
+/// which ticad reports and KiCad does not (see `assert_kicad_clean`). No fill goes further than
+/// that into a void.
 fn assert_drc_clean_but_plane_corners(e: &mut Engine) {
+    assert_fills_keep_out_of_voids(e.board().expect("board"));
     let keys = e.drc_keys(false).expect("run DRC");
     let bad: Vec<&String> = keys.iter().filter(|k| k.as_str() != "items_not_allowed|zone [GND] ").collect();
     assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// No plane fill reaches more than `CORNER` into any "no copper pour" void.
+fn assert_fills_keep_out_of_voids(b: &Board) {
+    const CORNER: Nm = 10_000;
+    let mut checked = 0;
+    for void in b.zones.iter().filter(|z| z.keepout.as_ref().is_some_and(|k| k.copperpour)) {
+        let ring = &void.outline[0];
+        let (x0, x1) = (ring.iter().map(|p| p.x).min().unwrap(), ring.iter().map(|p| p.x).max().unwrap());
+        let (y0, y1) = (ring.iter().map(|p| p.y).min().unwrap(), ring.iter().map(|p| p.y).max().unwrap());
+        // The voids of these structures are rectangles, turned by quarters.
+        assert!(ring.len() == 4 && ring.iter().all(|p| (p.x == x0 || p.x == x1) && (p.y == y0 || p.y == y1)), "{ring:?}");
+        let inner = [(x0 + CORNER, y0 + CORNER), (x1 - CORNER, y0 + CORNER), (x1 - CORNER, y1 - CORNER), (x0 + CORNER, y1 - CORNER)];
+        let inner = ticad_geom::Prim::Poly { pts: inner.iter().map(|&(x, y)| Point::new(x, y).into()).collect() };
+        for fill in b.zones.iter().filter(|z| z.keepout.is_none()).flat_map(|z| z.fills.iter()).filter(|f| void.layers.contains(f.0)) {
+            let fill_poly = ticad_geom::Prim::Poly { pts: fill.1.iter().map(|q| (*q).into()).collect() };
+            assert!(ticad_geom::gap(&inner, &fill_poly) > 0.0, "a fill on {} goes into the void {ring:?}", b.layer_name(fill.0));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "no filled plane was checked against a void");
 }
 
 /// KiCad's DRC finds no violation on the board and nothing unconnected on `nets`.
@@ -468,4 +503,65 @@ fn placed_structure_is_one_group_and_removed_together() {
     assert!(first.members.iter().all(gone));
     assert!(!second.members.iter().any(gone));
     assert!(b.groups.iter().any(|g| g.uuid == second.uuid) && b.groups.iter().all(|g| g.uuid != first.uuid));
+}
+
+/// The step is refused for the pending void, and the pair stays on `B.Cu` as it was.
+fn assert_void_refused(e: &Engine, r: &Reply, steps: usize, what: &str) {
+    assert!(r.is_error && r.text.starts_with("REJECT"), "{}", r.text);
+    assert!(r.text.contains("pending rule area") && r.text.contains(what), "{}", r.text);
+    let pair = e.pair_route.as_ref().unwrap();
+    assert_eq!((pair.layer(), pair.pending_len()), (LayerId::B_CU, steps), "{}", r.text);
+}
+
+// req: REQ_RTE_115
+#[test]
+fn req_rte_115_structure_voids_hold_for_the_next_via_pair_on_either_leg() {
+    let vias = Keepout { vias: true, ..Default::default() };
+    let tracks = Keepout { tracks: true, ..Default::default() };
+    // Beside the next via pair, on D_P's side (drawn above, negative y) and on D_N's. The first
+    // void is where that leg's via lands; the second is outside the coupled lanes, where only the
+    // spread to the vias goes.
+    for side in [-1.0, 1.0] {
+        for (near, layers, keepout, what) in
+            [(0.25, &["In1.Cu", "In2.Cu"][..], vias.clone(), "no vias allowed"), (0.4, &["B.Cu"][..], tracks.clone(), "no tracks allowed")]
+        {
+            let (reg, mut e) = board();
+            define_pair_with(&reg, &mut e, "HS_PAIR", || {
+                let (a, c): (f64, f64) = (side * near, side * 0.8);
+                draw_rule_void((2.7, a.min(c)), (3.3, a.max(c)), layers, keepout)
+            });
+            pair_to_the_turn(&reg, &mut e);
+            let r = via_with(&reg, &mut e, "B.Cu", "HS_PAIR");
+            assert!(!r.is_error, "{}", r.text);
+            go(&reg, &mut e, 34.0, 53.0);
+            let steps = e.pair_route.as_ref().unwrap().pending_len();
+            let r = run(&reg, &mut e, "route.via", Params::new().text("layer", "F.Cu"));
+            assert_void_refused(&e, &r, steps, what);
+        }
+    }
+}
+
+// req: REQ_RTE_115
+#[test]
+fn req_rte_115_structure_voids_hold_for_the_fan_in_of_either_leg() {
+    for pad in ["J2.1", "J2.2"] {
+        let (reg, mut e) = board();
+        let b = e.board().unwrap();
+        let (f, p) = b.find_pad(pad).expect("pad");
+        let at = b.footprints[f].pads[p].pos;
+        // The structure lands at (34, 50.275) turned a quarter: the drawn point that falls on the pad.
+        let (x, y) = (at.y as f64 / 1e6 - 50.275, 34.0 - at.x as f64 / 1e6);
+        define_pair_with(&reg, &mut e, "HS_PAIR", || {
+            draw_rule_void((x - 0.6, y - 0.6), (x + 0.6, y + 0.6), &["B.Cu"], Keepout { tracks: true, ..Default::default() })
+        });
+        pair_to_the_turn(&reg, &mut e);
+        let r = via_with(&reg, &mut e, "B.Cu", "HS_PAIR");
+        assert!(!r.is_error, "{}", r.text);
+        go(&reg, &mut e, 34.0, 53.0);
+        go(&reg, &mut e, 38.0, 57.0);
+        go(&reg, &mut e, 45.0, 57.0);
+        let steps = e.pair_route.as_ref().unwrap().pending_len();
+        let r = run(&reg, &mut e, "route.to", Params::new().text("pad", "J2.1"));
+        assert_void_refused(&e, &r, steps, "no tracks allowed");
+    }
 }
