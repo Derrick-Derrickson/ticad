@@ -2,6 +2,7 @@
 
 use crate::selection::SelectionHandle;
 use crate::{CommandSpec, ParamSpec, ParamType, Registry};
+use ticad_core::lock::describe_item;
 use ticad_core::Op;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
@@ -93,12 +94,24 @@ fn run_cleanup(e: &mut Engine, sel: &SelectionHandle, p: &Params) -> Reply {
 
     let report = cleanup_with_report(&snap, &scope, &opts);
 
+    // What stays because it is locked or mechanically owned: said by the preview and the run.
+    let mut kept = String::new();
+    if !report.skipped_locked.is_empty() {
+        kept.push_str(&format!(
+            "; skipped {} locked item(s): {}",
+            report.skipped_locked.len(),
+            report.skipped_locked.join(", ")
+        ));
+    }
+    if !report.skipped_owned.is_empty() {
+        let names: Vec<String> =
+            report.skipped_owned.iter().map(|u| describe_item(&snap.board, None, u)).collect();
+        kept.push_str(&format!("; mechanically owned and left: {}", names.join(", ")));
+    }
+
     if preview {
-        if report.items.is_empty() {
-            return Reply::text("cleanup preview: 0 item(s)");
-        }
         let mut lines = Vec::with_capacity(report.items.len() + 1);
-        lines.push(format!("cleanup preview: {} item(s)", report.items.len()));
+        lines.push(format!("cleanup preview: {} item(s){kept}", report.items.len()));
         for item in &report.items {
             lines.push(format!(
                 "{} {} [{}] ({}, {}): {}",
@@ -139,13 +152,7 @@ fn run_cleanup(e: &mut Engine, sel: &SelectionHandle, p: &Params) -> Reply {
     if n_merged > 0 {
         msg.push_str(&format!(" ({n_merged} merged segment(s))"));
     }
-    if !report.skipped_locked.is_empty() {
-        msg.push_str(&format!(
-            "; skipped {} locked item(s): {}",
-            report.skipped_locked.len(),
-            report.skipped_locked.join(", ")
-        ));
-    }
+    msg.push_str(&kept);
     Reply::text(msg)
 }
 

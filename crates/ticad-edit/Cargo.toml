@@ -3,11 +3,13 @@ name = "ticad-edit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
+ticad-doc = { path = "../ticad-doc" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-fab = { path = "../ticad-fab" }
 ticad-plot = { path = "../ticad-plot" }
@@ -25,10 +27,12 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-lib = { path = "../ticad-lib" }
 ticad-signal = { path = "../ticad-signal" }
 rayon = "1"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 ticad-dsl = { path = "../ticad-dsl" }
 ticad-mcp = { path = "../ticad-mcp" }
+ticad-interop = { path = "../ticad-interop" }
 ticad-script = { path = "../ticad-script", features = ["python"] }
 ticad-testkit = { path = "../ticad-testkit" }
 ticad-sexpr = { path = "../ticad-sexpr" }

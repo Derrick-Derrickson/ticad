@@ -83,6 +83,8 @@ pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
+pub mod idf;
+pub mod invocation;
 pub mod journal_writer;
 pub mod library_compare;
 pub mod markers;
@@ -92,6 +94,7 @@ pub mod pipeline;
 pub mod place_modes;
 pub mod place_auto;
 pub mod place_region;
+pub mod report;
 pub mod reuse;
 pub mod room_move;
 mod route_pair;
@@ -311,6 +314,13 @@ enum CheckStart {
     Running(ticad_core::jobs::JobHandle<Option<(Arc<pipeline::drc::DrcOut>, String)>>),
 }
 
+fn commit(s: &mut ticad_core::Session, ops: Vec<Op>, exchange: Option<&str>) -> Result<(), ticad_core::SessionError> {
+    match exchange {
+        Some(title) => s.apply_mechanical_exchange(title, ops),
+        None => s.apply(ops),
+    }
+}
+
 impl Engine {
     /// Allow (or not) the command about to run to answer later. Used by the commit thread.
     pub fn set_defer_ok(&mut self, on: bool) {
@@ -390,6 +400,14 @@ impl Default for Engine {
 
 pub fn mm(nm: Nm) -> String {
     fmt_mm(nm)
+}
+
+/// Add `line` to the notes that go with `reply`.
+fn add_note(reply: &mut Reply, line: String) {
+    reply.warning = Some(match reply.warning.take() {
+        Some(existing) => format!("{existing}\n{line}"),
+        None => line,
+    });
 }
 
 /// A netclass parameter: its value, or "-" when the class leaves it unset.
@@ -1335,43 +1353,7 @@ impl Engine {
     }
 
     pub fn info(&self) -> R<String> {
-        let s = self.s()?;
-        let b = &s.board;
-        let bb = b.bbox();
-        let pads: usize = b.footprints.iter().map(|f| f.pads.len()).sum();
-        let mut o = String::new();
-        let _ = writeln!(o, "board: {}", s.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default());
-        let _ = writeln!(
-            o,
-            "outline: x {}..{} y {}..{} mm ({} x {} mm); +x right, +y DOWN",
-            mm(bb.min.x),
-            mm(bb.max.x),
-            mm(bb.min.y),
-            mm(bb.max.y),
-            mm(bb.width()),
-            mm(bb.height())
-        );
-        let stack: Vec<String> = b.copper_stack().iter().enumerate().map(|(i, l)| format!("L{}={}", i + 1, l)).collect();
-        let _ = writeln!(o, "copper: {}", stack.join(" "));
-        let _ = writeln!(o, "counts: {} footprints, {} pads, {} nets, {} tracks, {} vias, {} zones", b.footprints.len(), pads, b.nets.len() - 1, b.tracks.len(), b.vias.len(), b.zones.len());
-        let r = &b.rules;
-        let _ = writeln!(
-            o,
-            "rules: clearance {} track {} via {}/{} | min: track {} edge-clearance {} hole-to-hole {}",
-            mm(r.clearance),
-            mm(r.track_width),
-            mm(r.via_size),
-            mm(r.via_drill),
-            mm(r.min_track_width),
-            mm(r.min_copper_edge_clearance),
-            mm(r.min_hole_to_hole)
-        );
-        for c in r.netclasses() {
-            let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
-        }
-        let rn = self.connectivity()?;
-        let _ = writeln!(o, "unrouted connections: {}", rn.ratsnest.len());
-        Ok(o)
+        Ok(self.report(ticad_fab::report::ReportKind::Info, None)?.text())
     }
 
     /// Full design rules: board minimums, netclasses and any custom `.kicad_dru` rules.
@@ -1435,24 +1417,7 @@ impl Engine {
 
     // ------------------------------------------------------------------ queries
     pub fn footprints(&self, filter: Option<&str>, limit: usize) -> R<String> {
-        let b = self.board()?;
-        let mut o = String::new();
-        let mut n = 0;
-        for f in &b.footprints {
-            if let Some(q) = filter
-                && !f.reference.contains(q) && !f.value.contains(q) && !f.lib_id.contains(q) {
-                    continue;
-                }
-            n += 1;
-            if n > limit {
-                continue;
-            }
-            let _ = writeln!(o, "{} {} @{} r{} {}{} pads:{} {}", f.reference, f.value, f.pos, f.angle, if f.layer == LayerId::B_CU { "bottom" } else { "top" }, if f.locked { " locked" } else { "" }, f.pads.len(), f.lib_id);
-        }
-        if n > limit {
-            let _ = writeln!(o, "... {} more (raise limit or filter)", n - limit);
-        }
-        Ok(o)
+        Ok(ticad_fab::report::footprints(self.board()?, filter, limit).text())
     }
 
     pub fn footprint(&self, reference: &str) -> R<String> {
@@ -1485,6 +1450,12 @@ impl Engine {
     /// (ARCH_GEOM_002). Like `connectivity`, it never computes the index on this thread.
     pub fn item_index(&self) -> R<Arc<ticad_geom::ItemIndex>> {
         self.stage_part(pipeline::index::KEY)
+    }
+
+    /// Placement density and connection congestion grids of the newest revision, read from the
+    /// pipeline (ARCH_PLACE_002).
+    pub fn density_map(&self) -> R<Arc<place_auto::density::DensityMaps>> {
+        self.stage_part(place_auto::density::STAGE_KEY)
     }
 
     /// Stage `key`'s result for the newest revision. The snapshot is read first, so a result that
@@ -1561,32 +1532,12 @@ impl Engine {
     }
 
     fn anchor_name(&self, b: &Board, it: ItemRef, p: Point) -> String {
-        match it {
-            ItemRef::Pad { fp, pad } => {
-                let f = &b.footprints[fp as usize];
-                format!("{}.{}@{}", f.reference, f.pads[pad as usize].number, p)
-            }
-            ItemRef::Via(_) => format!("via@{p}"),
-            ItemRef::Track(_) => format!("track-end@{p}"),
-            _ => format!("{p}"),
-        }
+        ticad_fab::report::anchor_name(b, it, p)
     }
 
     pub fn unrouted(&self, limit: usize) -> R<String> {
-        let b = self.board()?;
         let conn = self.connectivity()?;
-        let rn = &conn.ratsnest;
-        let mut o = format!("{} unrouted connections\n", rn.len());
-        for e in rn.iter().take(limit) {
-            let a = self.anchor_name(b, e.a_item, e.a);
-            let b_name = self.anchor_name(b, e.b_item, e.b);
-            let (first, second) = if a <= b_name { (a, b_name) } else { (b_name, a) };
-            let _ = writeln!(o, "[{}] {} -> {} ({:.2} mm)", b.net_name(e.net), first, second, e.length / 1e6);
-        }
-        if rn.len() > limit {
-            let _ = writeln!(o, "... {} more", rn.len() - limit);
-        }
-        Ok(o)
+        Ok(ticad_fab::report::unrouted(self.board()?, &conn.ratsnest, limit).text())
     }
 
     /// Items touching a point (or within `radius` mm) on any or one layer.
@@ -1642,17 +1593,27 @@ impl Engine {
         }
     }
 
-    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
+    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, None)
+    }
+
+    /// [`Engine::apply`] for a change that comes from mechanical CAD, which may move and delete
+    /// mechanically owned objects (REQ_LIB_152). Object locks still apply.
+    pub fn apply_mechanical_exchange(&mut self, title: &str, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, Some(title))
+    }
+
+    fn apply_gated(&mut self, mut ops: Vec<Op>, exchange: Option<&str>) -> R<()> {
         self.clear_never_moved_for_ops(&mut ops);
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
-            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+            commit(self.s_mut()?, ops, exchange).map_err(|e| EngineError(e.0))?;
             self.sync_route_sizes();
             return Ok(());
         }
         let mark = self.s_mut()?.begin_scope();
-        if let Err(e) = self.s_mut()?.apply(ops) {
+        if let Err(e) = commit(self.s_mut()?, ops, exchange) {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
@@ -1665,7 +1626,9 @@ impl Engine {
             self.s_mut()?.abort_scope(mark);
             return Err(e);
         }
-        let scope_name = if !affected_splits.is_empty() {
+        let scope_name = if let Some(title) = exchange {
+            title
+        } else if !affected_splits.is_empty() {
             "Regenerate split plane"
         } else {
             "Regenerate copper thieving"
@@ -2918,13 +2881,26 @@ impl Engine {
     }
 
     /// Drag one track segment or corner by `delta` (`"dx,dy"` in mm), applying all moved and
-    /// shoved items as one undoable commit.
+    /// shoved items as one undoable commit. A coupled differential pair drags both legs.
     pub fn route_drag_reply(
         &mut self,
         item: &str,
         delta: &str,
         free_angle: bool,
         conflict_override: Option<ticad_route::ConflictMode>,
+    ) -> Reply {
+        self.route_drag_coupled_reply(item, delta, free_angle, conflict_override, true)
+    }
+
+    /// [`Engine::route_drag_reply`]; with `coupled` false one leg of a differential pair is
+    /// dragged alone.
+    pub fn route_drag_coupled_reply(
+        &mut self,
+        item: &str,
+        delta: &str,
+        free_angle: bool,
+        conflict_override: Option<ticad_route::ConflictMode>,
+        coupled: bool,
     ) -> Reply {
         if self.has_active_route() {
             return Reply::error("a route is active: commit (.) or abort (x) it first");
@@ -2956,6 +2932,10 @@ impl Engine {
                 .collect()
         };
         let rev = snap.rev;
+        // A drag on one leg of a differential pair reports the uncoupled lengths (REQ_RTE_050).
+        // It takes the other leg along where the two are coupled (REQ_RTE_051), else holds it
+        // (REQ_RTE_049).
+        let leg = ticad_route::dragged_leg(&snap.board, &drag_items);
         let conflict = conflict_override.unwrap_or(self.route_settings.conflict_mode);
         let drag_mode = ticad_route::drag::DragMode::new(conflict, free_angle);
         let delta_pt = Point::mm(dx, dy);
@@ -2963,7 +2943,7 @@ impl Engine {
         self.run_or_defer(
             move || {
                 route_job_uuids(caller, rev, || {
-                    ticad_route::drag::drag(&snap, &drag_items, delta_pt, drag_mode)
+                    ticad_route::drag_pair(&snap, &drag_items, delta_pt, drag_mode, coupled)
                 })
             },
             move |e, ops| {
@@ -2979,10 +2959,17 @@ impl Engine {
                     return Reply::text("dragged: no change");
                 }
                 let n = ops.len();
-                match e.apply(ops) {
-                    Ok(()) => Reply::text(format!("dragged: {n} operation(s) applied")),
-                    Err(err) => Reply::error(err.0),
+                if let Err(err) = e.apply(ops) {
+                    return Reply::error(err.0);
                 }
+                let mut reply = Reply::text(format!("dragged: {n} operation(s) applied"));
+                if let Some((net, layer, at)) = leg
+                    && let Ok(now) = e.snapshot()
+                    && let Some(readout) = ticad_route::LegReadout::of(&now, net, layer, at)
+                {
+                    add_note(&mut reply, readout.reply_line());
+                }
+                reply
             },
         )
     }
@@ -3283,7 +3270,7 @@ impl Engine {
         let mut lines = Vec::new();
         for idx in selected_track_indices {
             if visited[idx]
-                || board.tracks[idx].locked
+                || ticad_route::locked::is_protected(board, &board.tracks[idx])
                 || generated_uuids.contains(&board.tracks[idx].uuid)
             {
                 continue;
@@ -3295,7 +3282,7 @@ impl Engine {
             if line
                 .tracks
                 .iter()
-                .any(|&i| board.tracks[i].locked || generated_uuids.contains(&board.tracks[i].uuid))
+                .any(|&i| ticad_route::locked::is_protected(board, &board.tracks[i]) || generated_uuids.contains(&board.tracks[i].uuid))
             {
                 continue;
             }
@@ -3431,6 +3418,7 @@ impl Engine {
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
         ticad_interop::export::register_generators(&mut reg).map_err(EngineError)?;
+        idf::register_generator(&mut reg).map_err(EngineError)?;
         ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
@@ -4804,6 +4792,12 @@ impl Engine {
 
     // ------------------------------------------------------------------ route mode
     pub fn route_begin(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>) -> R<Reply> {
+        self.route_begin_on(from, layer, width, net, false)
+    }
+
+    /// [`Engine::route_begin`]; `single` routes one leg of a differential pair alone, at the
+    /// pair's width and with the partner held (REQ_RTE_049).
+    pub fn route_begin_on(&mut self, from: &str, layer: Option<&str>, width: Option<f64>, net: Option<&str>, single: bool) -> R<Reply> {
         let layer = match layer {
             Some(l) => Some(self.layer(l)?),
             None => None,
@@ -4817,12 +4811,16 @@ impl Engine {
         } else {
             Start::Pad(from.trim_start_matches('@'))
         };
-        let mut r = Route::begin_on(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
+        let begin = if single { Route::begin_leg } else { Route::begin_on };
+        let mut r = begin(snap.clone(), start, layer, width.map(mm_f64), self.route_settings.clone()).map_err(|e| EngineError(e.0))?;
         // With no explicit layer, prefer one shared with the nearest unrouted target pad
         // (e.g. a THT start pad going to an SMD pad on the bottom).
         if layer.is_none() && r.start_pad.is_some() {
             let conn = self.connectivity()?;
             r.prefer_shared_start_layer(&conn);
+            if r.is_single_leg() {
+                r.refresh_sizes(b);
+            }
         }
         let msg = format!(
             "route started at {} on {} net [{}] width {} via {}/{}{}",
@@ -4858,7 +4856,20 @@ impl Engine {
         Ok(format!(" | targets: {}", t.iter().take(4).map(|(d, n)| format!("{n} ({:.2}mm)", d / 1e6)).collect::<Vec<_>>().join(", ")))
     }
 
+    /// The reply of a route step, with the uncoupled lengths when the routed net is a leg of a
+    /// differential pair (REQ_RTE_050). They travel beside the reply text, which stays as it is
+    /// (empty for an accepted terse step).
     fn route_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
+        let mut reply = self.route_view_reply(msg, is_error)?;
+        if let Some(r) = &self.route
+            && let Some(readout) = r.leg_readout(&*self.snapshot()?, &[])
+        {
+            add_note(&mut reply, readout.reply_line());
+        }
+        Ok(reply)
+    }
+
+    fn route_view_reply(&mut self, msg: String, is_error: bool) -> R<Reply> {
         if !is_error {
             self.persist_route_to_journal();
         }
@@ -4974,8 +4985,9 @@ impl Engine {
         }
         let ix = self.item_index()?;
         let idx = ix.copper();
-        let b = self.session.as_ref().unwrap().board.clone();
         let r = self.route.as_mut().ok_or_else(|| EngineError("no active route".into()))?;
+        // A single leg never moves its partner, whether pushed or ripped up.
+        let b = r.held_board(&self.session.as_ref().unwrap().board).into_owned();
         let first = r.to(&b, idx, target);
         if matches!(first, Outcome::Accepted { .. }) {
             return self.outcome_reply(first);
@@ -5477,67 +5489,7 @@ impl CopperIndexHandle {
     }
 }
 
-/// Placement density over a region: pads plus airwire length per cell, normalised to 0..1.
-pub struct HeatGrid {
-    pub x0: f64,
-    pub y0: f64,
-    pub cell: f64,
-    pub nx: usize,
-    pub ny: usize,
-    pub values: Vec<f64>,
-}
-
-impl HeatGrid {
-    pub fn build(b: &Board, x0: f64, y0: f64, w: f64, h: f64) -> HeatGrid {
-        let cell = (w.max(h) / 24.0).max(0.5);
-        let (nx, ny) = ((w / cell).ceil().max(1.0) as usize, (h / cell).ceil().max(1.0) as usize);
-        let mut values = vec![0.0f64; nx * ny];
-        let mut add = |x: f64, y: f64, val: f64| {
-            let (i, j) = (((x - x0) / cell).floor(), ((y - y0) / cell).floor());
-            if i >= 0.0 && j >= 0.0 && (i as usize) < nx && (j as usize) < ny {
-                values[j as usize * nx + i as usize] += val;
-            }
-        };
-        for f in &b.footprints {
-            for p in &f.pads {
-                add(to_mm(p.pos.x), to_mm(p.pos.y), 1.0);
-            }
-        }
-        for (a, c, _, _) in airwire_edges(b).0 {
-            let (ax, ay, cx, cy) = (to_mm(a.x), to_mm(a.y), to_mm(c.x), to_mm(c.y));
-            let len = ((cx - ax).powi(2) + (cy - ay).powi(2)).sqrt();
-            let steps = (len / (cell / 2.0)).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                let t = k as f64 / steps as f64;
-                add(ax + (cx - ax) * t, ay + (cy - ay) * t, 0.5 * len / cell / (steps as f64 + 1.0));
-            }
-        }
-        let max = values.iter().cloned().fold(0.0, f64::max);
-        if max > 0.0 {
-            values.iter_mut().for_each(|v| *v /= max);
-        }
-        HeatGrid { x0, y0, cell, nx, ny, values }
-    }
-
-    /// Colour ramp blue (sparse) -> yellow -> red (crowded).
-    pub fn colour(v: f64) -> [u8; 3] {
-        if v < 0.5 {
-            let t = v * 2.0;
-            [(40.0 + 215.0 * t) as u8, (90.0 + 165.0 * t) as u8, (255.0 * (1.0 - t)) as u8]
-        } else {
-            [255, (255.0 * (1.0 - (v - 0.5) * 2.0)) as u8, 0]
-        }
-    }
-
-    /// Cells worth drawing: (x0, y0, x1, y1 in mm, value).
-    pub fn cells(&self) -> impl Iterator<Item = (f64, f64, f64, f64, f64)> + '_ {
-        (0..self.ny).flat_map(move |j| (0..self.nx).map(move |i| (i, j))).filter_map(move |(i, j)| {
-            let v = self.values[j * self.nx + i];
-            let (x, y) = (self.x0 + i as f64 * self.cell, self.y0 + j as f64 * self.cell);
-            (v > 0.02).then_some((x, y, x + self.cell, y + self.cell, v))
-        })
-    }
-}
+pub use place_auto::density::HeatGrid;
 
 /// Pad numbers (once a pad is big enough on screen to hold its label) and reference
 /// designators for both board sides (once the footprint is big enough), so a model can tell

@@ -4,6 +4,7 @@
 //! [`crate::workspace::Workspace`] or [`crate::app::Shell::add_panel`] without editing `app.rs`
 //! or `workspace.rs`.
 
+pub mod analysis;
 pub mod console;
 pub mod constraints;
 pub mod design_status;
@@ -14,6 +15,9 @@ use crate::app::ShellState;
 pub mod history;
 pub mod history_versions;
 pub mod layers;
+pub mod library;
+pub mod library_filter;
+pub mod net_stats;
 pub mod nets;
 pub mod nets_actions;
 pub mod object_list;

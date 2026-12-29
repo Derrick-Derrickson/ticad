@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use ticad_core::mech_owner::is_owned;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::index::via_layers;
 use ticad_geom::prim::{gap, ArcC, P};
@@ -277,11 +278,21 @@ pub fn teardrops_remove_with_report(
     snapshot: &Snapshot,
     scope: &TeardropScope,
 ) -> (Vec<Op>, usize) {
+    let (ops, count, _owned) = teardrops_remove_leaving_owned(snapshot, scope);
+    (ops, count)
+}
+
+/// Like [`teardrops_remove_with_report`], also returning the uuids of the mechanically owned
+/// objects whose teardrops were left.
+pub fn teardrops_remove_leaving_owned(
+    snapshot: &Snapshot,
+    scope: &TeardropScope,
+) -> (Vec<Op>, usize, Vec<String>) {
     let board = &snapshot.board;
     if let TeardropScope::Selection(uuids) = scope
         && uuids.is_empty()
     {
-        return (Vec::new(), 0);
+        return (Vec::new(), 0, Vec::new());
     }
 
     let selected: HashSet<&str> = match scope {
@@ -300,6 +311,7 @@ pub fn teardrops_remove_with_report(
     let mut ops = Vec::new();
     let mut removed_zones: HashSet<String> = HashSet::new();
     let mut count = 0usize;
+    let mut owned = Vec::new();
 
     for g in &board.generated {
         if g.kind != "teardrop" {
@@ -330,6 +342,13 @@ pub fn teardrops_remove_with_report(
         if !matches {
             continue;
         }
+        // A teardrop with a mechanically owned member stays whole.
+        let kept: Vec<&String> = g.members.iter().filter(|m| is_owned(board, m)).collect();
+        if !kept.is_empty() {
+            removed_zones.extend(g.members.iter().cloned());
+            owned.extend(kept.into_iter().cloned());
+            continue;
+        }
         ops.push(Op::Remove(ticad_core::ops::ItemRef::new(
             ItemKind::Generated,
             g.uuid.clone(),
@@ -354,7 +373,9 @@ pub fn teardrops_remove_with_report(
             TeardropScope::Board => true,
             TeardropScope::Selection(_) => selected.contains(z.uuid.as_str()),
         };
-        if matches {
+        if matches && is_owned(board, &z.uuid) {
+            owned.push(z.uuid.clone());
+        } else if matches {
             removed_zones.insert(z.uuid.clone());
             ops.push(Op::Remove(ticad_core::ops::ItemRef::new(
                 ItemKind::Zone,
@@ -364,7 +385,7 @@ pub fn teardrops_remove_with_report(
         }
     }
 
-    (ops, count)
+    (ops, count, owned)
 }
 
 #[derive(Clone, Debug)]

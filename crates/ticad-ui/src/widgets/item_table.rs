@@ -107,13 +107,27 @@ impl TableRow {
 }
 
 /// Immutable snapshot of table data, computed off the UI thread and swapped in.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct TableModel {
     pub version: u64,
     pub columns: Vec<TableColumn>,
     pub rows: Vec<TableRow>,
     /// One-line placeholder shown when `rows` is empty (UIG-103).
     pub empty_message: String,
+}
+
+impl Clone for TableModel {
+    /// A copy costs time in proportion to the rows, so one made on the UI thread counts them as
+    /// visited (T3.201): panels borrow or share their model instead.
+    fn clone(&self) -> Self {
+        crate::latency::record_ui_item_visit(self.rows.len());
+        Self {
+            version: self.version,
+            columns: self.columns.clone(),
+            rows: self.rows.clone(),
+            empty_message: self.empty_message.clone(),
+        }
+    }
 }
 
 /// Thread-safe slot allowing a background worker to publish a new [`TableModel`] snapshot.
@@ -165,6 +179,44 @@ pub enum DisplayEntry {
     },
 }
 
+/// Everything besides the model that decides a table's display list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProjectionSpec {
+    filter: String,
+    sort: Option<SortSpec>,
+    group_by: Option<usize>,
+    collapsed_groups: HashSet<String>,
+}
+
+/// The display list of one model under one [`ProjectionSpec`]. Building it is work in proportion
+/// to the table, so a large table builds it on a worker and installs it with
+/// [`ItemTableState::install_projection`].
+#[derive(Debug)]
+pub(crate) struct Projection {
+    version: u64,
+    row_count: usize,
+    spec: ProjectionSpec,
+    entries: Vec<DisplayEntry>,
+}
+
+impl Projection {
+    pub(crate) fn build(model: &TableModel, spec: ProjectionSpec) -> Self {
+        let entries = build_projection(
+            model,
+            &spec.filter,
+            spec.sort,
+            spec.group_by,
+            &spec.collapsed_groups,
+        );
+        Self {
+            version: model.version,
+            row_count: model.rows.len(),
+            spec,
+            entries,
+        }
+    }
+}
+
 /// Active inline cell edit state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActiveEdit {
@@ -211,13 +263,13 @@ pub struct ItemTableState {
     last_viewport_rect: Option<Rect>,
     last_chrome_height: Option<f32>,
     pending_scroll_to_row: Option<RowId>,
-    // Projection cache keys:
+    /// The caller builds projections off the UI thread: [`ItemTable::show`] keeps showing the
+    /// installed one until the next is installed (UIG-108).
+    pub(crate) off_thread_projection: bool,
+    // What `entries` was built from:
     cached_version: Option<u64>,
     cached_row_count: usize,
-    cached_filter: String,
-    cached_sort: Option<SortSpec>,
-    cached_group_by: Option<usize>,
-    cached_collapsed: HashSet<String>,
+    projected: ProjectionSpec,
     cached_headers: Vec<String>,
     entries: Vec<DisplayEntry>,
 }
@@ -241,12 +293,10 @@ impl ItemTableState {
             last_viewport_rect: None,
             last_chrome_height: None,
             pending_scroll_to_row: None,
+            off_thread_projection: false,
             cached_version: None,
             cached_row_count: 0,
-            cached_filter: String::new(),
-            cached_sort: None,
-            cached_group_by: None,
-            cached_collapsed: HashSet::new(),
+            projected: ProjectionSpec::default(),
             cached_headers: Vec::new(),
             entries: Vec::new(),
         }
@@ -321,30 +371,30 @@ impl ItemTableState {
         }
     }
 
-    fn ensure_projected(&mut self, model: &TableModel) {
-        let up_to_date = self.cached_version == Some(model.version)
-            && self.cached_row_count == model.rows.len()
-            && self.cached_filter == self.filter
-            && self.cached_sort == self.sort
-            && self.cached_group_by == self.group_by
-            && self.cached_collapsed == self.collapsed_groups;
-        if up_to_date {
-            return;
+    /// The filter, sort and grouping the table is asked to show now.
+    pub(crate) fn projection_spec(&self) -> ProjectionSpec {
+        ProjectionSpec {
+            filter: self.filter.clone(),
+            sort: self.sort,
+            group_by: self.group_by,
+            collapsed_groups: self.collapsed_groups.clone(),
         }
+    }
 
-        self.entries = build_projection(
-            model,
-            &self.filter,
-            self.sort,
-            self.group_by,
-            &self.collapsed_groups,
-        );
-        self.cached_version = Some(model.version);
-        self.cached_row_count = model.rows.len();
-        self.cached_filter = self.filter.clone();
-        self.cached_sort = self.sort;
-        self.cached_group_by = self.group_by;
-        self.cached_collapsed = self.collapsed_groups.clone();
+    /// Whether the entries on show were built for the current filter, sort and grouping.
+    pub(crate) fn projection_is_current(&self) -> bool {
+        self.projected.filter == self.filter
+            && self.projected.sort == self.sort
+            && self.projected.group_by == self.group_by
+            && self.projected.collapsed_groups == self.collapsed_groups
+    }
+
+    /// Show `projection`, which must be of the model passed to the next [`ItemTable::show`].
+    pub(crate) fn install_projection(&mut self, projection: Projection) {
+        self.cached_version = Some(projection.version);
+        self.cached_row_count = projection.row_count;
+        self.projected = projection.spec;
+        self.entries = projection.entries;
 
         if let Some(idx) = self.focused_row {
             if self.entries.is_empty() {
@@ -353,6 +403,22 @@ impl ItemTableState {
                 self.focused_row = Some(self.entries.len() - 1);
             }
         }
+    }
+
+    fn ensure_projected(&mut self, model: &TableModel) {
+        let same_model = self.cached_version == Some(model.version)
+            && self.cached_row_count == model.rows.len();
+        if self.off_thread_projection {
+            // Entries of another model would index the wrong rows.
+            if !same_model {
+                self.entries.clear();
+            }
+            return;
+        }
+        if same_model && self.projection_is_current() {
+            return;
+        }
+        self.install_projection(Projection::build(model, self.projection_spec()));
     }
 }
 
@@ -1409,7 +1475,7 @@ fn draw_empty_state(
         tr!(
             "table-filter-empty",
             context: "Empty table message when filter matches nothing",
-            query = state.filter.as_str()
+            query = state.projected.filter.as_str()
         )
     };
 
@@ -1556,6 +1622,63 @@ mod tests {
         // Left from col 1 does not land on hidden col 0.
         press(Key::ArrowLeft, &mut state);
         assert_eq!(state.focused_col, 1);
+    }
+
+    #[test]
+    fn off_thread_projection_keeps_previous_rows_until_installed() {
+        let row = |id: RowId, text: &str| TableRow {
+            id,
+            cells: vec![CellValue::Text(text.to_owned())],
+            editable_cells: None,
+        };
+        let mut model = TableModel {
+            version: 1,
+            columns: vec![TableColumn {
+                id: "c".to_owned(),
+                title: "c".to_owned(),
+                unit: None,
+                kind: ColumnKind::Text,
+                editable: false,
+                default_width: 80.0,
+            }],
+            rows: vec![row(1, "b"), row(2, "a"), row(3, "ab")],
+            ..Default::default()
+        };
+        let mut state = ItemTableState::new(Id::unique("item_table_off_thread_test"));
+        state.off_thread_projection = true;
+        state.install_projection(Projection::build(&model, state.projection_spec()));
+        let order = |state: &ItemTableState| -> Vec<usize> {
+            state
+                .entries()
+                .iter()
+                .filter_map(|e| match e {
+                    DisplayEntry::Row { row_idx } => Some(*row_idx),
+                    DisplayEntry::Group { .. } => None,
+                })
+                .collect()
+        };
+
+        // A filter and a sort change nothing until their projection is installed.
+        state.filter = "a".to_owned();
+        state.sort = Some(SortSpec {
+            col: 0,
+            dir: SortDirection::Ascending,
+        });
+        state.focused_row = Some(2);
+        state.ensure_projected(&model);
+        assert!(!state.projection_is_current());
+        assert_eq!(order(&state), [0, 1, 2]);
+
+        state.install_projection(Projection::build(&model, state.projection_spec()));
+        assert!(state.projection_is_current());
+        assert_eq!(order(&state), [1, 2]);
+        assert_eq!(state.focused_row, Some(1), "focus stays inside the rows");
+
+        // Entries never outlive the model they index.
+        model.version = 2;
+        model.rows.truncate(1);
+        state.ensure_projected(&model);
+        assert!(state.entries().is_empty());
     }
 
     #[test]

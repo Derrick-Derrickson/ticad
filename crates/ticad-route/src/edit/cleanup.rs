@@ -1,5 +1,6 @@
 //! Track and via cleanup operations with preview list (REQ_RTE_095, REQ_RTE_096, ARCH_ROUTE_006).
 
+use crate::locked::{is_protected, protection, Protection};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -108,15 +109,18 @@ pub struct CleanupItem {
     pub summary: String,
 }
 
-/// Result of [`cleanup_with_report`]: preview items, operations to apply, and skipped locked UUIDs.
+/// Result of [`cleanup_with_report`]: preview items, operations to apply, and the skipped locked
+/// and mechanically owned UUIDs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CleanupReport {
     pub items: Vec<CleanupItem>,
     pub ops: Vec<Op>,
     pub skipped_locked: Vec<String>,
+    pub skipped_owned: Vec<String>,
 }
 
-/// Compute the cleanup operations for `scope` on `snapshot`, skipping locked items.
+/// Compute the cleanup operations for `scope` on `snapshot`, skipping locked and mechanically
+/// owned items.
 pub fn cleanup(snapshot: &Snapshot, scope: &CleanupScope, opts: &CleanupOptions) -> Vec<Op> {
     cleanup_with_report(snapshot, scope, opts).ops
 }
@@ -169,7 +173,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if is_zero_length(t) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -184,15 +188,15 @@ pub fn cleanup_with_report(
                 if let Some(&prev_idx) = seen.get(&key) {
                     let prev = &board.tracks[prev_idx];
                     // Prefer keeping the locked or wider track.
-                    let drop_curr = if prev.locked && !t.locked {
+                    let drop_curr = if is_protected(&board, prev) && !is_protected(&board, t) {
                         true
-                    } else if t.locked && !prev.locked {
+                    } else if is_protected(&board, t) && !is_protected(&board, prev) {
                         false
                     } else {
                         prev.width >= t.width
                     };
                     if drop_curr {
-                        if t.locked {
+                        if is_protected(&board, t) {
                             record_locked(&t.uuid);
                         } else {
                             rm_tracks[ti] = true;
@@ -205,7 +209,7 @@ pub fn cleanup_with_report(
                                 ));
                             }
                         }
-                    } else if !prev.locked && track_in_scope(&board, prev, &scope_filter) {
+                    } else if !is_protected(&board, prev) && track_in_scope(&board, prev, &scope_filter) {
                         rm_tracks[prev_idx] = true;
                         seen.insert(key, ti);
                         changed = true;
@@ -230,7 +234,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if track_shorts_nets(&board, &idx, ti, t, &rm_tracks, &rm_vias) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -250,7 +254,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if track_inside_any_pad(&board, t) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -270,7 +274,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if via_is_redundant(&board, &stack, &idx, vi, v, &rm_tracks, &rm_vias) {
-                    if v.locked {
+                    if is_protected(&board, v) {
                         record_locked(&v.uuid);
                         continue;
                     }
@@ -290,7 +294,7 @@ pub fn cleanup_with_report(
                     continue;
                 }
                 if track_is_dangling(&board, &stack, &idx, ti, t, &rm_tracks, &rm_vias) {
-                    if t.locked {
+                    if is_protected(&board, t) {
                         record_locked(&t.uuid);
                         continue;
                     }
@@ -358,10 +362,16 @@ pub fn cleanup_with_report(
         }
     }
 
+    // An item that is locked itself is reported as locked.
+    let (skipped_owned, skipped_locked) = skipped_locked
+        .into_iter()
+        .partition(|u| protection(orig, u) == Some(Protection::Owned));
+
     CleanupReport {
         items,
         ops,
         skipped_locked,
+        skipped_owned,
     }
 }
 
@@ -894,7 +904,7 @@ fn merge_collinear_chains(
         let TrackGeom::Segment { a, b } = t0.geom else {
             continue;
         };
-        if a == b || t0.locked || !track_in_scope(board, t0, scope) {
+        if a == b || is_protected(board, t0) || !track_in_scope(board, t0, scope) {
             continue;
         }
 
@@ -917,7 +927,7 @@ fn merge_collinear_chains(
                     }
                     let tc = &board.tracks[ci];
                     if let TrackGeom::Segment { a: ca, b: cb } = tc.geom
-                        && !tc.locked
+                        && !is_protected(board, tc)
                         && tc.layer == t0.layer
                         && tc.net == t0.net
                         && tc.width == t0.width
@@ -945,7 +955,7 @@ fn merge_collinear_chains(
                     }
                     let tc = &board.tracks[ci];
                     if let TrackGeom::Segment { a: ca, b: cb } = tc.geom
-                        && !tc.locked
+                        && !is_protected(board, tc)
                         && tc.layer == t0.layer
                         && tc.net == t0.net
                         && tc.width == t0.width

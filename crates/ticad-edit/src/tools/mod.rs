@@ -5,6 +5,7 @@ pub mod draw;
 pub mod measure;
 pub mod move_collision;
 pub mod move_tool;
+pub mod pair_readout;
 pub mod place;
 pub mod place_mode;
 pub mod route;

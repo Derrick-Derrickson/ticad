@@ -9,7 +9,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-pub const BOARD_PROPS: [&str; 11] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass"];
+pub const BOARD_PROPS: [&str; 12] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass", "Mechanical_Owner"];
 
 /// Is `name` a property a condition may read (board-aware, derived, or in some item's `Reflect` table)?
 pub fn is_property(name: &str) -> bool {
@@ -686,6 +686,20 @@ impl Ctx<'_> {
                 },
                 _ => Val::Null,
             },
+            // Held by the board, by UUID; a pad has no flag of its own.
+            "Mechanical_Owner" => {
+                let uuid = match s.item {
+                    ItemRef::Track(i) => b.tracks.nth(i as usize).map(|t| &t.uuid),
+                    ItemRef::Via(i) => b.vias.nth(i as usize).map(|v| &v.uuid),
+                    ItemRef::Footprint(fp) => b.footprints.nth(fp as usize).map(|f| &f.uuid),
+                    ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map(|z| &z.uuid),
+                    ItemRef::Graphic(i) => b.graphics.nth(i as usize).map(|g| &g.uuid),
+                    ItemRef::Text(i) => b.texts.nth(i as usize).map(|t| &t.uuid),
+                    ItemRef::Barcode(i) => b.barcodes.nth(i as usize).map(|c| &c.uuid),
+                    ItemRef::Pad { .. } | ItemRef::FpGraphic { .. } | ItemRef::FpBarcode { .. } => None,
+                };
+                uuid.map_or(Val::Null, |u| Val::B(b.mechanical_owner.contains(u)))
+            }
             "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),
             // The differential pair of the net (its name, the positive net's name when inferred)
             // and the pair class (the net class of the pair's nets); null when the net is in no pair.

@@ -938,6 +938,10 @@ nets-col-vias = [Vīåş ·]
 nets-col-routed-length = [Řøŭŧēđ Ŀēñğŧħ ····]
 nets-col-unrouted = [Ŭñřøŭŧēđ ···]
 nets-col-user-group = [Ŭşēř Ğřøŭp ···]
+nets-col-layer-length = [{$layer} Ŀēñğŧħ ··]
+nets-col-delay = [Şīğñåŀ Ďēŀåŷ ····]
+nets-col-die-length = [Ďīē Ŀēñğŧħ ···]
+nets-layer-columns = [Ŀåŷēř Čøŀŭmñş ····]
 nets-group-none = [Ñøñē ·]
 nets-group-constraint = [Čøñşŧřåīñŧ ···]
 nets-group-user = [Ŭşēř Ğřøŭpş ····]
@@ -1138,6 +1142,7 @@ drc-check-text-on-edge-cuts = [Ŧēxŧ øñ Ēđğē.Čŭŧş ·····]
 drc-check-unresolved-variable = [Ŭñřēşøŀvēđ Våřīåþŀē ·····]
 drc-check-footprint-net = [Føøŧpřīñŧ Ñēŧ ····]
 drc-check-footprint-type-mismatch = [Føøŧpřīñŧ Ŧŷpē Mīşmåŧčħ ·······]
+drc-check-footprint-definition = [Føøŧpřīñŧ Đēƒīñīŧīøñ ········]
 drc-check-lib-footprint-issues = [Ŀīþřåřŷ Føøŧpřīñŧ Īşşŭēş ·······]
 drc-check-lib-footprint-mismatch = [Ŀīþřåřŷ Føøŧpřīñŧ Mīşmåŧčħ ·······]
 drc-check-item-on-disabled-layer = [Īŧēm øñ Ďīşåþŀēđ Ŀåŷēř ·······]
@@ -1172,6 +1177,7 @@ design-status-refill-zones = [Řēfīŀŀ Øŭŧ-øf-Đåŧē Žøñēş ···�
 ## Tool options bar labels and choices (UIG-012, UIG-118, UIG-127)
 tool-opt-route-width = [Ŧřåčķ Ŵīđŧħ ···]
 tool-opt-route-pair = [Đīƒƒēřēñŧīåŀ Påīř ········]
+tool-opt-route-single-leg = [Şīñğŀē Ŀēğ ····]
 tool-opt-via-size = [Vīå Şīžē ···]
 tool-opt-layer-pair = [Ŀåŷēř Påīř ···]
 tool-opt-mode = [Møđē ·]
@@ -1180,6 +1186,7 @@ tool-opt-posture = [Pøşŧŭřē ···]
 tool-opt-shove-vias = [Şħøvē Vīåş ···]
 tool-opt-free-angle-modifier = [Fřēē-Åñğŀē Møđīfīēř ·······]
 tool-opt-free-angle = [Fřēē Åñğŀē ···]
+tool-opt-drag-coupled = [Ķēēp Påīř Čøŭpŀēđ ········]
 tool-opt-arc = [Åřč ·]
 tool-opt-pick-radius = [Pīčķ Řåđīŭş ····]
 tool-opt-pick-anchor = [Pīčķ Åñčħøř ····]
@@ -1191,6 +1198,15 @@ tool-opt-width = [Ŵīđŧħ ··]
 tool-opt-net = [Ñēŧ ·]
 tool-opt-layers = [Ŀåŷēřş ··]
 tool-opt-settings = [Şēŧŧīñğş ···]
+tool-opt-pair-width = [Påīř Ŵīđŧħ ····]
+tool-opt-pair-gap = [Påīř Ğåþ ···]
+tool-opt-pair-via-gap = [Påīř Vīå Ğåþ ·····]
+overlay-uncoupled-max = [Ŭñčøŭþŀēđ { $lengths } · måx { $max } ·······]
+overlay-uncoupled = [Ŭñčøŭþŀēđ { $lengths } · ñø måxīmŭm ·······]
+tool-opt-with-range = [{ $label } ({ $range }) ··]
+tool-opt-range = [{ $min } ŧø { $max } ··]
+tool-opt-range-min = [åŧ ŀēåşŧ { $min } ····]
+tool-opt-out-of-range = [Øŭŧşīđē ŧħē řŭŀē řåñğē: { $range } ··········]
 tool-options-more = [Møřē ··]
 tool-choice-reject = [Řēĵēčŧ ··]
 tool-choice-stop = [Şŧøp ·]
@@ -1263,9 +1279,11 @@ tool-hint-tolerance-must-be-positive = [Ŧøŀēřåŋčē mŭşŧ þē þøşī
 tool-opt-sketch-tolerance = [Ŧøŀēřåŋčē ····]
 tool-opt-sketch-connections = [Čøŋŋēčŧīøŋş ····]
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = [Čŀīčķ å påđ, vīå, ŧřåčķ ēñđ, øř řåŧşñēşŧ ŀīñē ŧø şŧåřŧ řøŭŧīñğ ································]
+tool-hint-click-a-pad-of-a-pair-to-route-one-leg = [Čŀīčķ å påđ øƒ å påīř ŧø řøŭŧē øñē ŀēğ ··············]
 tool-hint-drag-to-position = [Đřåğ ŧø pøşīŧīøñ ········]
 tool-hint-ctrl-free-angle = [čŧřŀ fřēē-åñğŀē ········]
 tool-hint-shift-free-angle = [şħīfŧ fřēē-åñğŀē ········]
+tool-hint-shift-one-leg = [şħīfŧ øñē ŀēğ ······]
 tool-hint-alt-free-angle = [åŀŧ fřēē-åñğŀē ·······]
 tool-hint-ctrl-shift-free-angle = [čŧřŀ+şħīfŧ fřēē-åñğŀē ···········]
 tool-hint-click-and-drag-a-track-segment-corner-or-via = [Čŀīčķ åñđ đřåğ å ŧřåčķ şēğmēñŧ, čøřñēř, øř vīå ··························]
@@ -1473,6 +1491,17 @@ object-list-item-label = [{ $kind } { $id }]
 # Built-in DRC rule display titles (T2.603)
 drc-rule-via-dangling = [vīå īş ñøŧ čøññēčŧēđ øř čøññēčŧēđ øñ øñŀŷ øñē ŀåŷēř ·························]
 drc-rule-track-dangling = [ŧřåčķ ħåş ŭñčøññēčŧēđ ēñđ ·············]
+drc-rule-footprint-missing-courtyard = [ƒøøŧpřīñŧ ħåş ñø čøŭřŧŷåřđ ··········]
+drc-rule-footprint-malformed-courtyard = [ƒøøŧpřīñŧ čøŭřŧŷåřđ īş ñøŧ å şīmpŀē čŀøşēđ øŭŧŀīñē ····················]
+drc-rule-footprint-shorting-pads = [ƒøøŧpřīñŧ şħøřŧş påđş wīŧħ đīƒƒēřēñŧ ñŭmþēřş ··················]
+drc-rule-footprint-drill-larger-than-pad = [đřīŀŀ īş ŀåřğēř ŧħåñ īŧş påđ ···········]
+drc-rule-footprint-pad-without-hole = [ŧħřøŭğħ-ħøŀē påđ ħåş ñø ħøŀē ···········]
+drc-rule-footprint-missing-mask = [ƒøøŧpřīñŧ ŞMĐ påđ ħåş ñø måşķ øpēñīñğ ···············]
+drc-rule-footprint-missing-paste = [ƒøøŧpřīñŧ ŞMĐ påđ ħåş ñø påşŧē ············]
+drc-rule-footprint-smd-on-inner-layer = [ŞMĐ påđ øñ åñ īññēř ŀåŷēř ··········]
+drc-rule-footprint-silk-over-pad = [şīŀķşčřēēñ øvēř å påđ øř måşķ øpēñīñğ ···············]
+drc-rule-footprint-invalid-net-tie = [īñvåŀīđ ñēŧ-ŧīē påđ ğřøŭp ··········]
+drc-rule-footprint-attribute-mismatch = [ƒøøŧpřīñŧ åŧŧřīþŭŧē đøēş ñøŧ måŧčħ īŧş påđş ·················]
 
 # Constraints panel (T3.038)
 panel-constraints-title = [Čøñşŧřåīñŧş ··]
@@ -1503,6 +1532,12 @@ constraints-empty-groups = [Ñø ñēŧ ğřøŭpş đēfīñēđ. ······�
 constraints-commit-set = [Şēŧ čøñşŧřåīñŧ ··]
 constraints-commit-clear = [Čŀēåř čøñşŧřåīñŧ ···]
 constraints-batch-disconnected = [Fåīŀēđ ŧø åppŀŷ čøñşŧřåīñŧ ŭpđåŧē. ·······]
+# Placement density and congestion overlay (T3.025)
+density-legend-placement = [Pŀåčēmēñŧ đēñşīŧŷ ···]
+density-legend-congestion = [Čøññēčŧīøñ čøñğēşŧīøñ ····]
+density-legend-low = [Łøŵ (đøŧŧēđ) ··]
+density-legend-medium = [Mēđīŭm (đåşħēđ) ···]
+density-legend-high = [Ħīğħ (şøŀīđ) ··]
 
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = [Ŭñpŀåčēđ Čømpøñēñŧş ···]
@@ -1513,6 +1548,74 @@ unplaced-col-reference = [Řēfēřēñčē ·]
 unplaced-col-value = [Våŀŭē ·]
 unplaced-col-footprint = [Føøŧpřīñŧ ·]
 unplaced-col-sheet = [Şħēēŧ ·]
+
+## Library browser (T4.033)
+panel-library-browser-title = [Ŀīþřåřŷ Ɓřøŵşēř ······]
+library-col-part = [Þåřŧ ··]
+library-col-value = [Våŀŭē ··]
+library-loading = [Ŀøåđīñğ ŀīþřåřīēş… ········]
+library-empty-no-libraries = [Ñø føøŧpřīñŧ ŀīþřåřīēş. Řŭñ lib.table_add, ŧħēñ Řēŀøåđ Ŀīþřåřīēş. ··························]
+library-empty-no-parts = [Ŧħē ŀīþřåřīēş ħøŀđ ñø føøŧpřīñŧş. ··············]
+library-empty-no-match = [Ñø påřŧş måŧčħ. Čħåñğē øř řēmøvē å fīŀŧēř. ·················]
+library-filter-parameter = [Fīŀŧēř påřåmēŧēř ·······]
+library-filter-parameter-none = [Þåřåmēŧēř ····]
+library-filter-operator = [Fīŀŧēř øpēřåŧøř ······]
+library-filter-value = [Fīŀŧēř våŀŭē ·····]
+library-filter-value-hint = [100 ñF ···]
+library-filter-not-number = [Ēñŧēř å ñŭmþēř ŵīŧħ åñ øpŧīøñåŀ ŭñīŧ, şŭčħ åş 100 ñF. ······················]
+library-filter-remove = [Řēmøvē ···]
+library-filter-add = [Åđđ Fīŀŧēř ····]
+library-reload = [Řēŀøåđ Ŀīþřåřīēş ·······]
+library-problems = [Ŀīþřåřŷ īŧēmş ñøŧ řēåđ: { $count } ··············]
+
+# Libraries panel (T3.139)
+panel-libraries-title = [Ŀīþřåřīēş ····]
+libraries-search = [Şēåřčħ føøŧpřīñŧş ········]
+libraries-regex = [Řēğŭŀåř ēxpřēşşīøñ ·········]
+libraries-regex-invalid = [Ñøŧ å våŀīđ řēğŭŀåř ēxpřēşşīøñ. ···············]
+libraries-library-label = [Ŀīþřåřŷ: ····]
+libraries-library-filter = [Ŀīþřåřŷ fīŀŧēř ·······]
+libraries-all = [Åŀŀ ŀīþřåřīēş ······]
+libraries-pads-label = [Påđş: ···]
+libraries-pads = [Påđ čøŭñŧ ····]
+libraries-pads-hint = [8 øř 4-8 ····]
+libraries-pads-invalid = [Ēñŧēř å påđ čøŭñŧ şŭčħ åş 8 øř 4-8. ·················]
+libraries-filters-label = [Fīŀŧēřş: ····]
+libraries-filters = [Føøŧpřīñŧ fīŀŧēřş ········]
+libraries-filters-hint = [Ř_* Č_* ···]
+libraries-from-selection = [Fřøm Şēŀēčŧīøñ ·······]
+libraries-no-filters = [Şēŀēčŧ å čømpøñēñŧ ŵīŧħ føøŧpřīñŧ fīŀŧēřş. ·····················]
+libraries-tree = [Føøŧpřīñŧ ŀīþřåřīēş ·········]
+libraries-favourites = [Fåvøŭřīŧēş ·····]
+libraries-recent = [Řēčēñŧ ···]
+libraries-row-library = [Ŀīþřåřŷ { $name } ········]
+libraries-row-favourite = [Fåvøŭřīŧē ŀīþřåřŷ { $name } ·············]
+libraries-row-recent = [Řēčēñŧ føøŧpřīñŧ { $id } ············]
+libraries-unavailable = [{ $name } (ñøŧ åvåīŀåþŀē) ············]
+libraries-no-favourites = [Ñø fåvøŭřīŧēş. Řŭñ lib.pin. ·············]
+libraries-no-recent = [Føøŧpřīñŧş ŷøŭ pŀåčē åppēåř ħēřē. ················]
+libraries-pin = [Pīñ ŧø Fåvøŭřīŧēş ········]
+libraries-unpin = [Ŭñpīñ fřøm Fåvøŭřīŧēş ··········]
+libraries-loading = [Ŀøåđīñğ ŀīþřåřīēş… ·········]
+libraries-indexing = [Īñđēxīñğ ŀīþřåřīēş ·········]
+libraries-empty = [Ñø føøŧpřīñŧ ŀīþřåřīēş. Řŭñ lib.table_add ŧø åđđ øñē. ··························]
+libraries-no-match = [Ñø føøŧpřīñŧş måŧčħ ŧħē şēåřčħ åñđ fīŀŧēřş. ·····················]
+libraries-found = [Føøŧpřīñŧş føŭñđ: { $count } ··············]
+libraries-problems = [Ŀīþřåřŷ īŧēmş ñøŧ řēåđ: { $count } ·················]
+libraries-select = [Şēŀēčŧ å føøŧpřīñŧ ŧø přēvīēŵ īŧ. ················]
+libraries-tab-2d = [2Đ ···]
+libraries-tab-3d = [3Đ ···]
+libraries-no-3d = [Ŧħē 3Đ přēvīēŵ īş ñøŧ åvåīŀåþŀē ŷēŧ. ··················]
+libraries-preview = [Føøŧpřīñŧ přēvīēŵ øf { $id } ··············]
+libraries-preview-drawing = [Đřåŵīñğ ŧħē přēvīēŵ… ··········]
+libraries-preview-no-gpu = [Ñø přēvīēŵ: ŧħēřē īş ñø ğřåƥħīƈş đēvīƈē ŧø đřåŵ īŧ. ··················]
+libraries-preview-failed = [Ñø přēvīēŵ: { $reason } ···········]
+libraries-meta-description = [Đēşčřīpŧīøñ: { $value } ···········]
+libraries-meta-keywords = [Ķēŷŵøřđş: { $value } ··········]
+libraries-meta-pads = [Påđş: { $count } ········]
+libraries-meta-attributes = [Åŧŧřīþŭŧēş: { $value } ···········]
+libraries-meta-library = [Ŀīþřåřŷ: { $value } ·········]
+libraries-meta-path = [Påŧħ: { $value } ········]
 
 # Clean Up Tracks and Vias dialog (T3.015)
 dialog-cleanup-title = [Čŀēåñ Ŭp Řøŭŧīñğ ····]
@@ -1607,3 +1710,75 @@ reuse-mapping-refused-split = [Ñēŧ { $net } ŵøŭŀđ þē şpŀīŧ øvēř
 reuse-mapping-refused-merged = [Ñēŧş { $nets } ŵøŭŀđ þē mēřğēđ īñŧø { $net }. ······················]
 reuse-mapping-incomplete = [Čħøøşē å ŧåřğēŧ føř ēvēřŷ čømpøñēñŧ. ··················]
 reuse-mapping-cancel = [Čåñčēŀ ···]
+
+## First-run tour (T5.008)
+
+# Title of a first-run tour step
+tour-pan-title = [Påñ ŧħē Bøåřđ ······]
+# Text of the first-run tour step "Pan the Board"
+tour-pan-text = [Đřåğ ŵīŧħ ŧħē mīđđŀē møŭşē þŭŧŧøñ ŧø møvē åřøŭñđ ŧħē þøåřđ. Ŧħē åřřøŵ ķēŷş påñ ŧøø. ·········································]
+
+# Title of a first-run tour step
+tour-zoom-title = [Žøøm ŧħē Bøåřđ ·······]
+# Text of the first-run tour step "Zoom the Board"
+tour-zoom-text = [Ŧŭřñ ŧħē møŭşē ŵħēēŀ ŧø žøøm åþøŭŧ ŧħē pøīñŧēř. Žøøm ŧø Fīŧ Bøåřđ şħøŵş ŧħē ŵħøŀē þøåřđ åğåīñ. ···············································]
+
+# Title of a first-run tour step
+tour-palette-title = [Čømmåñđ Påŀēŧŧē ·······]
+# Text of the first-run tour step "Command Palette"
+tour-palette-text = [Přēşş Čŧřŀ+Şħīfŧ+P ŧø şēåřčħ ēvēřŷ čømmåñđ þŷ ñåmē. Čħøøşē å řēşŭŀŧ ŧø řŭñ īŧ. ·······································]
+
+# Title of a first-run tour step
+tour-properties-title = [Přøpēřŧīēş ·····]
+# Text of the first-run tour step "Properties"
+tour-properties-text = [Ŧħīş påñēŀ şħøŵş ŧħē přøpēřŧīēş øf ŧħē şēŀēčŧīøñ. Ŵīŧħ ñøŧħīñğ şēŀēčŧēđ, īŧ şħøŵş ŧħē þøåřđ. ··············································]
+
+# Title of a first-run tour step
+tour-layers-title = [Ŀåŷēřş ···]
+# Text of the first-run tour step "Layers"
+tour-layers-text = [Čħøøşē ŧħē åčŧīvē ŀåŷēř ħēřē. Ŷøŭ čåñ åŀşø şħøŵ, ħīđē åñđ čøŀøŭř ēåčħ ŀåŷēř. ······································]
+
+# Title of a first-run tour step
+tour-objects-title = [Øþĵēčŧ Ŀīşŧ ·····]
+# Text of the first-run tour step "Object List"
+tour-objects-text = [Ŧħīş ŧåþŀē ŀīşŧş ŧħē şēŀēčŧēđ øř fīŀŧēřēđ øþĵēčŧş. Ŷøŭ čåñ čħåñğē måñŷ øf īŧş våŀŭēş ħēřē. ·············································]
+
+# Title of a first-run tour step
+tour-nets-title = [Ñēŧş ···]
+# Text of the first-run tour step "Nets"
+tour-nets-text = [Ŧħīş ŧåþŀē ŀīşŧş ŧħē ñēŧş øf ŧħē þøåřđ. Ŭşē īŧ ŧø fīñđ å ñēŧ åñđ şēē īŧş ŀēñğŧħ. ········································]
+
+# Title of a first-run tour step
+tour-select-filter-title = [Şēŀēčŧīøñ Fīŀŧēř ········]
+# Text of the first-run tour step "Selection Filter"
+tour-select-filter-text = [Čħøøşē ŵħīčħ ŧŷpēş øf øþĵēčŧ å čŀīčķ čåñ şēŀēčŧ. Čŀēåř å ŧŷpē ŧø ŀēåvē ŧħøşē øþĵēčŧş åŀøñē. ·············································]
+
+# Title of a first-run tour step
+tour-console-title = [Čøñşøŀē ···]
+# Text of the first-run tour step "Console"
+tour-console-text = [Ēvēřŷ čømmåñđ ŷøŭ řŭñ īş şħøŵñ ħēřē åş ŧŀ ŧēxŧ. Čømmåñđ øŭŧpŭŧ åñđ mēşşåğēş åppēåř ħēřē ŧøø. ··············································]
+
+# Title of a first-run tour step
+tour-violations-title = [Vīøŀåŧīøñş ·····]
+# Text of the first-run tour step "Violations"
+tour-violations-text = [ĐŘČ řēşŭŀŧş åřē ŀīşŧēđ ħēřē þŷ řŭŀē. Čħøøşē å vīøŀåŧīøñ ŧø şēē īŧ øñ ŧħē þøåřđ. ·······································]
+
+# Title of a first-run tour step
+tour-history-title = [Ħīşŧøřŷ ···]
+# Text of the first-run tour step "History"
+tour-history-text = [Ŧħīş påñēŀ ŀīşŧş ŷøŭř čħåñğēş ŧø ŧħē þøåřđ. Ğø þåčķ ŧø åñŷ øf ŧħēm fřøm ŧħē ŀīşŧ. ········································]
+
+panel-analysis-title = [Åñåłŷşīş ···]
+analysis-choose = [Åñåłŷşīş ···]
+analysis-run = [Řŭñ ··]
+analysis-show-overlay = [Şħøŵ Øvēřłåŷ ·····]
+analysis-cancel = [Ćåñcēł ··]
+analysis-param-label = [{ $name } ({ $unit }) ··]
+analysis-param-spaces = [{ $name } mŭşŧ ñøŧ cøñŧåīñ şpåcēş. ··········]
+analysis-progress = [Řŭññīñğ åñåłŷşīş ······]
+analysis-stale = [Şŧåłē: ŧħē ƀøåřđ cħåñğēđ şīñcē ŧħīş řåñ. ················]
+analysis-none = [Ñø åñåłŷşēş åřē åvåīłåƀłē. ··········]
+analysis-empty-not-run = [Ñø řēşŭłŧş. Řŭñ ŧħē åñåłŷşīş ŧø fīłł ŧħīş ŧåƀłē. ···················]
+analysis-empty-found-none = [Ŧħē åñåłŷşīş føŭñđ ñøŧħīñğ ŧø řēpøřŧ. ···············]
+analysis-legend-stale = [Şŧåłē: ŧħē ƀøåřđ cħåñğēđ ··········]
+analysis-legend-truncated = [Şħøŵīñğ { $shown } øf { $total } īŧēmş ·······]

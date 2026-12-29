@@ -12,6 +12,7 @@
 //! from the pusher until it clears, taking the ends of its attached tracks with it; a moved via
 //! pushes whatever it then hits, like a moved line.
 
+use crate::locked::is_protected;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use ticad_core::{new_uuid, Op, Snapshot};
@@ -231,7 +232,11 @@ fn push_movers_inner(
                 .filter(|v| !v.items.iter().any(|i| matches!(i, ItemRef::ZoneFill { .. })))
                 .find(|v| v.item_uuids.iter().any(|u| movers.contains_key(u)))
             {
-                return Err(format!("push verification failed: {}", v.describe()));
+                let owned = work.footprints.iter().any(|f| {
+                    work.mechanical_owner.contains(&f.uuid) && f.pads.iter().any(|p| v.item_uuids.contains(&p.uuid))
+                });
+                let why = if owned { "blocked by a mechanically owned footprint: " } else { "" };
+                return Err(format!("{why}push verification failed: {}", v.describe()));
             }
             return Ok(Pushed { removed, added, nets, lines, removed_vias, added_vias });
         };
@@ -276,12 +281,19 @@ fn push_movers_inner(
             vias_moved += 1;
             continue;
         }
-        let ItemRef::Track(oi) = other else { return Err(format!("blocked by {}", ticad_drc::describe(&work, other))) };
+        let ItemRef::Track(oi) = other else {
+            let why = match other {
+                ItemRef::Pad { fp, .. } if work.mechanical_owner.contains(&work.footprints[fp as usize].uuid) => "mechanically owned ",
+                _ => "",
+            };
+            return Err(format!("blocked by {why}{}", ticad_drc::describe(&work, other)));
+        };
         let o = &work.tracks[oi as usize];
         // Fixed geometry (the route, locked tracks, the new segment) cannot move; a line that was
         // already pushed can be pushed again.
-        if fixed.contains(&o.uuid) || initial_movers.contains(&o.uuid) || o.locked {
-            let why = if o.locked { "locked " } else if initial_movers.contains(&o.uuid) { "the dragged copper itself: " } else { "the route's own " };
+        let owned = work.mechanical_owner.contains(&o.uuid);
+        if fixed.contains(&o.uuid) || initial_movers.contains(&o.uuid) || is_protected(&work, o) {
+            let why = if owned { "mechanically owned " } else if is_protected(&work, o) { "locked " } else if initial_movers.contains(&o.uuid) { "the dragged copper itself: " } else { "the route's own " };
             return Err(format!("blocked by {why}{}", ticad_drc::describe(&work, other)));
         }
         if lines + vias_moved >= max_lines {
@@ -370,8 +382,9 @@ struct State<'a> {
 /// dragging the ends of the tracks attached to it.
 fn push_via(work: &mut Board, vi: usize, pusher: &Track, d: f64, st: &mut State) -> Result<(), String> {
     let v = work.vias[vi].clone();
-    if st.fixed.contains(&v.uuid) || st.initial_movers.contains(&v.uuid) || v.locked {
-        let why = if v.locked { "locked " } else if st.initial_movers.contains(&v.uuid) { "the dragged via itself: " } else { "the route's own " };
+    let owned = work.mechanical_owner.contains(&v.uuid);
+    if st.fixed.contains(&v.uuid) || st.initial_movers.contains(&v.uuid) || is_protected(work, &v) {
+        let why = if owned { "mechanically owned " } else if is_protected(work, &v) { "locked " } else if st.initial_movers.contains(&v.uuid) { "the dragged via itself: " } else { "the route's own " };
         return Err(format!("blocked by {why}{}", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
     }
     let (pa, pb) = pusher.endpoints();
@@ -410,8 +423,9 @@ fn push_via_from_set(
     st: &mut State,
 ) -> Result<(), String> {
     let v = work.vias[vi].clone();
-    if st.fixed.contains(&v.uuid) || st.initial_movers.contains(&v.uuid) || v.locked {
-        let why = if v.locked { "locked " } else if st.initial_movers.contains(&v.uuid) { "the dragged via itself: " } else { "the route's own " };
+    let owned = work.mechanical_owner.contains(&v.uuid);
+    if st.fixed.contains(&v.uuid) || st.initial_movers.contains(&v.uuid) || is_protected(work, &v) {
+        let why = if owned { "mechanically owned " } else if is_protected(work, &v) { "locked " } else if st.initial_movers.contains(&v.uuid) { "the dragged via itself: " } else { "the route's own " };
         return Err(format!("blocked by {why}{}", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
     }
     let stack = work.copper_stack();
@@ -504,7 +518,7 @@ fn move_via_to(work: &mut Board, vi: usize, new_pos: Point, st: &mut State) -> R
         if !ma && !mb {
             continue;
         }
-        if st.fixed.contains(&t.uuid) || st.initial_movers.contains(&t.uuid) || t.locked {
+        if st.fixed.contains(&t.uuid) || st.initial_movers.contains(&t.uuid) || is_protected(work, t) {
             return Err(format!("blocked by {}: a fixed track ends on the via that would have to move", ticad_drc::describe(work, ItemRef::Via(vi as u32))));
         }
         let TrackGeom::Segment { .. } = t.geom else {

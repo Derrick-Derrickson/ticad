@@ -75,6 +75,49 @@ pub fn send_command_and_wait_rev(shell: &mut HeadlessShell, cmd: &str, params: P
     panic!("command {cmd:?} did not advance snapshot revision (rev={prev_rev:?})");
 }
 
+/// A chip resistor footprint for the Libraries screen.
+macro_rules! chip {
+    ($name:literal, $size:literal, $x:literal) => {
+        (
+            $name,
+            concat!(
+                "(footprint \"", $name, "\" (layer \"F.Cu\") (descr \"Chip resistor ", $size, "\")",
+                " (tags \"resistor chip\") (attr smd)",
+                " (fp_line (start -", $x, " -1) (end ", $x, " -1) (stroke (width 0.12) (type solid)) (layer \"F.SilkS\"))",
+                " (fp_line (start -", $x, " 1) (end ", $x, " 1) (stroke (width 0.12) (type solid)) (layer \"F.SilkS\"))",
+                " (pad \"1\" smd rect (at -", $x, " 0) (size 0.9 1.2) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\"))",
+                " (pad \"2\" smd rect (at ", $x, " 0) (size 0.9 1.2) (layers \"F.Cu\" \"F.Mask\" \"F.Paste\")))",
+            ),
+        )
+    };
+}
+
+/// Show the Libraries panel on fixed libraries: the machine's own differ from one reviewer to
+/// the next, and a CI runner has none.
+fn show_fixture_libraries(s: &mut HeadlessShell) {
+    use crate::panels::library::{FixtureLibrary, LibrariesPanel, PANEL_ID};
+    const LIBRARIES: [FixtureLibrary; 2] = [
+        FixtureLibrary {
+            nickname: "Connectors",
+            footprints: &[(
+                "Header_1x02",
+                "(footprint \"Header_1x02\" (layer \"F.Cu\") (descr \"Pin header\") (attr through_hole)\
+                 (pad \"1\" thru_hole rect (at 0 0) (size 1.7 1.7) (drill 1) (layers \"*.Cu\" \"*.Mask\"))\
+                 (pad \"2\" thru_hole circle (at 0 2.54) (size 1.7 1.7) (drill 1) (layers \"*.Cu\" \"*.Mask\")))",
+            )],
+        },
+        FixtureLibrary {
+            nickname: "Resistors",
+            footprints: &[chip!("R_0603", "0603", "0.8"), chip!("R_0805", "0805", "1")],
+        },
+    ];
+    s.shell.workspace.show_panel(PANEL_ID);
+    if let Some(panel) = s.shell.workspace.panel_mut::<LibrariesPanel>(PANEL_ID) {
+        let selected = ticad_lib::LibId::new("Resistors", "R_0603");
+        panel.show_fixture(&LIBRARIES, "Resistors", selected);
+    }
+}
+
 /// Extensible catalogue of all application screens checked by the conformance harness.
 pub struct ScreenCatalogue {
     entries: Vec<ScreenEntry>,
@@ -109,6 +152,8 @@ impl ScreenCatalogue {
             ("import_report", "Import Report"),
             ("versions", "Versions"),
             ("layers", "Layers"),
+            ("libraries", "Libraries"),
+            ("library_browser", "Library Browser"),
             ("nets", "Nets"),
             ("object_list", "Object List"),
             ("overview", "Overview"),
@@ -120,6 +165,8 @@ impl ScreenCatalogue {
             ("netlist_changes", "Netlist Changes"),
             ("unplaced", "Unplaced Components"),
             ("violations", "Violations"),
+            // Last: its taller bottom dock stays for the screens shown after it.
+            ("analysis", "Analysis"),
         ];
         for &(id, title) in panel_specs {
             entries.push(ScreenEntry {
@@ -127,6 +174,7 @@ impl ScreenCatalogue {
                 kind: ScreenKind::Panel,
                 title,
                 activate: match id {
+                    "analysis" => |s| { s.shell.workspace.show_panel("analysis"); },
                     "console" => |s| { s.shell.workspace.show_panel("console"); },
                     "constraints" => |s| { s.shell.workspace.show_panel("constraints"); },
                     "design_status" => |s| { s.shell.workspace.show_panel("design_status"); },
@@ -134,6 +182,8 @@ impl ScreenCatalogue {
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
+                    "libraries" => show_fixture_libraries,
+                    "library_browser" => |s| { s.shell.workspace.show_panel("library_browser"); },
                     "nets" => |s| { s.shell.workspace.show_panel("nets"); },
                     "object_list" => |s| { s.shell.workspace.show_panel("object_list"); },
                     "overview" => |s| {
@@ -989,10 +1039,13 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "recovery_bar" => ui!("recovery.rs", "T5.058"),
         "file_change_bar" => ui!("live.rs", "T5.058"),
         "message.info" | "message.warning" | "message.error" => ui!("status.rs", "T5.058"),
+        "analysis" => ui!("panels/analysis.rs", "T5.063"),
         "console" => ui!("panels/console.rs", "T5.059"),
         "palette" | "palette.search" => ui!("palette.rs", "T5.059"),
         "properties" => ui!("panels/properties.rs", "T5.060"),
         "layers" => ui!("panels/layers.rs", "T5.061"),
+        "libraries" => ui!("panels/library.rs", "T5.066"),
+        "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
         "nets" => ui!("panels/nets.rs", "T5.062"),
