@@ -277,6 +277,8 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
                 "lib.from_board" => Params::new().text("target", "Mine"),
                 "lib.generate" => Params::new().text("id", "stub").text("to", "Mine"),
+                // A named library: `all` would take in the user's global table.
+                "lib.upgrade" => lib,
                 other => panic!("no arguments for {other}"),
             }
         }

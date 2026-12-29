@@ -53,6 +53,7 @@ pub mod lib_ops;
 pub mod lib_recent;
 pub mod lib_search;
 pub mod lib_table;
+pub mod lib_upgrade;
 pub mod lock;
 mod mech;
 pub mod markers;
@@ -210,6 +211,7 @@ pub(crate) fn build_registry_with_macro(
     lib_update::register(&mut reg).expect("footprint update command");
     lib_search::register(&mut reg).expect("library search command family");
     lib_ops::register(&mut reg).expect("library editing command family");
+    lib_upgrade::register(&mut reg).expect("library upgrade command");
     lib_gen::register(&mut reg).expect("footprint generator command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
     padstack::register(&mut reg).expect("padstack library command family");
