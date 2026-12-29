@@ -77,6 +77,7 @@ pub mod duplicate;
 pub mod eco;
 pub mod explode;
 mod fab_refill;
+pub use fab_refill::refill_for_output;
 pub mod find_text;
 pub mod flip;
 pub mod free_via;
@@ -3374,6 +3375,17 @@ impl Engine {
             .collect())
     }
 
+    /// What outputs are generated from: a snapshot at the current revision, with zone staleness
+    /// published, and the base name of the output files. See [`refill_for_output`].
+    pub fn output_source(&self) -> R<(Arc<ticad_core::Snapshot>, String)> {
+        let s = self.s()?;
+        if let Some(pipe) = s.pipeline() {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
+        }
+        let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
+        Ok((s.snapshot(), name))
+    }
+
     /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
     /// published), the output definitions, the count of user-defined outputs, and the config file
     /// path it came from.
@@ -3383,12 +3395,8 @@ impl Engine {
         refill: bool,
         extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
     ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
+        let (core_snap, name) = self.output_source()?;
         let s = self.s()?;
-        if let Some(pipe) = s.pipeline() {
-            let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
-        }
-        let core_snap = s.snapshot();
-        let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let path = match &self.config_path {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
