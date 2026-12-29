@@ -15,7 +15,7 @@ use ticad_model::units::{Point, Rect};
 use ticad_render::overlay::{OverlayColor, OverlayList, OverlayPrimitive};
 use ticad_render::{TokenModel, ViewRequest};
 use ticad_signal::analysis::{
-    Analysis, AnalysisResult, Cell, Column, Overlay, Param, ParamValue, Params, Row, Schema,
+    Analyses, Analysis, AnalysisResult, Cell, Column, Overlay, Param, ParamValue, Params, Row, Schema,
 };
 use ticad_ui::overlays::analysis::{ramp_colour, AnalysisOverlayProvider};
 use ticad_ui::overlays::OverlayProvider;
@@ -147,12 +147,14 @@ fn start(analysis: Arc<dyn Analysis>) -> UiTestKit {
     // A scheduler of its own: a running analysis of another test would disable Run.
     let mut kit = UiTestKit::with_corpus_board_private_jobs(&common::corpus_board(BOARD), [1400, 900])
         .expect("headless UiTestKit opens a corpus board copy");
+    // The stub stands in place of the shipped analyses, so it is the one the panel offers.
+    let mut stubs = Analyses::default();
+    stubs.register(analysis).expect("register the stub");
     kit.shell_mut()
         .state
         .analysis()
         .expect("the shell has a registry")
-        .register(analysis)
-        .expect("register the stub");
+        .set_analyses(stubs);
     let workspace = &mut kit.shell_mut().workspace;
     assert!(workspace.show_panel(PANEL_ID), "the Analysis panel is registered");
     assert!(workspace.dock_panel(PANEL_ID, DockEdge::Trailing));

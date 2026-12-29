@@ -68,6 +68,11 @@ impl AnalysisHandle {
         self.state().analyses.register(analysis)
     }
 
+    /// Offer `analyses` in place of the current ones, so that stubs can stand for those shipped.
+    pub fn set_analyses(&self, analyses: Analyses) {
+        self.state().analyses = analyses;
+    }
+
     /// The latest result of analysis `id`; its `revision` says which board state it describes.
     pub fn result(&self, id: &str) -> Option<Arc<AnalysisResult>> {
         self.state().results.get(id).map(|s| s.result.clone())
