@@ -6,7 +6,7 @@ use ticad_engine::Engine;
 use ticad_geom::CopperIndex;
 use ticad_model::*;
 use ticad_route::auto::Corridor;
-use ticad_route::sketch::{route, SketchParams};
+use ticad_route::sketch::{connection_from, route, SketchParams};
 
 /// A temp dir holding one board, removed on drop.
 struct Scratch(PathBuf);
@@ -178,4 +178,26 @@ fn req_rte_031_infeasible_sketch_reports_where_it_failed() {
     assert!(reply.is_error, "{}", reply.text);
     assert!(reply.text.contains("A1.1 -> B1.1") && reply.text.contains(&at.to_string()), "{}", reply.text);
     assert_eq!(e.board().unwrap().tracks.len(), tracks, "nothing is committed");
+}
+
+#[test]
+fn a_sketch_from_a_pad_asks_for_the_one_connection_it_leads_to() {
+    // C1 is A1's nearest neighbour on the net; the sketch goes from A1 to B1.
+    let items = format!("{}{}", pair(1, 20.0), pad(1, "C1", 4.0, 8.0));
+    let (_scratch, mut e) = open("leads", &items);
+    let b = e.board().unwrap();
+    let end = Point::mm(30.0, 20.0);
+
+    // On the pad under its end, else (stopping short of one) on the nearest ratsnest line.
+    assert_eq!(connection_from(b, "pad-A1", end, Some("pad-B1")).as_deref(), Some("pad-A1-pad-B1"));
+    assert_eq!(connection_from(b, "pad-A1", Point::mm(27.0, 21.0), None).as_deref(), Some("pad-A1-pad-B1"));
+    assert_eq!(connection_from(b, "pad-A1", Point::mm(5.0, 9.0), None).as_deref(), Some("pad-A1-pad-C1"));
+    assert_eq!(connection_from(b, "pad-A1", end, Some("pad-A1")).as_deref(), Some("pad-A1-pad-B1"));
+
+    let done = route(b, &params(DETOUR, &["pad-A1-pad-B1"], 2.0)).unwrap();
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    assert_eq!(done.routed, ["N1 A1.1 -> B1.1"]);
+    e.apply(done.ops).unwrap();
+    let left = ticad_conn::ratsnest(e.board().unwrap());
+    assert_eq!(left.len(), 1, "only the sketched connection is routed: {left:?}");
 }

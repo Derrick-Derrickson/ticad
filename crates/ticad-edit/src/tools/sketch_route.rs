@@ -3,7 +3,7 @@
 //!
 //! The only command it issues is `route.sketch`, with the pointer trail simplified. The
 //! connections are the ones named in the tool options, else those of the selected pads and
-//! footprints, else those of the pad the sketch starts on.
+//! footprints, else the one connection from the pad the sketch starts on that the sketch leads to.
 
 use crate::appearance::AppearanceHandle;
 use crate::params::{ParamSpec, ParamType};
@@ -18,8 +18,7 @@ use ticad_core::Snapshot;
 use ticad_engine::command::{Params, Value};
 use ticad_model::item::ItemKind;
 use ticad_model::units::{fmt_mm, Nm, Point};
-use ticad_model::Board;
-use ticad_route::sketch::{simplify, DEFAULT_TOLERANCE};
+use ticad_route::sketch::{connection_from, simplify, DEFAULT_TOLERANCE};
 
 /// Stable tool identifier for the sketch routing tool.
 pub const SKETCH_ROUTE_TOOL_ID: &str = "sketch_route";
@@ -98,8 +97,9 @@ impl SketchRouteTool {
         })
     }
 
-    /// What to route: the option, else the selected pads and footprints, else the first pad.
-    fn chosen(&self, board: &Board) -> Option<String> {
+    /// What to route: the option, else the selected pads and footprints, else the connection from
+    /// the first pad that the path leads to.
+    fn chosen(&self, snapshot: &Snapshot) -> Option<String> {
         if !self.connections.is_empty() {
             return Some(self.connections.clone());
         }
@@ -107,7 +107,7 @@ impl SketchRouteTool {
         let selected: HashSet<String> = self.selection.items().into_iter().collect();
         let mut chosen: Vec<&str> = Vec::new();
         if !selected.is_empty() {
-            for f in board.footprints.iter() {
+            for f in snapshot.board.footprints.iter() {
                 if selected.contains(&f.uuid) {
                     chosen.push(&f.uuid);
                 } else {
@@ -115,11 +115,14 @@ impl SketchRouteTool {
                 }
             }
         }
-        if chosen.is_empty() {
-            self.start_pad.clone()
-        } else {
-            Some(chosen.join(","))
+        if !chosen.is_empty() {
+            return Some(chosen.join(","));
         }
+        let start = self.start_pad.as_deref()?;
+        let end = *self.path.last()?;
+        let under_end = self.pad_at(end, snapshot);
+        // A pad with no ratsnest line routes nothing, and the command says so.
+        Some(connection_from(&snapshot.board, start, end, under_end.as_deref()).unwrap_or_else(|| start.to_owned()))
     }
 
     fn press(&mut self, point: Point, snapshot: &Snapshot) {
@@ -169,7 +172,7 @@ impl SketchRouteTool {
             self.refusal = Some("Sketch at least two points");
             return ToolStep::cont();
         }
-        let Some(connections) = self.chosen(&snapshot.board) else {
+        let Some(connections) = self.chosen(snapshot) else {
             self.refusal = Some("Select pads or start on a pad");
             self.path.clear();
             return ToolStep::cont();
@@ -314,6 +317,7 @@ mod tests {
     use super::*;
     use crate::tool::{Modifiers, ToolOutcome};
     use std::sync::Arc;
+    use ticad_model::Board;
 
     fn snapshot() -> Snapshot {
         Snapshot::new(0, Arc::new(Board::default()))

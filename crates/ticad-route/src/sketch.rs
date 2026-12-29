@@ -230,6 +230,27 @@ fn items_of(b: &Board, connections: &[String]) -> Result<Vec<String>, String> {
     Ok(items)
 }
 
+/// The one connection a sketch from the pad `start` (a UUID) to `end` asks for, as an entry of
+/// [`SketchParams::connections`]: to `under_end`, the pad the sketch ends on, if that is another
+/// pad of the net; else along the ratsnest line of `start` whose other end is nearest `end`.
+/// None when there is no such line.
+pub fn connection_from(b: &Board, start: &str, end: Point, under_end: Option<&str>) -> Option<String> {
+    let (fp, pad) = scope::pad_by_uuid(b, start)?;
+    let net = b.footprints[fp].pads[pad].net;
+    if let Some(other) = under_end.filter(|&u| u != start)
+        && scope::pad_by_uuid(b, other).is_some_and(|(f, p)| b.footprints[f].pads[p].net == net)
+    {
+        return Some(format!("{start}-{other}"));
+    }
+    let ItemRef::Pad { fp, pad } = scope::far_pad(b, ItemRef::Pad { fp: fp as u32, pad: pad as u32 }, end)? else {
+        return None;
+    };
+    let f = &b.footprints[fp as usize];
+    let far = &f.pads[pad as usize];
+    let other = if far.uuid.is_empty() { format!("{}.{}", f.reference, far.number) } else { far.uuid.clone() };
+    Some(format!("{start}-{other}"))
+}
+
 /// Whether copper already joins the two ends of `e`.
 fn joined(b: &Board, idx: &CopperIndex, e: &RatsnestEdge) -> bool {
     let conn = ticad_conn::compute(b, idx);

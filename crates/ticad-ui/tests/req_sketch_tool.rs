@@ -8,7 +8,7 @@ use ticad_engine::command::Params;
 use ticad_model::units::Point;
 use ticad_ui::testkit::UiTestKit;
 
-/// Pads of GND at (10, 12) and (20, 12) mm.
+/// Pads of GND at (10, 12), (20, 12) and (7, 8) mm.
 const PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (general (thickness 1.6))
   (paper "A4")
@@ -22,6 +22,9 @@ const PCB: &str = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
   (footprint "Lib:P" (layer "F.Cu") (uuid "fp-b") (at 20 12)
     (property "Reference" "B1" (at 0 -2) (layer "F.SilkS"))
     (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "pad-b")))
+  (footprint "Lib:P" (layer "F.Cu") (uuid "fp-c") (at 7 8)
+    (property "Reference" "C1" (at 0 -2) (layer "F.SilkS"))
+    (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND") (uuid "pad-c")))
 )
 "#;
 
@@ -66,7 +69,7 @@ fn req_rte_031_user_sketches_a_route_on_the_canvas() {
     kit.settle();
     assert_eq!(kit.shell().state.editor.active_tool_id(), Some("sketch_route"));
 
-    // Drag from one pad to the other by way of (15, 18).
+    // Drag from A1 to B1 by way of (15, 18). C1, on the same net, is nearer to A1 than B1 is.
     let from = screen(&kit, 10.0, 12.0);
     kit.feed_event(egui::Event::PointerMoved(from));
     button(&mut kit, from, true);
@@ -89,7 +92,12 @@ fn req_rte_031_user_sketches_a_route_on_the_canvas() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let board = &kit.shell().state.snapshot.as_ref().unwrap().board;
-    assert!(ticad_conn::ratsnest(board).is_empty(), "the pads are not joined");
+    // Only the sketched connection is routed: C1 is still to do.
+    let left = ticad_conn::ratsnest(board);
+    let [line] = left.as_slice() else { panic!("one connection left, got {left:?}") };
+    assert!([line.a, line.b].contains(&Point::mm(7.0, 8.0)), "A1 and B1 are not joined: {line:?}");
+    let highest = board.tracks.iter().map(|t| t.endpoints().0.y.min(t.endpoints().1.y)).min().unwrap();
+    assert!(highest > 11_000_000, "copper went towards C1: {highest}");
     let lowest = board.tracks.iter().map(|t| t.endpoints().0.y.max(t.endpoints().1.y)).max().unwrap();
     assert!(lowest > 15_500_000, "the track did not follow the sketch: {lowest}");
 }
