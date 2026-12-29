@@ -132,12 +132,7 @@ impl Report {
     }
 
     pub fn csv(&self) -> String {
-        let mut out = String::new();
-        csv_row(&mut out, self.columns.iter().copied());
-        for r in &self.rows {
-            csv_row(&mut out, r.iter().map(String::as_str));
-        }
-        out
+        csv_table(&self.columns, &self.rows)
     }
 
     pub fn json(&self) -> String {
@@ -166,6 +161,16 @@ impl Report {
             .collect();
         t
     }
+}
+
+/// A table as CSV: a header line of `columns`, then a line for each row, cells quoted as needed.
+pub fn csv_table(columns: &[&str], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    csv_row(&mut out, columns.iter().copied());
+    for r in rows {
+        csv_row(&mut out, r.iter().map(String::as_str));
+    }
+    out
 }
 
 fn csv_row<'a>(out: &mut String, cells: impl Iterator<Item = &'a str>) {
