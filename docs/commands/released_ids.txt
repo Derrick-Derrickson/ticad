@@ -555,6 +555,8 @@ stack.impedance_list
 stack.impedance_solve
 help.report_bug
 help.version_info
+view.density_map
+place.density_map
 panel.add_instance
 panel.array
 panel.new
@@ -564,4 +566,7 @@ help.tour_skip
 # Stage 5 sample designs (T5.007).
 samples.list
 samples.open
+# Usage data (T5.011).
+usage.show
+usage.reset_id
 model.remap_paths

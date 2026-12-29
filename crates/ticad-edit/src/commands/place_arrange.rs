@@ -8,7 +8,7 @@ use ticad_engine::command::Value;
 use ticad_engine::place_auto::pack::{
     arrange_components, parse_arrange_group_by, ArrangeOptions, ArrangeTarget,
 };
-use ticad_engine::EngineError;
+use ticad_engine::{EngineError, Reply};
 use ticad_model::units::{Nm, Point, Rect};
 
 fn mm_to_nm(mm: f64) -> Nm {
@@ -111,5 +111,48 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
             reply(res)
         }),
     )?;
+
+    // place.density_map
+    let mut dm = CommandSpec::new("place.density_map", "Placement Density Map");
+    dm.description =
+        "Return the placement density or connection congestion grid as text for agents.".into();
+    dm.keywords = vec![
+        "density".into(),
+        "congestion".into(),
+        "heatmap".into(),
+        "place".into(),
+        "ratsnest".into(),
+    ];
+    dm.menu = Some("Place/Density Map".into());
+    dm.mcp_name = Some("place_density_map".into());
+    dm.example = Some("place.density_map mode=congestion".into());
+    dm.read_only = true;
+    dm.params = vec![
+        ParamSpec::optional("mode", ParamType::Text, Value::Text("placement".into()))
+            .doc("Map mode: 'placement' (default) or 'congestion'."),
+    ];
+    r.register(
+        dm,
+        Box::new(|e, p| {
+            use ticad_engine::place_auto::density::DensityMode;
+            let raw = p.str("mode").unwrap_or("placement");
+            let mode = match DensityMode::parse(raw) {
+                Some(DensityMode::Off) | None => {
+                    return Reply::error(format!(
+                        "place.density_map: mode must be 'placement' or 'congestion', got '{raw}'"
+                    ));
+                }
+                Some(m) => m,
+            };
+            match e.density_map() {
+                Ok(maps) => match maps.for_mode(mode) {
+                    Some(grid) => Reply::text(grid.format_text()),
+                    None => Reply::error("place.density_map: no grid for mode"),
+                },
+                Err(err) => Reply::error(format!("place.density_map: {err}")),
+            }
+        }),
+    )?;
+
     Ok(())
 }
