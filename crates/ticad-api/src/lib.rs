@@ -74,7 +74,7 @@
 //! ```
 //!
 //! # Selection
-//!//!
+//!
 //! `selection.get`, `selection.set`, `selection.add`, `selection.remove` and `selection.clear`
 //! read and change the selection of the served board, the one an editor of this session shows.
 //! `set`, `add` and `remove` take `items`: a list of UUIDs or footprint references. Every reply
@@ -106,6 +106,8 @@
 //!
 //! - A group belongs to its connection; a connection that closes with a group open aborts it.
 //!   Groups do not nest.
+//! - `commit.begin` holds up the user and other clients no longer than a commit does: the copy is
+//!   made on the connection's own thread.
 //! - The group works on a copy of the board made at `commit.begin`. Its own requests see its
 //!   changes; the user and other clients see them at `commit.end`, and can go on editing and
 //!   undoing meanwhile. Within the group, `edit.undo` reaches the group's changes only. An aborted
@@ -114,10 +116,17 @@
 //!   changed by someone else since `commit.begin`; so is a group that changed board settings or
 //!   net classes if the board has changed at all. It is refused, with the group kept open, while a
 //!   route is in progress in the group.
+//! - The group's changes land under the guards of an ordinary edit, those of object locks and of
+//!   mechanical ownership. A command that is allowed past one of them (a system command that
+//!   changes a locked object, an exchange with mechanical CAD that moves an owned one) succeeds
+//!   inside the group, but `commit.end` is then refused and the group discarded. Run such a
+//!   command outside a group.
 //! - A command that saves the board, opens or replaces a board, imports or applies a netlist, or
-//!   saves or restores a checkpoint is not available inside a group. Settings of the running editor that are not
-//!   part of the board, such as the route width, start as they are at `commit.begin` and what the
-//!   group sets ends with it.
+//!   saves or restores a checkpoint is not available inside a group. A macro or script that
+//!   replaces the group's board all the same (`file.revert`, `file.history_restore`) makes
+//!   `commit.end` refuse and discard the group.
+//! - Settings of the running editor that are not part of the board, such as the route width, start
+//!   as they are at `commit.begin`, and what the group sets ends with it.
 //!
 //! # Version
 //!

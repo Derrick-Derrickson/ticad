@@ -341,3 +341,24 @@ fn api_group_refuses_what_cannot_be_part_of_one() {
     assert_eq!(s.at("R1"), (12.0, 10.0));
     assert_eq!(s.history().len(), 1);
 }
+
+#[test]
+fn api_group_whose_board_a_macro_replaced_is_refused() {
+    let s = serve();
+    // A save records the version of the local history that the second macro restores.
+    s.user("board.save");
+    for (name, line) in [("revert.tl", "file.revert\n"), ("restore.tl", "file.history_restore id=latest\n")] {
+        let macro_file = s.dir.0.join(name);
+        std::fs::write(&macro_file, line).expect("write macro");
+        let (before, history) = (s.board_text(), s.history());
+        let mut c = Client::connect(&s);
+        c.begin("Replaced");
+        c.move_to("R1", 12.0, 12.0);
+        c.ok("macro.play", json!({ "file": macro_file.display().to_string() }));
+        c.move_to("R2", 22.0, 12.0);
+        c.refused("commit.end", json!({}), "replaced");
+        assert_eq!(s.board_text(), before, "{name}: nothing of the group reaches the served board");
+        assert_eq!(s.history(), history, "{name}");
+        c.refused("commit.end", json!({}), "no commit group is open");
+    }
+}

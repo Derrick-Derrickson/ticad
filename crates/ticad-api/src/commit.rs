@@ -8,10 +8,12 @@
 
 use crate::json::error;
 use serde_json::{json, Map, Value as Json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use ticad_core::{Branch, Latest};
 use ticad_edit::Registry;
 use ticad_engine::handle::EngineHandle;
+use ticad_engine::{Engine, ForkSeed, RouteSettings};
 
 /// The requests the API answers here.
 pub(crate) const REQUESTS: [&str; 3] = ["commit.begin", "commit.end", "commit.abort"];
@@ -80,20 +82,37 @@ fn stopped() -> String {
     "commit thread stopped".to_owned()
 }
 
-/// Copy the served board, on its commit thread: after every command queued before this request.
+/// What a group takes from the served board on that board's commit thread.
+struct Seed {
+    fork: ForkSeed,
+    served_board: Arc<Latest>,
+    path: Option<PathBuf>,
+    route_settings: RouteSettings,
+}
+
+/// All that `commit.begin` does on the served board's commit thread, which the user and the other
+/// clients wait for. So it takes shared handles and one clone of the board, as a commit does, and
+/// leaves the copying and the building of the group's engine to the connection's thread.
+fn seed(e: &Engine) -> Result<Seed, String> {
+    let session = e.session.as_ref().ok_or("no board is open")?;
+    Ok(Seed {
+        fork: e.fork_seed().map_err(|err| err.0)?,
+        served_board: session.latest(),
+        path: session.path.clone(),
+        route_settings: e.route_settings.clone(),
+    })
+}
+
+/// Copy the served board as it is after every command queued before this request.
 fn begin(handle: &EngineHandle, name: &str) -> Result<Group, String> {
-    let (engine, base, served_board) = handle
-        .query(|e| {
-            let session = e.session.as_ref().ok_or("no board is open")?;
-            let mut copy = e.fork().map_err(|err| err.0)?;
-            copy.route_settings = e.route_settings.clone();
-            // Project libraries and settings are found beside the board file.
-            if let Some(s) = copy.session.as_mut() {
-                s.path = session.path.clone();
-            }
-            Ok::<_, String>((copy, session.branch(), session.latest()))
-        })
-        .ok_or_else(stopped)??;
+    let Seed { fork, served_board, path, route_settings } = handle.query(seed).ok_or_else(stopped)??;
+    let base = fork.branch();
+    let mut engine = fork.engine().map_err(|e| e.0)?;
+    engine.route_settings = route_settings;
+    // Project libraries and settings are found beside the board file.
+    if let Some(s) = engine.session.as_mut() {
+        s.path = path;
+    }
     let copy_board = engine.s().map_err(|e| e.0)?.latest();
     Ok(Group { name: name.to_owned(), copy: EngineHandle::spawn(engine), copy_board, base, served_board })
 }
@@ -140,6 +159,61 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+    use ticad_engine::command::Dispatch;
+
+    /// A board whose file is large, as a dense board's is with its filled planes: two footprints
+    /// and a zone with a long filled outline.
+    fn large_board() -> String {
+        let fill: String = (0..100_000).map(|i| format!("(xy {} {})", 1.0 + f64::from(i % 1000) * 0.03, 15.0 + f64::from(i / 1000) * 0.1)).collect();
+        let footprint = |r: &str, x: u32| {
+            format!(r#"(footprint "Lib:R" (layer "F.Cu") (uuid "fp-{r}") (at {x} 10) (property "Reference" "{r}" (at 0 0) (layer "F.SilkS")) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (uuid "pad-{r}")))"#)
+        };
+        format!(
+            r#"(kicad_pcb (version 20240108) (generator "pcbnew") (layers (0 "F.Cu" signal) (31 "B.Cu" signal)) (net 0 "") (net 1 "N1") {} {}
+            (zone (net 1) (net_name "N1") (layer "F.Cu") (uuid "zone-1") (hatch edge 0.5) (fill yes) (polygon (pts (xy 1 15) (xy 31 15) (xy 31 25) (xy 1 25))) (filled_polygon (layer "F.Cu") (pts {fill}))))"#,
+            footprint("R1", 10),
+            footprint("R2", 20),
+        )
+    }
+
+    /// The review focus of the task: what a group takes of the served board's commit thread.
+    #[test]
+    fn begin_holds_the_commit_thread_no_longer_than_a_commit() {
+        let dir = std::env::temp_dir().join(format!("ticad-api-begin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("large.kicad_pcb");
+        std::fs::write(&path, large_board()).expect("write board");
+        let registry: Arc<dyn Dispatch> = Arc::new(ticad_edit::commands::registry());
+        let mut engine = Engine::new();
+        engine.set_dispatch(registry);
+        let opened = engine.open(&path).map_err(|e| e.0);
+        let handle = EngineHandle::spawn(engine);
+
+        // The quickest of several of each, so that a busy machine does not decide the result.
+        let (mut held, mut commit) = (Duration::MAX, Duration::MAX);
+        for i in 0..8 {
+            let (time, taken) = handle
+                .query(|e| {
+                    let start = Instant::now();
+                    let taken = seed(e);
+                    (start.elapsed(), taken)
+                })
+                .expect("commit thread");
+            assert!(taken.is_ok(), "{:?}", taken.err());
+            held = held.min(time);
+            let to = json!({ "reference": "R1", "x": 10 + i % 2, "y": 12 });
+            let start = Instant::now();
+            let reply = crate::json::dispatch(&handle, &json!(i), "place.move", to.as_object().expect("params"));
+            commit = commit.min(start.elapsed());
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        drop(handle);
+        let _ = std::fs::remove_dir_all(&dir);
+        opened.expect("open");
+        println!("commit.begin held the commit thread {held:?}; place.move took {commit:?}");
+        assert!(held <= commit, "commit.begin held the commit thread {held:?}; a commit takes {commit:?}");
+    }
 
     #[test]
     fn the_listed_commands_exist_and_the_group_requests_hide_none() {
