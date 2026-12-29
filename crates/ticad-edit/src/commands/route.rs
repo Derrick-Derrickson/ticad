@@ -64,11 +64,16 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 text("layer").doc("Starting copper layer (default: the pad's first copper layer, else F.Cu)."),
                 len("width").doc("Track width in mm (default: the netclass width)."),
                 text("net").doc("Net name when starting from a bare point with no copper."),
+                ParamSpec::optional_keep("single", ParamType::Bool)
+                    .doc("Route one leg of a differential pair alone, at the pair's width, without moving the other leg."),
             ],
             "Route/Begin",
             "route.begin U1.5 layer=F.Cu width=0.25",
         ),
-        Box::new(|e, p| rp(e.route_begin(p.str("from").unwrap(), opt(p, "layer"), p.length("width").map(to_mm), opt(p, "net")))),
+        Box::new(|e, p| {
+            let single = p.bool("single").unwrap_or(false);
+            rp(e.route_begin_on(p.str("from").unwrap(), opt(p, "layer"), p.length("width").map(to_mm), opt(p, "net"), single))
+        }),
     )?;
     reg.register(
         spec(
@@ -168,13 +173,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         spec(
             "route.via",
             "Place Via",
-            "Drop a via (or named single-via structure) at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
+            "Drop a via (or named via structure) at the route head and continue on another copper layer (or toggle the active layer pair when layer is omitted); the reply is an image of the head.",
             "v",
             "route_via",
             &["v"],
             vec![
                 text("layer").doc("Layer to continue on after the via (\"B.Cu\", \"In1.Cu\", \"L2\", ...), or omit to toggle between the active layer pair."),
-                text("structure").doc("Optional named single-via structure to place as one group at the route head."),
+                text("structure").doc("Optional named via structure to place as one group at the route head: a single-via structure when routing one net, a via-pair structure when routing a differential pair."),
             ],
             "Route/Via",
             "route.via B.Cu",
@@ -273,6 +278,9 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
                 ParamSpec::optional_keep("loop_removal", ParamType::Bool).doc("Remove redundant same-net loops automatically (default true)."),
                 ParamSpec::optional_keep("neck_down", ParamType::Bool).doc("Automatically narrow track width to the rule minimum through narrow gaps (default true)."),
                 text("optimiser").doc("Live route optimiser effort: \"off\", \"low\", \"medium\" (default), or \"high\"."),
+                ParamSpec::optional_keep("return_via", ParamType::Bool).doc("Add a return via, or mark a stitching capacitor, where a layer change moves the route to another reference plane (default false)."),
+                text("return_via_distance").doc("Furthest a return via or stitching capacitor may be from its signal via, in mm (default 2)."),
+                text("return_via_capacitor").doc("Footprint on the board (reference or library id) to copy as the stitching capacitor where the plane nets differ, or \"none\" (default) to only mark the spot."),
             ],
             "Route/Options",
             "route.options terse=on terse_px=28",
@@ -368,6 +376,14 @@ fn parse_via_choice(s: &str) -> Result<ViaChoice, String> {
     Ok(ViaChoice::Fixed { size, drill })
 }
 
+fn parse_return_distance(s: &str) -> Result<Nm, String> {
+    let nm = parse_length(s.trim(), LengthUnit::Mm).map_err(|e| format!("invalid return_via_distance '{s}': {e}"))?;
+    if nm <= 0 {
+        return Err(format!("return_via_distance must be positive, got '{s}'"));
+    }
+    Ok(nm)
+}
+
 fn parse_arc_radius(s: &str) -> Result<Option<Nm>, String> {
     let t = s.trim();
     if t.eq_ignore_ascii_case("auto") || t.eq_ignore_ascii_case("none") || t.eq_ignore_ascii_case("rule") {
@@ -435,6 +451,14 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         Ok(v) => v,
         Err(err) => return Reply::error(format!("route.options: {err}")),
     };
+    let parsed_distance = match opt(p, "return_via_distance").map(parse_return_distance).transpose() {
+        Ok(v) => v,
+        Err(err) => return Reply::error(format!("route.options: {err}")),
+    };
+    let parsed_capacitor = opt(p, "return_via_capacitor")
+        .map(str::trim)
+        .map(|s| (!s.eq_ignore_ascii_case("none")).then(|| s.to_owned()));
+    let parsed_return_via = p.bool("return_via");
     let parsed_shove_vias = p.bool("shove_vias");
     let parsed_loop_removal = p.bool("loop_removal");
     let parsed_neck_down = p.bool("neck_down");
@@ -471,7 +495,10 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
         || parsed_arc_radius.is_some()
         || parsed_shove_vias.is_some()
         || parsed_loop_removal.is_some()
-        || parsed_neck_down.is_some();
+        || parsed_neck_down.is_some()
+        || parsed_return_via.is_some()
+        || parsed_distance.is_some()
+        || parsed_capacitor.is_some();
     if let Some(m) = parsed_mode {
         e.route_settings.conflict_mode = m;
     }
@@ -501,6 +528,15 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
     }
     if let Some(nd) = parsed_neck_down {
         e.route_settings.neck_down = nd;
+    }
+    if let Some(on) = parsed_return_via {
+        e.route_settings.return_via = on;
+    }
+    if let Some(d) = parsed_distance {
+        e.route_settings.return_via_distance = d;
+    }
+    if let Some(c) = parsed_capacitor {
+        e.route_settings.return_via_capacitor = c;
     }
     if settings_changed && let Some(r) = e.route.as_mut() {
         r.settings = e.route_settings.clone();
@@ -532,8 +568,9 @@ fn options(e: &mut Engine, p: &Params) -> Reply {
             Some(r) => format!("{}mm", fmt_mm(r)),
         };
         format!(
-            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={}",
-            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort
+            "\nsettings: mode={} corner={} posture={} width={} via={} arc_radius={} shove_vias={} loop_removal={} neck_down={} optimiser={} return_via={} return_via_distance={}mm return_via_capacitor={}",
+            s.conflict_mode, s.corner_style, s.posture, width_s, via_s, arc_s, s.shove_vias, s.loop_removal, s.neck_down, s.optimiser_effort,
+            s.return_via, fmt_mm(s.return_via_distance), s.return_via_capacitor.as_deref().unwrap_or("none")
         )
     } else {
         String::new()

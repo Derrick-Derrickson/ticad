@@ -22,8 +22,8 @@ use ticad_model::units::Nm;
 use crate::app::{Shell, ShellState};
 use crate::icons::{IconCache, IconSize};
 use crate::panels::violations_actions::{
-    draw_context_menu, draw_nav_buttons, sync_violation_nav_bridge, ViolationContextMenu,
-    ViolationNavCacheKey,
+    draw_context_menu, draw_nav_buttons, open_library_differences, sync_violation_nav_bridge,
+    ViolationContextMenu, ViolationNavCacheKey,
 };
 use crate::panels::{DefaultPlacement, DockEdge, Panel};
 use crate::tokens::Tokens;
@@ -473,6 +473,10 @@ impl Panel for ViolationsPanel {
             self.apply_selection_to_shell(state, &snapshot, sel);
         }
 
+        if let Some(row) = output.activated_row.and_then(|id| self.rows.get(id as usize)) {
+            open_library_differences(state, &row.kind, &row.object_uuids);
+        }
+
         if let Some((row_id, pos)) = output.context_menu_row
             && let Some(row) = self.rows.get(row_id as usize).cloned()
         {
@@ -589,6 +593,50 @@ pub fn drc_rule_display_title(rule: &str, kind_title: &str, kind: &str) -> Strin
     }
     match rule {
         "shorting items" => tr!("drc-check-shorting-items", context: "DRC check display title"),
+        "footprint has no courtyard" => tr!(
+            "drc-rule-footprint-missing-courtyard",
+            context: "DRC rule display title for a footprint without a courtyard"
+        ),
+        "footprint courtyard is not a simple closed outline" => tr!(
+            "drc-rule-footprint-malformed-courtyard",
+            context: "DRC rule display title for a malformed footprint courtyard"
+        ),
+        "footprint shorts pads with different numbers" => tr!(
+            "drc-rule-footprint-shorting-pads",
+            context: "DRC rule display title for footprint pads shorted together"
+        ),
+        "drill is larger than its pad" => tr!(
+            "drc-rule-footprint-drill-larger-than-pad",
+            context: "DRC rule display title for a drill larger than its pad"
+        ),
+        "through-hole pad has no hole" => tr!(
+            "drc-rule-footprint-pad-without-hole",
+            context: "DRC rule display title for a through-hole pad without a hole"
+        ),
+        "footprint SMD pad has no mask opening" => tr!(
+            "drc-rule-footprint-missing-mask",
+            context: "DRC rule display title for a footprint SMD pad without mask opening"
+        ),
+        "footprint SMD pad has no paste" => tr!(
+            "drc-rule-footprint-missing-paste",
+            context: "DRC rule display title for a footprint SMD pad without paste"
+        ),
+        "SMD pad on an inner layer" => tr!(
+            "drc-rule-footprint-smd-on-inner-layer",
+            context: "DRC rule display title for an SMD pad on an inner layer"
+        ),
+        "silkscreen over a pad or mask opening" => tr!(
+            "drc-rule-footprint-silk-over-pad",
+            context: "DRC rule display title for footprint silkscreen over a pad or mask opening"
+        ),
+        "invalid net-tie pad group" => tr!(
+            "drc-rule-footprint-invalid-net-tie",
+            context: "DRC rule display title for an invalid net-tie pad group"
+        ),
+        "footprint attribute does not match its pads" => tr!(
+            "drc-rule-footprint-attribute-mismatch",
+            context: "DRC rule display title for a footprint attribute that does not match the pads"
+        ),
         "via is not connected or connected on only one layer" => tr!(
             "drc-rule-via-dangling",
             context: "DRC rule display title for dangling via"
@@ -656,6 +704,7 @@ pub fn drc_check_display_title(id: &str) -> String {
         "unresolved_variable" => tr!("drc-check-unresolved-variable", context: "DRC check display title"),
         "footprint_net" => tr!("drc-check-footprint-net", context: "DRC check display title"),
         "footprint_type_mismatch" => tr!("drc-check-footprint-type-mismatch", context: "DRC check display title"),
+        "footprint_definition" => tr!("drc-check-footprint-definition", context: "DRC check display title"),
         "lib_footprint_issues" => tr!("drc-check-lib-footprint-issues", context: "DRC check display title"),
         "lib_footprint_mismatch" => tr!("drc-check-lib-footprint-mismatch", context: "DRC check display title"),
         "item_on_disabled_layer" => tr!("drc-check-item-on-disabled-layer", context: "DRC check display title"),

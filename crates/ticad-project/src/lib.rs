@@ -3,21 +3,26 @@
 //! are never read or written here.
 
 pub mod history;
+mod inventory;
 mod job;
 pub mod journal;
 pub mod materials;
 mod pathvars;
 mod project;
+mod recent;
 pub mod review_file;
 mod revision;
+mod samples;
 mod settings;
 mod template;
+pub mod template_catalogue;
 pub mod update_feed;
 mod vcs;
 mod vcs_git2;
 pub mod watch;
 
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
+pub use inventory::{FileGroup, FileKind, Inventory, InventoryEntry, InventoryWatcher};
 pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, parse_job_param};
 pub use journal::{
     AutosaveHistoryPolicy, JOURNAL_MAGIC, Journal, JournalError, JournalFile, JournalFs,
@@ -25,7 +30,9 @@ pub use journal::{
 };
 pub use pathvars::{PROJECT_DIR_VAR, PathVarError, PathVars, read_user_vars, vars_from_table};
 pub use project::{Project, ProjectError, write_atomic};
+pub use recent::{MAX_RECENT, RecentEntry, RecentProjects};
 pub use revision::{RevisionEntry, RevisionInfo};
+pub use samples::{Sample, SampleCopy, SampleError, copy_sample, default_copy_dir, list_samples, samples_dir};
 pub use settings::{
     ClearancePairSetting, LayerPreset, Minimums, NetClassSetting, ProDimDefaults, ProLayerClassDefaults,
     ProTextGraphicDefaults, Settings, grid_choices, settings_from_json,

@@ -6,7 +6,7 @@
 //! `Resolved_Clearance`). Editing goes through `object.set` (or part B's `edit.set`).
 
 use crate::commands::object;
-use ticad_core::Snapshot;
+use ticad_core::{mech_owner, Snapshot};
 use ticad_geom::index::{graphic_prims, pad_prims, track_prims};
 use ticad_geom::prim::{ArcC, Prim};
 use ticad_geom::ItemRef;
@@ -224,6 +224,7 @@ fn derived_descriptors(kind: ItemKind) -> &'static [PropertyDesc] {
 /// True when `name` has explicit presentation metadata (or is a derived property) for `kind`.
 pub fn has_explicit_descriptor(kind: ItemKind, name: &str) -> bool {
     try_presentation(kind, name).is_some() || derived_descriptors(kind).iter().any(|d| d.name == name)
+        || (name == mech_owner::PROPERTY && mech_owner::can_be_owned(kind))
 }
 
 /// All property descriptors for `kind`, built from stage 1's `object::kind_props` table
@@ -248,6 +249,20 @@ pub fn descriptors(kind: ItemKind) -> Vec<PropertyDesc> {
         });
     }
     out.extend_from_slice(derived_descriptors(kind));
+    // Editable and read by `object.get` like a `Reflect` field, but held by the board (REQ_LIB_151).
+    if mech_owner::can_be_owned(kind) {
+        out.push(PropertyDesc {
+            name: mech_owner::PROPERTY,
+            title: "Mechanically Owned",
+            // Its own section, sorted last, so that it moves no other row of the panel.
+            section: "Mechanical",
+            order: 10,
+            ty: ValueType::Bool,
+            unit: Unit::None,
+            read_only: false,
+            derived: false,
+        });
+    }
     out.sort_by_key(|d| (section_rank(d.section), d.order, d.name));
     out
 }

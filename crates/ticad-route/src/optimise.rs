@@ -5,6 +5,7 @@
 //! without introducing DRC violations. Locked items and generated objects (such as tuning
 //! patterns) are never modified.
 
+use crate::locked::is_protected;
 use std::collections::{HashMap, HashSet};
 use rayon::prelude::*;
 use ticad_conn::Connectivity;
@@ -30,7 +31,7 @@ struct LineWork {
 
 /// Optimise `lines` on `snapshot` at the given `effort`, returning `Op`s for one commit.
 ///
-/// Never changes connectivity, never modifies locked tracks/vias, and produces identical
+/// Never changes connectivity, never modifies locked or mechanically owned tracks/vias, and produces identical
 /// output at any thread count.
 pub fn optimise(snapshot: &Snapshot, lines: &[Line], effort: OptimiserEffort) -> Vec<Op> {
     optimise_excluding(snapshot, lines, effort, &HashSet::new())
@@ -62,7 +63,7 @@ pub fn optimise_excluding(
         }
         if l.tracks.iter().any(|&idx| {
             idx >= orig_board.tracks.len()
-                || orig_board.tracks[idx].locked
+                || is_protected(orig_board, &orig_board.tracks[idx])
                 || generated_uuids.contains(orig_board.tracks[idx].uuid.as_str())
                 || seen_tracks.contains(&idx)
         }) {
@@ -343,7 +344,7 @@ fn remove_same_layer_vias(
     let no_tracks: HashSet<&str> = HashSet::new();
 
     for v in vias_snapshot {
-        if v.locked || generated_uuids.contains(v.uuid.as_str()) {
+        if is_protected(board, &v) || generated_uuids.contains(v.uuid.as_str()) {
             continue;
         }
         if has_pad_at(board, v.net, v.pos) || board.zones.iter().any(|z| z.net == v.net) {
@@ -373,8 +374,8 @@ fn remove_same_layer_vias(
         }
         let t0 = &board.tracks[i0];
         let t1 = &board.tracks[i1];
-        if t0.locked
-            || t1.locked
+        if is_protected(board, t0)
+            || is_protected(board, t1)
             || generated_uuids.contains(t0.uuid.as_str())
             || generated_uuids.contains(t1.uuid.as_str())
         {
@@ -480,7 +481,7 @@ fn remove_layer_hop_via_pairs(
             let Some(v1) = board
                 .vias
                 .iter()
-                .find(|v| v.net == l.net && v.pos == p1 && !v.locked && !generated_uuids.contains(v.uuid.as_str()))
+                .find(|v| v.net == l.net && v.pos == p1 && !is_protected(board, *v) && !generated_uuids.contains(v.uuid.as_str()))
                 .cloned()
             else {
                 continue;
@@ -488,7 +489,7 @@ fn remove_layer_hop_via_pairs(
             let Some(v2) = board
                 .vias
                 .iter()
-                .find(|v| v.net == l.net && v.pos == p2 && !v.locked && !generated_uuids.contains(v.uuid.as_str()))
+                .find(|v| v.net == l.net && v.pos == p2 && !is_protected(board, *v) && !generated_uuids.contains(v.uuid.as_str()))
                 .cloned()
             else {
                 continue;
@@ -508,7 +509,7 @@ fn remove_layer_hop_via_pairs(
                 if others.next().is_some() {
                     return None;
                 }
-                if first.layer == l.layer || first.locked || generated_uuids.contains(first.uuid.as_str()) {
+                if first.layer == l.layer || is_protected(board, first) || generated_uuids.contains(first.uuid.as_str()) {
                     return None;
                 }
                 if !active_uuids.contains(&first.uuid) {
@@ -611,7 +612,7 @@ fn build_line_works(
 
     for i in 0..board.tracks.len() {
         let t = &board.tracks[i];
-        if visited[i] || t.locked || generated_uuids.contains(t.uuid.as_str()) || !active_uuids.contains(&t.uuid) {
+        if visited[i] || is_protected(board, t) || generated_uuids.contains(t.uuid.as_str()) || !active_uuids.contains(&t.uuid) {
             continue;
         }
         let l = Line::assemble(board, i);
@@ -620,7 +621,7 @@ fn build_line_works(
         }
         if l.tracks
             .iter()
-            .any(|&idx| board.tracks[idx].locked || generated_uuids.contains(board.tracks[idx].uuid.as_str()))
+            .any(|&idx| is_protected(board, &board.tracks[idx]) || generated_uuids.contains(board.tracks[idx].uuid.as_str()))
         {
             continue;
         }

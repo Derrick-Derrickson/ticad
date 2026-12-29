@@ -1,7 +1,8 @@
 //! The calculator commands (ARCH_SIG_004): `calc.track_current` (REQ_RUL_209),
-//! `calc.fusing_current` (REQ_RUL_214) and `calc.via` (REQ_RUL_210). The formulas are in
-//! `ticad_signal::calc`; these commands take typed parameters and make no commit. Only `calc.via`
-//! reads the board, to fill the parameters left out from a selected via.
+//! `calc.fusing_current` (REQ_RUL_214), `calc.via` (REQ_RUL_210) and `calc.tline` (REQ_RUL_211).
+//! The formulas are in `ticad_signal::calc`; these commands take typed parameters and make no
+//! commit. Only `calc.via` and `calc.tline` read the board, to fill the parameters left out from a
+//! selected via or from a layer of the stack.
 
 use std::collections::BTreeSet;
 
@@ -15,11 +16,14 @@ use ticad_signal::calc::current::{
     current_for_width, fusing_current, fusing_time, losses, width_for_current, ChartData, Conductor,
     Method, ONDERDONK_LONGEST,
 };
+use ticad_signal::calc::tline::{analyse, from_stack, synthesise, Inputs, Line, Unknown};
 use ticad_signal::calc::via::{
     from_via, properties, AntiPadSource, ViaGeometry, CAPACITANCE_SOURCE, CURRENT_SOURCE,
     INDUCTANCE_SOURCE, RESISTANCE_SOURCE, THERMAL_SOURCE,
 };
+use ticad_signal::calc::wave::Hertz;
 use ticad_signal::calc::{Amps, CalcError, Celsius, Rise, Seconds};
+use ticad_signal::impedance::RangeFlags;
 
 /// 1 oz copper, nanometres.
 const ONE_OZ: i64 = 35_000;
@@ -40,7 +44,8 @@ fn ambient_param() -> ParamSpec {
         .doc("Temperature of the surroundings.")
 }
 
-fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
+/// A read-only command of the calculator menu.
+pub(super) fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
     let mut s = CommandSpec::new(id, title);
     s.description = description.into();
     s.menu = Some("Tools/Calculators".into());
@@ -224,6 +229,207 @@ fn via(units: &DisplayUnits, board: Option<&Board>, selected: &[String], p: &Par
     Ok(lines.join("\n"))
 }
 
+/// The structure and every input but width and gap: those of the `from_stack=` layer if one is
+/// named, else the defaults, each replaced by the parameter that gives it.
+fn tline_inputs(board: Option<&Board>, p: &Params) -> Result<(Inputs, Option<String>), CalcError> {
+    let name = p.str("structure").unwrap_or_default();
+    let line = Line::from_name(name).ok_or_else(|| {
+        let names = Line::ALL.map(Line::name).join(", ");
+        CalcError(format!("structure must be one of {names}, got '{name}'"))
+    })?;
+    let given = |name: &str| p.get(name).is_some();
+    let stripline = line.is_stripline();
+    for (param, applies, to) in [
+        ("height2", stripline, "stripline"),
+        ("er2", stripline, "stripline"),
+        ("cover", !stripline, "microstrip and cpwg"),
+        ("cover_er", !stripline, "microstrip and cpwg"),
+        ("mask", !stripline, "microstrip and cpwg"),
+        ("mask_er", !stripline, "microstrip and cpwg"),
+    ] {
+        if given(param) && !applies {
+            return Err(CalcError(format!("{param}= applies to {to} only")));
+        }
+    }
+
+    let layer = p.str("from_stack").map(str::trim).filter(|s| !s.is_empty());
+    let (mut inputs, layer) = match layer {
+        Some(text) => {
+            let board = board.ok_or_else(|| CalcError("open a board to use from_stack=".into()))?;
+            let layer = match board.layer_by_name(text) {
+                Some(layer) => layer,
+                None => ticad_engine::resolve_layer(board, text).map_err(|e| CalcError(e.to_string()))?,
+            };
+            (from_stack(line, &board.stack, &board.layers, layer)?, Some(layer.name()))
+        }
+        None => {
+            let height = p.length("height").ok_or_else(|| CalcError("give height=, or from_stack=".into()))?;
+            let mut inputs = Inputs::new(line);
+            inputs.height2 = height;
+            if let Some(er) = p.num("er") {
+                (inputs.er2, inputs.cover_er) = (er, er);
+            }
+            (inputs, None)
+        }
+    };
+    let length = |name: &str, field: &mut i64| {
+        if let Some(v) = p.length(name) {
+            *field = v;
+        }
+    };
+    length("height", &mut inputs.height);
+    length("height2", &mut inputs.height2);
+    length("thickness", &mut inputs.thickness);
+    length("cover", &mut inputs.cover);
+    length("mask", &mut inputs.mask);
+    let number = |name: &str, field: &mut f64| {
+        if let Some(v) = p.num(name) {
+            *field = v;
+        }
+    };
+    number("er", &mut inputs.er);
+    number("er2", &mut inputs.er2);
+    number("tand", &mut inputs.tand);
+    number("cover_er", &mut inputs.cover_er);
+    number("mask_er", &mut inputs.mask_er);
+    inputs.frequency = p.num("frequency").unwrap_or_default() * 1e6;
+    Ok((inputs, layer))
+}
+
+fn tline(units: &DisplayUnits, board: Option<&Board>, p: &Params) -> Result<String, CalcError> {
+    let (inputs, layer) = tline_inputs(board, p)?;
+    let line = inputs.line;
+    let (width, gap) = (p.length("width"), p.length("gap"));
+    let no_gap = || CalcError(format!("a {} has no gap", line.name()));
+    if gap.is_some() && !line.has_gap() {
+        return Err(no_gap());
+    }
+    let need = |name: &str, value: Option<i64>| value.ok_or_else(|| CalcError(format!("give {name}=")));
+    let (width, gap, result, solved) = match p.num("target") {
+        None => {
+            let width = width.ok_or_else(|| CalcError("give width=, or target= to solve for it".into()))?;
+            let gap = if line.has_gap() { need("gap", gap)? } else { 0 };
+            (width, gap, analyse(&inputs, width, gap)?, None)
+        }
+        Some(target) => {
+            let (unknown, name, sought, fixed) = match p.str("solve").unwrap_or_default() {
+                "width" => {
+                    let fixed = if line.has_gap() { need("gap", gap)? } else { 0 };
+                    (Unknown::Width, "width", width, fixed)
+                }
+                "gap" if !line.has_gap() => return Err(no_gap()),
+                "gap" => (Unknown::Gap, "gap", gap, need("width", width)?),
+                other => return Err(CalcError(format!("solve must be width or gap, got '{other}'"))),
+            };
+            if sought.is_some() {
+                return Err(CalcError(format!("give {name}= or target=, not both, when solving for the {name}")));
+            }
+            let s = synthesise(&inputs, target, unknown, fixed)?;
+            (s.width, s.gap, s.analysis, Some((name, target)))
+        }
+    };
+
+    let length = |nm| units.format_readout(nm);
+    let short = |v: f64| (v * 1000.0).round() / 1000.0;
+    let mut geometry = format!("{}: width {}", line.name(), length(width));
+    if line.has_gap() {
+        geometry.push_str(&format!(", gap {}", length(gap)));
+    }
+    geometry.push_str(&format!(", height {}, er {}", length(inputs.height), short(inputs.er)));
+    if line.is_stripline() {
+        geometry.push_str(&format!(", height above {}, er above {}", length(inputs.height2), short(inputs.er2)));
+    }
+    geometry.push_str(&format!(", copper {}", length(inputs.thickness)));
+    if inputs.cover > 0 {
+        geometry.push_str(&format!(", cover {} of er {}", length(inputs.cover), short(inputs.cover_er)));
+    }
+    if inputs.mask > 0 {
+        geometry.push_str(&format!(", mask {} of er {}", length(inputs.mask), short(inputs.mask_er)));
+    }
+    geometry.push_str(&format!(", tan δ {}", (inputs.tand * 1e5).round() / 1e5));
+
+    let mut lines = vec![geometry];
+    if let Some(layer) = layer {
+        lines.push(format!("inputs not given are from layer {layer} of the stack"));
+    }
+    if let Some((name, target)) = solved {
+        let value = if name == "gap" { gap } else { width };
+        lines.push(format!("solved {name} {} for a target of {target} Ω", length(value)));
+    }
+    let z = result.impedance;
+    let kind = if line.is_coupled() { "differential impedance" } else { "impedance" };
+    lines.push(format!("{kind} {} Ω", (z.z0 * 100.0).round() / 100.0));
+    lines.push(format!(
+        "effective dielectric constant {}, delay {:.3} ps/mm",
+        short(z.er_eff),
+        result.delay_ps_per_mm
+    ));
+    let conductor = result.conductor_db_per_m.map_or_else(
+        || "not estimated (no copper thickness)".to_owned(),
+        |c| format!("{c:.3} dB/m"),
+    );
+    lines.push(format!(
+        "loss estimate at {}: conductor {conductor}, dielectric {:.3} dB/m, total {:.3} dB/m (smooth copper)",
+        Hertz(inputs.frequency),
+        result.dielectric_db_per_m,
+        result.loss_db_per_m()
+    ));
+    let outside: Vec<&str> = [
+        (RangeFlags::WIDTH, "width"),
+        (RangeFlags::GAP, "gap"),
+        (RangeFlags::THICKNESS, "copper thickness"),
+        (RangeFlags::PERMITTIVITY, "dielectric constant"),
+        (RangeFlags::OFFSET, "distance off centre"),
+    ]
+    .into_iter()
+    .filter(|(flag, _)| z.out_of_range.has(*flag))
+    .map(|(_, name)| name)
+    .collect();
+    if !outside.is_empty() {
+        lines.push(format!("note: outside the model's validity range in {}", outside.join(", ")));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn tline_spec() -> CommandSpec {
+    let size = |name: &str, doc: &str| ParamSpec::optional_keep(name, ParamType::Length).unit("mm").doc(doc);
+    let number = |name: &str, doc: &str| ParamSpec::optional_keep(name, ParamType::Num).doc(doc);
+    let mut s = spec(
+        "calc.tline",
+        "Calculate Transmission Line",
+        "Find the impedance, effective dielectric constant, delay and loss of a microstrip, stripline, coplanar waveguide with ground or coupled pair, or the width or gap for a target impedance, from given inputs or from a layer of the stack.",
+        vec![
+            ParamSpec::optional("structure", ParamType::Text, Value::Text("microstrip".into()))
+                .choices(Line::ALL.map(Line::name))
+                .doc("The kind of line: microstrip, stripline, cpwg, coupled_microstrip or coupled_stripline."),
+            size("width", "Trace width. Needed unless it is solved for."),
+            size("gap", "Coplanar side-ground gap, or the spacing of a coupled pair."),
+            size("height", "Dielectric from the trace to the reference plane; stripline: to the plane below."),
+            size("height2", "Stripline: dielectric to the plane above; the same as height when left out."),
+            number("er", "Dielectric constant; 4.5 when left out."),
+            number("er2", "Stripline: dielectric constant above the trace; er when left out."),
+            size("thickness", "Copper thickness; 0.035 mm when left out."),
+            number("tand", "Loss tangent of the dielectric; 0.02 when left out."),
+            size("cover", "Microstrip and cpwg: laminate over the trace."),
+            number("cover_er", "Dielectric constant of the cover; er when left out."),
+            size("mask", "Microstrip and cpwg: solder mask over the trace."),
+            number("mask_er", "Dielectric constant of the solder mask; 3.3 when left out."),
+            ParamSpec::optional("frequency", ParamType::Num, Value::Num(1000.0))
+                .unit("MHz")
+                .doc("Frequency of the loss estimate."),
+            number("target", "Target impedance, differential for a pair; solves for the width or gap.").unit("Ω"),
+            ParamSpec::optional("solve", ParamType::Text, Value::Text("width".into()))
+                .choices(["width", "gap"])
+                .doc("What target= finds: width, or gap with the width given."),
+            ParamSpec::optional_keep("from_stack", ParamType::Text)
+                .doc("Copper layer whose stack inputs fill those left out."),
+        ],
+        "calc.tline width=0.3mm height=0.2mm",
+    );
+    s.keywords.extend(["impedance", "microstrip", "stripline", "coplanar", "differential"].map(String::from));
+    s
+}
+
 fn answer(id: &str, result: Result<String, CalcError>) -> Reply {
     match result {
         Ok(text) => Reply::text(text),
@@ -312,6 +518,13 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         ],
         "calc.via drill=0.3mm pad=0.6mm antipad=1mm length=1.6mm",
     );
+    let tline_units = units.clone();
+    reg.register(
+        tline_spec(),
+        Box::new(move |e: &mut Engine, p: &Params| {
+            answer("calc.tline", tline(&tline_units.get(), e.board().ok(), p))
+        }),
+    )?;
     let selection = reg.selection();
     reg.register(
         via_spec,

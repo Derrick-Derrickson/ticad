@@ -18,6 +18,9 @@ ticad-sexpr = { path = "../ticad-sexpr" }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+ticad-drc = { path = "../ticad-drc" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-engine = { path = "../ticad-engine" }
 ticad-model = { path = "../ticad-model" }
+ticad-core = { path = "../ticad-core" }
+ticad-dsl = { path = "../ticad-dsl" }

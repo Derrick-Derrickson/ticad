@@ -16,6 +16,24 @@ fn home() -> Option<PathBuf> {
     env_dir("HOME").or_else(|| env_dir("USERPROFILE"))
 }
 
+/// Names of the operating system and CPU architecture this build targets, for reports.
+pub const OS: &str = std::env::consts::OS;
+pub const ARCH: &str = std::env::consts::ARCH;
+
+/// Variables that move a child process's home, data and configuration directories under `home`,
+/// so that it never writes into the real ones.
+pub fn isolated_user_env(home: &std::path::Path) -> [(&'static str, PathBuf); 7] {
+    [
+        ("HOME", home.to_path_buf()),
+        ("XDG_DATA_HOME", home.join("data")),
+        ("XDG_CONFIG_HOME", home.join("config")),
+        ("XDG_STATE_HOME", home.join("state")),
+        ("XDG_CACHE_HOME", home.join("cache")),
+        ("LOCALAPPDATA", home.join("data")),
+        ("APPDATA", home.join("config")),
+    ]
+}
+
 /// Per-user configuration directory of the platform (not specific to ticad).
 pub fn config_dir() -> Option<PathBuf> {
     if cfg!(windows) {
@@ -49,6 +67,29 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// The user's documents folder. On Linux it is the one `xdg-user-dirs` names, else `~/Documents`.
+pub fn documents_dir() -> Option<PathBuf> {
+    let home = home()?;
+    if cfg!(any(windows, target_os = "macos")) {
+        return Some(home.join("Documents"));
+    }
+    let named = env_dir("XDG_DOCUMENTS_DIR").or_else(|| {
+        let text = std::fs::read_to_string(config_dir()?.join("user-dirs.dirs")).ok()?;
+        parse_user_dir(&text, "XDG_DOCUMENTS_DIR", &home)
+    });
+    Some(named.unwrap_or_else(|| home.join("Documents")))
+}
+
+/// The folder `key` names in the text of `user-dirs.dirs` (`KEY="$HOME/..."` or an absolute path).
+fn parse_user_dir(text: &str, key: &str, home: &std::path::Path) -> Option<PathBuf> {
+    let value = text.lines().filter_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')).next_back()?;
+    let value = value.trim().trim_matches('"');
+    match value.strip_prefix("$HOME") {
+        Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+        None => Some(PathBuf::from(value)).filter(|p| p.is_absolute()),
+    }
+}
+
 /// Per-user state directory of the platform: data that persists between runs but is not the
 /// user's work, such as logs and crash records.
 pub fn state_dir() -> Option<PathBuf> {
@@ -70,6 +111,32 @@ pub fn system_data_dirs() -> Vec<PathBuf> {
     } else {
         vec!["/usr/local/share".into(), "/usr/share".into()]
     }
+}
+
+/// Asks the desktop to open a local file with the application the user chose for its type. The
+/// path must be absolute, so the opener cannot take it for an option or a URL.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    let mut child = open_command(path)?.spawn()?;
+    // Collect the opener when it exits, without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command> {
+    if !path.is_absolute() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not absolute"));
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = std::process::Command::new(program);
+    // Rebuilt from its parts for native separators: `explorer` does not accept `/`.
+    command.arg(path.components().collect::<PathBuf>()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    Ok(command)
 }
 
 /// Directories searched for system fonts, existing ones only.
@@ -346,6 +413,13 @@ pub fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
 pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
+        // The parent of a bare file name is the empty path, which means the working directory
+        // but cannot be opened.
+        let dir = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
         std::fs::File::open(dir)?.sync_all()
     }
     #[cfg(not(unix))]
@@ -469,6 +543,47 @@ pub fn symlink_file(target: &Path, link: &Path) -> io::Result<bool> {
     }
 }
 
+/// Whether this process may create files in `dir`, asked of the system without writing anything:
+/// an error for a directory of another user or on a read-only filesystem. Windows has no such
+/// question, so there every directory passes.
+pub fn check_dir_writable(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+        // SAFETY: `path` is a NUL-terminated string that lives through the call.
+        if unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+/// Takes the owner's write permission on a directory away (`true`) or gives it back (`false`)
+/// while group and others keep theirs: not writable to us, though its mode bits do not say
+/// read-only, as with another user's directory. For tests. Returns `Ok(false)` where that cannot
+/// be had (Windows, or a process that may write anyway, as root may).
+pub fn set_dir_owner_write_protected(dir: &std::path::Path, protected: bool) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if protected { 0o575 } else { 0o755 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))?;
+        Ok(!protected || check_dir_writable(dir).is_err())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, protected);
+        Ok(false)
+    }
+}
+
 /// Makes a directory refuse (`true`) or accept (`false`) new files, for tests that need a write
 /// to fail. Returns `Ok(false)` where the platform has no such permission (Windows), so the
 /// caller can skip the check.
@@ -485,6 +600,70 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
         let _ = (dir, protected);
         Ok(false)
     }
+}
+
+/// Opens `url` in the user's desktop browser and returns without waiting for it.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    let mut child = cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    // Reaped off the calling thread, so no zombie is left behind.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The operating system's product name and kernel release, `unknown` where not readable.
+pub struct OsInfo {
+    pub name: String,
+    pub kernel: String,
+}
+
+fn output_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// The operating system ticad runs on.
+pub fn os_info() -> OsInfo {
+    let (name, kernel) = if cfg!(windows) {
+        (Some("Windows".to_string()), output_line("cmd", &["/C", "ver"]))
+    } else if cfg!(target_os = "macos") {
+        (output_line("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")), output_line("uname", &["-r"]))
+    } else {
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string());
+        (name, std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string()))
+    };
+    let unknown = || "unknown".to_string();
+    OsInfo { name: name.unwrap_or_else(unknown), kernel: kernel.unwrap_or_else(unknown) }
+}
+
+/// The names of this user and this host, so that text leaving the machine can be cleared of them.
+pub fn private_names() -> Vec<String> {
+    let mut names: Vec<String> = ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"].iter().filter_map(|v| std::env::var(v).ok()).collect();
+    names.extend(home().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())));
+    // macOS has no `/proc` and does not export `HOSTNAME`, so ask `hostname` there.
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).or_else(|| output_line("hostname", &[]));
+    if let Some(host) = host {
+        // Also the short form of `name.domain`.
+        names.extend(host.split_once('.').map(|(short, _)| short.to_string()));
+        names.push(host);
+    }
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Makes `link` a symbolic link to the directory `target`, for tests of what follows links.
@@ -572,6 +751,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn open_command_takes_only_absolute_paths() {
+        let file = std::env::temp_dir().join("page one.html");
+        let command = open_command(&file).expect("absolute path");
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
+        assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
+        assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
+
+    #[test]
+    fn user_dirs_file_names_the_documents_folder() {
+        let home = std::path::Path::new("/h");
+        let text = "# comment\nXDG_MUSIC_DIR=\"$HOME/Music\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+        assert_eq!(parse_user_dir(text, "XDG_DOCUMENTS_DIR", home), Some(home.join("Dokumente")));
+        assert_eq!(parse_user_dir("XDG_DOCUMENTS_DIR=\"rel\"", "XDG_DOCUMENTS_DIR", home), None);
+        assert_eq!(parse_user_dir("", "XDG_DOCUMENTS_DIR", home), None);
+    }
+
+    #[test]
     fn cpu_max_parsing() {
         assert_eq!(parse_cpu_max("max 100000"), None);
         assert_eq!(parse_cpu_max("150000 100000"), Some(2));
@@ -579,6 +776,12 @@ mod tests {
         assert_eq!(parse_cpu_max("50000 100000"), Some(1));
         assert_eq!(parse_cpu_max("100000 0"), None);
         assert_eq!(parse_cpu_max(""), None);
+    }
+
+    #[test]
+    fn sync_dir_accepts_the_parent_of_a_bare_file_name() {
+        let parent = std::path::Path::new("board.kicad_pcb").parent().expect("parent");
+        sync_dir(parent).expect("sync the working directory");
     }
 
     #[test]

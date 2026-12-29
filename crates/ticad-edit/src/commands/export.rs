@@ -1,6 +1,6 @@
-//! Board export commands (T4.220, REQ_LIB_190, ARCH_IO_008): `export.altium`,
-//! P-CAD ASCII PCB export (T4.018, REQ_LIB_174): `export.pcad`, and SPECCTRA DSN export
-//! (T4.017, REQ_RTE_151): `export.dsn`.
+//! Board export commands: `export.altium` (T4.220, REQ_LIB_190, ARCH_IO_008), `export.pcad`
+//! (T4.018, REQ_LIB_174), `export.dsn` (T4.017, REQ_RTE_151) and `export.idf` (T4.025,
+//! REQ_LIB_141, ARCH_MCAD_001).
 
 use crate::commands::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -68,6 +68,29 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         s,
         Box::new(|e: &mut Engine, p| {
             reply(e.export_dsn(Path::new(p.str("file").unwrap_or_default().trim())))
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("export.idf", "Export IDF 3.0");
+    s.description = "Export the open board as IDF 3.0 board (.emn) and library (.emp) files.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "idf", "emn", "emp", "mcad", "mechanical"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text)
+            .doc("Destination .emn path; the .emp is written beside it."),
+        ParamSpec::optional_keep("units", ParamType::Text).doc("mm (the default) or thou."),
+    ];
+    s.example = Some("export.idf board.emn".into());
+
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let units = p.str("units").filter(|s| !s.is_empty()).unwrap_or("mm");
+            reply(e.export_idf(Path::new(p.str("file").unwrap_or_default().trim()), units))
         }),
     )?;
 

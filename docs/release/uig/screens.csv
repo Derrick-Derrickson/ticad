@@ -1,4 +1,5 @@
 screen_id,kind,source_module,review_task
+analysis,Panel,crates/ticad-ui/src/panels/analysis.rs,T5.063
 board_setup,Dialog,crates/ticad-ui/src/dialogs/board_setup.rs,T5.069
 board_setup.design_rules,DialogPage,crates/ticad-ui/src/dialogs/board_setup.rs,T5.069
 board_setup.formatting,DialogPage,crates/ticad-ui/src/dialogs/board_setup.rs,T5.069
@@ -35,6 +36,8 @@ history.rows,Panel,crates/ticad-ui/src/panels/history.rs,T5.062
 import_board,Dialog,crates/ticad-ui/src/dialogs/import_board.rs,T5.070
 import_report,Panel,crates/ticad-ui/src/dialogs/import_board.rs,T5.070
 layers,Panel,crates/ticad-ui/src/panels/layers.rs,T5.061
+libraries,Panel,crates/ticad-ui/src/panels/library.rs,T5.066
+library_browser,Panel,crates/ticad-ui/src/panels/library_filter.rs,T5.066
 main_toolbar,Toolbar,crates/ticad-ui/src/menus.rs,T5.056
 main_window,MainWindow,crates/ticad-ui/src/app.rs,T5.056
 measure.busy,Tool,crates/ticad-edit/src/tools/measure.rs,T5.075
@@ -49,6 +52,7 @@ netlist_changes,Panel,crates/ticad-ui/src/panels/eco_review.rs,T5.070
 nets,Panel,crates/ticad-ui/src/panels/nets.rs,T5.062
 object_list,Panel,crates/ticad-ui/src/panels/object_list.rs,T5.062
 overview,Panel,crates/ticad-ui/src/panels/overview.rs,T5.062
+padstack_editor,Panel,crates/ticad-ui/src/panels/padstack_editor.rs,T5.066
 palette,Palette,crates/ticad-ui/src/palette.rs,T5.059
 palette.search,Palette,crates/ticad-ui/src/palette.rs,T5.059
 preferences,Dialog,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
@@ -87,6 +91,9 @@ select_filter,Panel,crates/ticad-ui/src/panels/select_filter.rs,T5.062
 shortcuts,Dialog,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
 shortcuts.panel,DialogPage,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
 shortcuts.text_field,DialogPage,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
+sketch_route.busy,Tool,crates/ticad-edit/src/tools/sketch_route.rs,T5.074
+sketch_route.idle,Tool,crates/ticad-edit/src/tools/sketch_route.rs,T5.074
+sketch_route.rejected,Tool,crates/ticad-edit/src/tools/sketch_route.rs,T5.074
 tool_options,Toolbar,crates/ticad-ui/src/tool_options.rs,T5.057
 toolbars,Dialog,crates/ticad-ui/src/dialogs/toolbars.rs,T5.068
 toolbars.menu,DialogPage,crates/ticad-ui/src/dialogs/toolbars.rs,T5.068
