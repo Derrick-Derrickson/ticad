@@ -852,6 +852,7 @@ fn commands_query_make_no_commit() {
         ("help.report_bug", Params::new()),
         ("calc.track_current", Params::new().text("current", "1")),
         ("calc.fusing_current", Params::new().text("width", "1mm")),
+        ("calc.tline", Params::new().text("width", "0.3mm").text("height", "0.2mm")),
         ("calc.via", Params::new().text("drill", "0.3mm").text("pad", "0.6mm").text("antipad", "1mm").text("length", "1.6mm")),
         ("usage.show", Params::new()),
         ("usage.reset_id", Params::new()),
