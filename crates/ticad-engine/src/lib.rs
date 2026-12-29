@@ -83,6 +83,7 @@ pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
+pub mod idf;
 pub mod invocation;
 pub mod journal_writer;
 pub mod library_compare;
@@ -311,6 +312,13 @@ type DrcJobResult = Option<std::thread::Result<Option<(Arc<pipeline::drc::DrcOut
 enum CheckStart {
     Ready(Arc<pipeline::drc::DrcOut>, String),
     Running(ticad_core::jobs::JobHandle<Option<(Arc<pipeline::drc::DrcOut>, String)>>),
+}
+
+fn commit(s: &mut ticad_core::Session, ops: Vec<Op>, exchange: Option<&str>) -> Result<(), ticad_core::SessionError> {
+    match exchange {
+        Some(title) => s.apply_mechanical_exchange(title, ops),
+        None => s.apply(ops),
+    }
 }
 
 impl Engine {
@@ -1585,17 +1593,27 @@ impl Engine {
         }
     }
 
-    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
+    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, None)
+    }
+
+    /// [`Engine::apply`] for a change that comes from mechanical CAD, which may move and delete
+    /// mechanically owned objects (REQ_LIB_152). Object locks still apply.
+    pub fn apply_mechanical_exchange(&mut self, title: &str, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, Some(title))
+    }
+
+    fn apply_gated(&mut self, mut ops: Vec<Op>, exchange: Option<&str>) -> R<()> {
         self.clear_never_moved_for_ops(&mut ops);
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
-            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+            commit(self.s_mut()?, ops, exchange).map_err(|e| EngineError(e.0))?;
             self.sync_route_sizes();
             return Ok(());
         }
         let mark = self.s_mut()?.begin_scope();
-        if let Err(e) = self.s_mut()?.apply(ops) {
+        if let Err(e) = commit(self.s_mut()?, ops, exchange) {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
@@ -1608,7 +1626,9 @@ impl Engine {
             self.s_mut()?.abort_scope(mark);
             return Err(e);
         }
-        let scope_name = if !affected_splits.is_empty() {
+        let scope_name = if let Some(title) = exchange {
+            title
+        } else if !affected_splits.is_empty() {
             "Regenerate split plane"
         } else {
             "Regenerate copper thieving"
@@ -3354,6 +3374,7 @@ impl Engine {
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
         ticad_interop::export::register_generators(&mut reg).map_err(EngineError)?;
+        idf::register_generator(&mut reg).map_err(EngineError)?;
         ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;

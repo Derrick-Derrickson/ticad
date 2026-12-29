@@ -330,6 +330,15 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             std::fs::write(&file, "import ticad\nticad.invoke(\"silk.refs_auto\", hide=True)\nticad.invoke(\"silk.refs_auto\", hide=False)\n").unwrap();
             Params::new().text("FILE", file.to_str().unwrap())
         }
+        "import.idf" => {
+            // Export, then move a part, so that the import moves the part back.
+            let file = dir.join("wf.emn");
+            e.export_idf(&file, "mm").unwrap();
+            let reference = e.board().unwrap().footprints.iter().next().unwrap().reference.clone();
+            let r = e.invoke("place.move", Params::new().text("reference", &reference).text("x", "12.5").text("y", "30"));
+            assert!(!r.is_error, "setup place.move: {}", r.text);
+            Params::new().text("file", file.to_str().unwrap())
+        }
         "silk.ref" => Params::new().text("ref", "U3").text("x", "5").text("y", "5"),
         "object.add" => Params::new().text("kind", "track").text("props", "Width=0.3mm Layer=B.Cu"),
         "object.set" => Params::new().text("target", &t.uuids[0]).text("props", "Width=0.4mm"),
@@ -472,6 +481,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "area.add" => Params::new().text("kind", "keepout").text("layers", "F.Cu").text("settings", "tracks=no"),
+        "reuse.append" => {
+            let module = dir.join("module.kicad_pcb");
+            std::fs::write(&module, "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))").expect("write module board");
+            Params::new().text("file", &module.display().to_string()).text("at", "200,200")
+        }
         "reuse.copy_pattern" => {
             for (reference, at) in [("RP_A1", "10,10"), ("RP_A2", "15,10"), ("RP_B1", "30,30"), ("RP_B2", "50,40")] {
                 let r = e.invoke("object.add", Params::new().text("kind", "footprint").text("props", &format!("Reference={reference}")));
@@ -1271,7 +1285,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
+    for id in ["reuse.append", "reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }
