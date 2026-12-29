@@ -572,5 +572,7 @@ usage.show
 usage.reset_id
 calc.tline
 reuse.append
+export.idf
+import.idf
 project.files
 project.open_file
