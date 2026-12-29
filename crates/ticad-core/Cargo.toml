@@ -10,6 +10,7 @@ ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-geom = { path = "../ticad-geom" }
 ticad-conn = { path = "../ticad-conn" }
 ticad-drc = { path = "../ticad-drc" }
+ticad-gpu = { path = "../ticad-gpu" }
 uuid = { version = "1", features = ["v4"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 rayon = "1"

@@ -1,5 +1,5 @@
 // GPU clearance broad + approximate narrow phase over capsules.
-// One invocation per capsule; candidate pairs (gap < max_clear + margin) are appended to `out`.
+// One invocation per capsule (in one dispatch, or in slices starting at `first`); candidate pairs (gap < max_clear + margin) are appended to `out`.
 
 struct Cap {
     a: vec2<f32>,
@@ -22,7 +22,7 @@ struct Params {
     count: u32,
     capacity: u32,
     margin: f32,
-    _p0: u32,
+    first: u32,   // first capsule of the slice being dispatched
     _p1: vec2<u32>,
     rule_min: array<vec4<f32>, 8>,
 };
@@ -66,7 +66,7 @@ fn seg_seg(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, d: vec2<f32>) -> f32 {
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let i = gid.x;
+    let i = P.first + gid.x;
     if (i >= P.count) { return; }
     let ci = caps[i];
     let pad = ci.r + P.max_gap;

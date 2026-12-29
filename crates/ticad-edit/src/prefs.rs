@@ -1409,7 +1409,7 @@ pub fn register_gpu_prefs(schema: &mut Schema) {
         let _ = schema.register(
             SettingDef::new(
                 PREF_GPU_COMPUTE,
-                "Display",
+                "Performance",
                 "GPU compute",
                 "Whether to offload data-parallel compute stages to the GPU (auto, on, or off).",
                 PrefValue::String("auto".into()),
@@ -1424,7 +1424,7 @@ pub fn register_gpu_prefs(schema: &mut Schema) {
     if schema.get(PREF_GPU_RENDER_ADAPTER).is_none() {
         let _ = schema.register(SettingDef::new(
             PREF_GPU_RENDER_ADAPTER,
-            "Display",
+            "Performance",
             "Render adapter",
             "Preferred graphics adapter name or PCI bus key for rendering (empty for automatic).",
             PrefValue::String(String::new()),
@@ -1433,7 +1433,7 @@ pub fn register_gpu_prefs(schema: &mut Schema) {
     if schema.get(PREF_GPU_COMPUTE_ADAPTERS).is_none() {
         let _ = schema.register(SettingDef::new(
             PREF_GPU_COMPUTE_ADAPTERS,
-            "Display",
+            "Performance",
             "Compute adapters",
             "Preferred graphics adapter names or PCI bus keys for GPU compute (empty for automatic).",
             PrefValue::StringList(Vec::new()),
