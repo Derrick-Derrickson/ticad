@@ -2,3 +2,4 @@
 //! [`crate::analysis::Analyses::builtin`].
 
 pub mod decoupling;
+pub mod quality;
