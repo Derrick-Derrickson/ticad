@@ -7,6 +7,9 @@
 //! The schema requires each component reference to be declared by a BOM, so the file holds a
 //! BOM of references only. Part data, the layer stack and special attributes are not written.
 //!
+//! Revision B allows fewer characters in names than C, so a net, designator, package or pin can
+//! be written under a changed name. Names stay distinct, and each reference uses the changed one.
+//!
 //! The bytes depend only on the model and the options: the dates are fixed.
 
 pub mod xml;
@@ -71,6 +74,38 @@ impl Revision {
             Self::B => None,
             Self::C => Some("BOARD"),
         }
+    }
+
+    /// Returns `s` as a qualified name: not empty, and without the characters the schema
+    /// refuses. C refuses only the colon; B takes few characters.
+    fn name(self, s: &str) -> String {
+        match self {
+            _ if s.is_empty() => "UNNAMED".into(),
+            Self::B => s.replace(|c: char| !(c.is_ascii_alphanumeric() || "_-.+<>".contains(c)), "_"),
+            Self::C => s.replace(':', "{colon}"),
+        }
+    }
+
+    /// Returns `s` as the design number of a BOM item. B has a second set of characters for it.
+    fn design_number(self, s: &str) -> String {
+        match self {
+            Self::B if !s.is_empty() => {
+                s.replace(|c: char| !(c.is_ascii_alphanumeric() || "_-.+<>#/".contains(c)), "_")
+            }
+            _ => self.name(s),
+        }
+    }
+
+    /// Revision B draws a slot as a simple feature in board coordinates. C places an outline at
+    /// a location.
+    fn slot_is_stroke(self) -> bool {
+        self == Self::B
+    }
+
+    /// The revision B schema requires a vendor list entry for the design number of every BOM
+    /// item.
+    fn needs_vendor_list(self) -> bool {
+        self == Self::B
     }
 }
 
@@ -162,18 +197,8 @@ impl Generator for Ipc2581Generator {
     }
 }
 
-/// Returns a name the schema accepts: not empty and without a colon.
-fn name(s: &str) -> String {
-    if s.is_empty() {
-        "UNNAMED".into()
-    } else {
-        s.replace(':', "{colon}")
-    }
-}
-
-/// Returns [`name`] of `s`, with a number added when `used` already holds it.
-fn unique(s: &str, used: &mut BTreeSet<String>) -> String {
-    let base = name(s);
+/// Returns `base`, with a number added when `used` already holds it.
+fn unique(base: String, used: &mut BTreeSet<String>) -> String {
     let mut out = base.clone();
     let mut n = 1;
     while !used.insert(out.clone()) {
@@ -181,6 +206,20 @@ fn unique(s: &str, used: &mut BTreeSet<String>) -> String {
         out = format!("{base}_{n}");
     }
     out
+}
+
+/// Names each of `raw` as `revision` allows, all different. A name that is valid as it is goes
+/// first, so a changed name does not displace it.
+fn distinct(revision: Revision, raw: &[&str]) -> Vec<String> {
+    let mut used = BTreeSet::new();
+    let kept: Vec<bool> = raw
+        .iter()
+        .map(|s| revision.name(s) == *s && used.insert(s.to_string()))
+        .collect();
+    raw.iter()
+        .zip(kept)
+        .map(|(s, kept)| if kept { s.to_string() } else { unique(revision.name(s), &mut used) })
+        .collect()
 }
 
 /// A shape about an origin, in model axes.
@@ -432,17 +471,37 @@ fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
             out.push(chain);
         }
     }
-    out.sort_by_cached_key(|c| {
-        let points: Vec<Point> = c.iter().flat_map(|s| [s.a, s.b]).collect();
-        let (lo, hi) = bounds(&points);
-        std::cmp::Reverse(i128::from(hi.x - lo.x) * i128::from(hi.y - lo.y))
-    });
+    out.sort_by(|a, b| area(b).total_cmp(&area(a)));
     out
+}
+
+/// Returns the area a closed contour encloses, counting the bulge of each arc: the two half
+/// arcs of a circle have end points on one line, which alone enclose nothing.
+fn area(contour: &[Segment]) -> f64 {
+    let origin = contour[0].a;
+    let from_origin = |p: Point| ((p.x - origin.x) as f64, (p.y - origin.y) as f64);
+    let twice: f64 = contour
+        .iter()
+        .map(|s| {
+            let ((ax, ay), (bx, by)) = (from_origin(s.a), from_origin(s.b));
+            let bulge = s.arc.map_or(0.0, |(c, clockwise)| {
+                let (cx, cy) = from_origin(c);
+                // Clockwise in the file is a turn from X towards Y in model axes.
+                let turn = if clockwise { 1.0 } else { -1.0 };
+                let ends = (by - cy).atan2(bx - cx) - (ay - cy).atan2(ax - cx);
+                let sweep = (turn * ends).rem_euclid(std::f64::consts::TAU);
+                turn * (ax - cx).hypot(ay - cy).powi(2) * (sweep - sweep.sin())
+            });
+            ax * by - bx * ay + bulge
+        })
+        .sum();
+    twice.abs() / 2.0
 }
 
 /// Writes elements that hold lengths.
 struct Writer<W: Write> {
     x: Xml<W>,
+    revision: Revision,
     units: Units,
     precision: u32,
 }
@@ -604,12 +663,13 @@ struct Names<'a> {
     designators: Vec<String>,
     /// Position and component index of every pin, by reference and pin number.
     pins: BTreeMap<(&'a str, &'a str), Vec<(Point, usize)>>,
+    /// Written form of each pad number, one for the whole file.
+    numbers: BTreeMap<&'a str, String>,
     nets: Vec<String>,
 }
 
 impl<'a> Names<'a> {
-    fn new(model: &'a FabModel) -> Self {
-        let mut used = BTreeSet::new();
+    fn new(model: &'a FabModel, revision: Revision) -> Self {
         let mut pins: BTreeMap<_, Vec<_>> = BTreeMap::new();
         for (i, c) in model.components.iter().enumerate() {
             for p in &c.pins {
@@ -617,15 +677,30 @@ impl<'a> Names<'a> {
                 pins.entry(key).or_default().push((p.at, i));
             }
         }
+        let references: Vec<&str> = model
+            .components
+            .iter()
+            .map(|c| if c.reference.is_empty() { "UNREF" } else { c.reference.as_str() })
+            .collect();
+        let numbers: BTreeSet<&str> = pins
+            .keys()
+            .map(|&(_, number)| number)
+            .filter(|n| !n.is_empty())
+            .collect();
+        let numbers: Vec<&str> = numbers.into_iter().collect();
+        let written = distinct(revision, &numbers);
+        let nets: Vec<&str> = model.nets.iter().map(|n| n.name.as_str()).collect();
         Self {
-            designators: model
-                .components
-                .iter()
-                .map(|c| unique(if c.reference.is_empty() { "UNREF" } else { &c.reference }, &mut used))
-                .collect(),
+            designators: distinct(revision, &references),
             pins,
-            nets: model.nets.iter().map(|n| name(&n.name)).collect(),
+            numbers: numbers.into_iter().zip(written).collect(),
+            nets: distinct(revision, &nets),
         }
+    }
+
+    /// Returns the written form of a pad number; a pad without a number stays without one.
+    fn pin(&self, number: &str) -> &str {
+        self.numbers.get(number).map_or("", String::as_str)
     }
 
     /// Returns the designator of the pad at `at`. Components can share a reference, and the
@@ -649,12 +724,12 @@ impl<W: Write> Writer<W> {
         if let (Some(component), Some(pin)) = (&attrs.component, &attrs.pin)
             && let Some(designator) = names.designator(component, pin, at)
         {
-            self.x.leaf("PinRef", &[("componentRef", designator), ("pin", pin)])?;
+            self.x.leaf("PinRef", &[("componentRef", designator), ("pin", names.pin(pin))])?;
         }
         Ok(())
     }
 
-    fn packages(&mut self, model: &FabModel, stacks: &Stacks) -> io::Result<Vec<String>> {
+    fn packages(&mut self, model: &FabModel, names: &Names, stacks: &Stacks) -> io::Result<Vec<String>> {
         let mut used = BTreeSet::new();
         let mut seen: BTreeMap<(&str, Vec<PackagePin>), String> = BTreeMap::new();
         let mut out = Vec::with_capacity(model.components.len());
@@ -665,15 +740,15 @@ impl<W: Write> Writer<W> {
                 out.push(n.clone());
                 continue;
             }
-            let package = unique(&c.footprint.replace(':', "_"), &mut used);
-            self.package(&package, &key.1)?;
+            let package = unique(self.revision.name(&c.footprint.replace(':', "_")), &mut used);
+            self.package(&package, &key.1, names)?;
             out.push(package.clone());
             seen.insert(key, package);
         }
         Ok(out)
     }
 
-    fn package(&mut self, package: &str, pins: &[PackagePin]) -> io::Result<()> {
+    fn package(&mut self, package: &str, pins: &[PackagePin], names: &Names) -> io::Result<()> {
         self.x.open(
             "Package",
             &[("name", package), ("type", "OTHER"), ("pinOneOrientation", "OTHER")],
@@ -696,9 +771,8 @@ impl<W: Write> Writer<W> {
         self.line_desc(0)?;
         self.x.close()?;
         for p in pins {
-            let number = name(&p.number);
             let kind = if p.through { "THRU" } else { "SURFACE" };
-            self.x.open("Pin", &[("number", &number), ("type", kind)])?;
+            self.x.open("Pin", &[("number", names.pin(&p.number)), ("type", kind)])?;
             self.point("Location", p.at)?;
             match p.diameter {
                 Some(d) => self.leaf("Circle", &[], &[("diameter", d)])?,
@@ -833,8 +907,12 @@ impl<W: Write> Writer<W> {
         let mut attrs = vec![("name", id.as_str())];
         attrs.extend_from_slice(common);
         self.x.open("SlotCavity", &attrs)?;
-        self.point("Location", hit.at)?;
-        self.stadium(a - hit.at, b - hit.at, size)?;
+        if self.revision.slot_is_stroke() {
+            self.drawn(&FeatureShape::Line { a, b, width: size })?;
+        } else {
+            self.point("Location", hit.at)?;
+            self.stadium(a - hit.at, b - hit.at, size)?;
+        }
         self.x.close()
     }
 }
@@ -867,13 +945,14 @@ fn layer_function(function: LayerFunction) -> (&'static str, &'static str) {
 pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io::Result<()> {
     let mut w = Writer {
         x: Xml::new(out)?,
+        revision: options.revision,
         units: options.units,
         precision: options.precision,
     };
-    let step = name(&model.name);
+    let step = options.revision.name(&model.name);
     let bom = format!("BOM_{step}");
     let stacks = Stacks::build(model);
-    let names = Names::new(model);
+    let names = Names::new(model, options.revision);
     let layers: Vec<String> = model
         .layers
         .iter()
@@ -914,9 +993,11 @@ pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io:
     w.x.close()?;
     w.x.close()?;
 
-    if !model.components.is_empty() {
-        write_bom(&mut w.x, model, &names, &bom, &step)?;
-    }
+    let items = if model.components.is_empty() {
+        Vec::new()
+    } else {
+        write_bom(&mut w.x, options.revision, model, &names, &bom, &step)?
+    };
 
     w.x.open("Ecad", &[("name", &step)])?;
     w.x.leaf("CadHeader", &[("units", options.units.name())])?;
@@ -978,7 +1059,7 @@ pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io:
         }
         w.x.close()?;
     }
-    let packages = w.packages(model, &stacks)?;
+    let packages = w.packages(model, &names, &stacks)?;
     w.components(model, &names, &packages)?;
     // The pins come from the listed components, so each has a declaration to refer to.
     let mut nets: Vec<Vec<(&str, &str)>> = vec![Vec::new(); names.nets.len()];
@@ -998,26 +1079,44 @@ pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io:
         }
         w.x.open("LogicalNet", &[("name", id)])?;
         for (component, pin) in pins {
-            w.x.leaf("PinRef", &[("componentRef", component), ("pin", pin)])?;
+            w.x.leaf("PinRef", &[("componentRef", component), ("pin", names.pin(pin))])?;
         }
         w.x.close()?;
     }
     w.layer_features(model, &names, &stacks)?;
     w.holes(model, &names, &stacks)?;
-    for _ in ["Step", "CadData", "Ecad", "IPC-2581"] {
+    for _ in ["Step", "CadData", "Ecad"] {
         w.x.close()?;
     }
+    if options.revision.needs_vendor_list() && !items.is_empty() {
+        write_vendor_list(&mut w.x, &items, &format!("AVL_{step}"))?;
+    }
+    w.x.close()?;
     w.x.finish()
 }
 
-/// Writes one BOM item for each footprint and value.
+/// Writes a vendor list that names no vendor for any of the BOM items.
+fn write_vendor_list<W: Write>(x: &mut Xml<W>, items: &[String], name: &str) -> io::Result<()> {
+    x.open("Avl", &[("name", name)])?;
+    x.leaf(
+        "AvlHeader",
+        &[("title", name), ("source", "ticad"), ("author", "UNKNOWN"), ("datetime", DATE), ("version", "1")],
+    )?;
+    for item in items {
+        x.leaf("AvlItem", &[("OEMDesignNumber", item)])?;
+    }
+    x.close()
+}
+
+/// Writes one BOM item for each footprint and value, and returns their design numbers.
 fn write_bom<W: Write>(
     x: &mut Xml<W>,
+    revision: Revision,
     model: &FabModel,
     names: &Names,
     bom: &str,
     step: &str,
-) -> io::Result<()> {
+) -> io::Result<Vec<String>> {
     let mut items: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for (c, d) in model.components.iter().zip(&names.designators) {
         items.entry((&c.footprint, &c.value, c.exclude_from_bom)).or_default().push((c, d));
@@ -1027,8 +1126,9 @@ fn write_bom<W: Write>(
     x.leaf("StepRef", &[("name", step)])?;
     x.close()?;
     let mut used = BTreeSet::new();
+    let mut ids = Vec::with_capacity(items.len());
     for ((footprint, value, excluded), parts) in items {
-        let id = unique(&format!("{footprint}_{value}"), &mut used);
+        let id = unique(revision.design_number(&format!("{footprint}_{value}")), &mut used);
         let category = if excluded { "DOCUMENT" } else { "ELECTRICAL" };
         let quantity = parts.len().to_string();
         let pins = parts[0].0.pins.len().to_string();
@@ -1043,6 +1143,8 @@ fn write_bom<W: Write>(
         }
         x.leaf("Characteristics", &[("category", category)])?;
         x.close()?;
+        ids.push(id);
     }
-    x.close()
+    x.close()?;
+    Ok(ids)
 }
