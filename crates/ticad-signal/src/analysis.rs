@@ -210,7 +210,10 @@ pub struct Analyses(BTreeMap<&'static str, Arc<dyn Analysis>>);
 impl Analyses {
     /// The analyses ticad ships. Each analysis adds its registration here.
     pub fn builtin() -> Analyses {
-        Analyses::default()
+        let mut all = Analyses::default();
+        let decoupling = Arc::new(crate::analyses::decoupling::DecouplingAnalysis);
+        all.0.insert(decoupling.id(), decoupling);
+        all
     }
     pub fn register(&mut self, analysis: Arc<dyn Analysis>) -> Result<(), String> {
         let id = analysis.id();
