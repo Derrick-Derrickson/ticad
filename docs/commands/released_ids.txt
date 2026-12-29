@@ -586,4 +586,6 @@ project.new
 project.templates
 # Footprint association report (T3.157).
 inspect.footprint_associations
+# Batch library format upgrade (T3.159).
+lib.upgrade
 model.remap_paths

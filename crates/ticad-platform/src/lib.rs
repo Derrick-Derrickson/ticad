@@ -433,6 +433,47 @@ pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether this process may create files in `dir`, asked of the system without writing anything:
+/// an error for a directory of another user or on a read-only filesystem. Windows has no such
+/// question, so there every directory passes.
+pub fn check_dir_writable(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+        // SAFETY: `path` is a NUL-terminated string that lives through the call.
+        if unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+/// Takes the owner's write permission on a directory away (`true`) or gives it back (`false`)
+/// while group and others keep theirs: not writable to us, though its mode bits do not say
+/// read-only, as with another user's directory. For tests. Returns `Ok(false)` where that cannot
+/// be had (Windows, or a process that may write anyway, as root may).
+pub fn set_dir_owner_write_protected(dir: &std::path::Path, protected: bool) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if protected { 0o575 } else { 0o755 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))?;
+        Ok(!protected || check_dir_writable(dir).is_err())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, protected);
+        Ok(false)
+    }
+}
+
 /// Makes a directory refuse (`true`) or accept (`false`) new files, for tests that need a write
 /// to fail. Returns `Ok(false)` where the platform has no such permission (Windows), so the
 /// caller can skip the check.

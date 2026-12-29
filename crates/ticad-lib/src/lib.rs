@@ -22,6 +22,7 @@ pub mod search;
 pub mod swap;
 pub mod table;
 pub mod update;
+pub mod upgrade;
 pub mod watch;
 
 pub use blocks::{BlockInfo, BlockLibrary, DesignBlock};
