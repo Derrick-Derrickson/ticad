@@ -26,9 +26,11 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `libraries` | Panel | Libraries | [ ] | [ ] | [ ] | [ ] | |
 | `library_browser` | Panel | Library Browser | [ ] | [ ] | [ ] | [ ] | |
+| `model_paths` | Panel | Model Paths | [ ] | [ ] | [ ] | [ ] | |
 | `nets` | Panel | Nets | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `object_list` | Panel | Object List | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `overview` | Panel | Overview | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `padstack_editor` | Panel | Padstack Editor | [ ] | [ ] | [ ] | [ ] | |
 | `properties` | Panel | Properties | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `query_builder` | Panel | Query Builder | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `route_settings` | Panel | Route Settings | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
@@ -50,6 +52,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `select.lasso` | Tool | Lasso Select | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `move` | Tool | Move | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `route` | Tool | Route | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `sketch_route` | Tool | Sketch Route | [ ] | [ ] | [ ] | [ ] | |
 | `draw` | Tool | Draw | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `drag` | Tool | Drag | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `vertex` | Tool | Vertex Editor | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

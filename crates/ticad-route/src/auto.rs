@@ -65,6 +65,24 @@ impl Corridor {
         self.distance(p) <= (self.width - copper) as f64 / 2.0
     }
 
+    /// Distance along the centreline to the point of it nearest `p`.
+    pub fn along(&self, p: Point) -> f64 {
+        let p = P::from(p);
+        let (mut before, mut best, mut at) = (0.0, f64::INFINITY, 0.0);
+        for w in self.points.windows(2) {
+            let (a, b) = (P::from(w[0]), P::from(w[1]));
+            let (dx, dy) = (b.x - a.x, b.y - a.y);
+            let len2 = dx * dx + dy * dy;
+            let t = if len2 > 0.0 { (((p.x - a.x) * dx + (p.y - a.y) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let d = (p.x - a.x - t * dx).hypot(p.y - a.y - t * dy);
+            if d < best {
+                (best, at) = (d, before + t * len2.sqrt());
+            }
+            before += len2.sqrt();
+        }
+        at
+    }
+
     /// The bounding box of the channel.
     pub fn bbox(&self) -> Rect {
         self.points.iter().fold(Rect::EMPTY, |r, p| r.union(&Rect::from_points(*p, *p))).inflate(self.width / 2)
@@ -347,6 +365,22 @@ pub fn plan_with(b: &Board, idx: &CopperIndex, route: &Route, target: Point, tar
 /// the path found are the same as without a dispatch (REQ_UI_297).
 #[allow(clippy::too_many_arguments)]
 pub fn plan_dispatch(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>, dispatch: Option<&Dispatch>) -> Result<Vec<Step>, String> {
+    search(b, idx, route, target, target_layers, o, rip, dispatch, &mut None)
+}
+
+/// How far along `o`'s corridor the search from `route`'s head to `target` gets before it gives
+/// up: the reached point furthest along the channel from the head. None when there is no corridor,
+/// the search does not start, or it finds a path.
+pub(crate) fn reached(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions) -> Option<Point> {
+    let mut at = None;
+    // Only the reached point is wanted: the reason is the caller's from its own run.
+    let _ = search(b, idx, route, target, target_layers, o, None, None, &mut at);
+    at
+}
+
+/// The A* search of [`plan_dispatch`]. When it finds no path in a corridor it sets `stopped`.
+#[allow(clippy::too_many_arguments)]
+fn search(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>, dispatch: Option<&Dispatch>, stopped: &mut Option<Point>) -> Result<Vec<Step>, String> {
     if o.cancel.requested() {
         return Err(STOPPED.into());
     }
@@ -583,6 +617,21 @@ pub fn plan_dispatch(b: &Board, idx: &CopperIndex, route: &Route, target: Point,
     if prof {
         eprintln!("  A* done: {:?}", t0.elapsed());
     }
+    if goal.is_none()
+        && let Some(c) = &o.corridor
+    {
+        // Every closed state is reachable from the start, so the furthest one along the channel
+        // is where the way ends. Of equals, the one nearest the centreline.
+        let from = c.along(start);
+        *stopped = closed
+            .chunks(nl)
+            .enumerate()
+            .filter(|(_, states)| states.contains(&true))
+            .map(|(cell, _)| grid.pt(cell % w, cell / w))
+            .map(|p| ((c.along(p) - from).abs(), -c.distance(p), p))
+            .max_by(|a, z| a.0.total_cmp(&z.0).then(a.1.total_cmp(&z.1)))
+            .map(|x| x.2);
+    }
     let goal = goal.ok_or("no path found within the search window")?;
     let mut states = vec![goal];
     let mut c = goal;
@@ -648,6 +697,8 @@ pub fn autoroute(b: &Board, idx: &CopperIndex, route: &mut Route, target: Point,
 pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, target: Point, target_layers: LayerSet, o: &AutoOptions, dispatch: Option<&Dispatch>) -> Result<Vec<Step>, String> {
     let steps = plan_dispatch(b, idx, route, target, target_layers, o, None, dispatch)?;
     let mark = route.pending_len();
+    // Return paths are added after the replay: the planned path does not know of them.
+    let return_via = std::mem::take(&mut route.settings.return_via);
     for s in &steps {
         let out = match s {
             Step::To(p) => route.to(b, idx, *p),
@@ -656,8 +707,11 @@ pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, targe
         if let Outcome::Rejected { blocker, .. } = out {
             let k = route.pending_len() - mark;
             route.undo(k);
+            route.settings.return_via = return_via;
             return Err(format!("planned path rejected by the exact checker at {s:?}: {} (try a finer pitch)", blocker.what));
         }
     }
+    route.settings.return_via = return_via;
+    crate::return_via::add_return_paths_from(route, b, idx, mark);
     Ok(steps)
 }

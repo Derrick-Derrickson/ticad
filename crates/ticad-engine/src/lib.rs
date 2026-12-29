@@ -83,6 +83,7 @@ pub mod free_via;
 pub mod global_edit;
 pub mod graphics;
 pub mod handle;
+pub mod idf;
 pub mod invocation;
 pub mod journal_writer;
 pub mod library_compare;
@@ -318,6 +319,13 @@ enum CheckStart {
     Running(ticad_core::jobs::JobHandle<Option<(Arc<pipeline::drc::DrcOut>, String)>>),
 }
 
+fn commit(s: &mut ticad_core::Session, ops: Vec<Op>, exchange: Option<&str>) -> Result<(), ticad_core::SessionError> {
+    match exchange {
+        Some(title) => s.apply_mechanical_exchange(title, ops),
+        None => s.apply(ops),
+    }
+}
+
 impl Engine {
     /// Allow (or not) the command about to run to answer later. Used by the commit thread.
     pub fn set_defer_ok(&mut self, on: bool) {
@@ -400,7 +408,7 @@ pub fn mm(nm: Nm) -> String {
 }
 
 /// Add `line` to the notes that go with `reply`.
-fn add_note(reply: &mut Reply, line: String) {
+pub(crate) fn add_note(reply: &mut Reply, line: String) {
     reply.warning = Some(match reply.warning.take() {
         Some(existing) => format!("{existing}\n{line}"),
         None => line,
@@ -1592,17 +1600,27 @@ impl Engine {
         }
     }
 
-    pub fn apply(&mut self, mut ops: Vec<Op>) -> R<()> {
+    pub fn apply(&mut self, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, None)
+    }
+
+    /// [`Engine::apply`] for a change that comes from mechanical CAD, which may move and delete
+    /// mechanically owned objects (REQ_LIB_152). Object locks still apply.
+    pub fn apply_mechanical_exchange(&mut self, title: &str, ops: Vec<Op>) -> R<()> {
+        self.apply_gated(ops, Some(title))
+    }
+
+    fn apply_gated(&mut self, mut ops: Vec<Op>, exchange: Option<&str>) -> R<()> {
         self.clear_never_moved_for_ops(&mut ops);
         let affected_splits = self.affected_split_planes(&ops);
         let affected_thiev = self.affected_thieving(&ops);
         if affected_splits.is_empty() && affected_thiev.is_empty() {
-            self.s_mut()?.apply(ops).map_err(|e| EngineError(e.0))?;
+            commit(self.s_mut()?, ops, exchange).map_err(|e| EngineError(e.0))?;
             self.sync_route_sizes();
             return Ok(());
         }
         let mark = self.s_mut()?.begin_scope();
-        if let Err(e) = self.s_mut()?.apply(ops) {
+        if let Err(e) = commit(self.s_mut()?, ops, exchange) {
             self.s_mut()?.abort_scope(mark);
             return Err(EngineError(e.0));
         }
@@ -1615,7 +1633,9 @@ impl Engine {
             self.s_mut()?.abort_scope(mark);
             return Err(e);
         }
-        let scope_name = if !affected_splits.is_empty() {
+        let scope_name = if let Some(title) = exchange {
+            title
+        } else if !affected_splits.is_empty() {
             "Regenerate split plane"
         } else {
             "Regenerate copper thieving"
@@ -2690,6 +2710,50 @@ impl Engine {
         )
     }
 
+    /// `route.sketch` as a command reply: the chosen connections are routed along the sketch off
+    /// the commit thread, on the layers auto-routing may use, and applied as one undoable change.
+    /// A sketch that routes nothing and reports a failure is an error.
+    pub fn route_sketch_reply(&mut self, mut params: ticad_route::sketch::SketchParams) -> Reply {
+        if self.has_active_route() {
+            return Reply::error("a route is active: commit (.) or abort (x) it first");
+        }
+        let (board, rev) = match self.s() {
+            Ok(s) => (s.board.clone(), s.rev()),
+            Err(e) => return Reply::error(e.0),
+        };
+        params.layers = self.auto_layers.clone();
+        let caller = ticad_core::uuid_sequence();
+        self.run_or_defer(
+            move || route_job_uuids(caller, rev, || ticad_route::sketch::route(&board, &params)),
+            move |e, routed| {
+                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
+                if !same_board || e.has_active_route() {
+                    return Reply::error("the board changed while route.sketch ran, so nothing was changed: run it again");
+                }
+                let done = match routed {
+                    Ok(done) => done,
+                    Err(why) => return Reply::error(format!("route.sketch: {why}")),
+                };
+                if !done.ops.is_empty()
+                    && let Err(err) = e.apply(done.ops)
+                {
+                    return Reply::error(err.0);
+                }
+                if done.routed.is_empty() && done.failed.is_empty() {
+                    return Reply::text("SKETCH: nothing to route: the chosen connections are already routed");
+                }
+                let mut o = format!("SKETCH: {} routed, {} not routed", done.routed.len(), done.failed.len());
+                for connection in &done.routed {
+                    let _ = write!(o, "\n  {connection}: routed");
+                }
+                for failure in &done.failed {
+                    let _ = write!(o, "\n  {failure}");
+                }
+                if done.routed.is_empty() && !done.failed.is_empty() { Reply::error(o) } else { Reply::text(o) }
+            },
+        )
+    }
+
     /// Apply the connections `finish` routed, as one undoable change, and report them. The reply's
     /// text is the frozen v0.2.0 report; the progress of the run goes with it as notes.
     fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<Reply> {
@@ -3342,6 +3406,7 @@ impl Engine {
     ) -> R<ticad_fab::framework::Registry> {
         let mut reg = ticad_fab::framework::Registry::with_defaults();
         ticad_interop::export::register_generators(&mut reg).map_err(EngineError)?;
+        idf::register_generator(&mut reg).map_err(EngineError)?;
         ticad_plot::register(&mut reg).map_err(EngineError)?;
         if let Some(p) = config_path {
             ticad_fab::plugin_export::register_toml_exporters(p, &mut reg).map_err(EngineError)?;
@@ -5091,9 +5156,6 @@ impl Engine {
             None => None,
         };
         if let Some(pair) = &self.pair_route {
-            if structure.is_some_and(|n| !n.trim().is_empty()) {
-                return Ok(Reply::error("via structures are not available while routing a pair"));
-            }
             let target = match l {
                 Some(id) => id,
                 None => self
@@ -5102,7 +5164,10 @@ impl Engine {
                     .toggle_target(pair.layer())
                     .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
             };
-            return self.pair_step(|p| p.via(target));
+            return self.pair_step(|p| match structure.map(str::trim).filter(|n| !n.is_empty()) {
+                Some(name) => p.via_structure(target, name),
+                None => p.via(target),
+            });
         }
         let ix = self.item_index()?;
         let idx = ix.copper();
@@ -5142,6 +5207,15 @@ impl Engine {
         ))
     }
 
+    /// `reply` with what the route's layer changes reported about return paths, which even a
+    /// terse reply carries (REQ_RTE_174).
+    fn with_step_notes(&mut self, mut reply: Reply) -> Reply {
+        for note in self.route.iter_mut().flat_map(|r| r.take_step_notes()) {
+            add_note(&mut reply, note);
+        }
+        reply
+    }
+
     fn outcome_reply(&mut self, out: Outcome) -> R<Reply> {
         let b = &self.session.as_ref().unwrap().board;
         let r = self.route.as_ref().unwrap();
@@ -5156,7 +5230,8 @@ impl Engine {
                     let names: Vec<&str> = vios.iter().map(|v| v.what.as_str()).collect();
                     let _ = write!(m, " | {} violation(s) marked: {}", vios.len(), names.join("; "));
                 }
-                Ok(self.route_reply(m, false)?)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Outcome::Rejected { blocker, furthest } => {
                 let mut m = format!("REJECT: {}", blocker.what);
@@ -5205,7 +5280,8 @@ impl Engine {
                     r.layer,
                     reached.map(|p| format!(" | reached pad {p} (commit with .)")).unwrap_or_default()
                 );
-                self.route_reply(m, false)
+                let reply = self.route_reply(m, false)?;
+                Ok(self.with_step_notes(reply))
             }
             Err(e) => self.route_reply(format!("AUTO FAILED: {e}"), true),
         }

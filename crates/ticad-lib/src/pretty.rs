@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use ticad_model::{Board, Footprint, PadShape};
 use ticad_sexpr::{FormatMode, Sexpr};
 
-const KICAD_MOD_VERSION: u32 = 20241229;
+pub(crate) const KICAD_MOD_VERSION: u32 = 20241229;
 const KICAD_MOD_GENERATOR: &str = "ticad";
 
 /// A native KiCad `.pretty` directory holding `<name>.kicad_mod` footprint files.

@@ -454,6 +454,20 @@ pub(crate) fn route_edge_with(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, ao
     Err(last)
 }
 
+/// Where the corridor search for `e` from its `a` end stops, over the start layers: the point
+/// furthest along the corridor ([`auto::reached`]).
+pub(crate) fn reached_with(b: &Board, idx: &CopperIndex, e: &RatsnestEdge, ao: &AutoOptions) -> Option<Point> {
+    let c = ao.corridor.as_ref()?;
+    let from = c.along(e.a);
+    let allowed = ao.track_layers(b);
+    let tl = target_layers(idx, e.b_item);
+    starts(b, idx, e.a_item, e.a)
+        .into_iter()
+        .filter(|s| allowed.contains(&s.2))
+        .filter_map(|s| auto::reached(b, idx, &begin(b, idx, e.net, &s)?, e.b, tl, ao))
+        .max_by(|p, q| (c.along(*p) - from).abs().total_cmp(&(c.along(*q) - from).abs()))
+}
+
 /// Geometry of a planned path from `r`'s head (tracks and vias of the route's net).
 fn path_geometry(b: &Board, r: &Route, steps: &[Step]) -> Result<(Vec<Track>, Vec<Via>), String> {
     let (mut head, mut layer) = (r.head, r.layer);

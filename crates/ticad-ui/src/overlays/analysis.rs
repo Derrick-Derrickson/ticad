@@ -62,9 +62,13 @@ pub fn format_value(v: f64) -> String {
     if s == "-0" { "0".to_owned() } else { s.to_owned() }
 }
 
-/// An analysis ID as a heading.
+/// An analysis ID as a heading: a shipped analysis is named in the locale, any other by its ID.
 pub(crate) fn analysis_title(id: &str) -> String {
-    crate::widgets::fields::capitalise_first(&id.replace('_', " "))
+    match id {
+        "decoupling" => tr!("analysis-title-decoupling", context: "Name of the decoupling placement analysis"),
+        "quality" => tr!("analysis-title-quality", context: "Name of the route quality grading analysis"),
+        _ => crate::widgets::fields::capitalise_first(&id.replace('_', " ")),
+    }
 }
 
 #[derive(Clone, PartialEq)]
