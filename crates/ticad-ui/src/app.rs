@@ -94,6 +94,8 @@ pub struct ShellState {
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
     pub(crate) gpu: Option<Gpu>,
+    /// The bug-report handle and the UI scale last reported to it (0 before the first frame).
+    bug_report: Option<(ticad_edit::bug_report::BugReportHandle, f32)>,
     pub editor: EditorState,
     pub overlays: crate::overlays::OverlayRegistry,
     pub(crate) label_settings: crate::overlays::LabelSettingsHandle,
@@ -195,6 +197,7 @@ pub struct ShellState {
     pub(crate) import_report_gen: u64,
     show_import_report: bool,
     pub(crate) open_cleanup_requested: bool,
+    pub(crate) open_update_footprints_requested: bool,
     /// A reuse command whose partial mapping waits for the mapping dialog.
     open_reuse_mapping_requested: Option<crate::dialogs::reuse_mapping::ReuseRequest>,
     /// Footprint UUIDs the mapping dialog marks on the canvas.
@@ -270,6 +273,9 @@ impl ShellState {
             remote.push(Remote::watch(board_path.clone(), wake.clone()));
             status.live_indicator = board_path.as_deref().map(crate::live::watch_indicator_text);
         }
+        let bug_report_handle = handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.bug_report()));
         let theme_handle = handle
             .dispatcher()
             .and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.theme()));
@@ -401,6 +407,11 @@ impl ShellState {
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
+        editor.set_density_mode(
+            view_handle
+                .as_ref()
+                .map_or(Default::default(), ViewHandle::density_map),
+        );
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
@@ -425,6 +436,9 @@ impl ShellState {
                 .downcast_ref::<Registry>()
                 .map(|reg| reg.appearance())
         });
+        let analysis_handle = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(Registry::analysis)
+        });
         let mut state = Self {
             handle,
             snapshot,
@@ -436,9 +450,10 @@ impl ShellState {
             scene_cache: None,
             scene_worker: None,
             gpu: None,
+            bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
-                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                let mut reg = crate::overlays::OverlayRegistry::with_shell_settings(
                     label_settings.clone(),
                     cursor_settings.clone(),
                     clearance_settings.clone(),
@@ -448,6 +463,9 @@ impl ShellState {
                     cursor_readout.clone(),
                     appearance_handle.clone(),
                 );
+                if let Some(analysis) = analysis_handle {
+                    crate::overlays::analysis::register(&mut reg, analysis, cursor_readout.clone());
+                }
                 reg.set_wake(async_wake.clone());
                 reg
             },
@@ -541,6 +559,7 @@ impl ShellState {
             import_report_gen: 0,
             show_import_report: false,
             open_cleanup_requested: false,
+            open_update_footprints_requested: false,
             open_reuse_mapping_requested: None,
             reuse_highlight: Vec::new(),
             unsaved_cached: false,
@@ -576,9 +595,22 @@ impl ShellState {
         self.messages.notify(msg)
     }
 
+    /// Wake callback for a worker whose result replaces what is on show: it asks for a frame
+    /// when the result is ready (UIG-108).
+    pub(crate) fn async_wake(&self) -> Arc<dyn Fn() + Send + Sync> {
+        Arc::clone(&self.async_wake)
+    }
+
     /// The background job scheduler used by the attached engine.
     pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
         self.handle.jobs()
+    }
+
+    /// The analyses and latest results of the registry behind this shell (T3.114).
+    pub fn analysis(&self) -> Option<ticad_edit::commands::analysis::AnalysisHandle> {
+        self.handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(Registry::analysis))
     }
 
     /// Drain status bar interaction events emitted since the last call.
@@ -958,6 +990,7 @@ impl ShellState {
         let rulers = vh.rulers();
         let sheet = vh.sheet();
         let grid = vh.grid();
+        let density_map = vh.density_map();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
@@ -965,6 +998,7 @@ impl ShellState {
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
+            self.editor.set_density_mode(density_map);
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -991,6 +1025,10 @@ impl ShellState {
             if grid != self.editor.grid_visible() {
                 self.editor.set_grid_visible(grid);
                 self.status.grid_hidden = !grid;
+                changed = true;
+            }
+            if density_map != self.editor.density_mode() {
+                self.editor.set_density_mode(density_map);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1276,6 +1314,8 @@ impl ShellState {
                     self.refresh_unsaved();
                 }
             }
+            // A missing page or missing documentation must be seen with the console closed.
+            "help.open" | "help.contents" => self.status.set_transient(reply.text.clone()),
             _ => {
                 if !reply.is_error {
                     self.refresh_unsaved();
@@ -1534,7 +1574,8 @@ impl ShellState {
                     appearance,
                     self.handle.route_settings(),
                 )
-                .with_snapper(snapper);
+                .with_snapper(snapper)
+                .with_units(units);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 if let Some(active_route) = self.handle.active_route() {
                     self.editor.sync_route(Some(&active_route), Some(&snap));
@@ -1568,6 +1609,17 @@ impl ShellState {
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
                 self.sync_tool_back_handler();
                 self.active_tool = crate::tr!("tool-drag", context: "Toolbox drag tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
+            "sketch_route" => {
+                let selection = ticad_edit::selection::SelectionHandle::from_arc(selection);
+                let tool = ticad_edit::tools::SketchRouteTool::new(selection, appearance);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-sketch-route", context: "Toolbox sketch route tool name");
                 for cmd in step.commands {
                     self.send_command(&cmd.id, cmd.params);
                 }
@@ -1689,6 +1741,10 @@ impl ShellState {
             self.open_cleanup_requested = true;
             return;
         }
+        if id == "footprint.update" && params.0.is_empty() && !from_cmdline {
+            self.open_update_footprints_requested = true;
+            return;
+        }
         // The menu and palette start a pair on the canvas: the route tool in pair mode.
         if id == "route.pair" && params.0.is_empty() && !from_cmdline {
             if self.activate_interactive_tool("route")
@@ -1698,6 +1754,11 @@ impl ShellState {
                 let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
                 let _ = self.editor.on_input(&input, &snap);
             }
+            return;
+        }
+        // The menu and palette take the sketch from the canvas, with the sketch tool.
+        if id == "route.sketch" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("sketch_route");
             return;
         }
         // The menu and palette place bonds on the canvas, with the bonding tool.
@@ -1843,6 +1904,11 @@ impl ShellState {
     /// `true` while a board is being opened, or a command sent to the engine has not been answered.
     pub(crate) fn has_pending_replies(&self) -> bool {
         self.pending_open.is_some() || !self.pending_replies.is_empty()
+    }
+
+    /// `true` while command `id`, sent to the engine, has not been answered.
+    pub(crate) fn is_command_pending(&self, id: &str) -> bool {
+        self.pending_replies.iter().any(|p| p.0 == id)
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -2173,6 +2239,9 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        if let Some(analysis) = s.analysis() {
+            crate::overlays::analysis::register(&mut s.overlays, analysis, s.cursor_readout.clone());
+        }
         s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
@@ -2390,6 +2459,7 @@ pub struct Shell {
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub import_board: crate::dialogs::import_board::ImportBoardDialog,
     pub cleanup: crate::dialogs::cleanup::CleanupDialog,
+    pub update_footprints: crate::dialogs::update_footprints::UpdateFootprintsDialog,
     pub reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -2480,6 +2550,7 @@ impl Shell {
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             import_board: crate::dialogs::import_board::ImportBoardDialog::new(),
             cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
+            update_footprints: Default::default(),
             reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -2488,6 +2559,7 @@ impl Shell {
             last_canvas_id: None,
         };
         shell.palette.warm(&shell.state);
+        crate::panels::analysis::AnalysisPanel::register(&mut shell);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
@@ -2496,9 +2568,11 @@ impl Shell {
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::library::LibrariesPanel::register(&mut shell);
         crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
+        crate::panels::model_paths::ModelPathsPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::padstack_editor::PadstackEditorPanel::register(&mut shell);
         crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
@@ -3146,6 +3220,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.preferences.open();
         }
@@ -3155,6 +3230,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.shortcuts.open();
         }
@@ -3164,6 +3240,7 @@ impl Shell {
             self.shortcuts.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.toolbars.open();
         }
@@ -3173,6 +3250,7 @@ impl Shell {
             self.shortcuts.close();
             self.toolbars.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.import_board.open(&self.state, file, format);
         }
@@ -3187,7 +3265,18 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.reuse_mapping.close(&mut self.state);
+            self.update_footprints.close();
             self.cleanup.open();
+        }
+        if std::mem::take(&mut self.state.open_update_footprints_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.import_board.close();
+            self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
+            self.update_footprints.open();
         }
         if let Some(request) = self.state.open_reuse_mapping_requested.take() {
             self.board_setup.close();
@@ -3196,6 +3285,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.open(&mut self.state, request);
         }
         self.frame_regions = FrameRegions::default();
@@ -3224,6 +3314,7 @@ impl Shell {
             || self.board_setup.is_open()
             || self.import_board.is_open()
             || self.cleanup.is_open()
+            || self.update_footprints.is_open()
             || self.reuse_mapping.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
@@ -4485,6 +4576,19 @@ impl Core {
         if std::mem::take(&mut shell.state.theme_dirty) {
             shell.state.ui_tokens.apply(&self.egui_ctx);
         }
+        // What `help.version_info` reports about this window: the adapter once, the scale when it
+        // changes.
+        let scale = self.egui_ctx.pixels_per_point();
+        if let Some((bug_report, reported)) = &mut shell.state.bug_report
+            && *reported != scale
+        {
+            if *reported == 0.0 {
+                bug_report.set_gpu(&self.gpu.startup_summary());
+                bug_report.attach_window();
+            }
+            bug_report.set_ui_scale(scale);
+            *reported = scale;
+        }
         let sync_ns = t_sync.elapsed().as_nanos() as u64;
         let t_input = Instant::now();
         if !shell.palette.is_open()
@@ -4574,6 +4678,7 @@ impl Core {
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             shell.import_board.draw(root.ctx(), &mut shell.state);
             shell.cleanup.draw(root.ctx(), &mut shell.state);
+            shell.update_footprints.draw(root.ctx(), &mut shell.state);
             shell.reuse_mapping.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
@@ -4592,6 +4697,10 @@ impl Core {
                 shell
                     .latency
                     .draw_overlay(root.ctx(), &shell.state.ui_tokens, &shell.regions);
+            }
+            // `help.report_bug` offers its version block to the clipboard.
+            if let Some(text) = shell.state.bug_report.as_ref().and_then(|(h, _)| h.take_clipboard()) {
+                root.ctx().copy_text(text);
             }
         });
         drop(_host_guard);
@@ -5849,6 +5958,17 @@ impl HeadlessShell {
             || workspace
                 .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
+            || self.is_table_filter_pending()
+    }
+
+    /// `true` while the Search panel's table or filter is still being computed off the UI thread,
+    /// so the panel still shows the previous rows (UIG-108).
+    pub fn is_table_filter_pending(&self) -> bool {
+        use crate::panels::search;
+        self.shell
+            .workspace
+            .panel::<search::SearchPanel>(search::PANEL_ID)
+            .is_some_and(search::SearchPanel::is_pending)
     }
 
     /// `true` while the scene or an overlay is still being built off the UI thread, so the
@@ -6207,6 +6327,13 @@ mod tests {
 
         let _ = app.shell.state.handle.close_clean();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn footprint_update_menu_opens_dialog_without_applying() {
+        let mut app = App::new(None);
+        app.shell.state.send_command("footprint.update", Params::new());
+        assert!(app.shell.state.open_update_footprints_requested);
     }
 
     #[test]

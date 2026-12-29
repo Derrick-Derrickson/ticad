@@ -48,6 +48,7 @@ use ticad_model::stack::{
     LayerStack, LayerUid, ReferenceOverride, Roughness, RoughnessModel, Slab, StackKind,
     StackLayer, Stackup, UnresolvedSpan, ViaKind, ViaSpan,
 };
+use ticad_model::impedance_profile::{ImpedanceProfile, ProfileKind, ProfileLayer, ProfileStructure};
 use ticad_model::variant::{Overlay, Variant};
 use ticad_model::{Item, ItemKind, LayerId, LayerSet, NetId, Nm, Point};
 
@@ -56,7 +57,7 @@ pub const CODEC_MAGIC: &[u8; 4] = b"TCOP";
 /// Magic header for encoded commit payloads (ops + net table delta).
 pub const COMMIT_CODEC_MAGIC: &[u8; 4] = b"TCOC";
 /// Current canonical codec format version.
-pub const CODEC_VERSION: u16 = 10;
+pub const CODEC_VERSION: u16 = 11;
 /// Deepest nesting of `Op::Group` and of S-expression lists a payload may hold. The decoder
 /// recurses, so bytes from a peer or a damaged journal must not choose the stack depth.
 pub const MAX_NESTING: u32 = 32;
@@ -912,6 +913,8 @@ impl Codec for BoardPart {
                 enc.u8(21);
                 m.iter().cloned().collect::<Vec<String>>().encode(enc);
             }
+            BoardPart::FootprintNodes(n) => { enc.u8(22); n.encode(enc); }
+            BoardPart::ModelPaths(m) => { enc.u8(23); m.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -942,6 +945,8 @@ impl Codec for BoardPart {
                 Ok(BoardPart::Bundles(bundles.ok_or_else(|| err("invalid bundles value"))?))
             }
             21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
+            22 => Ok(BoardPart::FootprintNodes(BTreeMap::<String, String>::decode(dec)?)),
+            23 => Ok(BoardPart::ModelPaths(BTreeMap::<String, Vec<String>>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
     }
@@ -3264,6 +3269,82 @@ impl Codec for ReferenceOverride {
     }
 }
 
+impl Codec for ProfileKind {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            ProfileKind::SingleEnded => 0,
+            ProfileKind::Differential => 1,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ProfileKind::SingleEnded),
+            1 => Ok(ProfileKind::Differential),
+            v => Err(err(format!("invalid ProfileKind {v}"))),
+        }
+    }
+}
+
+impl Codec for ProfileStructure {
+    fn encode(&self, enc: &mut Encoder) {
+        enc.u8(match self {
+            ProfileStructure::Microstrip => 0,
+            ProfileStructure::Stripline => 1,
+            ProfileStructure::Coplanar => 2,
+        });
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        match dec.u8()? {
+            0 => Ok(ProfileStructure::Microstrip),
+            1 => Ok(ProfileStructure::Stripline),
+            2 => Ok(ProfileStructure::Coplanar),
+            v => Err(err(format!("invalid ProfileStructure {v}"))),
+        }
+    }
+}
+
+impl Codec for ProfileLayer {
+    fn encode(&self, enc: &mut Encoder) {
+        self.layer.encode(enc);
+        self.structure.encode(enc);
+        self.above.encode(enc);
+        self.below.encode(enc);
+        self.width.encode(enc);
+        self.gap.encode(enc);
+        self.ground_gap.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ProfileLayer {
+            layer: String::decode(dec)?,
+            structure: ProfileStructure::decode(dec)?,
+            above: Option::decode(dec)?,
+            below: Option::decode(dec)?,
+            width: Option::decode(dec)?,
+            gap: Option::decode(dec)?,
+            ground_gap: Option::decode(dec)?,
+        })
+    }
+}
+
+impl Codec for ImpedanceProfile {
+    fn encode(&self, enc: &mut Encoder) {
+        self.name.encode(enc);
+        self.kind.encode(enc);
+        self.target.encode(enc);
+        self.tolerance.encode(enc);
+        self.layers.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ImpedanceProfile {
+            name: String::decode(dec)?,
+            kind: ProfileKind::decode(dec)?,
+            target: f64::decode(dec)?,
+            tolerance: f64::decode(dec)?,
+            layers: Vec::decode(dec)?,
+        })
+    }
+}
+
 impl Codec for LayerStack {
     fn encode(&self, enc: &mut Encoder) {
         self.layers.encode(enc);
@@ -3277,6 +3358,7 @@ impl Codec for LayerStack {
         self.er_eff_override.encode(enc);
         self.package_er_eff.encode(enc);
         self.reference_override.encode(enc);
+        self.impedance_profiles.encode(enc);
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
         let mut s = LayerStack::default();
@@ -3291,6 +3373,7 @@ impl Codec for LayerStack {
         s.er_eff_override = BTreeMap::decode(dec)?;
         s.package_er_eff = Option::decode(dec)?;
         s.reference_override = BTreeMap::decode(dec)?;
+        s.impedance_profiles = Vec::decode(dec)?;
         s.assign_uids();
         Ok(s)
     }
@@ -3669,6 +3752,9 @@ mod tests {
                 items: vec![ItemRef::new(ItemKind::Track, "t1")],
                 locked: true,
             },
+            Op::SetBoardPart(BoardPart::MechanicalOwner(["u1".to_string()].into())),
+            Op::SetBoardPart(BoardPart::FootprintNodes([("u1".to_string(), "(footprint)".to_string())].into())),
+            Op::SetBoardPart(BoardPart::ModelPaths([("u1".to_string(), vec!["a.step".to_string()])].into())),
         ];
 
         let encoded1 = encode_ops(&ops).unwrap();

@@ -79,6 +79,7 @@ impl Engine {
         pair.rebase(&snap);
         pair.set_settings(settings);
         let out = step(pair);
+        let notes = pair.take_step_notes();
         let (head, layer) = (pair.head(), pair.layer());
         match out {
             Outcome::Accepted { reached_pad, .. } => {
@@ -86,7 +87,11 @@ impl Engine {
                 if let Some(p) = reached_pad {
                     let _ = write!(m, " | reached pads {p} (route_commit to finish)");
                 }
-                self.route_reply(m, false)
+                let mut reply = self.route_reply(m, false)?;
+                for note in notes {
+                    crate::add_note(&mut reply, note);
+                }
+                Ok(reply)
             }
             Outcome::Rejected { blocker, furthest } => {
                 let mut m = format!("REJECT: {}", blocker.what);

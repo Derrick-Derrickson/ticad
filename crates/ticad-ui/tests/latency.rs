@@ -378,8 +378,10 @@ fn latency_report_has_phase_breakdown() {
 }
 
 // Infrastructure test, no requirement (T3.195: reference board input latency <= 5 ms on hardware GPU).
-// Expected to fail on a quiet hardware-GPU run until the follow-ups T3.200 and T3.201 land (idle
-// worst case 13-15 ms after T3.195; see bench/t3195-latency-2026-12-22.txt). The bound stays.
+// The bound is not shown to be met: there is no quiet run since T3.195, and the non-quiet runs
+// after T3.201 have worst cases of 7-13 ms and one 197 ms frame (see
+// bench/t3201-latency-2026-12-28.txt, which also records a marker overlay cost this test does not
+// reach). The bound stays.
 #[test]
 fn refboard_input_latency_within_bound() {
     if hardware_adapters().is_empty() {
@@ -722,5 +724,238 @@ fn menus_refresh_bounded_per_selection_change() {
             command_tooltip(reg, engine, id).expect("tooltip")
         });
         assert_eq!(shown, &fresh, "stale menu state for {id}");
+    }
+}
+
+/// A board with `n` footprints `R0..Rn`, each with one pad on a net of its own.
+fn footprint_board(n: i64) -> ticad_model::Board {
+    use ticad_model::footprint::{Attrs, FootprintOverrides, Heights};
+    use ticad_model::pad::{FabProperty, MaskPaste};
+    use ticad_model::padstack::Padstack;
+    use ticad_model::{
+        Board, Footprint, LayerId, LayerSet, Pad, PadKind, PadShape, Point, UnusedLayers,
+    };
+
+    let mut board = Board::new();
+    for i in 0..n {
+        let pos = Point::new((i % 200) * 2_000_000, (i / 200) * 2_000_000);
+        let net = board.intern_net(&format!("N{i}"));
+        board.footprints.push(Footprint {
+            lib_id: "Resistor_SMD:R_0402".to_owned(),
+            reference: format!("R{i}"),
+            value: "10k".to_owned(),
+            pos,
+            angle: 0.0,
+            layer: LayerId::F_CU,
+            locked: false,
+            pads: vec![Pad {
+                number: "1".to_owned(),
+                kind: PadKind::Smd,
+                shape: PadShape::Rect,
+                pos,
+                angle: 0.0,
+                size: (500_000, 500_000),
+                drill: None,
+                layers: LayerSet::single(LayerId::F_CU),
+                net,
+                clearance: None,
+                mask_margin: None,
+                mask_paste: MaskPaste::default(),
+                unused: UnusedLayers::default(),
+                padstack: Padstack::default(),
+                zone_connect: None,
+                thermal_gap: None,
+                thermal_bridge_width: None,
+                thermal_bridge_angle: None,
+                pin_function: None,
+                pin_type: None,
+                pad_to_die: None,
+                pad_to_die_delay: None,
+                fab_property: FabProperty::None,
+                uuid: format!("pad-{i}"),
+            }],
+            graphics: Vec::new(),
+            barcodes: Vec::new(),
+            mask_paste: MaskPaste::default(),
+            zones: Vec::new(),
+            private_layers: Vec::new(),
+            net_tie_groups: Vec::new(),
+            jumper_groups: Vec::new(),
+            attrs: Attrs::default(),
+            description: String::new(),
+            keywords: String::new(),
+            datasheet: String::new(),
+            fields: Vec::new(),
+            component_class: Vec::new(),
+            heights: Heights::default(),
+            embed_orientation: None,
+            overrides: FootprintOverrides::default(),
+            sheet_path: String::new(),
+            symbol_path: String::new(),
+            uuid: format!("fp-{i}"),
+        });
+    }
+    board
+}
+
+// Infrastructure test, no requirement (T3.201 / UIG-108: a Search filter keystroke filters the
+// table off the UI thread, and the previous rows stay until the new ones arrive).
+#[test]
+fn search_filter_keystroke_off_ui_thread() {
+    use ticad_ui::latency::{reset_ui_item_visits, ui_item_visits};
+    use ticad_ui::panels::search::{SearchPanel, PANEL_ID};
+    use ticad_ui::testkit::UiTestKit;
+
+    const ROWS: usize = 20_000;
+    const BOUND: usize = 4_000;
+
+    fn panel(kit: &UiTestKit) -> &SearchPanel {
+        kit.shell().workspace.panel::<SearchPanel>(PANEL_ID).expect("Search panel")
+    }
+    fn top_row(kit: &UiTestKit) -> String {
+        kit.widget_tree()
+            .into_iter()
+            .filter(|n| n.name.as_deref().is_some_and(|s| s.contains(" | ")))
+            .filter_map(|n| Some((n.bounds?.min.y, n.name?)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("a table row")
+            .1
+    }
+
+    let mut kit = UiTestKit::with_engine(
+        engine_with(footprint_board(ROWS as i64)),
+        UiTestKit::DEFAULT_SIZE,
+    )
+    .expect("shell starts");
+    assert!(kit.shell_mut().workspace.show_panel(PANEL_ID));
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        kit.feed_event(egui::Event::PointerMoved(egui::pos2(1.0, 1.0)));
+        kit.settle();
+        if panel(&kit).shown_rows() == ROWS {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the Search table never loaded");
+    }
+
+    kit.click_by_name(&ticad_ui::tr!("table-filter-hint"))
+        .expect("click the table filter box");
+
+    let backspace = egui::Event::Key {
+        key: egui::Key::Backspace,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    // Each keystroke: the event, the filter it leaves, the rows before and the rows after.
+    let keystrokes = [
+        // R1234 and R12340..R12349.
+        (egui::Event::Text("R1234".to_owned()), "R1234", ROWS, 11),
+        // R123, R1230..R1239 and R12300..R12399.
+        (backspace, "R123", 11, 111),
+    ];
+    for (event, text, before, after) in keystrokes {
+        reset_ui_item_visits();
+        assert!(kit.feed_event(event));
+        let visited = ui_item_visits();
+        assert_eq!(panel(&kit).active_filter(), text);
+        assert!(
+            visited <= BOUND,
+            "the `{text}` keystroke visited {visited} items on the UI thread"
+        );
+        assert_eq!(panel(&kit).shown_rows(), before, "the previous rows stay");
+
+        // Idle frames only, as the app draws them: the worker's wake must bring the result in.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while panel(&kit).shown_rows() != after {
+            assert!(
+                Instant::now() < deadline,
+                "`{text}` still shows {} rows",
+                panel(&kit).shown_rows()
+            );
+            std::thread::sleep(Duration::from_millis(2));
+            reset_ui_item_visits();
+            kit.step_frame();
+            let visited = ui_item_visits();
+            assert!(visited <= BOUND, "a frame visited {visited} items on the UI thread");
+        }
+        assert!(!panel(&kit).is_pending());
+    }
+
+    // A header click sorts on the worker too, and `settle` waits for it.
+    kit.settle();
+    assert!(top_row(&kit).starts_with("R123 |"), "{}", top_row(&kit));
+    for header in ["Reference", "Reference (ascending)"] {
+        reset_ui_item_visits();
+        kit.click_by_name(header).expect("click the Reference header");
+        let visited = ui_item_visits();
+        assert!(visited <= BOUND, "sorting visited {visited} items on the UI thread");
+    }
+    assert!(top_row(&kit).starts_with("R12399 |"), "{}", top_row(&kit));
+}
+
+// Infrastructure test, no requirement (T3.201: with any docked panel open on a large board, a
+// frame lays out and visits only the rows on show, so the baseline frame does not grow with the
+// board).
+#[test]
+fn baseline_frame_lays_out_visible_rows_only() {
+    use ticad_ui::latency::{reset_ui_item_visits, ui_item_visits};
+    use ticad_ui::testkit::UiTestKit;
+
+    const BOARD_ROWS: usize = 20_000;
+    const VISIT_BOUND: usize = 4_000;
+    const WIDGET_BOUND: usize = 1_000;
+
+    let mut kit = UiTestKit::with_engine(
+        engine_with(footprint_board(BOARD_ROWS as i64)),
+        UiTestKit::DEFAULT_SIZE,
+    )
+    .expect("shell starts");
+    kit.settle();
+
+    let panels: Vec<String> = kit
+        .shell()
+        .workspace
+        .panel_toggles()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert!(panels.len() >= 16, "only {panels:?}");
+
+    for id in &panels {
+        kit.shell_mut().workspace.reset();
+        assert!(kit.shell_mut().workspace.show_panel(id), "{id} cannot be shown");
+        // Give the panel's worker time to deliver its table; the tables list the whole board.
+        let lists_rows = matches!(id.as_str(), "object_list" | "search" | "nets");
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut frames = 0;
+        loop {
+            kit.feed_event(egui::Event::PointerMoved(egui::pos2(1.0, 1.0)));
+            kit.settle();
+            frames += 1;
+            let has_rows = kit
+                .widget_tree()
+                .iter()
+                .any(|n| n.name.as_deref().is_some_and(|s| s.contains(" | ")));
+            if frames >= 5 && (!lists_rows || has_rows) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{id} never listed its rows");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        reset_ui_item_visits();
+        assert!(kit.feed_event(egui::Event::PointerMoved(egui::pos2(2.0, 2.0))));
+        let visited = ui_item_visits();
+        let widgets = kit.widget_tree().len();
+        assert!(
+            visited <= VISIT_BOUND,
+            "a frame with `{id}` open visited {visited} items on the UI thread"
+        );
+        assert!(
+            widgets <= WIDGET_BOUND,
+            "a frame with `{id}` open laid out {widgets} widgets"
+        );
     }
 }

@@ -19,7 +19,9 @@ use ticad_engine::ConflictMode;
 use ticad_model::item::{Item, ItemKind};
 use ticad_model::units::{Nm, Point};
 use ticad_model::{Board, LayerId, NetId, Track, TrackGeom, Via};
-use ticad_route::drag::{drag_with_cancel, DragItem, DragMode};
+use ticad_route::drag::{DragItem, DragMode};
+use ticad_route::locked::{protection, Protection};
+use ticad_route::LegReadout;
 
 /// Stable tool identifier for the interactive drag tool.
 pub const DRAG_TOOL_ID: &str = "drag";
@@ -118,9 +120,15 @@ struct DragOp {
     start: Point,
     current: Point,
     free_angle_held: bool,
+    /// Whether a differential pair drags both legs.
+    coupled_held: bool,
+    /// The dragged item is copper of a differential pair.
+    pair: bool,
     preview_tracks: Vec<Track>,
     preview_vias: Vec<Via>,
     preview_error: Option<String>,
+    /// The uncoupled lengths, while one leg of a differential pair is dragged.
+    preview_readout: Option<LegReadout>,
 }
 
 struct DragPreviewResult {
@@ -128,6 +136,7 @@ struct DragPreviewResult {
     tracks: Vec<Track>,
     vias: Vec<Via>,
     error: Option<String>,
+    readout: Option<LegReadout>,
 }
 
 struct PendingDragJob {
@@ -144,6 +153,7 @@ pub struct DragTool {
     corner_radius: Nm,
     free_angle_modifier: FreeAngleModifier,
     free_angle: bool,
+    coupled: bool,
     conflict_override: Option<ConflictMode>,
     op: Option<DragOp>,
     job_generation: Arc<AtomicU64>,
@@ -171,6 +181,7 @@ impl DragTool {
             corner_radius: DEFAULT_CORNER_RADIUS_NM,
             free_angle_modifier: FreeAngleModifier::default(),
             free_angle: false,
+            coupled: true,
             conflict_override: None,
             op: None,
             job_generation: Arc::new(AtomicU64::new(0)),
@@ -210,6 +221,12 @@ impl DragTool {
         self.free_angle || self.free_angle_modifier.matches(mods)
     }
 
+    /// Shift drags one leg of a differential pair alone, unless it is the free-angle modifier.
+    fn effective_coupled(&self, mods: Modifiers) -> bool {
+        let shift_taken = matches!(self.free_angle_modifier, FreeAngleModifier::Shift | FreeAngleModifier::CtrlShift);
+        self.coupled && (shift_taken || mods.alt || !mods.shift)
+    }
+
     fn copper_filter() -> Filter {
         let mut filter = Filter::all();
         filter.footprints = false;
@@ -234,24 +251,20 @@ impl DragTool {
         let board = &snapshot.board;
 
         for cand in candidates {
-            if cand.locked {
+            // An owned object is still picked, so that the drag says why it is refused.
+            if protection(board, &cand.uuid) == Some(Protection::Locked) {
                 continue;
             }
             match cand.kind {
                 ItemKind::Via => {
-                    if let Some(via) = board.vias.iter().find(|v| v.uuid == cand.uuid && !v.locked)
-                    {
+                    if let Some(via) = board.vias.iter().find(|v| v.uuid == cand.uuid) {
                         return Some(DragTarget::Via {
                             uuid: via.uuid.clone(),
                         });
                     }
                 }
                 ItemKind::Track => {
-                    if let Some(track) = board
-                        .tracks
-                        .iter()
-                        .find(|t| t.uuid == cand.uuid && !t.locked)
-                    {
+                    if let Some(track) = board.tracks.iter().find(|t| t.uuid == cand.uuid) {
                         if !matches!(track.geom, TrackGeom::Segment { .. }) {
                             continue;
                         }
@@ -294,11 +307,13 @@ impl DragTool {
             op.preview_tracks.clear();
             op.preview_vias.clear();
             op.preview_error = None;
+            op.preview_readout = None;
             return;
         }
 
         let item = op.target.drag_item();
         let mode = DragMode::new(conflict, op.free_angle_held);
+        let coupled = op.coupled_held;
         let snap = Arc::new(snapshot.clone());
         let latest_gen = self.job_generation.clone();
         let wake = self.wake.clone();
@@ -309,19 +324,24 @@ impl DragTool {
             if is_cancelled() {
                 return;
             }
-            let (tracks, vias, error) = match drag_with_cancel(&snap, &[item], delta, mode, &is_cancelled) {
+            let items = [item];
+            // A pair drags as `route.drag` does it.
+            let leg = ticad_route::dragged_leg(&snap.board, &items);
+            let (tracks, vias, error, edits) = match ticad_route::drag_pair_with_cancel(&snap, &items, delta, mode, coupled, &is_cancelled) {
                 Ok(ops) => {
                     let (t, v) = extract_preview_geometry(&ops);
-                    (t, v, None)
+                    (t, v, None, ops)
                 }
-                Err(err) => (Vec::new(), Vec::new(), Some(err)),
+                Err(err) => (Vec::new(), Vec::new(), Some(err), Vec::new()),
             };
+            let readout = leg.and_then(|(net, layer, at)| LegReadout::with_edits(&snap, edits, net, layer, at));
             if !is_cancelled() {
                 let _ = tx.send(DragPreviewResult {
                     gen_id,
                     tracks,
                     vias,
                     error,
+                    readout,
                 });
                 if let Some(w) = wake {
                     w();
@@ -351,14 +371,18 @@ impl DragTool {
             return ToolStep::cont();
         };
         let free_angle_held = self.effective_free_angle(modifiers);
+        let pair = ticad_route::dragged_leg(&snapshot.board, &[target.drag_item()]).is_some();
         self.op = Some(DragOp {
             target,
             start: point,
             current: point,
             free_angle_held,
+            coupled_held: self.effective_coupled(modifiers),
+            pair,
             preview_tracks: Vec::new(),
             preview_vias: Vec::new(),
             preview_error: None,
+            preview_readout: None,
         });
         ToolStep::cont()
     }
@@ -370,17 +394,20 @@ impl DragTool {
         snapshot: &Snapshot,
     ) -> ToolStep {
         let free_angle_held = self.effective_free_angle(modifiers);
+        let coupled_held = self.effective_coupled(modifiers);
         let Some(op) = &mut self.op else {
             return ToolStep::cont();
         };
         op.current = point;
         op.free_angle_held = free_angle_held;
+        op.coupled_held = coupled_held;
         self.spawn_preview_job(snapshot);
         ToolStep::cont()
     }
 
     fn handle_pointer_up(&mut self, point: Point, modifiers: Modifiers) -> ToolStep {
         let free_angle_held = self.effective_free_angle(modifiers);
+        let coupled = self.effective_coupled(modifiers);
         let Some(op) = self.op.take() else {
             return ToolStep::cont();
         };
@@ -392,11 +419,14 @@ impl DragTool {
             return ToolStep::cont();
         }
 
-        let params = Params::new()
+        let mut params = Params::new()
             .text("item", &op.target.command_item())
             .text("delta", &format_point_mm(delta))
             .with("free", Value::Bool(free_angle_held))
             .text("mode", self.effective_conflict_mode().as_str());
+        if !coupled {
+            params = params.with("coupled", Value::Bool(false));
+        }
         ToolStep::emit(ToolCommand::new("route.drag", params))
     }
 
@@ -409,6 +439,9 @@ impl DragTool {
             }
             ("free_angle", Value::Bool(b)) => {
                 self.free_angle = *b;
+            }
+            ("coupled", Value::Bool(b)) => {
+                self.coupled = *b;
             }
             ("mode", Value::Text(raw)) => {
                 if raw.trim().is_empty() {
@@ -509,9 +542,14 @@ impl Tool for DragTool {
         }
 
         if delta != Point::ZERO {
+            let mut text = format_offset_readout(delta, self.units.get());
+            if let Some(readout) = &op.preview_readout {
+                text.push('\n');
+                text.push_str(&super::pair_readout::format_leg_readout(readout, self.units.get()));
+            }
             ov.push(OverlayPrimitive::Text {
                 at: op.current,
-                text: format_offset_readout(delta, self.units.get()),
+                text,
                 color: if op.preview_error.is_some() {
                     PREVIEW_ERROR_COLOR
                 } else {
@@ -547,6 +585,10 @@ impl Tool for DragTool {
                 ParamSpec::optional("free_angle", ParamType::Bool, Value::Bool(self.free_angle))
                     .doc("Move the dragged corner freely without enforcing 45-degree geometry."),
             )
+            .with(
+                ParamSpec::optional("coupled", ParamType::Bool, Value::Bool(self.coupled))
+                    .doc("Drag both legs of a differential pair together (Shift drags one leg)."),
+            )
     }
 
     fn status_hint(&self) -> Option<String> {
@@ -554,8 +596,10 @@ impl Tool for DragTool {
             if let Some(err) = &op.preview_error {
                 return Some(err.clone());
             }
+            let shift_free = matches!(self.free_angle_modifier, FreeAngleModifier::Shift | FreeAngleModifier::CtrlShift);
+            let one_leg = if op.pair && self.coupled && !shift_free { " · shift one leg" } else { "" };
             Some(format!(
-                "Drag to position · {} free-angle · Esc cancel",
+                "Drag to position · {} free-angle{one_leg} · Esc cancel",
                 self.free_angle_modifier.as_str()
             ))
         } else {
@@ -593,6 +637,7 @@ impl Tool for DragTool {
                 op.preview_tracks = result.tracks;
                 op.preview_vias = result.vias;
                 op.preview_error = result.error;
+                op.preview_readout = result.readout;
                 true
             }
             Err(mpsc::TryRecvError::Empty) => {
@@ -676,14 +721,18 @@ impl Tool for DragTool {
         }
         let start = Point::new(d.anchor[0], d.anchor[1]);
         let current = Point::new(start.x + d.offset[0], start.y + d.offset[1]);
+        let pair = ticad_route::dragged_leg(&snapshot.board, &[target.drag_item()]).is_some();
         self.op = Some(DragOp {
             target,
             start,
             current,
             free_angle_held: false,
+            coupled_held: self.coupled,
+            pair,
             preview_tracks: Vec::new(),
             preview_vias: Vec::new(),
             preview_error: None,
+            preview_readout: None,
         });
         Ok(())
     }

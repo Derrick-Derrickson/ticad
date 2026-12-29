@@ -4,7 +4,9 @@
 
 pub mod crash;
 
-use std::path::PathBuf;
+use std::io::{self, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
@@ -65,6 +67,29 @@ pub fn data_dir() -> Option<PathBuf> {
     }
 }
 
+/// The user's documents folder. On Linux it is the one `xdg-user-dirs` names, else `~/Documents`.
+pub fn documents_dir() -> Option<PathBuf> {
+    let home = home()?;
+    if cfg!(any(windows, target_os = "macos")) {
+        return Some(home.join("Documents"));
+    }
+    let named = env_dir("XDG_DOCUMENTS_DIR").or_else(|| {
+        let text = std::fs::read_to_string(config_dir()?.join("user-dirs.dirs")).ok()?;
+        parse_user_dir(&text, "XDG_DOCUMENTS_DIR", &home)
+    });
+    Some(named.unwrap_or_else(|| home.join("Documents")))
+}
+
+/// The folder `key` names in the text of `user-dirs.dirs` (`KEY="$HOME/..."` or an absolute path).
+fn parse_user_dir(text: &str, key: &str, home: &std::path::Path) -> Option<PathBuf> {
+    let value = text.lines().filter_map(|l| l.trim().strip_prefix(key)?.strip_prefix('=')).next_back()?;
+    let value = value.trim().trim_matches('"');
+    match value.strip_prefix("$HOME") {
+        Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+        None => Some(PathBuf::from(value)).filter(|p| p.is_absolute()),
+    }
+}
+
 /// Per-user state directory of the platform: data that persists between runs but is not the
 /// user's work, such as logs and crash records.
 pub fn state_dir() -> Option<PathBuf> {
@@ -86,6 +111,32 @@ pub fn system_data_dirs() -> Vec<PathBuf> {
     } else {
         vec!["/usr/local/share".into(), "/usr/share".into()]
     }
+}
+
+/// Asks the desktop to open a local file with the application the user chose for its type. The
+/// path must be absolute, so the opener cannot take it for an option or a URL.
+pub fn open_path(path: &std::path::Path) -> std::io::Result<()> {
+    let mut child = open_command(path)?.spawn()?;
+    // Collect the opener when it exits, without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command> {
+    if !path.is_absolute() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not absolute"));
+    }
+    let program = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut command = std::process::Command::new(program);
+    // Rebuilt from its parts for native separators: `explorer` does not accept `/`.
+    command.arg(path.components().collect::<PathBuf>()).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    Ok(command)
 }
 
 /// Directories searched for system fonts, existing ones only.
@@ -127,6 +178,12 @@ pub fn kicad_footprint_dir() -> PathBuf {
     } else {
         "/usr/share/kicad/footprints".into()
     }
+}
+
+/// Where an installed KiCad keeps its 3D models by default (not checked for existence).
+pub fn kicad_3dmodel_dir() -> PathBuf {
+    let footprints = kicad_footprint_dir();
+    footprints.with_file_name("3dmodels")
 }
 
 /// Where the system's OpenCASCADE headers are by default (not checked for existence). Only the
@@ -378,6 +435,161 @@ pub fn sync_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
+/// Creates `dir` and its missing parents, and lets only the owner into `dir` itself. On Windows
+/// the directory keeps the permissions it inherits, which in the user's profile are the user's.
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    restrict_to_owner(dir)
+}
+
+/// Removes every access to `path` by anyone but its owner (Unix; nothing to do on Windows, see
+/// [`create_private_dir`]).
+pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::metadata(path)?;
+        let mode = if meta.is_dir() { 0o700 } else { 0o600 };
+        if meta.permissions().mode() & 0o777 != mode {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Whether nobody but the owner has access to `path`. Always true on Windows, where this layer
+/// does not read access control lists.
+pub fn is_owner_only(path: &Path) -> io::Result<bool> {
+    let meta = std::fs::metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(meta.permissions().mode() & 0o077 == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        Ok(true)
+    }
+}
+
+/// Atomically writes `path`, replacing any file there, with access for the owner only from the
+/// moment the file exists.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = private_temp_file(path, bytes)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    sync_parent(path)
+}
+
+/// Like [`write_private_file`] but never replaces: fails with `AlreadyExists` if `path` is taken.
+pub fn create_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = private_temp_file(path, bytes)?;
+    // A hard link, unlike a rename, refuses to overwrite.
+    let done = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    done?;
+    sync_parent(path)
+}
+
+/// Writes `bytes` to a new owner-only file beside `path` and returns its name.
+fn private_temp_file(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?.to_string_lossy();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()));
+        match options.open(&tmp) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                return Ok(tmp);
+            }
+            // Left behind by an earlier process with the same id.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn sync_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => sync_dir(dir),
+        _ => sync_dir(Path::new(".")),
+    }
+}
+
+/// Creates `link` as a symbolic link to the file `target`, for tests. Returns `Ok(false)` where
+/// that needs privileges (Windows), so the caller can skip the check.
+pub fn symlink_file(target: &Path, link: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, link);
+        Ok(false)
+    }
+}
+
+/// Whether this process may create files in `dir`, asked of the system without writing anything:
+/// an error for a directory of another user or on a read-only filesystem. Windows has no such
+/// question, so there every directory passes.
+pub fn check_dir_writable(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+        // SAFETY: `path` is a NUL-terminated string that lives through the call.
+        if unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
+/// Takes the owner's write permission on a directory away (`true`) or gives it back (`false`)
+/// while group and others keep theirs: not writable to us, though its mode bits do not say
+/// read-only, as with another user's directory. For tests. Returns `Ok(false)` where that cannot
+/// be had (Windows, or a process that may write anyway, as root may).
+pub fn set_dir_owner_write_protected(dir: &std::path::Path, protected: bool) -> std::io::Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if protected { 0o575 } else { 0o755 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))?;
+        Ok(!protected || check_dir_writable(dir).is_err())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, protected);
+        Ok(false)
+    }
+}
+
 /// Makes a directory refuse (`true`) or accept (`false`) new files, for tests that need a write
 /// to fail. Returns `Ok(false)` where the platform has no such permission (Windows), so the
 /// caller can skip the check.
@@ -394,6 +606,70 @@ pub fn set_dir_write_protected(dir: &std::path::Path, protected: bool) -> std::i
         let _ = (dir, protected);
         Ok(false)
     }
+}
+
+/// Opens `url` in the user's desktop browser and returns without waiting for it.
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else {
+        Command::new("xdg-open")
+    };
+    let mut child = cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    // Reaped off the calling thread, so no zombie is left behind.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// The operating system's product name and kernel release, `unknown` where not readable.
+pub struct OsInfo {
+    pub name: String,
+    pub kernel: String,
+}
+
+fn output_line(program: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new(program).args(args).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+/// The operating system ticad runs on.
+pub fn os_info() -> OsInfo {
+    let (name, kernel) = if cfg!(windows) {
+        (Some("Windows".to_string()), output_line("cmd", &["/C", "ver"]))
+    } else if cfg!(target_os = "macos") {
+        (output_line("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")), output_line("uname", &["-r"]))
+    } else {
+        let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let name = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_string());
+        (name, std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string()))
+    };
+    let unknown = || "unknown".to_string();
+    OsInfo { name: name.unwrap_or_else(unknown), kernel: kernel.unwrap_or_else(unknown) }
+}
+
+/// The names of this user and this host, so that text leaving the machine can be cleared of them.
+pub fn private_names() -> Vec<String> {
+    let mut names: Vec<String> = ["USER", "LOGNAME", "USERNAME", "HOSTNAME", "COMPUTERNAME"].iter().filter_map(|v| std::env::var(v).ok()).collect();
+    names.extend(home().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())));
+    // macOS has no `/proc` and does not export `HOSTNAME`, so ask `hostname` there.
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|h| h.trim().to_string()).or_else(|| output_line("hostname", &[]));
+    if let Some(host) = host {
+        // Also the short form of `name.domain`.
+        names.extend(host.split_once('.').map(|(short, _)| short.to_string()));
+        names.push(host);
+    }
+    names.retain(|n| !n.is_empty());
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Makes `link` a symbolic link to the directory `target`, for tests of what follows links.
@@ -481,6 +757,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn open_command_takes_only_absolute_paths() {
+        let file = std::env::temp_dir().join("page one.html");
+        let command = open_command(&file).expect("absolute path");
+        assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
+        assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
+        assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
+
+    #[test]
+    fn user_dirs_file_names_the_documents_folder() {
+        let home = std::path::Path::new("/h");
+        let text = "# comment\nXDG_MUSIC_DIR=\"$HOME/Music\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+        assert_eq!(parse_user_dir(text, "XDG_DOCUMENTS_DIR", home), Some(home.join("Dokumente")));
+        assert_eq!(parse_user_dir("XDG_DOCUMENTS_DIR=\"rel\"", "XDG_DOCUMENTS_DIR", home), None);
+        assert_eq!(parse_user_dir("", "XDG_DOCUMENTS_DIR", home), None);
+    }
+
+    #[test]
     fn cpu_max_parsing() {
         assert_eq!(parse_cpu_max("max 100000"), None);
         assert_eq!(parse_cpu_max("150000 100000"), Some(2));
@@ -502,5 +796,29 @@ mod tests {
         assert_eq!(format_utc_fallback(1_768_046_400), "2026-01-10 12:00:00");
         let s = format_local_timestamp(1_768_046_400_000);
         assert!(!s.is_empty());
+    }
+
+    #[test]
+    fn private_files_are_owner_only_and_create_never_replaces() {
+        let dir = std::env::temp_dir().join(format!("ticad-platform-private-{}", std::process::id()));
+        create_private_dir(&dir).unwrap();
+        let path = dir.join("secret");
+        create_private_file(&path, b"one").unwrap();
+        assert!(is_owner_only(&path).unwrap() && is_owner_only(&dir).unwrap());
+        assert_eq!(create_private_file(&path, b"two").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"one");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(!is_owner_only(&path).unwrap());
+            restrict_to_owner(&path).unwrap();
+            assert!(is_owner_only(&path).unwrap());
+        }
+        write_private_file(&path, b"two").unwrap();
+        assert!(is_owner_only(&path).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

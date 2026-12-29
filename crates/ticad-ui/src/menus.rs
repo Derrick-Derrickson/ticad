@@ -256,6 +256,7 @@ pub const INTERACTIVE_TOOL_IDS: &[&str] = &[
     "move",
     "wire_bond",
     "route",
+    "sketch_route",
     "drag",
     "draw",
     "vertex",
@@ -302,6 +303,14 @@ fn tool_entry_for_id(id: &str) -> ToolEntry {
             stage: ToolStage::Route,
             binding: Some("X".into()),
             icon: Some("route".into()),
+            command_id: None,
+        },
+        "sketch_route" => ToolEntry {
+            id: id.into(),
+            title: crate::tr!("tool-sketch-route", context: "Toolbox sketch route tool name"),
+            stage: ToolStage::Route,
+            binding: None,
+            icon: Some("sketch-route".into()),
             command_id: None,
         },
         "drag" => ToolEntry {

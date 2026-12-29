@@ -9,11 +9,17 @@
 //! In pair mode (the `pair` tool option) a click on a pad of a differential pair starts a
 //! [`PairRoute`] with `route.pair`; the session then drives both legs with the same click, via,
 //! undo and commit flow. A pair route started elsewhere (menu, `tl`, MCP) is adopted the same way.
+//!
+//! With the `single_leg` tool option a route started on a pair net is one leg alone
+//! (`route.begin single=true`, T3.129). While any one leg of a pair is routed, the preview and
+//! step jobs also compute its uncoupled lengths, shown beside the pointer
+//! ([`super::pair_readout`]).
 
 use super::route_live::{Live, Target};
 use crate::appearance::AppearanceHandle;
 use crate::overlays::route::{build_route_tool_overlay, RouteOverlayState};
 use crate::pick::{pick, Filter};
+use crate::units::UnitsHandle;
 use crate::snap::{SnapContext, Snapper};
 use crate::params::{ParamSpec, ParamType};
 use crate::tool::{
@@ -30,8 +36,8 @@ use ticad_model::numeric::{parse_length, LengthUnit};
 use ticad_model::{to_mm, Board, LayerId, Nm, Point, Track};
 use ticad_route::endpoints::HeadRatsnest;
 use ticad_route::{
-    Blocker, ConflictMode, CornerStyle, Outcome, PairRoute, Posture, Route, RouteSettings, Start,
-    ViaChoice, WidthChoice,
+    Blocker, ConflictMode, CornerStyle, LegReadout, Outcome, PairRoute, Posture, Route,
+    RouteSettings, Start, ViaChoice, WidthChoice,
 };
 
 /// Stable tool identifier for interactive single-track routing.
@@ -40,15 +46,18 @@ pub const ROUTE_TOOL_ID: &str = "route";
 const DEFAULT_PICK_RADIUS_NM: Nm = 500_000;
 
 enum JobResult {
+    /// `result` is `None` for a job that only computes the readout.
     Preview {
         seq: u64,
-        result: Result<Vec<Track>, (Blocker, Point)>,
+        result: Option<Result<Vec<Track>, (Blocker, Point)>>,
+        readout: Option<LegReadout>,
     },
     Step {
         seq: u64,
         live: Live,
         outcome: Outcome,
         head_ratsnests: Vec<Option<HeadRatsnest>>,
+        readout: Option<LegReadout>,
     },
 }
 
@@ -87,6 +96,8 @@ struct RouteSession {
     /// One per leg of the live route.
     head_ratsnests: Vec<Option<HeadRatsnest>>,
     last_cursor: Option<Target>,
+    /// The uncoupled lengths, while one leg of a pair is routed.
+    readout: Option<LegReadout>,
 }
 
 impl RouteSession {
@@ -99,6 +110,7 @@ impl RouteSession {
             rejection: None,
             head_ratsnests,
             last_cursor,
+            readout: None,
         }
     }
 }
@@ -130,8 +142,11 @@ pub struct RouteTool {
     synced_pair_rev: Option<u64>,
     /// The next route starts both nets of a differential pair.
     pair_mode: bool,
-    /// The board has differential pairs, so the `pair` option is offered.
+    /// The next route on a pair net is that leg alone.
+    single_mode: bool,
+    /// The board has differential pairs, so the pair options are offered.
     board_has_pairs: bool,
+    units: UnitsHandle,
 }
 
 impl Default for RouteTool {
@@ -174,8 +189,16 @@ impl RouteTool {
             synced_route_rev: None,
             synced_pair_rev: None,
             pair_mode: false,
+            single_mode: false,
             board_has_pairs: false,
+            units: UnitsHandle::default(),
         }
+    }
+
+    /// Show the leg readout in the display units of `units`.
+    pub fn with_units(mut self, units: UnitsHandle) -> Self {
+        self.units = units;
+        self
     }
 
     /// Attach a [`Snapper`] for grid and object-hotspot snapping during routing.
@@ -294,6 +317,7 @@ impl RouteTool {
         self.latest_dispatched = seq;
 
         let live_copy = session.live.clone();
+        let snap = Arc::clone(&session.snapshot);
         let tx = self.tx.clone();
         let wake = self.wake.clone();
         let jobs = self.ensure_jobs();
@@ -305,7 +329,39 @@ impl RouteTool {
             if ctx.cancelled() {
                 return;
             }
-            let _ = tx.send(JobResult::Preview { seq, result });
+            let readout = live_copy.leg_readout(&snap, result.as_deref().unwrap_or(&[]));
+            let _ = tx.send(JobResult::Preview { seq, result: Some(result), readout });
+            if let Some(w) = wake {
+                w();
+            }
+        });
+        *self.pending_preview.lock().unwrap() = Some(handle);
+    }
+
+    /// Compute the readout of the route as it stands, in the background: there is no cursor yet
+    /// to preview towards.
+    fn dispatch_readout(&mut self) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        if !session.live.routes_a_leg(&session.snapshot) {
+            return;
+        }
+        self.next_seq = self.next_seq.saturating_add(1);
+        let seq = self.next_seq;
+        self.latest_dispatched = seq;
+
+        let live_copy = session.live.clone();
+        let snap = Arc::clone(&session.snapshot);
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let jobs = self.ensure_jobs();
+        let handle = jobs.spawn(JobClass::Interactive, "route.readout", move |ctx| {
+            if ctx.cancelled() {
+                return;
+            }
+            let readout = live_copy.leg_readout(&snap, &[]);
+            let _ = tx.send(JobResult::Preview { seq, result: None, readout });
             if let Some(w) = wake {
                 w();
             }
@@ -337,6 +393,7 @@ impl RouteTool {
             }
             let outcome = step(&mut live, &snap);
             let head_ratsnests = live.head_ratsnests();
+            let readout = live.leg_readout(&snap, &[]);
             if ctx.cancelled() {
                 return;
             }
@@ -345,6 +402,7 @@ impl RouteTool {
                 live,
                 outcome,
                 head_ratsnests,
+                readout,
             });
             if let Some(w) = wake {
                 w();
@@ -381,8 +439,9 @@ impl RouteTool {
             .unwrap_or_else(|| Arc::new(Snapshot::new(0, Arc::new(Board::new()))));
         let last_cursor = self.session.as_ref().and_then(|s| s.last_cursor.clone());
         self.session = Some(RouteSession::new(live, snapshot, last_cursor.clone()));
-        if let Some(target) = last_cursor {
-            self.dispatch_preview(target);
+        match last_cursor {
+            Some(target) => self.dispatch_preview(target),
+            None => self.dispatch_readout(),
         }
     }
 
@@ -442,6 +501,9 @@ impl RouteTool {
                         session.head_ratsnests = session.live.head_ratsnests();
                         re_preview = session.last_cursor.clone();
                         applied = true;
+                    }
+                    if re_preview.is_none() {
+                        self.dispatch_readout();
                     }
                 }
             }
@@ -508,7 +570,7 @@ impl RouteTool {
     }
 
     fn begin_at(&mut self, point: Point, snapshot: &Snapshot) -> ToolStep {
-        if self.pair_mode {
+        if self.pair_mode && !self.single_mode {
             return self.begin_pair_at(point, snapshot);
         }
         let snap_arc = Arc::new(snapshot.clone());
@@ -618,14 +680,26 @@ impl RouteTool {
         layer: Option<LayerId>,
         pad_spec: Option<String>,
     ) -> ToolStep {
-        let Ok(mut route) = Route::begin_on(snap_arc.clone(), start, layer, None, self.settings.clone())
-        else {
+        // In single-leg mode a start on a net of no pair is an ordinary route.
+        let leg = if self.single_mode {
+            Route::begin_leg(snap_arc.clone(), start, layer, None, self.settings.clone()).ok()
+        } else {
+            None
+        };
+        let begun = match leg {
+            Some(route) => Ok(route),
+            None => Route::begin_on(snap_arc.clone(), start, layer, None, self.settings.clone()),
+        };
+        let Ok(mut route) = begun else {
             return ToolStep::cont();
         };
         if layer.is_none()
             && let Some(conn) = snap_arc.resolved_connectivity()
         {
             route.prefer_shared_start_layer(conn);
+            if route.is_single_leg() {
+                route.refresh_sizes(&snap_arc.board);
+            }
         }
 
         let mut params = Params::new();
@@ -644,6 +718,9 @@ impl RouteTool {
         if let Some(l) = layer {
             let layer_name = l.name();
             params = params.text("layer", &layer_name);
+        }
+        if route.is_single_leg() {
+            params = params.with("single", Value::Bool(true));
         }
 
         self.pending_begin = Some(PendingBegin {
@@ -699,8 +776,12 @@ impl RouteTool {
     }
 
     fn handle_value(&mut self, name: &str, value: &Value) -> ToolStep {
-        if let ("pair", Value::Bool(on)) = (name, value) {
-            self.pair_mode = *on;
+        if let ("pair" | "single_leg", Value::Bool(on)) = (name, value) {
+            if name == "pair" {
+                self.pair_mode = *on;
+            } else {
+                self.single_mode = *on;
+            }
             let mut step = ToolStep::cont();
             if let Some(hint) = self.status_hint() {
                 step = step.with_hint(hint);
@@ -926,6 +1007,9 @@ impl Tool for RouteTool {
             let leg = build_route_tool_overlay(&session.snapshot.board, &state);
             out.primitives.extend(leg.primitives);
         }
+        if let Some(readout) = &session.readout {
+            out.push(super::pair_readout::primitive(session.live.head(), readout, self.units.get()));
+        }
         out
     }
 
@@ -945,6 +1029,7 @@ impl Tool for RouteTool {
         let hint = match &self.session {
             Some(s) if s.live.pair().is_some() => "Click to add a corner or finish on a pad of the pair · V via pair · / posture · W mode · U undo · Enter finish · Esc cancel",
             Some(_) => "Click to add a corner · V via · / posture · W mode · U undo · Enter finish · Esc cancel",
+            None if self.single_mode => "Click a pad of a pair to route one leg · Esc cancel",
             None if self.pair_mode => "Click a pad of a differential pair to route both nets · Esc cancel",
             None => "Click a pad, via, track end, or ratsnest line to start routing · Esc cancel",
         };
@@ -983,6 +1068,12 @@ impl Tool for RouteTool {
             schema = schema.with(
                 ParamSpec::optional("pair", ParamType::Bool, Value::Bool(self.pair_mode))
                     .doc("Route both nets of a differential pair from a pad of either net."),
+            );
+        }
+        if self.board_has_pairs || self.single_mode {
+            schema = schema.with(
+                ParamSpec::optional("single_leg", ParamType::Bool, Value::Bool(self.single_mode))
+                    .doc("Route one leg of a differential pair alone, at the pair's width."),
             );
         }
         if let Some(pair) = self.pair_route() {
@@ -1074,20 +1165,22 @@ impl Tool for RouteTool {
             let rx = self.rx.lock().unwrap();
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    JobResult::Preview { seq, result } => {
+                    JobResult::Preview { seq, result, readout } => {
                         if seq > self.last_applied {
                             self.last_applied = seq;
                             if let Some(session) = self.session.as_mut() {
+                                session.readout = readout;
                                 match result {
-                                    Ok(tracks) => {
+                                    Some(Ok(tracks)) => {
                                         session.preview_tracks = tracks;
                                         session.rejection = None;
                                     }
-                                    Err((blocker, furthest)) => {
+                                    Some(Err((blocker, furthest))) => {
                                         session.rejection = Some((blocker, furthest));
                                         session.preview_tracks =
                                             session.live.rejected_stub(furthest);
                                     }
+                                    None => {}
                                 }
                                 applied = true;
                             }
@@ -1098,6 +1191,7 @@ impl Tool for RouteTool {
                         live,
                         outcome,
                         head_ratsnests,
+                        readout,
                     } => {
                         if seq > self.last_step_applied {
                             self.last_step_applied = seq;
@@ -1109,6 +1203,7 @@ impl Tool for RouteTool {
                                         session.preview_tracks.clear();
                                         session.rejection = None;
                                         session.head_ratsnests = head_ratsnests;
+                                        session.readout = readout;
                                         re_preview = session.last_cursor.clone();
                                     }
                                     Outcome::Rejected { blocker, furthest } => {
@@ -1224,6 +1319,7 @@ impl Tool for RouteTool {
                         .map(|s| Arc::new(s.clone()))
                         .unwrap_or(b.snapshot);
                     self.session = Some(RouteSession::new(b.live, snapshot, None));
+                    self.dispatch_readout();
                 }
             }
             "route.to" => {

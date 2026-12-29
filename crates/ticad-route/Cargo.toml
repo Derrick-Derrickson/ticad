@@ -14,6 +14,7 @@ ticad-drc = { path = "../ticad-drc" }
 ticad-rules = { path = "../ticad-rules" }
 ticad-core = { path = "../ticad-core" }
 ticad-conn = { path = "../ticad-conn" }
+ticad-signal = { path = "../ticad-signal" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-gpu = { path = "../ticad-gpu" }
 
@@ -25,3 +26,4 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-testkit = { path = "../ticad-testkit" }
 ticad-edit = { path = "../ticad-edit" }
+serde_json = "1"

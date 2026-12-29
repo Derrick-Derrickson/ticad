@@ -10,6 +10,9 @@
 //! - [`PairRoute::to_pads`] runs the pair into a pad of the pair and its partner.
 //! - [`PairRoute::via`] spreads the legs to the via gap, places a coupled via pair and continues
 //!   on the other layer with that layer's width and gap.
+//! - [`PairRoute::via_structure`] does the same with a via-pair structure in place of the plain
+//!   via pair: its vias, tracks and anti-pad voids are placed as one unit, turned to the pair's
+//!   direction (see [`crate::via_structure`]).
 //! - [`PairRoute::undo`] and [`PairRoute::commit_ops`].
 //! - [`PairRoute::set_override`] sets the width, gap and via gap of the following steps
 //!   (see [`crate::pair_override`]).
@@ -34,6 +37,7 @@ use crate::line::{pt, F};
 use crate::multi::MultiRoute;
 use crate::pair_override::{pair_limits, PairLimits, PairOverride};
 use crate::session::{next_route_rev, Blocker, Outcome, Route, Start};
+use crate::via_structure::PairUnit;
 use crate::settings::{ConflictMode, CornerStyle, OptimiserEffort, Posture, RouteSettings, ViaChoice, WidthChoice};
 
 const DIAG: f64 = std::f64::consts::FRAC_1_SQRT_2;
@@ -56,6 +60,20 @@ fn mm(nm: Nm) -> String {
     format!("{:.3}", to_mm(nm))
 }
 
+/// The track width of the pair `nets` on `layer` at `at`: the pair width rule, else the net
+/// class, never below the board minimum.
+pub(crate) fn pair_width(b: &Board, res: &Resolver, nets: [NetId; 2], layer: LayerId, at: Point) -> Nm {
+    let head = Prim::cap(at, at, 1);
+    let prims = std::slice::from_ref(&head);
+    let subject = |net: NetId| Subject { item: ItemRef::Track(u32::MAX), net, prims };
+    let w = res.pair_value(b, &RuleKind::DiffPairWidth, subject(nets[0]), subject(nets[1]), Some(layer)).unwrap_or_default();
+    w.preferred()
+        .or(w.min)
+        .filter(|v| *v > 0)
+        .unwrap_or_else(|| nets.iter().map(|&n| crate::sizes::resolve_sizes(b, n, layer, at).track_width).max().unwrap_or(0))
+        .max(b.rules.min_track_width)
+}
+
 /// Resolve the width, gap, via gap and uncoupled-length limit of the pair `nets` (positive net
 /// first) on `layer` at `at`: the pair rules that apply there, else the positive net's class.
 /// The via gap is the larger of the two nets' class values, else the gap of the layer (there is
@@ -66,13 +84,7 @@ pub fn pair_dims(b: &Board, nets: [NetId; 2], layer: LayerId, at: Point) -> Resu
     let prims = std::slice::from_ref(&head);
     let subject = |net: NetId| Subject { item: ItemRef::Track(u32::MAX), net, prims };
     let value = |kind: RuleKind| res.pair_value(b, &kind, subject(nets[0]), subject(nets[1]), Some(layer)).unwrap_or_default();
-    let w = value(RuleKind::DiffPairWidth);
-    let width = w
-        .preferred()
-        .or(w.min)
-        .filter(|v| *v > 0)
-        .unwrap_or_else(|| nets.iter().map(|&n| crate::sizes::resolve_sizes(b, n, layer, at).track_width).max().unwrap_or(0))
-        .max(b.rules.min_track_width);
+    let width = pair_width(b, &res, nets, layer, at);
     let clearance = res.clearance(b, subject(nets[0]), subject(nets[1]), Some(layer));
     let g = value(RuleKind::DiffPairGap);
     let gap = g.preferred().or(g.min).filter(|v| *v > 0).unwrap_or(clearance);
@@ -137,6 +149,7 @@ struct Saved {
     phase: Phase,
     uncoupled: [f64; 2],
     dir: Option<F>,
+    unit_tracks: usize,
 }
 
 /// A differential pair route in progress. Member 0 is the positive net.
@@ -156,6 +169,8 @@ pub struct PairRoute {
     pub(crate) dim_override: PairOverride,
     /// The ranges of the dimensions at the head.
     pub(crate) limits: PairLimits,
+    /// Tracks of placed via structures: the legs hold them, but they are not part of their paths.
+    unit_tracks: Vec<String>,
     /// Shared with the trial copies each preview and step makes, so their cost does not grow
     /// with the steps taken.
     history: Vec<Arc<Saved>>,
@@ -288,6 +303,31 @@ fn blocker(what: impl Into<String>, at: Point) -> Blocker {
     Blocker { item: None, what: what.into(), required: 0, actual: 0, at }
 }
 
+/// A track or via of one leg where a pending via structure's void held by the other leg forbids
+/// it. Each leg's own checks see only its own voids, and a pair structure's are all on one leg.
+fn void_conflict(b: &Board, zones: [&[Zone]; 2], tracks: [&[Track]; 2], vias: [&[Via]; 2]) -> Option<Blocker> {
+    let stack = b.copper_stack();
+    (0..2).find_map(|i| {
+        let held = zones[1 - i];
+        let track = tracks[i]
+            .iter()
+            .find_map(|t| track_prims(t).iter().find_map(|p| crate::via_structure::void_forbids(held, p, &[t.layer], false)));
+        track.or_else(|| {
+            vias[i].iter().find_map(|v| {
+                let layers = crate::via::span_layers_of(&stack, v.layers);
+                crate::via_structure::void_forbids(held, &Prim::cap(v.pos, v.pos, v.size / 2), &layers, true)
+            })
+        })
+    })
+}
+
+/// The first clash between the pending copper of the two legs: clearance, or one leg in a void of
+/// the other's.
+fn legs_conflict(b: &Board, a: &Route, c: &Route) -> Option<Blocker> {
+    leg_conflict(b, &a.tracks, &a.vias, &c.tracks, &c.vias)
+        .or_else(|| void_conflict(b, [&a.zones, &c.zones], [&a.tracks, &c.tracks], [&a.vias, &c.vias]))
+}
+
 /// The first clearance violation between the copper of one leg and the other.
 fn leg_conflict(b: &Board, tracks_a: &[Track], vias_a: &[Via], tracks_c: &[Track], vias_c: &[Via]) -> Option<Blocker> {
     let res = Resolver::new(b);
@@ -381,6 +421,7 @@ impl PairRoute {
             dir: None,
             dim_override: PairOverride::default(),
             limits,
+            unit_tracks: Vec::new(),
             history: Vec::new(),
             settings,
             rev: next_route_rev(),
@@ -453,6 +494,11 @@ impl PairRoute {
         self.multi.routes()
     }
 
+    /// What the legs' layer changes reported about return paths since the last call.
+    pub fn take_step_notes(&mut self) -> Vec<String> {
+        self.multi.routes_mut().iter_mut().flat_map(Route::take_step_notes).collect()
+    }
+
     /// The pair values of the active layer.
     pub fn dims(&self) -> PairDims {
         self.dims
@@ -521,7 +567,7 @@ impl PairRoute {
     }
 
     fn save(&self) -> Saved {
-        Saved { multi: self.multi.clone(), dims: self.dims, phase: self.phase, uncoupled: self.uncoupled, dir: self.dir }
+        Saved { multi: self.multi.clone(), dims: self.dims, phase: self.phase, uncoupled: self.uncoupled, dir: self.dir, unit_tracks: self.unit_tracks.len() }
     }
 
     /// Keep the successful attempt `trial` as one step.
@@ -543,6 +589,7 @@ impl PairRoute {
             self.phase = s.phase;
             self.uncoupled = s.uncoupled;
             self.dir = s.dir;
+            self.unit_tracks.truncate(s.unit_tracks);
             done += 1;
         }
         // The restored sessions carry the settings and the board of their time.
@@ -795,14 +842,15 @@ impl PairRoute {
         let cur = self.current();
         let b: &Board = cur.as_ref().map_or(&snap.board, |c| &c.0);
         let (a, c) = (&self.multi.routes()[0], &self.multi.routes()[1]);
-        if let Some(blk) = leg_conflict(b, &a.tracks, &a.vias, &c.tracks, &c.vias) {
+        if let Some(blk) = legs_conflict(b, a, c) {
             return Err(blk);
         }
+        let on_path = |t: &&Track| !self.unit_tracks.contains(&t.uuid);
         // A push only clears copper: rule areas and the board edge still stop the pair.
         if mode == ConflictMode::Shove {
             let idx: &CopperIndex = cur.as_ref().map_or(idx, |c| &c.1);
             for (r, &from) in [a, c].into_iter().zip(&before) {
-                for t in &r.tracks[from..] {
+                for t in r.tracks[from..].iter().filter(on_path) {
                     let (p, q) = t.endpoints();
                     if let Some(blk) = r.check(b, idx, &Prim::cap(p, q, t.width / 2), &[t.layer]) {
                         return Err(blk);
@@ -812,7 +860,8 @@ impl PairRoute {
         }
         // A corner too tight for the lanes makes a leg double back on itself.
         for r in [a, c] {
-            for w in r.tracks.windows(2) {
+            let path: Vec<&Track> = r.tracks.iter().filter(on_path).collect();
+            for w in path.windows(2) {
                 let (p, q) = (w[0].endpoints(), w[1].endpoints());
                 if w[0].layer == w[1].layer
                     && p.1 == q.0
@@ -941,7 +990,7 @@ impl PairRoute {
             (t, v)
         };
         let ((ta, va), (tc, vc)) = (legs(0, a), legs(1, c));
-        if let Some(blk) = leg_conflict(b, &ta, &va, &tc, &vc) {
+        if let Some(blk) = leg_conflict(b, &ta, &va, &tc, &vc).or_else(|| void_conflict(b, [&a.zones, &c.zones], [&ta, &tc], [&va, &vc])) {
             return Err(blk);
         }
         let shove = matches!(mode, ConflictMode::Shove | ConflictMode::HugAndPush);
@@ -996,13 +1045,23 @@ impl PairRoute {
 
     /// Place a coupled via pair at the pair rule's via gap and continue on `layer`.
     pub fn via(&mut self, layer: LayerId) -> Outcome {
+        self.change_layer(layer, None)
+    }
+
+    /// Place the via-pair structure `name` as one unit, turned to the pair's direction, and
+    /// continue on `layer`. The whole structure is refused when any part of it breaks a rule.
+    pub fn via_structure(&mut self, layer: LayerId, name: &str) -> Outcome {
+        self.change_layer(layer, Some(name))
+    }
+
+    fn change_layer(&mut self, layer: LayerId, structure: Option<&str>) -> Outcome {
         match self.phase {
             Phase::Finished => return self.rejected(blocker("the pair has reached its target pads: commit the route", self.head())),
             Phase::Open => return self.rejected(blocker("route the pair to a point before placing its vias", self.head())),
             Phase::Coupled => {}
         }
         let mut trial = self.clone();
-        match trial.place_vias(layer) {
+        match trial.place_vias(layer, structure) {
             Ok(()) => {
                 self.accept(trial);
                 self.outcome(None)
@@ -1011,7 +1070,7 @@ impl PairRoute {
         }
     }
 
-    fn place_vias(&mut self, to: LayerId) -> Result<(), Fail> {
+    fn place_vias(&mut self, to: LayerId, structure: Option<&str>) -> Result<(), Fail> {
         self.retune()?;
         let dir = self.dir.expect("a coupled pair has a direction");
         let n = (-dir.1, dir.0);
@@ -1023,37 +1082,63 @@ impl PairRoute {
             return Err(Fail::Geometry(format!("cannot place a via pair from {} to {to}", self.layer())));
         }
         let next = self.dims_on(b, to, centre).map_err(Fail::Geometry)?;
-        // The via of each leg as the rules that apply at the head make it.
-        let mut sizes = [0; 2];
-        for (size, r) in sizes.iter_mut().zip(self.routes()) {
-            let pad = crate::via::via_for_board_with_kind(b, r.net, r.layer, to, centre, self.settings.via_kind).map_err(|e| Fail::Geometry(e.0))?;
-            *size = match self.settings.via_choice {
-                ViaChoice::Fixed { size, .. } => size,
-                ViaChoice::Rule => pad.size,
-            };
-        }
-        let size = (sizes[0] + sizes[1] + 1) / 2;
-        let half_apart = (size + next.via_gap + 1) / 2;
         let offs: [Nm; 2] = [self.multi.offsets()[0], self.multi.offsets()[1]];
-        let shift: [f64; 2] = std::array::from_fn(|i| (offs[i].signum() * half_apart - offs[i]) as f64);
+        let unit = match structure {
+            Some(name) => Some(PairUnit::new(b, name, self.layer(), to, dir, offs).map_err(Fail::Geometry)?),
+            None => None,
+        };
+        // Where the legs' vias sit across the pair.
+        let lanes: [Nm; 2] = match &unit {
+            Some(u) => u.lanes(),
+            None => {
+                // The via of each leg as the rules that apply at the head make it.
+                let mut sizes = [0; 2];
+                for (size, r) in sizes.iter_mut().zip(self.routes()) {
+                    let pad = crate::via::via_for_board_with_kind(b, r.net, r.layer, to, centre, self.settings.via_kind).map_err(|e| Fail::Geometry(e.0))?;
+                    *size = match self.settings.via_choice {
+                        ViaChoice::Fixed { size, .. } => size,
+                        ViaChoice::Rule => pad.size,
+                    };
+                }
+                let size = (sizes[0] + sizes[1] + 1) / 2;
+                let half_apart = (size + next.via_gap + 1) / 2;
+                offs.map(|o| o.signum() * half_apart)
+            }
+        };
+        let shift: [f64; 2] = std::array::from_fn(|i| (lanes[i] - offs[i]) as f64);
         let run = shift[0].abs().max(shift[1].abs());
         let via_centre = pt((centre.x as f64 + dir.0 * run, centre.y as f64 + dir.1 * run));
+        let ends: [Point; 2] = match &unit {
+            Some(u) => u.signal_positions(via_centre),
+            None => std::array::from_fn(|i| pt((via_centre.x as f64 + n.0 * lanes[i] as f64, via_centre.y as f64 + n.1 * lanes[i] as f64))),
+        };
         let paths: [Vec<Point>; 2] = std::array::from_fn(|i| {
             let h = self.routes()[i].head;
             let s = shift[i].abs();
-            let end = pt((via_centre.x as f64 + n.0 * (offs[i].signum() * half_apart) as f64, via_centre.y as f64 + n.1 * (offs[i].signum() * half_apart) as f64));
-            simplify(vec![h, pt((h.x as f64 + dir.0 * s + n.0 * shift[i], h.y as f64 + dir.1 * s + n.1 * shift[i])), end])
+            simplify(vec![h, pt((h.x as f64 + dir.0 * s + n.0 * shift[i], h.y as f64 + dir.1 * s + n.1 * shift[i])), ends[i]])
         });
         self.add_uncoupled(std::array::from_fn(|i| shift[i].abs() * std::f64::consts::SQRT_2 + run - shift[i].abs()))?;
-        self.lay(&paths, Some(to)).map_err(Fail::Breakout)?;
+        // A structure brings its own vias, checked as a whole below.
+        self.lay(&paths, unit.is_none().then_some(to)).map_err(Fail::Breakout)?;
         let idx = snap.index().expect("index attached by indexed");
-        if let Outcome::Rejected { blocker, .. } = self.multi.via(&snap.board, idx, to) {
-            return Err(Fail::Breakout(blocker));
+        match &unit {
+            None => {
+                if let Outcome::Rejected { blocker, .. } = self.multi.via(&snap.board, idx, to) {
+                    return Err(Fail::Breakout(blocker));
+                }
+            }
+            Some(u) => {
+                let cur = self.current();
+                let (b, idx): (&Board, &CopperIndex) = cur.as_ref().map_or((&snap.board, idx), |c| (&c.0, &c.1));
+                let tracks = u.place(b, idx, self.multi.routes_mut(), via_centre, to).map_err(Fail::Breakout)?;
+                self.unit_tracks.extend(tracks);
+                self.multi.push_layer_step(to);
+            }
         }
         let cur = self.current();
         let b: &Board = cur.as_ref().map_or(&snap.board, |c| &c.0);
         let (a, c) = (&self.multi.routes()[0], &self.multi.routes()[1]);
-        if let Some(blk) = leg_conflict(b, &a.tracks, &a.vias, &c.tracks, &c.vias) {
+        if let Some(blk) = legs_conflict(b, a, c) {
             return Err(Fail::Breakout(blk));
         }
         self.dims = next;

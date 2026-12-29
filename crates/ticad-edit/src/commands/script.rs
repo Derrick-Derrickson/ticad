@@ -40,6 +40,12 @@ impl PluginState {
         })
     }
 
+    /// Name and directory of each plugin the last scan loaded without errors.
+    pub fn loaded(&self) -> Vec<(String, PathBuf)> {
+        let last = self.last.lock().unwrap();
+        last.iter().filter(|p| p.errors.is_empty()).map(|p| (p.name.clone(), p.dir.clone())).collect()
+    }
+
     /// Summary metadata for all Python exporters discovered in the last plugin scan.
     pub fn exporter_infos(&self) -> Vec<ticad_fab::plugin_export::ExporterInfo> {
         let last = self.last.lock().unwrap();
@@ -266,6 +272,9 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
     reload.read_only = true;
     let reload_state = state.clone();
     let macro_handle = r.macro_rec();
+    let tour_handle = r.tour();
+    let help_handle = r.help();
+    let bug_report_handle = r.bug_report();
     let user_libraries = r.user_libraries();
     r.register(
         reload,
@@ -275,7 +284,10 @@ pub fn register(r: &mut Registry, state: Arc<PluginState>) -> Result<(), String>
                 &reload_state,
                 project.as_deref(),
                 Some(macro_handle.clone()),
+                Some(tour_handle.clone()),
+                Some(bug_report_handle.clone()),
             );
+            reg.help().adopt(&help_handle);
             if let Some(file) = user_libraries.path() {
                 reg.user_libraries().attach(file);
             }
