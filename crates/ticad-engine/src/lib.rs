@@ -5168,9 +5168,6 @@ impl Engine {
             None => None,
         };
         if let Some(pair) = &self.pair_route {
-            if structure.is_some_and(|n| !n.trim().is_empty()) {
-                return Ok(Reply::error("via structures are not available while routing a pair"));
-            }
             let target = match l {
                 Some(id) => id,
                 None => self
@@ -5179,7 +5176,10 @@ impl Engine {
                     .toggle_target(pair.layer())
                     .ok_or_else(|| EngineError("no target layer given and no layer pair is active".into()))?,
             };
-            return self.pair_step(|p| p.via(target));
+            return self.pair_step(|p| match structure.map(str::trim).filter(|n| !n.is_empty()) {
+                Some(name) => p.via_structure(target, name),
+                None => p.via(target),
+            });
         }
         let ix = self.item_index()?;
         let idx = ix.copper();

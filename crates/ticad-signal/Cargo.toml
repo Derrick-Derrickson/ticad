@@ -15,4 +15,6 @@ serde_json = "1"
 toml = "0.8"
 
 [dev-dependencies]
+ticad-edit = { path = "../ticad-edit" }
+ticad-engine = { path = "../ticad-engine" }
 ticad-sexpr = { path = "../ticad-sexpr" }

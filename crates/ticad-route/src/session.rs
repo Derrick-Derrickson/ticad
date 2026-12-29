@@ -59,8 +59,8 @@ pub struct Route {
     pub(crate) returns: Vec<crate::return_via::ReturnPath>,
     /// What layer changes had to say about return paths, until the caller takes it.
     pub(crate) step_notes: Vec<String>,
-    /// Extra `(tracks_count, vias_count, zones_count)` for multi-item chain/structure steps keyed by step index.
-    chain_batches: Vec<(usize, usize, usize, usize)>,
+    /// Extra `(step, tracks, vias, zones, groups)` counts of multi-item chain/structure steps.
+    chain_batches: Vec<(usize, usize, usize, usize, usize)>,
     /// Clearance violations created in `ConflictMode::Ignore`, keyed by step index.
     step_violations: Vec<(usize, Blocker)>,
     /// Violations created by the most recent accepted step.
@@ -2112,7 +2112,7 @@ impl Route {
         tracks: Vec<Track>,
         vias: Vec<Via>,
         zones: Vec<ticad_model::Zone>,
-        group: ticad_model::group::Group,
+        group: Option<ticad_model::group::Group>,
         layer: LayerId,
     ) {
         let step_idx = self.steps.len();
@@ -2122,9 +2122,10 @@ impl Route {
         self.tracks.extend(tracks);
         self.vias.extend(vias);
         self.zones.extend(zones);
-        self.groups.push(group);
+        let n_groups = usize::from(group.is_some());
+        self.groups.extend(group);
         self.steps.push((true, self.head, self.layer));
-        self.chain_batches.push((step_idx, n_tracks, n_vias, n_zones));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, n_zones, n_groups));
         self.layer = layer;
         self.refresh_sizes(b);
         self.on_fixed_point();
@@ -2263,7 +2264,7 @@ impl Route {
         self.vias.extend(chain.vias);
         self.groups.push(chain.group);
         self.steps.push((true, self.head, self.layer));
-        self.chain_batches.push((step_idx, n_tracks, n_vias, 0));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, 0, 1));
         self.head = chain.end_pos;
         self.layer = layer;
         self.refresh_sizes(b);
@@ -2295,12 +2296,12 @@ impl Route {
             let Some((is_via, head, layer)) = self.steps.pop() else { break };
             // First, so that the via removal below takes the signal via.
             self.drop_return_path(step_idx);
-            if self.chain_batches.last().is_some_and(|&(idx, _, _, _)| idx == step_idx) {
-                let (_, nt, nv, nz) = self.chain_batches.pop().unwrap();
+            if self.chain_batches.last().is_some_and(|&(idx, ..)| idx == step_idx) {
+                let (_, nt, nv, nz, ng) = self.chain_batches.pop().unwrap();
                 self.tracks.truncate(self.tracks.len().saturating_sub(nt));
                 self.vias.truncate(self.vias.len().saturating_sub(nv));
                 self.zones.truncate(self.zones.len().saturating_sub(nz));
-                self.groups.pop();
+                self.groups.truncate(self.groups.len().saturating_sub(ng));
             } else if is_via {
                 self.vias.pop();
             } else {
