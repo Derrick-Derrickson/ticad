@@ -571,3 +571,5 @@ samples.open
 usage.show
 usage.reset_id
 calc.tline
+# Update footprints from the library (T3.155).
+footprint.update
