@@ -590,3 +590,6 @@ inspect.footprint_associations
 # Batch library format upgrade (T3.159).
 lib.upgrade
 model.remap_paths
+# Auto-route keep and discard (T3.071).
+route.auto_keep
+route.auto_discard

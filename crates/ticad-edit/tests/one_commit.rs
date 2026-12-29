@@ -655,6 +655,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             }
             Params::new().text("a", "PairTop").text("b", "PairBottom")
         }
+        // A run whose routes wait on a branch, for keep or discard to settle.
+        "route.auto_keep" | "route.auto_discard" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.unroute: {}", r.text);
+            let r = e.invoke("route.auto", Params::new().text("scope", "all").text("seconds", "5").text("hold", "true"));
+            assert!(!r.is_error && r.text.contains("route.auto_keep"), "setup route.auto: {}", r.text);
+            Params::new()
+        }
         "route.layer_pair" => Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"),
         "route.use_pair" => {
             let r = e.invoke("route.layer_pair", Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"));
