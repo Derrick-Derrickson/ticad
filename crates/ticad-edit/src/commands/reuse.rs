@@ -91,7 +91,7 @@ fn register_append(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("reuse.append", "Append Board");
     s.description = "Add the layout of another board file as a group, on the layers of this board and with its nets remapped, in one undo step; the file is only read.".into();
     s.keywords = vec!["reuse".into(), "append".into(), "merge".into(), "board".into(), "import".into()];
-    s.menu = Some("File/Append Board".into());
+    s.menu = Some("File/Import".into());
     s.mcp_name = Some("reuse_append".into());
     s.example = Some("reuse.append module.kicad_pcb 120,80 prefix:PSU_".into());
     s.params = vec![
