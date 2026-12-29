@@ -588,3 +588,4 @@ project.templates
 inspect.footprint_associations
 # Batch library format upgrade (T3.159).
 lib.upgrade
+model.remap_paths

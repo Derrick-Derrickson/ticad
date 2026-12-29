@@ -2568,6 +2568,7 @@ impl Shell {
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::library::LibrariesPanel::register(&mut shell);
         crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
+        crate::panels::model_paths::ModelPathsPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);

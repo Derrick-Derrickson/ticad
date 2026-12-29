@@ -57,6 +57,7 @@ pub mod lib_upgrade;
 pub mod lock;
 mod mech;
 pub mod markers;
+mod model_paths;
 pub mod menus_part_b;
 pub mod paste;
 pub mod pattern;
@@ -210,6 +211,7 @@ pub(crate) fn build_registry_with_macro(
     lib_assoc::register(&mut reg).expect("footprint association report command");
     lib_update::register(&mut reg).expect("footprint update command");
     lib_search::register(&mut reg).expect("library search command family");
+    model_paths::register(&mut reg).expect("model path command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_upgrade::register(&mut reg).expect("library upgrade command");
     lib_gen::register(&mut reg).expect("footprint generator command family");
