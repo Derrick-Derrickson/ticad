@@ -30,7 +30,7 @@ pub struct Formats(Vec<Arc<dyn PlotFormat>>);
 impl Formats {
     /// The formats this crate has. Each format module adds its line here.
     pub fn builtin() -> Formats {
-        Formats::default()
+        Formats(vec![Arc::new(crate::pdf::PdfFormat)])
     }
 
     /// Add `format`, rejecting a second one with the same id.
@@ -85,7 +85,8 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
     Ok(names.into_iter().zip(documents).map(|(name, bytes)| OutputFile { name, bytes }).collect())
 }
 
-/// The `plot` output generator: settings `format`, `layers` (default: all) and `multi_page`.
+/// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, and for
+/// PDF `page` and `created` (see [`crate::pdf::PdfFormat`]).
 pub struct PlotGenerator {
     formats: Formats,
 }
@@ -106,6 +107,8 @@ impl Generator for PlotGenerator {
             .required("format", SettingKind::Text, "Vector file format")
             .field("layers", SettingKind::TextList, "Layers to plot (default: all)")
             .field("multi_page", SettingKind::Bool, "One multi-page file instead of one file per layer")
+            .field("page", SettingKind::Text, "PDF page size: auto (default), sheet or board")
+            .field("created", SettingKind::Text, "PDF creation date (default: none)")
     }
 
     fn generate(&self, snapshot: &Snapshot, settings: &Settings, sink: &mut OutputSink) -> Result<(), String> {
