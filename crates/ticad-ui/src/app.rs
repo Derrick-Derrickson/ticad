@@ -2548,6 +2548,7 @@ impl Shell {
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::padstack_editor::PadstackEditorPanel::register(&mut shell);
         crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);

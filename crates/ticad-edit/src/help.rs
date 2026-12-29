@@ -40,6 +40,7 @@ pub const PANEL_IDS: &[&str] = &[
     "nets",
     "object_list",
     "overview",
+    "padstack_editor",
     "properties",
     "query_builder",
     "route_settings",
