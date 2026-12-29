@@ -576,6 +576,8 @@ reuse.append
 footprint.update
 export.idf
 import.idf
+# Change footprint (T3.156).
+footprint.change
 project.files
 project.open_file
 route.sketch
