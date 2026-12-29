@@ -589,3 +589,6 @@ inspect.footprint_associations
 # Batch library format upgrade (T3.159).
 lib.upgrade
 model.remap_paths
+# Library-wide quality checks and library report (T3.161).
+lib.check
+lib.report
