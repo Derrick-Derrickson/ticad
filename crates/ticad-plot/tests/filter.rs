@@ -160,9 +160,13 @@ fn req_out_058_drill_marks_none_small_actual() {
         // The slot is 1.8 by 0.8.
         assert_hole(&actual, mm(45.0, 40.0), (0.0, 1.0), 0.4);
         assert_hole(&actual, mm(45.0, 40.0), (1.0, 0.0), 0.9);
-        // Nothing but what the holes touch is redrawn: the outline and the surface pad stay.
-        let kept = drawn(&plain).len() - minus(&drawn(&plain), &drawn(&actual)).len();
-        assert!(kept >= 1, "untouched objects keep their form");
+        // Nothing but what the holes touch is redrawn: the side's surface pad stays as it was.
+        let surface = if layer == LayerId::F_CU { mm(55.0, 40.0) } else { mm(65.0, 40.0) };
+        let over = |calls: &[Call]| -> Vec<Primitive> {
+            drawn(calls).into_iter().filter(|s| inked(&[Call::Draw(s.clone())], surface)).collect()
+        };
+        assert!(!over(&plain).is_empty());
+        assert_eq!(over(&actual), over(&plain), "the surface pad at {surface} keeps its form");
     }
     // The track into the via is cut by its hole, and stays elsewhere.
     let actual = record(&snapshot, LayerId::F_CU, Some(marks(DrillMarks::Actual)));
