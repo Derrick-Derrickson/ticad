@@ -357,7 +357,7 @@ pub fn reshape(line: &Line, pusher: &Track, req: Nm) -> Result<Vec<Point>, Resha
 pub fn verify(snapshot: &Snapshot, ops_list: &[Op], region: Rect) -> Result<Vec<Violation>, String> {
     let mut board = (*snapshot.board).clone();
     for op in ops_list {
-        ops::apply(&mut board, op.clone()).map_err(|e| format!("kernel operation failed: {e}"))?;
+        ops::apply(&mut board, op.clone()).map_err(|e| format!("could not apply the change to the board: {e}"))?;
     }
     let idx = CopperIndex::build(&board);
     let opt = DrcOptions {

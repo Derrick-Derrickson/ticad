@@ -708,7 +708,11 @@ pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, targe
             let k = route.pending_len() - mark;
             route.undo(k);
             route.settings.return_via = return_via;
-            return Err(format!("planned path rejected by the exact checker at {s:?}: {} (try a finer pitch)", blocker.what));
+            let step = match s {
+                Step::To(p) => format!("at {p}"),
+                Step::Via(l) => format!("at the via to {l}"),
+            };
+            return Err(format!("planned path rejected by the exact checker {step}: {} (try a finer pitch)", blocker.what));
         }
     }
     route.settings.return_via = return_via;
