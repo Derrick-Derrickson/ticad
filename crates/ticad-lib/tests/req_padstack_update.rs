@@ -6,8 +6,8 @@ use ticad_lib::padstack_update::{update_padstacks, UpdateReport, UpdateScope};
 use ticad_lib::{DrillDef, PadstackDef, PadstackLibs, PadstackScope, ViaLayers};
 use ticad_model::board::{PadKind, PadShape};
 use ticad_model::layer::LayerId;
-use ticad_model::padstack::{Dependent, LayerShape, PadstackMode, SideProtection};
-use ticad_model::stack::ViaKind;
+use ticad_model::padstack::{Dependent, HoleSlot, LayerShape, PadstackMode, SideProtection, SlotShape};
+use ticad_model::stack::{ViaKind, ViaSpan};
 use ticad_model::{Board, Pad, Via};
 use ticad_sexpr::Sexpr;
 
@@ -423,6 +423,52 @@ fn req_lib_033_locally_changed_sizes_and_drills_are_kept() {
     assert_eq!(layer(&p.pad("p1"), LayerId::B_CU), 1_700_000);
     for uuid in ["v1", "v2", "v3"] {
         assert_eq!((p.via(uuid).size, p.via(uuid).drill), (500_000, 250_000), "{uuid}");
+    }
+}
+
+// req: REQ_LIB_033
+#[test]
+fn req_lib_033_kept_diameter_too_small_for_library_slot_is_skipped() {
+    let mut p = project("slot_reach");
+    // A micro via needs an inner layer to end on.
+    let layers = BOARD.replace(r#"(2 "B.Cu" signal)"#, r#"(4 "In1.Cu" signal) (6 "In2.Cu" signal) (2 "B.Cu" signal)"#);
+    let file = p.dir.0.join("board.kicad_pcb");
+    std::fs::write(&file, layers).unwrap();
+    (p.board, p.tree) = ticad_model::load(&file).unwrap();
+    let uid = |n: &str| p.board.stack.layer(n).unwrap().uid;
+    let span = ViaSpan { name: "laser".to_owned(), kind: ViaKind::Micro, from: uid("F.Cu"), to: uid("In1.Cu") };
+    p.board.stack.add_span(span).unwrap();
+
+    let micro = ViaLayers { kind: ViaKind::Micro, start: LayerId::F_CU, end: LayerId::inner(1) };
+    let slotted = |name: &str, shape, length| {
+        let mut def = PadstackDef::via(name, micro, 600_000, 100_000);
+        def.set_slot(HoleSlot { shape, length, width: 100_000, rotation: 0.0 });
+        def
+    };
+    // The rectangle's length stays below the diameter; its corners do not.
+    let cases = [("v1", "Oval", SlotShape::Oval, 500_000), ("v2", "Rect", SlotShape::Rect, 390_000)];
+    for (uuid, name, shape, _) in cases {
+        p.save(PadstackScope::Project, &slotted(name, shape, 300_000));
+        p.place(name, uuid);
+        p.edit_via(uuid, |v| v.size = 400_000);
+    }
+    for (_, name, shape, length) in cases {
+        p.save(PadstackScope::Project, &slotted(name, shape, length));
+    }
+    let before = [p.via("v1"), p.via("v2")];
+
+    let report = p.update(&UpdateScope::Board, true);
+    let skipped: Vec<(&str, &str)> = report.skipped.iter().map(|s| (s.item.as_str(), s.reason.as_str())).collect();
+    let reason = "the slot would not be inside the pad with the local overrides kept";
+    assert_eq!(skipped, [("via v1", reason), ("via v2", reason)]);
+    assert!(report.changed.is_empty() && report.kept.is_empty(), "{report}");
+    assert_eq!([p.via("v1"), p.via("v2")], before);
+
+    // Without the override the library's diameter holds the longer slot.
+    p.update(&UpdateScope::Board, false);
+    for (uuid, _, _, length) in cases {
+        let now = p.via(uuid);
+        assert_eq!((now.size, now.padstack.slot.map(|s| s.length)), (600_000, Some(length)), "{uuid}");
     }
 }
 

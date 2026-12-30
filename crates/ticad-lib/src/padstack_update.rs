@@ -20,7 +20,7 @@
 //! thermal gap and spoke width, the drill tolerance and the protection.
 
 use crate::padstack_expr;
-use crate::padstack_lib::{PadstackDef, PadstackError, PadstackKind, PadstackLibs, PadstackScope};
+use crate::padstack_lib::{slot_inside, PadstackDef, PadstackError, PadstackKind, PadstackLibs, PadstackScope};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use ticad_core::ops::Op;
@@ -413,8 +413,13 @@ fn hole_fits(via: &Via) -> Result<(), String> {
     if via.drill >= pad {
         return Err("the drill would not be smaller than the pad with the local overrides kept".to_owned());
     }
-    if via.padstack.slot.is_some_and(|s| s.width != via.drill) {
-        return Err("the drill would not be the slot's width with the local overrides kept".to_owned());
+    if let Some(s) = via.padstack.slot {
+        if s.width != via.drill {
+            return Err("the drill would not be the slot's width with the local overrides kept".to_owned());
+        }
+        if !slot_inside(s, pad) {
+            return Err("the slot would not be inside the pad with the local overrides kept".to_owned());
+        }
     }
     Ok(())
 }

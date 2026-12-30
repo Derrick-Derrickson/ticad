@@ -189,6 +189,18 @@ fn allowed_spans(board: &Board) -> String {
     if list.is_empty() { "none".to_owned() } else { list.join(", ") }
 }
 
+/// Does a slotted hole leave copper around it in a round pad of diameter `pad`, both centred? The
+/// farthest point of the hole from its centre is at half the length of a round-ended slot, and at
+/// half the diagonal of a square-cornered one.
+pub(crate) fn slot_inside(s: HoleSlot, pad: Nm) -> bool {
+    let square = |x: Nm| i128::from(x) * i128::from(x);
+    let reach = match s.shape {
+        SlotShape::Oval => square(s.length),
+        SlotShape::Rect => square(s.length) + square(s.width),
+    };
+    reach < square(pad)
+}
+
 impl PadstackDef {
     fn new(name: &str, kind: PadstackKind, shape: PadShape, size: (Nm, Nm), drill: Option<DrillDef>) -> PadstackDef {
         PadstackDef {
@@ -301,14 +313,7 @@ impl PadstackDef {
         if drill.size.0 != s.width {
             return invalid(format!("padstack `{n}`: a slotted hole is drilled with its width; leave the drill out"));
         }
-        // The farthest point of the hole from its centre: half the length of a round-ended slot,
-        // half the diagonal of a square-cornered one.
-        let square = |x: Nm| i128::from(x) * i128::from(x);
-        let reach = match s.shape {
-            SlotShape::Oval => square(s.length),
-            SlotShape::Rect => square(s.length) + square(s.width),
-        };
-        if reach >= square(pad) {
+        if !slot_inside(s, pad) {
             return invalid(format!("padstack `{n}`: the slot must be inside the pad"));
         }
         Ok(())
