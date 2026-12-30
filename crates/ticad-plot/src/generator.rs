@@ -136,7 +136,14 @@ impl Generator for PlotGenerator {
             .transpose()?;
         let files = if settings.get_bool("multi_page") == Some(true) { PlotFiles::MultiPage } else { PlotFiles::PerLayer };
         let options = PlotOptions { layers, files, ..PlotOptions::default() };
-        for file in plot_files(snapshot, &BoardAppearance, &options, format, settings)? {
+        let documents = plot_files(snapshot, &BoardAppearance, &options, format, settings)?;
+        if options.files == PlotFiles::PerLayer {
+            // One document for each layer, in their order.
+            for (file, layer) in documents.iter().zip(plot_layers(&snapshot.board, &BoardAppearance, &options)) {
+                sink.set_layer(file.name.clone(), layer);
+            }
+        }
+        for file in documents {
             sink.push_bytes(file.name, file.bytes);
         }
         Ok(())
