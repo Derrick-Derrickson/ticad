@@ -593,7 +593,7 @@ impl PadstackDef {
     /// Read the text of a definition file. Anything not understood is an error, so that saving
     /// a definition never drops part of it.
     pub fn from_text(src: &str) -> R<PadstackDef> {
-        let root = ticad_sexpr::parse(src).map_err(|e| PadstackError::Parse(format!("{e:?}")))?;
+        let root = ticad_sexpr::parse(src).map_err(|e| PadstackError::Parse(e.to_string()))?;
         if !root.is("padstack") {
             return Err(PadstackError::Parse("it does not start with (padstack".to_owned()));
         }
@@ -922,7 +922,10 @@ impl PadstackLib {
             std::io::ErrorKind::NotFound => PadstackError::NotFound(name.to_owned()),
             _ => PadstackError::Io(file.clone(), e),
         })?;
-        let mut def = PadstackDef::from_text(&src).map_err(|e| PadstackError::Parse(format!("{}: {e}", file.display())))?;
+        let mut def = PadstackDef::from_text(&src).map_err(|e| match e {
+            PadstackError::Parse(m) => PadstackError::Parse(format!("{}: {m}", file.display())),
+            other => other,
+        })?;
         def.name = name.to_owned();
         Ok(def)
     }

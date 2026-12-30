@@ -160,7 +160,7 @@ impl std::error::Error for Failed {}
 impl Failed {
     fn panicked(payload: Box<dyn Any + Send>) -> Failed {
         let text = payload.downcast_ref::<&str>().copied().or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-        Failed(text.unwrap_or("the worker panicked").to_owned())
+        Failed(text.unwrap_or("an internal fault stopped the work").to_owned())
     }
 
     fn disconnected() -> Failed {

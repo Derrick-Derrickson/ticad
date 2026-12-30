@@ -827,6 +827,8 @@ fn words(line: &str) -> Vec<String> {
 
 struct Section {
     name: String,
+    /// Line of the section's first record.
+    line: usize,
     /// (line number, words)
     records: Vec<(usize, Vec<String>)>,
 }
@@ -848,7 +850,7 @@ fn sections(text: &str, file: &str) -> Result<Vec<Section>, IdfError> {
             }
             let name = w.remove(0).to_ascii_uppercase();
             match open.take() {
-                None => open = Some(Section { name, records: Vec::new() }),
+                None => open = Some(Section { name, line: i + 1, records: Vec::new() }),
                 Some(s) if name == format!("END_{}", s.name) => out.push(s),
                 Some(s) => return err(format!("{file}:{}: .{name} inside .{}", i + 1, s.name)),
             }
@@ -922,7 +924,7 @@ pub fn read(emn: &str, emp: &str) -> Result<IdfBoard, IdfError> {
     let mut header = false;
     for s in sections(emn, "emn")? {
         let recs: Vec<Rec> = s.records.iter().map(|(line, words)| Rec { file: "emn", line: *line, words }).collect();
-        let rec = |i: usize| recs.get(i).ok_or_else(|| IdfError(format!("emn: .{} is too short", s.name)));
+        let rec = |i: usize| recs.get(i).ok_or_else(|| IdfError(format!("emn:{}: .{} is too short", s.line, s.name)));
         let u = out.units;
         if !header && s.name != "HEADER" {
             return err("emn: the file does not start with .HEADER");
@@ -972,7 +974,10 @@ pub fn read(emn: &str, emp: &str) -> Result<IdfBoard, IdfError> {
             }
             "PLACEMENT" => {
                 for pair in recs.chunks(2) {
-                    let [name, at] = pair else { return err("emn: a placement has only one of its two records") };
+                    let [name, at] = pair else {
+                        let line = pair.first().map_or(s.line, |r| r.line);
+                        return err(format!("emn:{line}: a placement has only one of its two records"));
+                    };
                     let side = match at.word(4)?.to_ascii_uppercase().as_str() {
                         "TOP" => Side::Top,
                         "BOTTOM" => Side::Bottom,
