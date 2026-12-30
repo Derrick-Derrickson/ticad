@@ -4492,7 +4492,10 @@ impl Engine {
                 match (x.required, x.actual) {
                     // Spoke counts are counts, not lengths.
                     (Some(r), Some(a)) if x.kind == "starved_thermal" => format!(" needs {r} spokes, has {a}"),
-                    (Some(r), Some(a)) => format!(" need {} have {}", mm(r), mm(a)),
+                    (Some(r), Some(a)) => {
+                        let text = |v| ticad_drc::violation::fmt_non_length(x.kind, v).unwrap_or_else(|| mm(v));
+                        format!(" need {} have {}", text(r), text(a))
+                    }
                     _ => String::new(),
                 },
                 x.items.join(" | ")

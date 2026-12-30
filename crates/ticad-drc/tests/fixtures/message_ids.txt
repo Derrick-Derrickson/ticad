@@ -1,0 +1,289 @@
+# Message identifiers of the engine crates before the T5.081 text review.
+# 'check <DRC check ID>', 'kind <violation type>', 'error <file> <Enum::Variant>' or
+# 'rule <built-in rule name of Violation::rule>' (the rest of the line is the name).
+# Each must still exist: agents, waivers and project files refer to them.
+check annular_width
+check aspect_ratio
+check assembly_spacing
+check assertion
+check component_in_keepout
+check component_outside_board
+check component_outside_keepin
+check component_outside_room
+check component_over_cutout
+check connection_width
+check copper_clearance
+check copper_edge_clearance
+check copper_sliver
+check creepage
+check drill_out_of_range
+check flex_bend_area
+check flex_bend_track_angle
+check flex_coverlay_clearance
+check flex_stiffener_clearance
+check footprint_definition
+check footprint_net
+check footprint_type_mismatch
+check hole_clearance
+check hole_to_hole
+check inter_layer_clearance
+check invalid_outline
+check isolated_copper
+check item_on_disabled_layer
+check items_not_allowed
+check lib_footprint_issues
+check lib_footprint_mismatch
+check mask_web
+check microvia_stack
+check mirrored_text_on_front_layer
+check missing_mask_opening
+check missing_paste_opening
+check nonmirrored_text_on_back_layer
+check overlapping_pads
+check padstack
+check physical_clearance
+check routing_layers
+check same_net_spacing
+check schematic_parity
+check silk_edge_clearance
+check silk_over_copper
+check silk_overlap
+check sizes
+check smd_entry
+check smd_fanout
+check solder_mask_bridge
+check starved_thermal
+check text_height
+check text_on_edge_cuts
+check text_thickness
+check through_hole_paste
+check track_angle
+check track_dangling
+check track_not_centered_on_via
+check track_segment_length
+check track_width
+check unconnected_items
+check unconnected_pin
+check unresolved_variable
+check via_dangling
+check via_span
+check via_style
+check vias_under_smd
+check zones_intersect
+kind annular_width
+kind aspect_ratio
+kind assembly_spacing
+kind assertion
+kind clearance
+kind component_in_keepout
+kind component_outside_board
+kind component_outside_keepin
+kind component_outside_room
+kind component_over_cutout
+kind connection_width
+kind copper_clearance
+kind copper_edge_clearance
+kind copper_sliver
+kind creepage
+kind drill_out_of_range
+kind footprint_definition
+kind footprint_net
+kind footprint_type_mismatch
+kind hole_clearance
+kind hole_to_hole
+kind inter_layer_clearance
+kind invalid_outline
+kind isolated_copper
+kind item_on_disabled_layer
+kind items_not_allowed
+kind lib_footprint_issues
+kind lib_footprint_mismatch
+kind mask_web
+kind microvia_stack
+kind missing_mask_opening
+kind missing_paste_opening
+kind overlapping_pads
+kind padstack
+kind physical_clearance
+kind routing_layers
+kind same_net_spacing
+kind schematic_parity
+kind shorting_items
+kind silk_edge_clearance
+kind silk_over_copper
+kind silk_overlap
+kind sizes
+kind smd_entry
+kind smd_fanout
+kind solder_mask_bridge
+kind starved_thermal
+kind text_height
+kind text_on_edge_cuts
+kind text_thickness
+kind through_hole_paste
+kind track_angle
+kind track_dangling
+kind track_not_centered_on_via
+kind track_segment_length
+kind track_width
+kind tracks_crossing
+kind unconnected_items
+kind unconnected_pin
+kind unresolved_variable
+kind via_dangling
+kind via_span
+kind via_style
+kind vias_under_smd
+kind zones_intersect
+error crates/ticad-engine/src/reuse/matching.rs MappingError::AmbiguousReference
+error crates/ticad-engine/src/reuse/matching.rs MappingError::NoTargetSet
+error crates/ticad-engine/src/reuse/matching.rs MappingError::NotACandidate
+error crates/ticad-engine/src/reuse/matching.rs MappingError::NotInSource
+error crates/ticad-engine/src/reuse/matching.rs MappingError::Repeated
+error crates/ticad-engine/src/reuse/matching.rs MappingError::Syntax
+error crates/ticad-engine/src/reuse/matching.rs MappingError::UnknownComponent
+error crates/ticad-gpu/src/stage.rs StageError::DeviceLost
+error crates/ticad-gpu/src/stage.rs StageError::NoDevice
+error crates/ticad-gpu/src/stage.rs StageError::PassFailed
+error crates/ticad-model/src/annot/encode.rs EncodeError::Charset
+error crates/ticad-model/src/annot/encode.rs EncodeError::Empty
+error crates/ticad-model/src/annot/encode.rs EncodeError::TooLong
+error crates/ticad-model/src/component.rs ParamError::NotFinite
+error crates/ticad-model/src/component.rs ParamError::Reserved
+error crates/ticad-model/src/component.rs ParamError::Type
+error crates/ticad-model/src/component.rs ParamError::Unknown
+error crates/ticad-model/src/component.rs ParamError::Unparsable
+error crates/ticad-model/src/diffpair.rs PairError::AlreadyPaired
+error crates/ticad-model/src/diffpair.rs PairError::NameTaken
+error crates/ticad-model/src/diffpair.rs PairError::SameNet
+error crates/ticad-model/src/diffpair.rs PairError::UnknownNet
+error crates/ticad-model/src/ext.rs ExtError::NotAList
+error crates/ticad-model/src/ext.rs ExtError::Unsupported
+error crates/ticad-model/src/group.rs GroupError::AlreadyGrouped
+error crates/ticad-model/src/group.rs GroupError::Cycle
+error crates/ticad-model/src/group.rs GroupError::Duplicate
+error crates/ticad-model/src/group.rs GroupError::Unknown
+error crates/ticad-model/src/layerdefs.rs LayerError::NameInUse
+error crates/ticad-model/src/layerdefs.rs LayerError::NoFreeLayer
+error crates/ticad-model/src/layerdefs.rs LayerError::SelfPair
+error crates/ticad-model/src/layerdefs.rs LayerError::Unknown
+error crates/ticad-model/src/read.rs ReadError::Format
+error crates/ticad-model/src/read.rs ReadError::Io
+error crates/ticad-model/src/reflect.rs ValueError::Invalid
+error crates/ticad-model/src/reflect.rs ValueError::ReadOnly
+error crates/ticad-model/src/reflect.rs ValueError::Type
+error crates/ticad-model/src/reflect.rs ValueError::UnknownProperty
+error crates/ticad-model/src/region.rs RegionError::NoRegion
+error crates/ticad-model/src/region.rs RegionError::NotFlex
+error crates/ticad-model/src/region.rs RegionError::OutsideRegion
+error crates/ticad-rules/src/pinpair.rs PinPairError::NameTaken
+error crates/ticad-rules/src/pinpair.rs PinPairError::NoPad
+error crates/ticad-rules/src/pinpair.rs PinPairError::NoUuid
+error crates/ticad-rules/src/pinpair.rs PinPairError::PadNotOnNet
+error crates/ticad-rules/src/pinpair.rs PinPairError::SamePad
+error crates/ticad-rules/src/pinpair.rs PinPairError::UnknownNet
+error crates/ticad-signal/src/extnet.rs ExtPathError::Ambiguous
+error crates/ticad-signal/src/extnet.rs ExtPathError::DifferentExtendedNets
+error crates/ticad-signal/src/extnet.rs ExtPathError::NoSeriesRoute
+error crates/ticad-signal/src/extnet.rs ExtPathError::NotOnExtendedNet
+error crates/ticad-signal/src/extnet.rs ExtPathError::Unrouted
+error crates/ticad-signal/src/profile.rs ProfileError::Impedance
+error crates/ticad-signal/src/profile.rs ProfileError::NoProfile
+error crates/ticad-signal/src/profile.rs ProfileError::NotConfigured
+error crates/ticad-signal/src/profile.rs ProfileError::Reference
+rule unconnected items
+rule track has unconnected end
+rule via is not connected or connected on only one layer
+rule unconnected pin
+rule clearance
+rule hole clearance
+rule tracks crossing
+rule shorting items
+rule copper to edge clearance
+rule silkscreen to edge clearance
+rule holes co-located
+rule hole to hole clearance
+rule overlapping pads of different nets
+rule footprint type mismatch
+rule footprint type mismatch (expected 'Through hole'; actual 'SMD')
+rule footprint type mismatch (expected 'SMD'; actual 'Through hole')
+rule footprint has no courtyard
+rule footprint courtyard is not a simple closed outline
+rule footprint shorts pads with different numbers
+rule drill is larger than its pad
+rule through-hole pad has no hole
+rule footprint SMD pad has no mask opening
+rule footprint SMD pad has no paste
+rule SMD pad on an inner layer
+rule silkscreen over a pad or mask opening
+rule invalid net-tie pad group
+rule footprint attribute does not match its pads
+rule minimum track width
+rule maximum track width
+rule maximum neck length
+rule minimum via diameter
+rule maximum via diameter
+rule via style diameter
+rule via style drill
+rule via layer not in copper stack
+rule via requires two distinct copper layers
+rule via span not permitted
+rule maximum microvia stack height
+rule microvia stacked on buried via
+rule microvia minimum stagger
+rule minimum annular width
+rule maximum annular width
+rule minimum hole size
+rule maximum hole size
+rule maximum aspect ratio
+rule minimum track angle
+rule maximum track angle
+rule minimum track segment length
+rule maximum track segment length
+rule track not centered on via
+rule minimum connection width
+rule copper sliver
+rule via in bend area
+rule component in bend area
+rule coverlay_to_pad
+rule stiffener_to_bend
+rule bend_track_angle
+rule smd_entry_angle
+rule smd_to_corner
+rule fanout_length
+rule Minimum solder mask web
+rule Solder mask bridge
+rule SMD pad has no solder mask opening
+rule SMD pad has no solder paste opening
+rule through-hole pad has solder paste opening without paste mark
+rule silkscreen over copper
+rule silkscreen clearance
+rule minimum text height
+rule maximum text height
+rule minimum text thickness
+rule maximum text thickness
+rule mirrored text on front layer
+rule non-mirrored text on back layer
+rule isolated copper
+rule starved thermal
+rule overlapping zone outlines
+rule text or dimension on Edge.Cuts layer
+rule missing board outline
+rule unclosed board outline
+rule self-intersecting board outline
+rule overlapping segments in board outline
+rule component outside the board outline
+rule component overlaps a board cut-out
+rule no netlist imported
+rule pad has empty layer set
+rule through-hole pad without a hole
+rule plated hole without copper
+rule SMD pad has a drill hole
+rule SMD pad has copper on both sides
+rule SMD pad has no outer copper layer
+rule SMD pad has inner copper layer
+rule SMD pad has copper and mask/paste on opposite sides
+rule edge connector pad has no copper layer
+rule edge connector pad has no outer copper layer
+rule edge connector pad has mismatched mask layer
+rule aperture pad has a drill hole

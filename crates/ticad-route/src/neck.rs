@@ -149,7 +149,7 @@ fn plan_region_segment(
                 Blocker {
                     item: blocker.item,
                     what: format!(
-                        "neck-down length {:.3}mm exceeds maximum {:.3}mm",
+                        "neck-down length {:.3} mm exceeds maximum {:.3} mm",
                         total_len as f64 / 1_000_000.0,
                         max_len as f64 / 1_000_000.0
                     ),
