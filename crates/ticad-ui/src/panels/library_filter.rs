@@ -269,6 +269,11 @@ impl LibraryFilterPanel {
         Some(listing.model.rows.iter().map(|r| r.cells[0].display_str().to_owned()).collect())
     }
 
+    /// Whether the worker thread still owes the listing of the latest filters.
+    pub(crate) fn is_pending_fetch(&self) -> bool {
+        self.submitted.is_some() && self.listing.as_ref().is_none_or(|l| l.loading)
+    }
+
     /// The filter rows. Returns the complete filters, or None while a value is invalid, so the
     /// table keeps the last valid result.
     fn filter_rows(&mut self, ui: &mut egui::Ui, state: &ShellState) -> Option<Vec<ParamFilter>> {
@@ -419,5 +424,23 @@ impl Panel for LibraryFilterPanel {
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Infrastructure test, no requirement: screenshots wait for the worker's listing.
+    #[test]
+    fn a_submitted_query_is_pending_until_its_listing_has_loaded() {
+        let mut panel = LibraryFilterPanel::new();
+        assert!(!panel.is_pending_fetch());
+        panel.submitted = Some(Query { board: None, reload: 0, filters: Vec::new(), locale: "en".into() });
+        assert!(panel.is_pending_fetch());
+        panel.listing = Some(Listing { loading: true, ..Listing::default() });
+        assert!(panel.is_pending_fetch());
+        panel.listing = Some(Listing::default());
+        assert!(!panel.is_pending_fetch());
     }
 }

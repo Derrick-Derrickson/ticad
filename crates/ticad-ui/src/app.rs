@@ -6025,10 +6025,10 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
-    /// so the panel does not show its content yet.
+    /// `true` while the History, Versions, Libraries, Library Browser or Search panel is still
+    /// loading off the UI thread, so the panel does not show its content yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
-        use crate::panels::{history, history_versions, library};
+        use crate::panels::{history, history_versions, library, library_filter};
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
@@ -6039,6 +6039,9 @@ impl HeadlessShell {
             || workspace
                 .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel::<library_filter::LibraryFilterPanel>(library_filter::PANEL_ID)
+                .is_some_and(library_filter::LibraryFilterPanel::is_pending_fetch)
             || self.is_table_filter_pending()
     }
 
