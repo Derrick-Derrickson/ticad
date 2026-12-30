@@ -1,5 +1,6 @@
 //! The JSON encoding: request lines in, reply lines out.
 
+use crate::commit::{self, Group};
 use crate::{API_VERSION, TICAD_VERSION};
 use serde_json::{json, Map, Value as Json};
 use ticad_engine::handle::EngineHandle;
@@ -51,8 +52,8 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// Answer one request line of an accepted connection.
-pub fn answer(handle: &EngineHandle, line: &[u8]) -> Json {
+/// Answer one request line of an accepted connection, whose open commit group is `group`.
+pub fn answer(handle: &EngineHandle, group: &mut Option<Group>, line: &[u8]) -> Json {
     let request = match parse(line) {
         Ok(r) => r,
         Err(m) => return error(&Json::Null, m),
@@ -73,13 +74,24 @@ pub fn answer(handle: &EngineHandle, line: &[u8]) -> Json {
             None => json!({ "id": id, "ok": true, "api_version": API_VERSION, "ticad_version": TICAD_VERSION }),
         };
     }
+    if commit::REQUESTS.contains(&command) {
+        return commit::answer(handle, group, &id, command, params);
+    }
+    match group {
+        Some(g) => g.run(&id, command, params),
+        None => dispatch(handle, &id, command, params),
+    }
+}
+
+/// Carry out a request on the board behind `handle`: the served one, or a commit group's copy.
+pub(crate) fn dispatch(handle: &EngineHandle, id: &Json, command: &str, params: &Map<String, Json>) -> Json {
     // The selection requests are the API's own. Another name in their group is a command if the
     // registry has it (a plugin's), and runs like every command.
     if command.starts_with("selection.") && (SELECTION_REQUESTS.contains(&command) || !crate::invoke::is_command(handle, command)) {
-        return crate::selection::answer(handle, &id, command, params);
+        return crate::selection::answer(handle, id, command, params);
     }
     match command {
-        "commands.list" => crate::invoke::list(handle, &id, params),
-        _ => crate::invoke::invoke(handle, &id, command, params),
+        "commands.list" => crate::invoke::list(handle, id, params),
+        _ => crate::invoke::invoke(handle, id, command, params),
     }
 }
