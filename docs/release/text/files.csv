@@ -755,7 +755,7 @@ error,,crates/ticad-fab/src/report/mod.rs,48,"unknown report `{s}` (expected sta
 error,,crates/ticad-fab/src/report/mod.rs,75,"setting `format`: unknown report format `{other}` (expected text, csv, or json)",,fixed
 message,,crates/ticad-fab/src/report/mod.rs,210,"counts: {} footprints, {} pads, {} nets, {} tracks, {} vias, {} zones",,ok
 message,,crates/ticad-fab/src/report/mod.rs,214,rules: clearance {} track {} via {}/{} | min: track {} edge-clearance {} hole-to-hole {},,ok
-message,,crates/ticad-fab/src/report/mod.rs,224,  netclass {}: clearance {} track {} via {}/{} patterns {},,fixed
+message,,crates/ticad-fab/src/report/mod.rs,224,  netclass {}: clearance {} track {} via {}/{} patterns {:?},,ok
 message,,crates/ticad-fab/src/report/mod.rs,226,unrouted connections: {unrouted},,ok
 message,,crates/ticad-fab/src/report/mod.rs,271,... {} more (raise limit or filter),,ok
 message,,crates/ticad-fab/src/report/mod.rs,275,Library ID,,ok

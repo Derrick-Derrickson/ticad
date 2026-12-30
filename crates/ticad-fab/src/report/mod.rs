@@ -221,7 +221,7 @@ pub fn info(board: &Board, path: &str, unrouted: usize) -> Report {
         fmt_mm(r.min_hole_to_hole)
     );
     for c in r.netclasses() {
-        let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns.join(", "));
+        let _ = writeln!(o, "  netclass {}: clearance {} track {} via {}/{} patterns {:?}", c.name, opt_mm(c.clearance), opt_mm(c.track_width), opt_mm(c.via_diameter), opt_mm(c.via_drill), c.patterns);
     }
     let _ = writeln!(o, "unrouted connections: {unrouted}");
     let rows = o
