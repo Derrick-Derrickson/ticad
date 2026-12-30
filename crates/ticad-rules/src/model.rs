@@ -288,7 +288,7 @@ impl RuleSet {
     pub fn parse(src: &str) -> RuleSet {
         let (rules, layout, errors) = crate::file::parse_file(src);
         for e in &errors {
-            eprintln!("ticad-rules: {e}");
+            eprintln!("rules file: {e}");
         }
         RuleSet(rules, layout)
     }

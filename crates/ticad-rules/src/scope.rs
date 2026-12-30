@@ -9,7 +9,7 @@ use ticad_model::*;
 
 /// Item-level properties that need board context (net and class tables, the stack); every other
 /// property name is read through the item's `Reflect` table.
-pub const BOARD_PROPS: [&str; 11] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass"];
+pub const BOARD_PROPS: [&str; 17] = ["NetClass", "NetName", "Type", "Layer", "Via_Type", "Component", "Footprint", "DiffPair", "DiffPairClass", "NetGroup", "ComponentClass", "Mechanical_Owner", "Model_Offset", "Model_Rotation", "Model_Scale", "Model_Opacity", "Model_Visible"];
 
 /// Is `name` a property a condition may read (board-aware, derived, or in some item's `Reflect` table)?
 pub fn is_property(name: &str) -> bool {
@@ -111,7 +111,7 @@ fn lex(s: &str) -> Result<(Vec<Tok>, Vec<usize>), ScopeError> {
                 j += 1;
             }
             if j >= c.len() {
-                return Err(ScopeError { message: "unterminated string literal".into(), position: start });
+                return Err(ScopeError { message: "a quoted string is unterminated (no closing quote)".into(), position: start });
             }
             out.push(Tok::Str(c[i + 1..j].iter().collect()));
             i = j + 1;
@@ -332,7 +332,7 @@ impl Parser {
                     }
                     let at = self.here();
                     if self.next() != Some(Tok::RParen) {
-                        return Err(ScopeError { message: "expected ) after args".into(), position: at });
+                        return Err(ScopeError { message: "expected ) after the arguments".into(), position: at });
                     }
                     Ok(Expr::Call(target, name, args))
                 } else if is_property(&name) || (self.allow_query_props && is_query_property(&name)) {
@@ -357,7 +357,7 @@ impl Expr {
         let mut p = Parser { t, pos, i: 0, end, allow_query_props };
         let e = p.or()?;
         if p.i < p.t.len() {
-            return Err(p.err("trailing tokens"));
+            return Err(p.err("unexpected trailing text after the expression"));
         }
         Ok(e)
     }
@@ -684,6 +684,29 @@ impl Ctx<'_> {
                     Some(f) if !f.component_class.is_empty() => Val::S(f.component_class.join(",")),
                     _ => Val::Null,
                 },
+                _ => Val::Null,
+            },
+            // Held by the board, by UUID; a pad has no flag of its own.
+            "Mechanical_Owner" => {
+                let uuid = match s.item {
+                    ItemRef::Track(i) => b.tracks.nth(i as usize).map(|t| &t.uuid),
+                    ItemRef::Via(i) => b.vias.nth(i as usize).map(|v| &v.uuid),
+                    ItemRef::Footprint(fp) => b.footprints.nth(fp as usize).map(|f| &f.uuid),
+                    ItemRef::ZoneFill { zone, .. } => b.zones.nth(zone as usize).map(|z| &z.uuid),
+                    ItemRef::Graphic(i) => b.graphics.nth(i as usize).map(|g| &g.uuid),
+                    ItemRef::Text(i) => b.texts.nth(i as usize).map(|t| &t.uuid),
+                    ItemRef::Barcode(i) => b.barcodes.nth(i as usize).map(|c| &c.uuid),
+                    ItemRef::Pad { .. } | ItemRef::FpGraphic { .. } | ItemRef::FpBarcode { .. } => None,
+                };
+                uuid.map_or(Val::Null, |u| Val::B(b.mechanical_owner.contains(u)))
+            }
+            // Held by the board: a footprint's 3D model settings, one entry per model.
+            "Model_Offset" | "Model_Rotation" | "Model_Scale" | "Model_Opacity" | "Model_Visible" => match s.item {
+                ItemRef::Footprint(fp) => b
+                    .footprints
+                    .nth(fp as usize)
+                    .and_then(|f| ticad_model::model_pose::text(name, &ticad_model::model_pose::of_footprint(b, &f.uuid)))
+                    .map_or(Val::Null, Val::S),
                 _ => Val::Null,
             },
             "Via_Type" => self.via_kind(s.item).map_or(Val::Null, |t| Val::S(t.into())),

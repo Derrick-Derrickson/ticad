@@ -170,7 +170,7 @@ class UigMatrixTest(unittest.TestCase):
 
     def test_findings_file_has_its_columns(self):
         header = (ROOT / "docs/release/findings.csv").read_text(encoding="utf-8").splitlines()[0]
-        self.assertEqual(header, "id,rule_or_area,screen,finding,proposed_fix,status")
+        self.assertEqual(header, "id,area,screen,finding,proposed_fix,status")
 
 
 if __name__ == "__main__":

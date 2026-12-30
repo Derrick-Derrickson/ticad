@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use ticad_dsl::{LineResult, StreamExec};
 use ticad_edit::{CommandSpec, Registry};
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::Engine;
 
 pub const SYSTEM: &str = include_str!("system.md");
@@ -132,7 +133,7 @@ pub fn on_branch(e: &mut Engine, title: &str, accept: bool, body: impl FnOnce(&m
         return st;
     }
     if work.s().map(|s| !s.log_complete()).unwrap_or(false) {
-        st.stop = format!("{}; run not accepted: it restored a checkpoint made before the run, which cannot be landed as operations", st.stop);
+        st.stop = format!("{}; run not accepted: it replaced its board or restored a checkpoint made before the run, which cannot be landed as operations", st.stop);
         return st;
     }
     let (log, nets) = match work.s_mut() {
@@ -257,7 +258,7 @@ impl<M: Model> Agent<M> {
     /// As `run`; with `accept` false the run is discarded and the board of `engine` is unchanged.
     pub fn run_then(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str), accept: bool) -> RunStats {
         let title = self.title.clone();
-        on_branch(engine, &title, accept, |work| self.run_turns(work, log))
+        on_branch(engine, &title, accept, |work| with_origin(Origin::Agent, || self.run_turns(work, log)))
     }
 
     fn run_turns(&mut self, engine: &mut Engine, log: &mut dyn FnMut(&str)) -> RunStats {

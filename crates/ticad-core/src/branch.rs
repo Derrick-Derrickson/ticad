@@ -83,7 +83,7 @@ impl Branch {
         let mut board_level = self.board_level;
         for mut op in group {
             fix_new_uuids(&mut op);
-            if let Err(e) = crate::lock::check_op(&self.board, &op) {
+            if let Err(e) = crate::lock::check_op(&self.board, &op).and_then(|()| crate::mech_owner::check_op(&self.board, &op)) {
                 for i in inv.into_iter().rev() {
                     let r = ops::apply(&mut self.board, i);
                     debug_assert!(r.is_ok(), "rollback failed: {r:?}");
@@ -135,20 +135,25 @@ impl Branch {
 
     /// Drop the branch. The session is not affected.
     pub fn discard(self) {}
+
+    /// A branch on `board` as it is at revision `base_rev` of its session.
+    pub(crate) fn on(board: &Board, base_rev: u64) -> Branch {
+        Branch {
+            base_rev,
+            base: board.clone(),
+            board: board.clone(),
+            net_mark: board.nets.len(),
+            ops: Vec::new(),
+            touched: BTreeSet::new(),
+            board_level: false,
+        }
+    }
 }
 
 impl Session {
     /// Start a branch on the board as it is now.
     pub fn branch(&self) -> Branch {
-        Branch {
-            base_rev: self.rev(),
-            base: self.board.clone(),
-            board: self.board.clone(),
-            net_mark: self.board.nets.len(),
-            ops: Vec::new(),
-            touched: BTreeSet::new(),
-            board_level: false,
-        }
+        Branch::on(&self.board, self.rev())
     }
 
     /// Land a branch's net change on the main line as one commit titled `title`, one undo step.
@@ -170,8 +175,8 @@ impl Session {
             for r in &branch.touched {
                 if ops::find_item(&branch.base, r) != ops::find_item(&self.board, r) {
                     return Err(SessionError(format!(
-                        "branch not accepted: {:?} {} changed on the main line since the branch started",
-                        r.kind, r.uuid
+                        "branch not accepted: {} {} changed on the main line since the branch started; start a new branch",
+                        r.kind.name(), r.uuid
                     )));
                 }
             }

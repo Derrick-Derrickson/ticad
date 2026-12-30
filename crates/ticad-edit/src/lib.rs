@@ -1,9 +1,11 @@
 //! Editing commands: the command registry (stable IDs, specs as plain data, typed parameters).
 
+pub use ticad_route::edit::cleanup;
 pub mod angle;
 pub mod appearance;
 pub mod appearance_cmds;
 pub mod appearance_opacity;
+pub mod bug_report;
 pub mod canvas_theme;
 pub mod canvas_theme_edit;
 pub mod commands;
@@ -22,6 +24,7 @@ pub mod grid_types;
 pub mod goto;
 pub mod group_scope;
 pub mod guides;
+pub mod help;
 pub mod highlight;
 pub mod inspect_report;
 pub mod kbd_cursor;
@@ -32,6 +35,7 @@ pub mod language;
 pub mod layer_cmds;
 pub mod lint;
 pub mod macro_rec;
+pub mod markup;
 pub mod measure_objects;
 pub mod menu;
 pub mod net_colours;
@@ -52,6 +56,7 @@ pub mod query_store;
 pub mod ratsnest_view;
 pub mod registry;
 pub mod repeat;
+pub mod review;
 pub mod rotation;
 pub mod route_status;
 pub mod select_all;
@@ -72,9 +77,11 @@ pub mod theme;
 pub mod tl;
 pub mod tool;
 pub mod tool_state;
+pub mod tour;
 pub mod tools;
 pub mod touchpad;
 pub mod units;
+pub mod usage;
 pub mod view;
 pub mod view_autopan;
 pub mod view_config;
@@ -137,6 +144,7 @@ pub use tools::{
     VERTEX_TOOL_ID,
 };
 pub use units::{DisplayUnits, UnitsHandle};
+pub use usage::{UsageCount, UsageHandle, UsageRecord};
 pub use view::{ScreenPoint, ViewportSize};
 pub use view_fit::ZoomRectTool;
 pub use workspace::{PanelToggleEntry, WorkspaceHandle};

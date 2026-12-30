@@ -1,1 +1,14 @@
-id,rule_or_area,screen,finding,proposed_fix,status
+id,area,screen,finding,proposed_fix,status
+ENG-01,UIG-114,-,"Recovery journal decode errors (ticad-core ops_codec.rs) name the internal codec, type names and tag numbers, and do not say what to do.","Where the journal is read, say that the recovery journal is damaged or from a newer version and was not replayed; keep the codec detail as a parenthesis.",open
+ENG-02,UIG-124,-,"Engine replies write values without a space before the unit, such as ""0.25mm"" (UIG-124): setup sizes, setup import, circle radius, route targets.","Write ""{} mm"" and update the tests and reply fixtures that quote these replies.",open
+ENG-03,UIG-114,-,"Internal failures (panicked jobs, stopped commit thread, journal revision errors, failed read-back) use thread, job and key names or give no cause and no next step.","Give one wording for internal errors: the operation that failed, that the board is unchanged, and to report the fault with the log.",open
+ENG-04,UIG-114,-,"Routing errors use terms of the router (push hull, mover, walkaround, window, grid, blocked) and give no next step.","Reword each with the object and position and the action to take, such as another path, mode or radius.",open
+ENG-05,UIG-114,-,"Engine ""is locked"" errors do not say what to do.","Append "": unlock it first"", as ticad-core does.",open
+ENG-06,UIG-114,-,"Messages print Rust debug output of type names and lists ({:?}): property and parameter types, via span errors, netclass patterns, zone connection, extended net routes.",Give each type a Display form in user words and join lists with commas.,open
+ENG-07,UIG-114,-,"Setting value errors (""setting PATH: expected a length"", ""out of range"", ""unknown unit"") do not show the value given or the allowed values.",Include the value given and the accepted form or range.,open
+ENG-08,UIG-114,-,Copper sliver and island connection width violations give the required width but no measured width.,Measure the width in ticad-drc copper_shape.rs and set the actual value of the violation.,open
+ENG-09,UIG-126,-,Microvia stack height and SMD entry angle violations show counts and angles as millimetres.,"Carry the unit of the value in Violation, set it in via.rs and smd_entry.rs, and format through fmt_non_length.",open
+ENG-10,UIG-126,-,Canvas marker labels (ticad-edit overlays/markers.rs) show angle and aspect ratio values as lengths.,Call ticad_drc::violation::fmt_non_length in format_measured_value.,open
+ENG-11,UIG-114,-,"GPU pass errors use shader terms (capsules, tile entries, boxes, 31 bits).",Say that the board or window is too large for the GPU pass and that gpu.compute=off runs it on the CPU.,open
+ENG-12,UIG-114,-,"Pattern errors such as ""unbalanced )"" do not quote the pattern.",Prefix the pattern in the callers of Regex::new.,open
+ENG-13,UIG-113,-,"Violation lists, filters and report tables show the rule identifier, so three built-in names keep their first spelling there (track not centered on via, Minimum solder mask web, Solder mask bridge).","Show a label for built-in rule names where ticad-edit and the reports display them; keep Violation.rule unchanged.",open

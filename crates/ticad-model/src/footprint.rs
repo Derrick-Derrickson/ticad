@@ -759,6 +759,38 @@ pub fn lib_texts_changed(a: &crate::board::Board, b: &crate::board::Board) -> bo
     a.lib_texts != b.lib_texts
 }
 
+/// The path of every `(model ...)` node of a footprint node, in order (empty when a node has none).
+pub fn model_paths_of(footprint: &Sexpr) -> Vec<String> {
+    footprint.children("model").map(|m| m.arg(0).and_then(|a| a.as_str()).unwrap_or("").to_owned()).collect()
+}
+
+/// Set the paths of the footprint node's `(model ...)` nodes, in order. Everything else in them,
+/// and a node whose path is the same, is left as it was.
+pub fn write_model_paths(footprint: &mut Sexpr, paths: &[String]) {
+    let Some(list) = footprint.as_list_mut() else { return };
+    for (node, path) in list.iter_mut().filter(|c| c.is("model")).zip(paths) {
+        if node.arg(0).and_then(|a| a.as_str()) != Some(path.as_str())
+            && let Some(parts) = node.as_list_mut()
+            && parts.len() > 1
+        {
+            parts[1] = Sexpr::Str(path.clone());
+        }
+    }
+}
+
+/// Read the model paths and poses of the board's footprints into `b.model_paths` and `b.model_poses`.
+pub fn read_model_paths(b: &mut crate::board::Board, root: &Sexpr) {
+    b.model_paths.clear();
+    b.model_poses.clear();
+    for node in root.children("footprint") {
+        let paths = model_paths_of(node);
+        if let Some(uuid) = node.child_str("uuid").filter(|u| !u.is_empty() && !paths.is_empty()) {
+            b.model_paths.insert(uuid.to_owned(), paths);
+            b.model_poses.insert(uuid.to_owned(), crate::model_pose::poses_of(node));
+        }
+    }
+}
+
 /// Read `ticad:never_moved` from `root` into `b.never_moved`.
 pub fn read_never_moved(b: &mut crate::board::Board, root: &Sexpr) {
     b.never_moved.clear();

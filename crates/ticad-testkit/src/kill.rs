@@ -164,6 +164,9 @@ pub struct KillChild {
 impl KillChild {
     /// Spawn `bin` with `args` and `envs`, logging side-channel actions to `log_path`.
     ///
+    /// The child's user directories are moved into `home` beside `log_path`, so a `ticad` session
+    /// never writes into the real ones; a variable in `envs` overrides this.
+    ///
     /// Both `stdout` and `stderr` are drained continuously on background threads so a verbose
     /// child can never block on a full OS pipe buffer.
     pub fn spawn(
@@ -181,6 +184,8 @@ impl KillChild {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        let home = log_path.with_file_name("home");
+        cmd.envs(ticad_platform::isolated_user_env(&home));
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -294,9 +299,10 @@ impl KillChild {
         args.push(&port_s);
         args.push("--headless");
         args.extend_from_slice(extra_args);
-        let lvp = "/usr/share/vulkan/icd.d/lvp_icd.json";
         let mut envs: Vec<(&str, &str)> = Vec::new();
-        if std::env::var_os("VK_ICD_FILENAMES").is_none() && Path::new(lvp).exists() {
+        if std::env::var_os("VK_ICD_FILENAMES").is_none()
+            && let Some(lvp) = ticad_platform::software_vulkan_icd()
+        {
             envs.push(("VK_ICD_FILENAMES", lvp));
         }
         let mut child = Self::spawn(bin, &args, &envs, log_path)?;

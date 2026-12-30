@@ -311,19 +311,18 @@ impl OverviewPanel {
         let (img_tx, img_rx) = mpsc::channel();
         let wakeup_ctx = ctx.clone();
 
-        let mut render_rev = rev;
-        if let Some(gpu) = state.gpu.clone()
-            && let Some((scene, scene_rev)) = state.scene_for_draw_with_rev(&gpu)
+        // While an auto-routing run's branch is on the canvas, its scene is not the board's
+        // (UIG-023): the engine renders the board instead.
+        if let Some(gpu) = state.gpu.clone().filter(|_| state.route_branch.is_none())
+            && let Some(drawn) = state.scene_for_draw(&gpu)
         {
-            if scene_rev != rev {
-                // SceneWorker is still building `rev`; wait for wake() instead of marking `rev`
-                // as rendered with the stale scene.
+            if !drawn.is_board {
+                // SceneWorker is still building the board of `rev`: try again rather than keep
+                // another board's drawing as this revision's thumbnail.
                 ctx.request_repaint_after(Duration::from_millis(16));
-                if self.rendered_rev == Some(scene_rev) {
-                    return;
-                }
-                render_rev = scene_rev;
+                return;
             }
+            let scene = drawn.scene;
             let ov_render = ov.clone();
             std::thread::Builder::new()
                 .name("ticad-overview-render".into())
@@ -359,7 +358,7 @@ impl OverviewPanel {
         }
 
         self.pending_render = Some(PendingRender {
-            rev: render_rev,
+            rev,
             view: ov,
             rx: img_rx,
         });

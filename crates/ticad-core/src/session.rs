@@ -1,5 +1,6 @@
 //! An editing session over one board.
 
+use crate::branch::Branch;
 use crate::changes::ChangeSet;
 use crate::netfile;
 use crate::pipeline::Pipeline;
@@ -21,9 +22,9 @@ pub const READ_ONLY_REASON: &str = "Board is open read-only";
 
 pub struct Session {
     pub board: Board,
-    /// Board as loaded (for lossless save diffing).
-    orig_board: Board,
-    tree: Sexpr,
+    /// Board as loaded (for lossless save diffing). Shared with working copies, as `tree` is.
+    orig_board: Arc<Board>,
+    tree: Arc<Sexpr>,
     pub path: Option<PathBuf>,
     hist: History,
     /// User recorded on commits made from now on.
@@ -46,6 +47,8 @@ pub struct Session {
     latest: Arc<Latest>,
     /// The derived-data stages run after every commit, if any (see `set_pipeline`).
     pipeline: Option<Arc<Pipeline>>,
+    /// Generators that follow each commit, if any (see `set_follow_up`).
+    follow_up: Option<FollowUp>,
     /// The netclass state the project file was last written with (or read from): a save writes
     /// the project file when the board's netclasses differ from it.
     saved_netclasses: netfile::NetclassState,
@@ -58,7 +61,9 @@ pub struct Session {
     saved_mask_rules: (ticad_model::Nm, ticad_model::Nm),
     saved_rule_severities: std::collections::BTreeMap<String, String>,
     saved_waivers: String,
+    saved_revision: ticad_model::RevisionInfo,
     saved_auto_refill: bool,
+    saved_teardrop_off: bool,
     /// The Default class values and rule minimums last written to the project file; `None`
     /// for a board from an importer, whose first save writes them whatever they are.
     saved_board_rules: Option<netfile::BoardRuleState>,
@@ -79,7 +84,8 @@ pub struct Session {
     /// On a working copy: the log as it stood when each checkpoint was taken, so a restore can cut
     /// the log back to match. None for a checkpoint the copy inherited: no operations lead to it.
     ck_logs: BTreeMap<String, Option<Vec<Op>>>,
-    /// A working copy was restored to an inherited checkpoint, so its log no longer describes it.
+    /// A working copy was restored to an inherited checkpoint, or had its whole board replaced,
+    /// so its log no longer describes it.
     log_foreign: bool,
     /// Only review commits are accepted (see [`Session::set_read_only`]).
     read_only: bool,
@@ -88,6 +94,31 @@ pub struct Session {
     snapshot_moves: Option<(bool, bool)>,
     /// History entries made of review commits only: a read-only session may undo and redo them.
     review_entries: BTreeSet<EntryId>,
+}
+
+/// Which of the commit layer's object guards a commit passes through.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gate {
+    /// An ordinary edit: locks and mechanical ownership.
+    Electrical,
+    /// An authorised system command that may change locked objects: mechanical ownership only.
+    LockOverride,
+    /// A change from mechanical CAD: locks only.
+    MechanicalExchange,
+    /// A change that was checked when first made (undo, redo, journal replay): neither.
+    Replay,
+}
+
+impl Gate {
+    fn check(self, b: &Board, op: &Op) -> Result<(), OpError> {
+        if matches!(self, Gate::Electrical | Gate::MechanicalExchange) {
+            crate::lock::check_op(b, op)?;
+        }
+        if matches!(self, Gate::Electrical | Gate::LockOverride) {
+            crate::mech_owner::check_op(b, op)?;
+        }
+        Ok(())
+    }
 }
 
 /// One commit made inside a scope: its flip payload and the net names it interned.
@@ -146,7 +177,11 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::FootprintNodes(_))
+        | Op::SetBoardPart(BoardPart::MechanicalOwner(_))
         | Op::SetBoardPart(BoardPart::Bundles(_))
+        | Op::SetBoardPart(BoardPart::ModelPaths(_))
+        | Op::SetBoardPart(BoardPart::ModelPoses(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
@@ -183,7 +218,11 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::FootprintNodes(_))
+        | Op::SetBoardPart(BoardPart::MechanicalOwner(_))
         | Op::SetBoardPart(BoardPart::Bundles(_))
+        | Op::SetBoardPart(BoardPart::ModelPaths(_))
+        | Op::SetBoardPart(BoardPart::ModelPoses(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => false,
         Op::AddTrack(_)
@@ -266,6 +305,33 @@ impl From<OpError> for SessionError {
     }
 }
 
+/// A working copy that is not finished yet (see [`Session::working_copy_seed`]).
+pub struct WorkingCopySeed {
+    /// The copy, but for its published snapshot, which is still the source's.
+    copy: Session,
+    /// Revision of the source when the seed was taken.
+    rev: u64,
+}
+
+impl WorkingCopySeed {
+    /// The branch of the source as it was when the seed was taken (see [`Session::branch`]).
+    pub fn branch(&self) -> Branch {
+        Branch::on(&self.copy.board, self.rev)
+    }
+
+    /// The working copy.
+    pub fn finish(self) -> Session {
+        let mut copy = self.copy;
+        copy.latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(copy.board.clone())))));
+        copy
+    }
+}
+
+/// A generator that keeps derived objects in step with a commit (ARCH_CORE_003): given the board
+/// before and after the commit's operations and what they changed, the operations that bring the
+/// objects it owns up to date. It must give none for a board that is already up to date.
+pub type FollowUp = Arc<dyn Fn(&Board, &Board, &ChangeSet) -> Vec<Op> + Send + Sync>;
+
 impl Session {
     pub fn open(path: impl AsRef<Path>) -> Result<Session, SessionError> {
         let path = path.as_ref();
@@ -284,11 +350,13 @@ impl Session {
         let saved_mask_rules = (board.rules.min_mask_web, board.rules.mask_to_copper_clearance);
         let saved_rule_severities = board.rules.rule_severities.clone();
         let saved_waivers = board.waivers.clone();
+        let saved_revision = board.project_revision.clone();
         let saved_auto_refill = board.auto_refill;
+        let saved_teardrop_off = board.teardrop_update_off;
         let saved_board_rules = Some(netfile::BoardRuleState::of(&board.rules));
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
-            orig_board,
+            orig_board: Arc::new(orig_board),
             saved_netclasses,
             saved_pairs,
             saved_sizes,
@@ -297,11 +365,13 @@ impl Session {
             saved_mask_rules,
             saved_rule_severities,
             saved_waivers,
+            saved_revision,
             saved_auto_refill,
+            saved_teardrop_off,
             saved_board_rules,
             saved_rules,
             board,
-            tree,
+            tree: Arc::new(tree),
             path: Some(path.to_owned()),
             hist: History::new(),
             user: 0,
@@ -315,6 +385,7 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             pipeline: None,
+            follow_up: None,
             net_mark,
             scope_depth: 0,
             scope: Vec::new(),
@@ -349,11 +420,13 @@ impl Session {
         let saved_mask_rules = (orig_board.rules.min_mask_web, orig_board.rules.mask_to_copper_clearance);
         let saved_rule_severities = orig_board.rules.rule_severities.clone();
         let saved_waivers = orig_board.waivers.clone();
+        let saved_revision = orig_board.project_revision.clone();
         let saved_auto_refill = orig_board.auto_refill;
+        let saved_teardrop_off = orig_board.teardrop_update_off;
         let saved_board_rules = None;
         let saved_rules = orig_board.custom_rules.clone();
         Session {
-            orig_board,
+            orig_board: Arc::new(orig_board),
             saved_netclasses,
             saved_pairs,
             saved_sizes,
@@ -362,11 +435,13 @@ impl Session {
             saved_mask_rules,
             saved_rule_severities,
             saved_waivers,
+            saved_revision,
             saved_auto_refill,
+            saved_teardrop_off,
             saved_board_rules,
             saved_rules,
             board,
-            tree,
+            tree: Arc::new(tree),
             path: None,
             hist: History::new(),
             user: 0,
@@ -380,6 +455,7 @@ impl Session {
             subscribers: Vec::new(),
             latest,
             pipeline: None,
+            follow_up: None,
             net_mark,
             scope_depth: 0,
             scope: Vec::new(),
@@ -397,11 +473,17 @@ impl Session {
     /// so undo reaches only the commits it made. It has no path, so it cannot save over the file.
     /// Every operation it applies is kept for [`Session::take_log`].
     pub fn working_copy(&self) -> Session {
+        self.working_copy_seed().finish()
+    }
+
+    /// The first half of [`Session::working_copy`], the part that needs this session. It costs
+    /// about one clone of the board however large the board file is, so it may be taken where
+    /// others wait for this session, and the copy finished elsewhere.
+    pub fn working_copy_seed(&self) -> WorkingCopySeed {
         let board = self.board.clone();
-        let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let mut hist = History::new();
         hist.set_depth(self.depth());
-        Session {
+        let copy = Session {
             net_mark: board.nets.len(),
             orig_board: self.orig_board.clone(),
             tree: self.tree.clone(),
@@ -417,8 +499,10 @@ impl Session {
             notes: self.notes.clone(),
             saved_rev: 0,
             subscribers: Vec::new(),
-            latest,
+            // Replaced by `WorkingCopySeed::finish`, which publishes the copy's own board.
+            latest: self.latest.clone(),
             pipeline: None,
+            follow_up: self.follow_up.clone(),
             saved_netclasses: self.saved_netclasses.clone(),
             saved_pairs: self.saved_pairs.clone(),
             saved_sizes: self.saved_sizes.clone(),
@@ -427,7 +511,9 @@ impl Session {
             saved_mask_rules: self.saved_mask_rules,
             saved_rule_severities: self.saved_rule_severities.clone(),
             saved_waivers: self.saved_waivers.clone(),
+            saved_revision: self.saved_revision.clone(),
             saved_auto_refill: self.saved_auto_refill,
+            saved_teardrop_off: self.saved_teardrop_off,
             saved_board_rules: self.saved_board_rules.clone(),
             saved_rules: self.saved_rules.clone(),
             scope_depth: 0,
@@ -438,7 +524,8 @@ impl Session {
             read_only: self.read_only,
             snapshot_moves: None,
             review_entries: BTreeSet::new(),
-        }
+        };
+        WorkingCopySeed { copy, rev: self.rev }
     }
 
     /// The operations a working copy has applied since it was made (or since the last call), in
@@ -449,8 +536,9 @@ impl Session {
     }
 
     /// Does the log of a working copy still describe its board? False after a restore of a
-    /// checkpoint that was taken before the copy was made: the board is then not the original
-    /// plus the log, and the log must not be applied to the original.
+    /// checkpoint that was taken before the copy was made, or a replacement of the whole board
+    /// (even one undone since): the board is then not known to be the original plus the log, and
+    /// the log must not be applied to the original.
     pub fn log_complete(&self) -> bool {
         !self.log_foreign
     }
@@ -462,7 +550,7 @@ impl Session {
     pub fn from_snapshot(snap: &Arc<Snapshot>, path: Option<PathBuf>) -> Session {
         let board = (*snap.board).clone();
         Session {
-            orig_board: board.clone(),
+            orig_board: Arc::new(board.clone()),
             saved_netclasses: netclass_state(&board),
             saved_pairs: board.rules.clearance_pairs.clone(),
             saved_sizes: board.sizes.clone(),
@@ -471,12 +559,14 @@ impl Session {
             saved_mask_rules: (board.rules.min_mask_web, board.rules.mask_to_copper_clearance),
             saved_rule_severities: board.rules.rule_severities.clone(),
             saved_waivers: board.waivers.clone(),
+            saved_revision: board.project_revision.clone(),
             saved_auto_refill: board.auto_refill,
+            saved_teardrop_off: board.teardrop_update_off,
             saved_board_rules: Some(netfile::BoardRuleState::of(&board.rules)),
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
-            tree: Sexpr::List(Vec::new()),
+            tree: Arc::new(Sexpr::List(Vec::new())),
             path,
             hist: History::new(),
             user: 0,
@@ -490,6 +580,7 @@ impl Session {
             subscribers: Vec::new(),
             latest: Arc::new(Latest::new(snap.clone())),
             pipeline: None,
+            follow_up: None,
             scope_depth: 0,
             scope: Vec::new(),
             log: None,
@@ -671,8 +762,9 @@ impl Session {
         let fresh = ticad_model::read::board_from_tree(&self.tree, Some(&path)).map_err(|e| SessionError(e.to_string()))?;
         self.board.rules = fresh.rules.clone();
         self.board.custom_rules = fresh.custom_rules.clone();
-        self.orig_board.rules = fresh.rules;
-        self.orig_board.custom_rules = fresh.custom_rules;
+        let orig = Arc::make_mut(&mut self.orig_board);
+        orig.rules = fresh.rules;
+        orig.custom_rules = fresh.custom_rules;
         self.index = None;
         self.saved_netclasses = netclass_state(&self.board);
         self.saved_pairs = self.board.rules.clearance_pairs.clone();
@@ -724,7 +816,11 @@ impl Session {
         }
         let prev_user = self.user;
         self.user = author;
-        let res = self.commit(Some(title), ops, true, false);
+        // The journalled commit was checked when it was made, and the recorded operations already
+        // hold what the follow-up did.
+        let follow_up = self.follow_up.take();
+        let res = self.commit(Some(title), ops, Gate::Replay, false);
+        self.follow_up = follow_up;
         self.user = prev_user;
         res?;
         if removed_nets > 0 {
@@ -737,28 +833,34 @@ impl Session {
 
     /// Apply a group of ops atomically (all or nothing); one undo step, titled by its operations.
     pub fn apply(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group, false, false)
+        self.commit(None, group, Gate::Electrical, false)
     }
 
     /// Apply a group of ops atomically, overriding object locks (for authorized system commands
     /// such as netlist updates).
     pub fn apply_with_lock_override(&mut self, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(None, group, true, false)
+        self.commit(None, group, Gate::LockOverride, false)
+    }
+
+    /// Apply a mechanical-exchange commit: a change that comes from mechanical CAD, which may
+    /// move, rotate and delete mechanically owned objects (REQ_LIB_152). Object locks still apply.
+    pub fn apply_mechanical_exchange(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
+        self.commit(Some(title), group, Gate::MechanicalExchange, false)
     }
 
     /// Apply a group of ops atomically as one history entry with the given title (the command).
     /// Inside a commit scope the scope names the entry and this title is not used.
     pub fn apply_named(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(Some(title), group, false, false)
+        self.commit(Some(title), group, Gate::Electrical, false)
     }
 
     /// Like [`Session::apply_named`], for a commit of the review kind (comments, review records
     /// and markup, which leave the design as it is). A read-only session accepts these.
     pub fn apply_review(&mut self, title: &str, group: Vec<Op>) -> Result<(), SessionError> {
-        self.commit(Some(title), group, false, true)
+        self.commit(Some(title), group, Gate::Electrical, true)
     }
 
-    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, override_lock: bool, review: bool) -> Result<(), SessionError> {
+    fn commit(&mut self, title: Option<&str>, group: Vec<Op>, gate: Gate, review: bool) -> Result<(), SessionError> {
         // Nothing to change (a refill that found no difference): no revision and no undo step.
         if group.is_empty() {
             return Ok(());
@@ -768,9 +870,15 @@ impl Session {
             self.board.truncate_nets(self.net_mark);
             return Err(e);
         }
-        let (inv, mut changes) = self.apply_group(group, override_lock)?;
+        // The latest snapshot holds the board as it is before these operations.
+        let before = self.follow_up.clone().filter(|_| !review).map(|f| (f, self.latest.load()));
+        let (mut inv, mut changes) = self.apply_group(group, gate)?;
         let nets = self.new_net_names();
         let resolved_title = title.map_or_else(|| label(&inv), str::to_owned);
+        if let Some((follow_up, before)) = before {
+            let ops = follow_up(&before.board, &self.board, &changes);
+            self.apply_follow_up(ops, &mut inv, &mut changes);
+        }
         changes.title = resolved_title.clone();
         changes.author = self.user;
         changes.added_nets = nets.clone();
@@ -786,9 +894,53 @@ impl Session {
         Ok(())
     }
 
+    /// Apply the follow-up operations of a commit, all or nothing, as part of that commit: they
+    /// are published in its change set and `inv` undoes them before the commit's own operations.
+    fn apply_follow_up(&mut self, group: Vec<Op>, inv: &mut Vec<Op>, changes: &mut ChangeSet) {
+        if group.is_empty() {
+            return;
+        }
+        let mut next = changes.clone();
+        let mut back = Vec::with_capacity(group.len());
+        for op in group {
+            let before = op_bounds(&self.board, &op);
+            let applied = op.clone();
+            match ops::apply(&mut self.board, op) {
+                Ok(i) => {
+                    let after = op_bounds(&self.board, &i);
+                    next.record(&self.board, &applied, &i, union_bounds(before, after));
+                    next.ops.push(applied);
+                    back.push(i);
+                }
+                Err(e) => {
+                    // A generator fault must not lose the user's edit: leave the objects as they were.
+                    debug_assert!(false, "follow-up operation failed: {e}", e = e.0);
+                    for i in back.into_iter().rev() {
+                        let r = ops::apply(&mut self.board, i);
+                        debug_assert!(r.is_ok(), "rollback failed: {r:?}");
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some(log) = self.log.as_mut() {
+            log.extend(next.ops[changes.ops.len()..].iter().cloned());
+        }
+        *changes = next;
+        back.reverse();
+        back.append(inv);
+        *inv = back;
+    }
+
+    /// Run `f` in every commit made from now on (not on undo, redo or journal replay, which
+    /// restore what was recorded).
+    pub fn set_follow_up(&mut self, f: FollowUp) {
+        self.follow_up = Some(f);
+    }
+
     /// Apply a group of ops all or nothing: a failing op rolls back the ones before it and
     /// returns its error. Returns the group's inverse (in undo order) and the change it made.
-    fn apply_group(&mut self, group: Vec<Op>, override_lock: bool) -> Result<(Vec<Op>, ChangeSet), SessionError> {
+    fn apply_group(&mut self, group: Vec<Op>, gate: Gate) -> Result<(Vec<Op>, ChangeSet), SessionError> {
         let mark = self.log.as_ref().map(Vec::len);
         let mut inv = Vec::with_capacity(group.len());
         let mut changes = ChangeSet::new(self.rev + 1);
@@ -796,9 +948,7 @@ impl Session {
         for mut op in group {
             // A new item's uuid is fixed before it is applied, so the logged op names the same item.
             crate::branch::fix_new_uuids(&mut op);
-            if !override_lock
-                && let Err(e) = crate::lock::check_op(&self.board, &op)
-            {
+            if let Err(e) = gate.check(&self.board, &op) {
                 for i in inv.into_iter().rev() {
                     let r = ops::apply(&mut self.board, i);
                     debug_assert!(r.is_ok(), "rollback failed: {r:?}");
@@ -917,7 +1067,7 @@ impl Session {
                 // Names interned since history last moved belong to no entry: drop them first.
                 self.board.truncate_nets(self.net_mark);
                 // Undoing or redoing an already-applied history entry is never lock-gated.
-                let (inv, mut changes) = self.apply_group(ops, true)?;
+                let (inv, mut changes) = self.apply_group(ops, Gate::Replay)?;
                 let nets = self.new_net_names();
                 changes.title = title.clone();
                 changes.author = user;
@@ -1071,6 +1221,7 @@ impl Session {
             return false;
         }
         self.scope.clear();
+        self.replaced_on_copy();
         self.board = b;
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -1087,6 +1238,7 @@ impl Session {
         if self.read_only {
             return false;
         }
+        self.replaced_on_copy();
         let old_board = std::mem::replace(&mut self.board, b);
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -1112,6 +1264,15 @@ impl Session {
         let c = self.whole_board_changeset(title.to_owned(), self.user);
         self.touch(c);
         true
+    }
+
+    /// A working copy's board is about to be replaced by one that no logged operation leads to.
+    /// Undo and redo of the replacement need no mark of their own: the copy's history starts
+    /// empty, so every whole-board entry in it was made by a replacement that left this one.
+    fn replaced_on_copy(&mut self) {
+        if self.log.is_some() {
+            self.log_foreign = true;
+        }
     }
 
     /// Mark the current revision as matching the saved file on disk.
@@ -1383,6 +1544,11 @@ impl Session {
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
+        // A working copy that was told its board's file (an API commit group's) holds changes that
+        // are not committed: they reach no file.
+        if self.log.is_some() && self.path.is_some() {
+            return Err(SessionError("not saved: this is a private copy of the board, and its changes are not committed".into()));
+        }
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
         let snap = self.snapshot();
         let save_board = if snap.rev == self.rev { snap.stage_board().map(|b| &**b).unwrap_or(&self.board) } else { &self.board };
@@ -1405,11 +1571,14 @@ impl Session {
         let sev_now = self.board.rules.rule_severities.clone();
         let waivers_now = self.board.waivers.clone();
         let auto_refill_now = self.board.auto_refill;
+        let teardrop_off_now = self.board.teardrop_update_off;
         let board_rules_now = netfile::BoardRuleState::of(&self.board.rules);
+        let revision_now = self.board.project_revision.clone();
+        let revision_changed = revision_now != self.saved_revision;
         let saved_br = self.saved_board_rules.as_ref();
         let defaults_changed = saved_br.is_none_or(|s| board_rules_now.defaults != s.defaults);
         let minimums_changed = saved_br.is_none_or(|s| board_rules_now.minimums != s.minimums || board_rules_now.resolved_spokes != s.resolved_spokes);
-        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed, auto_refill_changed) = (
+        let (classes_changed, pairs_changed, sizes_changed, tg_changed, dim_changed, mask_changed, sev_changed, waivers_changed, auto_refill_changed, teardrop_changed) = (
             now != self.saved_netclasses,
             pairs_now != self.saved_pairs,
             sizes_now != self.saved_sizes,
@@ -1419,9 +1588,10 @@ impl Session {
             sev_now != self.saved_rule_severities,
             waivers_now != self.saved_waivers,
             auto_refill_now != self.saved_auto_refill,
+            teardrop_off_now != self.saved_teardrop_off,
         );
         let (sp, dp) = (self.path.as_ref().map(|s| s.with_extension("kicad_pro")), p.with_extension("kicad_pro"));
-        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || defaults_changed || minimums_changed {
+        if classes_changed || pairs_changed || sizes_changed || tg_changed || dim_changed || mask_changed || sev_changed || waivers_changed || auto_refill_changed || teardrop_changed || defaults_changed || minimums_changed || revision_changed {
             let base = match sp.as_ref().filter(|s| s.exists()).or(Some(&dp).filter(|d| d.exists())) {
                 Some(src) => {
                     let text = std::fs::read_to_string(src).map_err(|e| SessionError(format!("read {}: {e}", src.display())))?;
@@ -1472,6 +1642,12 @@ impl Session {
             if auto_refill_changed {
                 doc = netfile::with_auto_refill(doc, auto_refill_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
             }
+            if revision_changed {
+                revision_now.write_pro(&mut doc);
+            }
+            if teardrop_changed {
+                doc = netfile::with_teardrop_update_off(doc, teardrop_off_now).map_err(|e| SessionError(format!("{}: {e}", dp.display())))?;
+            }
             let mut text = serde_json::to_string_pretty(&doc).map_err(|e| SessionError(e.to_string()))?;
             text.push('\n');
             std::fs::write(&dp, text).map_err(|e| SessionError(format!("write {}: {e}", dp.display())))?;
@@ -1502,6 +1678,12 @@ impl Session {
                 }
                 if auto_refill_changed {
                     self.saved_auto_refill = auto_refill_now;
+                }
+                if revision_changed {
+                    self.saved_revision = revision_now;
+                }
+                if teardrop_changed {
+                    self.saved_teardrop_off = teardrop_off_now;
                 }
                 self.saved_board_rules = Some(board_rules_now);
             }

@@ -114,6 +114,7 @@ impl Default for OverlayPalette {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayColor {
     Token(OverlayToken),
+    TokenAlpha(OverlayToken, u8),
     Rgba([u8; 4]),
 }
 
@@ -122,6 +123,10 @@ impl OverlayColor {
     pub const fn resolve(self, palette: &OverlayPalette) -> [u8; 4] {
         match self {
             Self::Token(t) => palette.color(t),
+            Self::TokenAlpha(t, a) => {
+                let c = palette.color(t);
+                [c[0], c[1], c[2], a]
+            }
             Self::Rgba(c) => c,
         }
     }

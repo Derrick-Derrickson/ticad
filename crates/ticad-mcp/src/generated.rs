@@ -5,6 +5,7 @@ use serde_json::{json, Value as Json};
 use ticad_edit::{CommandSpec, ParamSpec, ParamType, Registry};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::handle::EngineHandle;
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_engine::Engine;
 
 /// Tool name of a command: its `mcp_name`, else the ID with `.` replaced by `_`.
@@ -140,13 +141,15 @@ pub fn to_params(spec: &CommandSpec, args: Option<&JsonObject>) -> Result<Params
 
 /// Whether the command can be answered from a snapshot: it is declared read-only and uses no
 /// state of the live engine beyond the board. `view.render` draws with the engine's GPU, scene and
-/// active route, `plugin.reload` replaces the engine's registry, and `netlist.plan` stores the
-/// planned ECO on the live engine for `netlist.apply`, so those stay on the commit thread.
+/// active route, `plugin.reload` replaces the engine's registry, `netlist.plan` stores the planned
+/// ECO on the live engine for `netlist.apply`, `project.files` reports unsaved changes and
+/// `git.status` warns about unsaved edits, neither of which a snapshot records, so those stay on the
+/// commit thread.
 fn answers_from_snapshot(spec: &CommandSpec) -> bool {
     spec.read_only
         && !matches!(
             spec.id.as_str(),
-            "view.render" | "plugin.reload" | "netlist.plan"
+            "view.render" | "plugin.reload" | "netlist.plan" | "project.files" | "git.status"
         )
 }
 
@@ -154,13 +157,13 @@ fn answers_from_snapshot(spec: &CommandSpec) -> bool {
 /// `None` when no command has that tool name.
 pub fn call(reg: &Registry, handle: &EngineHandle, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
     let spec = reg.iter().find(|s| tool_name(s) == name)?;
-    let reply = match to_params(spec, args) {
+    let reply = with_origin(Origin::Mcp, || match to_params(spec, args) {
         // A read-only command is answered from the newest snapshot, so it never waits behind a
         // job or a slow command on the commit thread.
         Ok(p) if answers_from_snapshot(spec) => handle.invoke_read(&spec.id, p),
         Ok(p) => handle.invoke_wait(&spec.id, p),
         Err(m) => ticad_engine::Reply::error(format!("{}: {m}", spec.id)),
-    };
+    });
     crate::to_result(Ok(reply)).ok()
 }
 
@@ -169,7 +172,7 @@ pub fn call(reg: &Registry, handle: &EngineHandle, name: &str, args: Option<&Jso
 pub fn call_engine(reg: &Registry, engine: &mut Engine, name: &str, args: Option<&JsonObject>) -> Option<CallToolResult> {
     let spec = reg.iter().find(|s| tool_name(s) == name)?;
     let reply = match to_params(spec, args) {
-        Ok(p) => reg.invoke(engine, &spec.id, p),
+        Ok(p) => with_origin(Origin::Mcp, || reg.invoke(engine, &spec.id, p)),
         Err(m) => ticad_engine::Reply::error(format!("{}: {m}", spec.id)),
     };
     crate::to_result(Ok(reply)).ok()
@@ -182,6 +185,10 @@ mod tests {
 
     #[test]
     fn netlist_plan_stays_on_commit_thread_despite_read_only() {
+        let mut status = CommandSpec::new("git.status", "Git Status");
+        status.read_only = true;
+        assert!(!answers_from_snapshot(&status));
+
         let mut plan = CommandSpec::new("netlist.plan", "Plan netlist ECO");
         plan.read_only = true;
         assert!(!answers_from_snapshot(&plan));

@@ -316,6 +316,7 @@ fn req_rte_090_unroute_component_and_room() {
             footprints: false,
             keep_in: None,
             height: None,
+            stencil: None,
         }),
     );
     let room_uuid = room_zone.uuid.clone();

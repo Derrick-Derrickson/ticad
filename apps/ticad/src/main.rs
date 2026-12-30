@@ -1,5 +1,6 @@
 //! ticad command-line entry point.
 
+mod crash;
 mod drc_cmd;
 mod import_cmd;
 
@@ -38,6 +39,11 @@ USAGE:
                                     own physical core; --max-serial F (timed runs only) fails any
                                     operation whose fitted serial fraction exceeds F or any result
                                     that differs from the one-thread result
+  ticad bench identity BOARD... [--corpus DIR] [--gpu ADAPTER]... [--together]
+                                    run DRC, zone fill, connectivity, an autoroute and the
+                                    fabrication outputs with GPU compute off and forced on and
+                                    compare them byte for byte (exit 1 = a difference, or a stage
+                                    did not run on the GPU); --list-adapters names the adapters
   ticad bench latency BOARD... [--gui] [--corpus DIR] [--threads N] [--queries N] [--rounds N] [--gpu NAME] [--size WxH] [--report FILE] [--out DIR] [--wait-quiet [S]]
                                     snapshot answers (probe, pick) and interactive job start while
                                     DRC and zone fill saturate the pool; with --gui, injects all
@@ -83,6 +89,9 @@ macro_rules! sayln {
     }};
 }
 
+// Declared after the output macros, which it uses.
+mod bench_identity;
+
 fn say(s: &str) {
     say!("{s}");
 }
@@ -116,6 +125,7 @@ fn open(path: &str, recover: bool) -> Engine {
 }
 
 fn main() {
+    crash::install();
     ticad_platform::init_locale_time();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(n) = take_threads(&mut args) {
@@ -133,6 +143,15 @@ fn main() {
         return;
     }
     let cmd = args.first().map(String::as_str);
+    // Sessions a user works in keep the recent-projects list; batch verbs leave it alone.
+    let session = match cmd {
+        Some("mcp" | "serve") => true,
+        Some("gui") => !args.iter().any(|a| a == "--snapshot"),
+        _ => false,
+    };
+    if session {
+        ticad_edit::commands::recent::keep_in_user_state();
+    }
     match cmd {
         Some("mcp") => {
             let http = flag(&args, "--http");
@@ -168,6 +187,8 @@ fn main() {
             }
             say!("{}", r.text);
         }
+        // Test hook, not in USAGE: crash on purpose (T5.010).
+        Some("debug") if args.get(1).map(String::as_str) == Some("crash") => crash::test_hook(&args[2..]),
         // Test hook, not in USAGE: the worker-thread count of the pool (`--threads N`).
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
@@ -395,6 +416,16 @@ fn run_command(args: &[String], recover: bool) {
         }
     }
     let mut e = open(&args[1], recover);
+    // Only the recent-list commands work on the user's list. It is attached after BOARD is open:
+    // `run` is a batch verb, and recording BOARD would make it entry 1 of the list it is asked about.
+    // Other `project.*` commands edit BOARD, and saving with the list attached would record it.
+    if let Some(dir) = ticad_edit::commands::recent::user_state_dir()
+        && let Some(d) = e.dispatcher()
+        && let Some(reg) = d.as_any().downcast_ref::<ticad_edit::Registry>()
+        && reg.get(&args[2]).is_some_and(|c| matches!(c.id.as_ref(), "project.recent" | "project.open_recent" | "project.clear_recent"))
+    {
+        reg.recent().attach(&dir);
+    }
     let r = e.invoke(&args[2], params);
     if r.is_error {
         eprintln!("ticad run: {}", r.text);
@@ -972,6 +1003,10 @@ fn bench(args: &[String]) {
     if args.get(1).map(String::as_str) == Some("fps") {
         return bench_fps(&args[2..]);
     }
+    // Identity runs time nothing, so they never wait for a quiet machine.
+    if args.get(1).map(String::as_str) == Some("identity") {
+        std::process::exit(bench_identity::run(&args[2..]));
+    }
     with_quiet(args, || bench_run(args));
 }
 
@@ -1134,17 +1169,11 @@ fn parse_version_args(args: &[String]) -> Option<bool> {
 }
 
 fn format_version(verbose: bool) -> String {
-    let mut out = format!("ticad {}", env!("CARGO_PKG_VERSION"));
     if verbose {
-        let prefer = std::env::var("TICAD_GPU").ok();
-        let line = match ticad_render::Gpu::new(prefer.as_deref()) {
-            Ok(gpu) => gpu.startup_summary(),
-            Err(err) => format!("gpu: unavailable ({err})"),
-        };
-        out.push('\n');
-        out.push_str(&line);
+        // The block the bug report carries; it starts with "ticad <version>".
+        return ticad_dsl::front_end_engine().invoke("help.version_info", Params::new()).text;
     }
-    out
+    format!("ticad {}", env!("CARGO_PKG_VERSION"))
 }
 
 fn print_version(verbose: bool) {

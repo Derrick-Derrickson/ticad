@@ -7,12 +7,25 @@ license.workspace = true
 [features]
 # Solid models through OpenCASCADE, linked from the system. Off by default: a default build
 # compiles and links no C++.
-occt = ["dep:cc"]
+occt = ["dep:cc", "dep:ticad-platform"]
 
 [dependencies]
 ticad-core = { path = "../ticad-core" }
+ticad-model = { path = "../ticad-model" }
+ticad-geom = { path = "../ticad-geom" }
+# Path variables and library tables of model references.
+ticad-lib = { path = "../ticad-lib" }
+# The 2D renderer's tessellation; nothing here touches the GPU.
+ticad-render = { path = "../ticad-render" }
 flate2 = "1"
+rayon = "1"
 sha2 = "0.11"
+quick-xml = "0.41"
+
+[dev-dependencies]
+ticad-edit = { path = "../ticad-edit" }
+ticad-engine = { path = "../ticad-engine" }
 
 [build-dependencies]
 cc = { version = "1", optional = true }
+ticad-platform = { path = "../ticad-platform", optional = true }

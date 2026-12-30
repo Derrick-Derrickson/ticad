@@ -188,6 +188,7 @@ pub fn courtyard_hits_with(
         .filter(|&i| {
             let t = moved.get(&i).copied().unwrap_or(Trial::NONE);
             shapes_overlap(&shape, &courtyard_shape(&board.footprints[i], t))
+                && !crate::variant_filter::alternates(board, subject, i)
         })
         .map(|i| Hit { footprint: i, uuid: board.footprints[i].uuid.clone() })
         .collect()

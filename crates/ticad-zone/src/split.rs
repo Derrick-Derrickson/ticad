@@ -199,13 +199,13 @@ pub fn split_plane(
         match spec {
             NetSpec::Pinned(pt, net) => {
                 if !net.is_empty() && board.net(&net).is_none() {
-                    return Err(format!("no net '{net}' on the board"));
+                    return Err(format!("no net '{net}' on the board (import the netlist first)"));
                 }
                 pinned.push((pt, net));
             }
             NetSpec::Positional(net) => {
                 if !net.is_empty() && board.net(&net).is_none() {
-                    return Err(format!("no net '{net}' on the board"));
+                    return Err(format!("no net '{net}' on the board (import the netlist first)"));
                 }
                 positional.push(net);
             }
@@ -242,7 +242,7 @@ pub fn split_plane(
 
         let net_id = board
             .net(net_name)
-            .ok_or_else(|| format!("no net '{net_name}' on the board"))?;
+            .ok_or_else(|| format!("no net '{net_name}' on the board (import the netlist first)"))?;
 
         let mut outline = Vec::with_capacity(1 + island.1.len());
         outline.push(island.0.iter().copied().map(to_point).collect());

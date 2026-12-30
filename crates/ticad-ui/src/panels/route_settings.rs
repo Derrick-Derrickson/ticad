@@ -196,7 +196,8 @@ impl RouteSettingsPanel {
                 ordered_names.push((*name).to_owned());
             }
         }
-        for spec in &tool_specs {
+        // A pair route's dimensions are shown in the tool options bar alone (UIG-012).
+        for spec in tool_specs.iter().filter(|s| !s.name.starts_with("pair_")) {
             if seen.insert(spec.name.clone()) {
                 ordered_names.push(spec.name.clone());
             }
@@ -795,6 +796,15 @@ fn option_title(name: &str) -> String {
             context: "Routing setting: Arc radius"
         ),
         "neck_down" => tr!("route-settings-opt-neck-down", context: "Routing setting: Neck-down"),
+        "return_via" => tr!("route-settings-opt-return-via", context: "Routing setting: Return vias"),
+        "return_via_distance" => tr!(
+            "route-settings-opt-return-via-distance",
+            context: "Routing setting: Furthest return via from its signal via"
+        ),
+        "return_via_capacitor" => tr!(
+            "route-settings-opt-return-via-capacitor",
+            context: "Routing setting: Stitching capacitor footprint"
+        ),
         other => other.to_owned(),
     }
 }
@@ -816,6 +826,8 @@ fn fallback_default_value(name: &str, ty: ParamType) -> Value {
         "posture" => Value::Text("auto".into()),
         "width" | "via" => Value::Text("rule".into()),
         "arc_radius" => Value::Text("auto".into()),
+        "return_via_distance" => Value::Text("2mm".into()),
+        "return_via_capacitor" => Value::Text("none".into()),
         "shove_vias" | "loop_removal" | "neck_down" | "pad_optimisation" | "snapping" => {
             Value::Bool(true)
         }
@@ -1003,6 +1015,11 @@ fn engine_value(settings: &ticad_engine::RouteSettings, name: &str) -> Option<Va
         "shove_vias" => Some(Value::Bool(settings.shove_vias)),
         "loop_removal" => Some(Value::Bool(settings.loop_removal)),
         "neck_down" => Some(Value::Bool(settings.neck_down)),
+        "return_via" => Some(Value::Bool(settings.return_via)),
+        "return_via_distance" => Some(Value::Text(format_mm(settings.return_via_distance))),
+        "return_via_capacitor" => Some(Value::Text(
+            settings.return_via_capacitor.clone().unwrap_or_else(|| "none".to_owned()),
+        )),
         "width" => Some(Value::Text(match settings.width_choice {
             ticad_engine::WidthChoice::Rule => "rule".to_owned(),
             ticad_engine::WidthChoice::Fixed(w) => format_mm(w),

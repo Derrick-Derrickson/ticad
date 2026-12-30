@@ -48,6 +48,7 @@ pub mod short;
 use std::sync::Arc;
 use ticad_engine::command::{Dispatch, Params};
 use ticad_engine::handle::EngineHandle;
+use ticad_engine::invocation::{with_origin, Origin};
 use ticad_core::ChangeSet;
 use ticad_engine::{parse_xy, Engine, Reply};
 
@@ -78,7 +79,7 @@ impl Tl for Engine {
     fn tl_invoke(&mut self, id: &str, params: Params) -> Reply {
         let saved = self.route_image.enabled;
         self.route_image.enabled = false;
-        let out = self.invoke(id, params);
+        let out = with_origin(Origin::Tl, || self.invoke(id, params));
         self.route_image.enabled = saved;
         out
     }
@@ -239,7 +240,7 @@ pub struct StreamExec {
 /// Commands that hand routing to the engine rather than the model: their tl words.
 pub const AUTO_COMMANDS: [&str; 5] = [">>", ">!", "?alt", "pick", "fin"];
 /// The same commands by registry ID.
-pub const AUTO_IDS: [&str; 5] = ["route.auto", "route.shove", "route.variants", "route.pick", "route.finish"];
+pub const AUTO_IDS: [&str; 6] = ["route.auto", "route.shove", "route.variants", "route.pick", "route.finish", "route.selected"];
 
 /// `exec_line`, optionally refusing the auto-routing commands and any denied commands.
 pub fn exec_line_mode<X: Tl + ?Sized>(e: &mut X, line: &str, manual: bool) -> Option<LineResult> {

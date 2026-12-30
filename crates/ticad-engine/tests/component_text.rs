@@ -543,6 +543,32 @@ fn hide_and_show_preserves_field_font_face() {
 }
 
 #[test]
+fn shown_field_text_is_drawn_as_a_reload_draws_it() {
+    let (_dir, path, mut e) = new_engine("show_reload");
+    add_footprint(&mut e, "R5", "1k", Point::mm(10.0, 10.0));
+    let one = TextFieldTarget::One(TextFieldKind::Reference);
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R5", one, false).unwrap();
+    e.apply(ops).unwrap();
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = set_component_text_visibility(&snap, "R5", one, true).unwrap();
+    e.apply(ops).unwrap();
+    // An angle at which keep-upright turns the text.
+    let snap = e.snapshot().unwrap();
+    let (ops, _) = rotate_component_text(&snap, "R5", TextFieldKind::Reference, 270.0).unwrap();
+    e.apply(ops).unwrap();
+
+    let drawn = |e: &Engine| {
+        let g = fp(e, "R5").graphics.iter().find(|g| matches!(&g.geom, GraphicGeom::Text { item, .. } if item.text == "R5")).unwrap();
+        let GraphicGeom::Text { item, .. } = &g.geom else { panic!("expected text") };
+        (g.width, item.style, item.layout(Point::ZERO, 0.0))
+    };
+    let live = drawn(&e);
+    e.save(None).unwrap();
+    assert_eq!(live, drawn(&open_engine(&path)));
+}
+
+#[test]
 fn reset_without_lib_texts_record_reports_not_recorded() {
     let dir = TmpDir::new("reset_no_record");
     let path = dir.0.join("no_record.kicad_pcb");
@@ -603,4 +629,32 @@ fn kicad7_tstamp_board_text_assembly_saves_cleanly() {
     let reloaded = open_engine(&path);
     let r1 = fp(&reloaded, "R1");
     assert!(find_assembly_designator(r1).is_some(), "R1 assembly designator should persist");
+}
+
+#[test]
+fn shown_field_text_is_kept_upright_as_after_reload() {
+    let (_tmp, path, mut e) = new_engine("show_upright");
+    add_footprint(&mut e, "R1", "10k", Point::mm(20.0, 20.0));
+
+    for visible in [false, true] {
+        let (ops, _) = set_component_text_visibility(&e.snapshot().unwrap(), "R1", TextFieldTarget::Both, visible).unwrap();
+        e.apply(ops).unwrap();
+    }
+    let upright = |e: &Engine| {
+        let mut v: Vec<(String, bool)> = fp(e, "R1")
+            .graphics
+            .iter()
+            .filter_map(|g| match &g.geom {
+                GraphicGeom::Text { item, .. } => Some((item.text.clone(), item.style.keep_upright)),
+                _ => None,
+            })
+            .collect();
+        v.sort();
+        v
+    };
+    let live = upright(&e);
+    assert_eq!(live, [("10k".to_owned(), true), ("R1".to_owned(), true)]);
+
+    e.save(None).unwrap();
+    assert_eq!(upright(&open_engine(&path)), live);
 }

@@ -38,7 +38,7 @@ A review task fixes what fits its size. It adds each remaining finding to
 | Column | Content |
 |---|---|
 | `id` | unique ID of the finding, such as `T5.056-1` |
-| `rule_or_area` | the rule (`UIG-NNN`) or the area concerned |
+| `area` | the rule (`UIG-NNN`) or the area concerned |
 | `screen` | screen ID from the catalogue |
 | `finding` | what is wrong |
 | `proposed_fix` | how to fix it |

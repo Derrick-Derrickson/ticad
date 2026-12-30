@@ -56,6 +56,28 @@ fn state(e: &Engine) -> String {
     e.s().unwrap().to_kicad_string()
 }
 
+/// A generator for `lib.generate`: none ships yet.
+struct StubGenerator;
+
+impl ticad_lib::r#gen::Generator for StubGenerator {
+    fn id(&self) -> &str {
+        "stub"
+    }
+    fn params(&self) -> ticad_lib::r#gen::Schema {
+        ticad_lib::r#gen::Schema::new()
+    }
+    fn generate(&self, _: &ticad_lib::r#gen::Params) -> Result<ticad_model::Footprint, String> {
+        ticad_lib::r#gen::new_footprint("STUB")
+    }
+}
+
+/// The command registry with the stub generator.
+fn stub_registry() -> Registry {
+    let r = ticad_edit::commands::registry();
+    r.generators().register(Arc::new(StubGenerator)).unwrap();
+    r
+}
+
 /// History and meta commands act on the history or re-invoke another command, so they are not operations of their own.
 fn is_history_command(id: &str) -> bool {
     id.starts_with("edit.undo") || id.starts_with("edit.redo") || id == "edit.repeat" || id.starts_with("checkpoint.") || id.starts_with("history.")
@@ -125,6 +147,33 @@ fn pads_on(e: &Engine, net: &str) -> Vec<(String, String)> {
     b.footprints.iter().flat_map(|f| f.pads.iter().filter(move |p| p.net == id && !p.uuid.is_empty()).map(move |p| (f.reference.clone(), p.number.clone()))).collect()
 }
 
+fn impedance_profile_params() -> Params {
+    Params::new().text("name", "SE50").with("target", EValue::Num(50.0)).text("layers", "F.Cu").text("structure", "microstrip")
+}
+
+/// Writes, beside the board, the library item of footprint `reference` as `footprint.update`
+/// finds it: that footprint's pad numbers in another arrangement.
+fn write_library_footprint(e: &Engine, reference: &str) {
+    let board = e.board_path().expect("the board has a file");
+    let dir = board.parent().expect("board directory");
+    let f = e.board().expect("a board is open").footprints.iter().find(|f| f.reference == reference).expect("footprint");
+    let (lib, name) = f.lib_id.split_once(':').unwrap_or(("", &f.lib_id));
+    let folder = if lib.is_empty() { dir.to_path_buf() } else { dir.join(format!("{lib}.pretty")) };
+    std::fs::create_dir_all(&folder).unwrap();
+    let pads: String = f
+        .pads
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("  (pad \"{}\" smd rect (at {} 0) (size 1.3 1.1) (layers \"F.Cu\" \"F.Mask\"))\n", p.number, 2 * i))
+        .collect();
+    let source = format!("(footprint \"{name}\" (version 20241229) (generator \"pcbnew\")\n  (layer \"F.Cu\")\n  (attr smd)\n{pads})\n");
+    std::fs::write(folder.join(format!("{name}.kicad_mod")), &source).unwrap();
+    // The other item `footprint.change` gives that footprint.
+    let other = dir.join("sweep_change.pretty");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("Changed.kicad_mod"), source).unwrap();
+}
+
 fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     let t = first_track(e);
     write_inputs(dir);
@@ -134,6 +183,53 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
     };
     match id {
         "place.move" => Params::new().text("reference", "U3").text("x", "140").text("y", "60"),
+        "footprint.update" => {
+            write_library_footprint(e, "U3");
+            Params::new().text("scope", "reference").text("match", "U3")
+        }
+        "footprint.change" => {
+            write_library_footprint(e, "U3");
+            Params::new().text("reference", "U3").text("footprint", "sweep_change:Changed")
+        }
+        "padstack.new" | "padstack.save" => Params::new().text("name", "V04").with("size", EValue::Length(450_000)).with("drill", EValue::Length(200_000)).text("kind", "via"),
+        // Deleted for good, so that nothing reaches the user's trash.
+        "padstack.delete" | "padstack.apply" => {
+            let r = e.invoke("padstack.new", Params::new().text("name", "P1").with("size", EValue::Length(1_300_000)));
+            assert!(!r.is_error, "setup padstack.new: {}", r.text);
+            let p = Params::new().text("name", "P1");
+            if id == "padstack.delete" { p.with("permanent", EValue::Bool(true)) } else { p.text("items", "U3.1") }
+        }
+        "git.stage" | "git.unstage" | "git.commit" => {
+            let r = e.invoke("git.init", Params::new());
+            assert!(!r.is_error, "setup git.init: {}", r.text);
+            if id != "git.stage" {
+                let r = e.invoke("git.stage", Params::new().text("path", "."));
+                assert!(!r.is_error, "setup git.stage: {}", r.text);
+            }
+            let config = dir.join(".git/config");
+            let mut text = std::fs::read_to_string(&config).unwrap();
+            text.push_str("[user]\n\tname = Test Author\n\temail = author@example.invalid\n");
+            std::fs::write(config, text).unwrap();
+            if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
+        }
+        "job.new" => Params::new().text("job", "release"),
+        "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" | "job.run" => {
+            let r = e.invoke("job.new", Params::new().text("job", "release"));
+            assert!(!r.is_error, "setup job.new: {}", r.text);
+            let gerber = Params::new().text("job", "release").text("generator", "gerber");
+            if id == "job.add_step" {
+                return gerber;
+            }
+            let r = e.invoke("job.add_step", gerber);
+            assert!(!r.is_error, "setup job.add_step: {}", r.text);
+            let step = Params::new().text("job", "release").with("step", EValue::Int(1));
+            match id {
+                "job.move_step" => step.with("to", EValue::Int(1)),
+                "job.set" => step.text("key", "name").text("value", "copper"),
+                "job.run" => Params::new().text("job", "release"),
+                _ => step,
+            }
+        }
         "lib.table_add" => Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"),
         "lib.table_edit" | "lib.table_remove" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
@@ -141,12 +237,21 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("nickname", "Mine");
             if id == "lib.table_edit" { p.text("description", "my parts") } else { p }
         }
+        "panel.new" => Params::new().text("file", "one.ticad_panel"),
+        "panel.array" | "panel.add_instance" => {
+            let r = e.invoke("panel.new", Params::new().text("file", "one.ticad_panel"));
+            assert!(!r.is_error, "setup panel.new: {}", r.text);
+            let board = e.board_path().unwrap().file_name().unwrap().to_str().unwrap().to_owned();
+            let p = Params::new().text("file", "one.ticad_panel").text("board", &board);
+            if id == "panel.array" { p.with("rows", EValue::Int(1)).with("columns", EValue::Int(2)) } else { p }
+        }
         "lib.pin" => {
             let r = e.invoke("lib.table_add", Params::new().text("nickname", "Mine").text("path", "${KIPRJMOD}/mine.pretty"));
             assert!(!r.is_error, "setup lib.table_add: {}", r.text);
             Params::new().text("library", "Mine")
         }
         "lib.unpin" => Params::new().text("library", "Mine"),
+        "block.save" => Params::new().text("target", "Mine:Blk").text("items", "U3"),
         "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
         id if id.starts_with("lib.") && id != "lib.search" => {
             // A library with one footprint and a second, empty one; deletes are permanent so that
@@ -171,6 +276,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.footprint_save_as" | "lib.footprint_move" => fp.text("to", "Other"),
                 "lib.footprint_delete" | "lib.footprint_cut" => permanent(fp),
                 "lib.footprint_paste" => lib.text("text", "(footprint Pasted (layer F.Cu))"),
+                "lib.from_board" => Params::new().text("target", "Mine"),
+                "lib.generate" => Params::new().text("id", "stub").text("to", "Mine"),
+                // A named library: `all` would take in the user's global table.
+                "lib.upgrade" => lib,
+                "lib.import_package" => Params::new().text("file", concat!(env!("CARGO_MANIFEST_DIR"), "/../ticad-lib/tests/data/package.zip")).text("to", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }
@@ -186,6 +296,18 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("reference", "UP1").text("x", "140").text("y", "60")
         }
         "check.enable" => Params::new().text("name", "copper_clearance").text("scope", "online").text("state", "off"),
+        "sim.set_port" | "sim.set_source" | "sim.set_sink" => {
+            let pads = pads_on(e, &t.net);
+            let p = Params::new().text("name", "wf_sim").text("pad", &format!("{}.{}", pads[0].0, pads[0].1));
+            match id {
+                "sim.set_source" => p.with("voltage", ticad_engine::command::Value::Num(5.0)),
+                "sim.set_sink" => p.with("current", ticad_engine::command::Value::Num(0.1)),
+                _ => p,
+            }
+        }
+        "sim.set_model" => Params::new().text("ref", &pads_on(e, &t.net)[0].0).text("file", "models/fake.ibs"),
+        "sim.set_power" => Params::new().text("ref", &pads_on(e, &t.net)[0].0).with("watts", ticad_engine::command::Value::Num(0.5)),
+        "sim.set_current" => Params::new().text("net", &nets_of(e)[0]).with("amps", ticad_engine::command::Value::Num(1.5)),
         "check.severity" => Params::new().text("name", "track_width").text("severity", "warning"),
         "check.waive" => {
             let nets = nets_of(e);
@@ -236,12 +358,22 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             Params::new().text("id", "latest")
         }
         "place.flip" => Params::new().text("ref", "U3"),
+        "place.alternate" => Params::new().text("ref", "R1").text("of", "U3"),
         "place.table" => Params::new().text("path", dir.join("wf.csv").to_str().unwrap()),
         "script.run" => {
             // Two operations of one script: still one history entry.
             let file = dir.join("edits.py");
             std::fs::write(&file, "import ticad\nticad.invoke(\"silk.refs_auto\", hide=True)\nticad.invoke(\"silk.refs_auto\", hide=False)\n").unwrap();
             Params::new().text("FILE", file.to_str().unwrap())
+        }
+        "import.idf" => {
+            // Export, then move a part, so that the import moves the part back.
+            let file = dir.join("wf.emn");
+            e.export_idf(&file, "mm").unwrap();
+            let reference = e.board().unwrap().footprints.iter().next().unwrap().reference.clone();
+            let r = e.invoke("place.move", Params::new().text("reference", &reference).text("x", "12.5").text("y", "30"));
+            assert!(!r.is_error, "setup place.move: {}", r.text);
+            Params::new().text("file", file.to_str().unwrap())
         }
         "silk.ref" => Params::new().text("ref", "U3").text("x", "5").text("y", "5"),
         "object.add" => Params::new().text("kind", "track").text("props", "Width=0.3mm Layer=B.Cu"),
@@ -385,6 +517,39 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "zone.add" => Params::new().text("net", &t.net).text("layers", "F.Cu").text("points", "120,100 130,100 130,110"),
         "zone.keepout" => Params::new().text("layers", "F.Cu").text("settings", "tracks=no"),
         "area.add" => Params::new().text("kind", "keepout").text("layers", "F.Cu").text("settings", "tracks=no"),
+        "reuse.append" => {
+            let module = dir.join("module.kicad_pcb");
+            std::fs::write(&module, "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))").expect("write module board");
+            Params::new().text("file", &module.display().to_string()).text("at", "200,200")
+        }
+        "reuse.copy_pattern" => {
+            for (reference, at) in [("RP_A1", "10,10"), ("RP_A2", "15,10"), ("RP_B1", "30,30"), ("RP_B2", "50,40")] {
+                let r = e.invoke("object.add", Params::new().text("kind", "footprint").text("props", &format!("Reference={reference}")));
+                assert!(!r.is_error, "setup object.add: {}", r.text);
+                let r = e.invoke("edit.move", Params::new().text("target", at).text("items", reference));
+                assert!(!r.is_error, "setup edit.move: {}", r.text);
+            }
+            Params::new().text("source", "RP_A1,RP_A2").text("target", "RP_B1,RP_B2").text("anchor", "RP_A1").text("map", "RP_A1:RP_B1,RP_A2:RP_B2")
+        }
+        "reuse.replicate_placement" => {
+            for (reference, at) in [("RP_A1", "10,10"), ("RP_A2", "15,10"), ("RP_B1", "30,30"), ("RP_B2", "50,40")] {
+                let r = e.invoke("object.add", Params::new().text("kind", "footprint").text("props", &format!("Reference={reference}")));
+                assert!(!r.is_error, "setup object.add: {}", r.text);
+                let r = e.invoke("edit.move", Params::new().text("target", at).text("items", reference));
+                assert!(!r.is_error, "setup edit.move: {}", r.text);
+            }
+            let r = e.invoke("select.set", Params::new().text("items", "RP_A1 RP_A2"));
+            assert!(!r.is_error, "setup select.set: {}", r.text);
+            Params::new().text("source", "selection").text("anchor", "RP_A1").text("targets", "RP_B1,RP_B2").text("map", "RP_A1:RP_B1,RP_A2:RP_B2")
+        }
+        "reuse.replicate_routing" => {
+            let twins = ticad_testkit::channel_twins(e.board().unwrap()).expect("two alike footprints");
+            let r = e.invoke("object.add", Params::new().text("kind", "track").text("props", &twins.track));
+            assert!(!r.is_error, "setup object.add: {}", r.text);
+            let r = e.invoke("select.set", Params::new().text("items", &twins.source));
+            assert!(!r.is_error, "setup select.set: {}", r.text);
+            Params::new().text("source", "selection").text("anchor", &twins.source).text("targets", &twins.target)
+        }
         "room.move" => {
             let r = e.invoke("area.add", Params::new().text("kind", "room").text("layers", "F.Cu").text("settings", "2,2 8,8 name=RF class=Analog"));
             assert!(!r.is_error, "setup area.add room: {}", r.text);
@@ -465,6 +630,13 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 _ => Params::new().text("name", "Core 1").text("material", "Generic FR-4").text("library", &generic_library()),
             }
         }
+        "stack.impedance_add" => impedance_profile_params(),
+        "stack.impedance_edit" | "stack.impedance_remove" | "stack.impedance_solve" => {
+            let r = e.invoke("stack.impedance_add", impedance_profile_params());
+            assert!(!r.is_error, "setup stack.impedance_add: {}", r.text);
+            let p = Params::new().text("name", "SE50");
+            if id == "stack.impedance_edit" { p.with("target", EValue::Num(55.0)) } else { p }
+        }
         "stack.add_span" => Params::new().text("name", "thru").text("kind", "through").text("from", "F.Cu").text("to", "B.Cu"),
         "stack.set_copper_count" => Params::new().with("count", EValue::Int(4)),
         "stack.set_layer_type" => Params::new().text("layer", "F.Cu").text("kind", "plane"),
@@ -483,6 +655,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 assert!(!r.is_error, "setup layer.add_user: {}", r.text);
             }
             Params::new().text("a", "PairTop").text("b", "PairBottom")
+        }
+        // A run whose routes wait on a branch, for keep or discard to settle.
+        "route.auto_keep" | "route.auto_discard" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.unroute: {}", r.text);
+            let r = e.invoke("route.auto", Params::new().text("scope", "all").text("seconds", "5").text("hold", "true"));
+            assert!(!r.is_error && r.text.contains("route.auto_keep"), "setup route.auto: {}", r.text);
+            Params::new()
         }
         "route.layer_pair" => Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"),
         "route.use_pair" => {
@@ -505,6 +685,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "edit.unlock" => {
             let r = e.invoke("edit.lock", Params::new().text("items", "U3"));
             assert!(!r.is_error, "setup edit.lock: {}", r.text);
+            Params::new().text("items", "U3")
+        }
+        "mech.release" => {
+            let r = e.invoke("object.set", Params::new().text("target", "U3").text("props", "Mechanical_Owner=true"));
+            assert!(!r.is_error, "setup object.set: {}", r.text);
             Params::new().text("items", "U3")
         }
         "edit.copy" | "edit.copy_data" | "edit.duplicate" => Params::new().text("items", "U3"),
@@ -601,6 +786,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "place.test_point" => Params::new().text("at", "120,100").text("kind", "pad"),
         "edit.test_point" => Params::new().text("target", "U3.1"),
         "place.rooms_generate" => Params::new().text("by", "sheet"),
+        "place.fiducial" => Params::new()
+            .text("kind", "global")
+            .with("x", EValue::Length(10_000_000))
+            .with("y", EValue::Length(10_000_000)),
         "grid.add" => grid_add_params("fine", 100_000, 200_000),
         "grid.edit" => {
             let r = e.invoke("grid.add", grid_add_params("fine", 100_000, 200_000));
@@ -737,7 +926,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         }
         "setup.set" => Params::new().text("name", "sheet.size").text("value", "A3 portrait"),
         "setup.origin" => Params::new().text("kind", "drill").text("at", "10,20"),
+        "project.set_revision" => Params::new().text("revision", "B2"),
+        "project.add_revision_entry" => Params::new().text("revision", "B2").text("date", "2026-03-09").text("author", "designer"),
         "setup.sizes" => Params::new().text("action", "add").text("kind", "track").text("value", "0.25mm"),
+        "import.stack" => {
+            let src = dir.join("stack.xml");
+            std::fs::write(&src, r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#).unwrap();
+            Params::new().text("file", src.to_str().unwrap())
+        }
         "setup.import" => {
             let src = dir.join("import_src.kicad_pcb");
             std::fs::write(&src, "(kicad_pcb (version 20240108) (generator \"pcbnew\") (layers (0 \"F.Cu\" signal) (31 \"B.Cu\" signal)) (setup (pad_to_mask_clearance 0.12)) (net 0 \"\"))").unwrap();
@@ -777,6 +973,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             assert!(!r.is_error, "setup select.all_on_layer: {}", r.text);
             Params::new()
         }
+        "markup.arrow" | "markup.line" | "markup.rect" => Params::new().text("start", "0,0").text("end", "20,10"),
+        "markup.circle" => Params::new().text("center", "10,10").with("radius", EValue::Length(5_000_000)),
+        "markup.polygon" => Params::new().text("points", "0,0 10,0 10,10"),
+        "markup.text" => Params::new().text("text", "check this"),
         "draw.line" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("end", "10,0"),
         "draw.arc" => Params::new().text("layer", "Dwgs.User").text("start", "0,0").text("mid", "5,5").text("end", "10,0"),
         "draw.circle" => Params::new().text("layer", "Dwgs.User").text("center", "10,10").with("radius", EValue::Length(5_000_000)),
@@ -889,6 +1089,27 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let r1 = e.invoke("object.add", Params::new().text("kind", "track").text("props", &format!("Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={net}")));
             assert!(!r1.is_error, "setup track: {}", r1.text);
             Params::new().text("scope", "board")
+        }
+        "route.sketch" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.unroute: {}", r.text);
+            Params::new().text("path", "186.69,114.3 186.69,125.73").text("connections", "U1.6-U6.6").with("tolerance", EValue::Length(3_000_000))
+        }
+        "route.selected" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.selected: {}", r.text);
+            let b = e.board().unwrap();
+            let pads = b
+                .nets
+                .iter()
+                .filter(|n| !n.is_empty())
+                .find_map(|n| {
+                    let id = b.net(n)?;
+                    let pads: Vec<String> = b.footprints.iter().flat_map(|f| f.pads.iter().filter(|p| p.net == id).map(|p| format!("{}.{}", f.reference, p.number))).collect();
+                    (pads.len() == 2).then(|| pads.join("-"))
+                })
+                .expect("a net with two pads");
+            Params::new().text("items", &pads)
         }
         "route.teardrops_add" => Params::new().text("scope", "board"),
         "route.teardrops_remove" => {
@@ -1072,20 +1293,20 @@ fn generic_library() -> String {
 /// needs the pads of an unrouted connection. The interactive route test runs the open-route
 /// commands in sequence, and `commands_route.rs` runs them and `route.variants` against the
 /// engine's own methods.
-const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
+const NEEDS_ROUTE: &[&str] = &["route.abort", "route.auto", "route.commit", "route.follow", "route.pair_set", "route.pick", "route.shove", "route.to", "route.undo", "route.variants", "route.via", "tool.back"];
 
 // req: REQ_UI_176
 #[test]
 fn req_ui_176_each_operation_is_one_undo_step() {
-    // Commands that write output files are not board edits checked here.
+    // Commands that write output files or open a board (samples.open) are not board edits checked here.
     let mut edited = Vec::new();
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" {
             continue;
         }
-        let (dir, mut e) = engine_with(ticad_edit::commands::registry(), &id.replace('.', "_"));
+        let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));
         let args = prepare(id, &mut e, &dir.0);
         let before = state(&e);
         let before_len = e.s().unwrap().history().len();
@@ -1113,7 +1334,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
         edited.push(id.to_string());
     }
     assert!(failures.is_empty(), "editing commands failed with their arguments:\n{}", failures.join("\n"));
-    for id in ["object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
+    for id in ["reuse.append", "reuse.copy_pattern", "reuse.replicate_placement", "reuse.replicate_routing", "object.add", "object.set", "object.remove", "edit.delete_at", "edit.rip_net", "group.create", "zone.add", "zone.keepout", "zone.set", "netclass.set", "netlist.import", "rules.load_profile", "place.move", "place.flip", "silk.ref", "grid.add", "setup.set"] {
         assert!(edited.iter().any(|e| e == id), "{id} did not edit the board: {edited:?}");
     }
 }

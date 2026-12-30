@@ -17,7 +17,13 @@ use ticad_sexpr::{FormatMode, Sexpr};
 /// Serialize the items in `selection` (by UUID) from `snapshot` as `.kicad_pcb`
 /// board-file text, including the nets and footprint data they need.
 pub fn copy(snapshot: &Snapshot, selection: &[String]) -> String {
-    let b = &snapshot.board;
+    let sub = subset(&snapshot.board, selection, &str::to_owned);
+    ticad_sexpr::to_kicad_string(&board_tree(&sub), FormatMode::Normal)
+}
+
+/// The items of `selection` (by UUID) as a board of their own, with each net they use named
+/// `rename` of its name on `b`.
+pub(crate) fn subset(b: &Board, selection: &[String], rename: &dyn Fn(&str) -> String) -> Board {
     let selected: HashSet<&str> = selection.iter().map(String::as_str).collect();
     let version = if b.version == 0 { 20260206 } else { b.version };
 
@@ -27,13 +33,7 @@ pub fn copy(snapshot: &Snapshot, selection: &[String]) -> String {
     sub.origins = b.origins;
     sub.stack = b.stack.clone();
 
-    let mut orig_board = Board::new();
-    orig_board.version = version;
-    orig_board.layers = b.layers.clone();
-    orig_board.origins = b.origins;
-    orig_board.stack = b.stack.clone();
-
-    let remap_net = |dst: &mut Board, id: NetId| -> NetId { dst.intern_net(b.net_name(id)) };
+    let remap_net = |dst: &mut Board, id: NetId| -> NetId { dst.intern_net(&rename(b.net_name(id))) };
 
     for f in &b.footprints {
         if selected.contains(f.uuid.as_str()) {
@@ -156,9 +156,21 @@ pub fn copy(snapshot: &Snapshot, selection: &[String]) -> String {
         }
     }
 
-    let orig_tree = base_tree(&sub);
-    let out_tree = update_tree(&orig_tree, &orig_board, &sub);
-    ticad_sexpr::to_kicad_string(&out_tree, FormatMode::Normal)
+    sub
+}
+
+/// The tree of a board file holding `sub`, a board [`subset`] made.
+pub(crate) fn board_tree(sub: &Board) -> Sexpr {
+    let mut empty = Board::new();
+    empty.version = sub.version;
+    // Without the functions, so that they are written: paste pairs user layers by function.
+    empty.layers = sub.layers.iter().cloned().map(|mut d| {
+        d.function = None;
+        d
+    }).collect();
+    empty.origins = sub.origins;
+    empty.stack = sub.stack.clone();
+    update_tree(&base_tree(sub), &empty, sub)
 }
 
 fn base_tree(b: &Board) -> Sexpr {

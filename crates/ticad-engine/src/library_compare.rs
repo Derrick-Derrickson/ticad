@@ -1,305 +1,36 @@
 //! Library footprint comparison for DRC (`REQ_RUL_113`, `REQ_RUL_114`, `ARCH_DRC_006`).
 //!
 //! Resolves each placed footprint's `lib_id` once per run via [`FootprintLibs`] on a worker job,
-//! compares pads, graphics, and attributes against the library source (ignoring placement
-//! position/angle/side, text positions, and nets), and hands the resulting
-//! [`LibraryComparison`] data to `ticad-drc` so `ticad-drc` performs no file I/O.
+//! compares it with the library source by [`ticad_lib::compare`] (the one comparison, which
+//! `lib.compare` also lists), and hands the resulting [`LibraryComparison`] data to `ticad-drc`
+//! so `ticad-drc` performs no file I/O.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ticad_core::jobs::JobClass;
-use ticad_core::ops::{flip_footprint_in_place, place_footprint_in_place, FlipAxis};
 use ticad_drc::check::{Ctx, Registry};
 use ticad_drc::checks::library::{LibraryComparison, LibraryFootprintStatus};
 use ticad_drc::{DrcMode, DrcOptions, Violation};
+use ticad_lib::compare::{compare_with_pairs, Difference, FootprintStatus, LibraryItem, Tolerance};
 use ticad_model::footprint::Footprint;
 use ticad_model::layerdefs::LayerPairs;
-use ticad_model::{Board, Graphic, GraphicGeom, LayerId, LayerSet, Nm, Pad, PadShape, Point, Shape};
+use ticad_model::Board;
 
 use crate::structure::FootprintLibs;
 use crate::{pipeline, Engine, EngineError};
 
-const POS_TOL_NM: Nm = 10;
-const ANGLE_TOL_DEG: f64 = 0.01;
-
-fn points_close(a: Point, b: Point) -> bool {
-    (a.x - b.x).abs() <= POS_TOL_NM && (a.y - b.y).abs() <= POS_TOL_NM
-}
-
-fn angles_close(a: f64, b: f64) -> bool {
-    let diff = (a - b).rem_euclid(360.0);
-    diff <= ANGLE_TOL_DEG || (360.0 - diff) <= ANGLE_TOL_DEG
-}
-
-fn pad_layers_match(placed: LayerSet, lib: LayerSet) -> bool {
-    let lib_all_copper = lib.contains(LayerId::F_CU) && lib.contains(LayerId::B_CU);
-    for l in placed.iter() {
-        if l.is_copper() && l != LayerId::F_CU && l != LayerId::B_CU && lib_all_copper {
-            continue;
-        }
-        if !lib.contains(l) {
-            return false;
-        }
-    }
-    for l in lib.iter() {
-        if !placed.contains(l) {
-            return false;
-        }
-    }
-    true
-}
-
-fn canonical_rect(a: Point, b: Point) -> (Point, Point) {
-    (
-        Point { x: a.x.min(b.x), y: a.y.min(b.y) },
-        Point { x: a.x.max(b.x), y: a.y.max(b.y) },
-    )
-}
-
-fn shape_close(a: &Shape, b: &Shape) -> bool {
-    match (a, b) {
-        (Shape::Segment { a: a1, b: b1 }, Shape::Segment { a: a2, b: b2 }) => {
-            (points_close(*a1, *a2) && points_close(*b1, *b2))
-                || (points_close(*a1, *b2) && points_close(*b1, *a2))
-        }
-        (Shape::Rect { a: a1, b: b1 }, Shape::Rect { a: a2, b: b2 }) => {
-            let (min1, max1) = canonical_rect(*a1, *b1);
-            let (min2, max2) = canonical_rect(*a2, *b2);
-            points_close(min1, min2) && points_close(max1, max2)
-        }
-        (
-            Shape::Arc { start: s1, mid: m1, end: e1 },
-            Shape::Arc { start: s2, mid: m2, end: e2 },
-        ) => {
-            points_close(*m1, *m2)
-                && ((points_close(*s1, *s2) && points_close(*e1, *e2))
-                    || (points_close(*s1, *e2) && points_close(*e1, *s2)))
-        }
-        (
-            Shape::Circle { center: c1, radius: r1 },
-            Shape::Circle { center: c2, radius: r2 },
-        ) => points_close(*c1, *c2) && (r1 - r2).abs() <= POS_TOL_NM,
-        _ => false,
-    }
-}
-
-fn poly_close(p1: &[Point], p2: &[Point]) -> bool {
-    if p1.len() != p2.len() {
-        return false;
-    }
-    if p1.is_empty() {
-        return true;
-    }
-    let n = p1.len();
-    for start in 0..n {
-        if (0..n).all(|i| points_close(p1[i], p2[(start + i) % n])) {
-            return true;
-        }
-        if (0..n).all(|i| points_close(p1[i], p2[(start + n - i) % n])) {
-            return true;
-        }
-    }
-    false
-}
-
-fn graphic_geom_close(a: &GraphicGeom, b: &GraphicGeom) -> bool {
-    match (a, b) {
-        (GraphicGeom::Simple(s1), GraphicGeom::Simple(s2)) => shape_close(s1, s2),
-        (GraphicGeom::Poly(p1), GraphicGeom::Poly(p2)) => poly_close(p1, p2),
-        (GraphicGeom::Text { .. }, GraphicGeom::Text { .. }) => true,
-        _ => false,
-    }
-}
-
-fn graphic_matches(a: &Graphic, b: &Graphic) -> bool {
-    a.layer == b.layer
-        && a.width == b.width
-        && a.filled == b.filled
-        && graphic_geom_close(&a.geom, &b.geom)
-}
-
-fn pad_shape_matches(a: &PadShape, b: &PadShape) -> bool {
-    match (a, b) {
-        (
-            PadShape::Custom { prims: p1, anchor_circle: a1 },
-            PadShape::Custom { prims: p2, anchor_circle: a2 },
-        ) => {
-            if a1 != a2 || p1.len() != p2.len() {
-                return false;
-            }
-            let mut used = vec![false; p2.len()];
-            p1.iter().all(|g1| {
-                if let Some(j) = p2.iter().enumerate().position(|(j, g2)| !used[j] && graphic_matches(g1, g2)) {
-                    used[j] = true;
-                    true
-                } else {
-                    false
-                }
-            })
-        }
-        _ => a == b,
-    }
-}
-
-fn compare_attrs(placed: &Footprint, lib: &Footprint) -> Option<String> {
-    if placed.attrs.mount != lib.attrs.mount {
-        return Some("attributes differ (mount type)".into());
-    }
-    if placed.attrs.allow_soldermask_bridges != lib.attrs.allow_soldermask_bridges {
-        return Some("attributes differ (allow_soldermask_bridges)".into());
-    }
-    if placed.attrs.unknown != lib.attrs.unknown {
-        return Some("attributes differ".into());
-    }
-    if placed.mask_paste != lib.mask_paste {
-        return Some("footprint mask/paste settings differ".into());
-    }
-    None
-}
-
-fn compare_pad(idx: usize, p: &Pad, lp: &Pad) -> Option<String> {
-    if p.number != lp.number {
-        return Some(format!(
-            "pad {} number differs (board '{}', library '{}')",
-            idx + 1,
-            p.number,
-            lp.number
-        ));
-    }
-    let label = if p.number.is_empty() {
-        format!("#{}", idx + 1)
-    } else {
-        p.number.clone()
-    };
-    if p.kind != lp.kind {
-        return Some(format!("pad {label} kind differs"));
-    }
-    if !points_close(p.pos, lp.pos) {
-        return Some(format!("pad {label} position differs"));
-    }
-    if !angles_close(p.angle, lp.angle) {
-        return Some(format!("pad {label} angle differs"));
-    }
-    if p.size != lp.size {
-        return Some(format!("pad {label} size differs"));
-    }
-    if p.drill != lp.drill {
-        return Some(format!("pad {label} drill differs"));
-    }
-    if !pad_layers_match(p.layers, lp.layers) {
-        return Some(format!("pad {label} layers differ"));
-    }
-    if !pad_shape_matches(&p.shape, &lp.shape) {
-        return Some(format!("pad {label} shape differs"));
-    }
-    if p.clearance != lp.clearance
-        || p.mask_margin != lp.mask_margin
-        || p.mask_paste != lp.mask_paste
-        || p.unused != lp.unused
-        || p.padstack != lp.padstack
-        || p.zone_connect != lp.zone_connect
-        || p.thermal_gap != lp.thermal_gap
-        || p.thermal_bridge_width != lp.thermal_bridge_width
-        || p.thermal_bridge_angle != lp.thermal_bridge_angle
-        || p.pad_to_die != lp.pad_to_die
-        || p.pad_to_die_delay != lp.pad_to_die_delay
-        || p.fab_property != lp.fab_property
-    {
-        return Some(format!("pad {label} properties differ"));
-    }
-    None
-}
-
-/// Compares a placed footprint against its library source.
-///
-/// Transforms a clone of `lib_fp` into `placed`'s `(pos, angle, layer)` and compares attributes,
-/// pads, non-text graphics, and footprint zones. Placement position/angle/side, text positions,
-/// nets, UUIDs, and netlist pin metadata are not treated as differences. Returns a description of
-/// the first difference found, or `None` if they match.
+/// The first difference that makes `placed` a library mismatch against `lib_fp`, without its
+/// values (`lib.compare` lists those), or `None` if they match.
 pub fn compare_footprint(
     placed: &Footprint,
     lib_fp: &Footprint,
     pairs: &LayerPairs,
 ) -> Option<String> {
-    let mut lib = lib_fp.clone();
-    if placed.layer != lib.layer {
-        flip_footprint_in_place(&mut lib, FlipAxis::TopBottom, pairs);
-    }
-    place_footprint_in_place(&mut lib, placed.pos, placed.angle);
-
-    if let Some(diff) = compare_attrs(placed, &lib) {
-        return Some(diff);
-    }
-
-    if placed.pads.len() != lib.pads.len() {
-        return Some(format!(
-            "pad count differs (board {}, library {})",
-            placed.pads.len(),
-            lib.pads.len()
-        ));
-    }
-    for (idx, (p, lp)) in placed.pads.iter().zip(&lib.pads).enumerate() {
-        if let Some(diff) = compare_pad(idx, p, lp) {
-            return Some(diff);
-        }
-    }
-
-    let placed_gfx: Vec<&Graphic> = placed
-        .graphics
-        .iter()
-        .filter(|g| !matches!(g.geom, GraphicGeom::Text { .. }))
-        .collect();
-    let lib_gfx: Vec<&Graphic> = lib
-        .graphics
-        .iter()
-        .filter(|g| !matches!(g.geom, GraphicGeom::Text { .. }))
-        .collect();
-    if placed_gfx.len() != lib_gfx.len() {
-        return Some(format!(
-            "graphic count differs (board {}, library {})",
-            placed_gfx.len(),
-            lib_gfx.len()
-        ));
-    }
-    let mut used = vec![false; lib_gfx.len()];
-    for (idx, g) in placed_gfx.iter().enumerate() {
-        if let Some(j) = lib_gfx
-            .iter()
-            .enumerate()
-            .position(|(j, lg)| !used[j] && graphic_matches(g, lg))
-        {
-            used[j] = true;
-            continue;
-        }
-        let lg = lib_gfx[idx];
-        if g.layer != lg.layer {
-            return Some(format!("graphic {idx} layer differs"));
-        }
-        if g.width != lg.width {
-            return Some(format!("graphic {idx} stroke width differs"));
-        }
-        if g.filled != lg.filled {
-            return Some(format!("graphic {idx} fill differs"));
-        }
-        return Some(format!("graphic {idx} geometry differs"));
-    }
-
-    if placed.zones.len() != lib.zones.len() {
-        return Some(format!(
-            "footprint zone count differs (board {}, library {})",
-            placed.zones.len(),
-            lib.zones.len()
-        ));
-    }
-
-    None
+    mismatch(&compare_with_pairs(placed, lib_fp, pairs, &Tolerance::default()))
 }
 
-enum CachedLib {
-    Loaded(Box<Footprint>),
-    Missing,
-    Unreadable(String),
+fn mismatch(differences: &[Difference]) -> Option<String> {
+    differences.iter().find(|d| d.check).map(Difference::summary)
 }
 
 /// Compares all footprints on `board` against `libs`, reading each unique library file at most once.
@@ -315,39 +46,54 @@ pub(crate) fn compare_board_with<F>(
 where
     F: FnMut(&Path) -> Result<String, std::io::Error>,
 {
-    let mut cache: HashMap<String, CachedLib> = HashMap::new();
-    let mut statuses = Vec::with_capacity(board.footprints.len());
-
-    for fp in &board.footprints {
-        if fp.lib_id.is_empty() {
-            statuses.push(LibraryFootprintStatus::Match);
-            continue;
-        }
-        let cached = cache.entry(fp.lib_id.clone()).or_insert_with(|| {
-            let Ok(path) = libs.find(&fp.lib_id) else {
-                return CachedLib::Missing;
-            };
-            let src = match read_file(&path) {
-                Ok(s) => s,
-                Err(e) => return CachedLib::Unreadable(e.to_string()),
-            };
-            match ticad_model::read::read_footprint_file(&src) {
-                Ok((f, _)) => CachedLib::Loaded(Box::new(f)),
-                Err(e) => CachedLib::Unreadable(e.to_string()),
+    let statuses = differences_with(board, libs, &Tolerance::default(), |_| true, read_file)
+        .into_iter()
+        .map(|(_, status)| match status {
+            FootprintStatus::Unlinked | FootprintStatus::Same => LibraryFootprintStatus::Match,
+            FootprintStatus::Differs(d) => {
+                mismatch(&d).map_or(LibraryFootprintStatus::Match, LibraryFootprintStatus::Mismatch)
             }
-        });
-        let status = match cached {
-            CachedLib::Missing => LibraryFootprintStatus::Missing,
-            CachedLib::Unreadable(err) => LibraryFootprintStatus::Unreadable(err.clone()),
-            CachedLib::Loaded(lib) => match compare_footprint(fp, lib, &board.layer_pairs) {
-                Some(diff) => LibraryFootprintStatus::Mismatch(diff),
-                None => LibraryFootprintStatus::Match,
-            },
-        };
-        statuses.push(status);
-    }
-
+            FootprintStatus::Missing => LibraryFootprintStatus::Missing,
+            FootprintStatus::Unreadable(why) => LibraryFootprintStatus::Unreadable(why),
+        })
+        .collect();
     LibraryComparison::new(statuses)
+}
+
+/// Every difference of the footprints `include` accepts (by index) from their library sources,
+/// as `lib.compare` lists them.
+pub fn differences(
+    board: &Board,
+    libs: &FootprintLibs,
+    tolerance: &Tolerance,
+    include: impl Fn(usize) -> bool,
+) -> Vec<(usize, FootprintStatus)> {
+    differences_with(board, libs, tolerance, include, &mut |path| std::fs::read_to_string(path))
+}
+
+fn differences_with<F>(
+    board: &Board,
+    libs: &FootprintLibs,
+    tolerance: &Tolerance,
+    include: impl Fn(usize) -> bool,
+    read_file: &mut F,
+) -> Vec<(usize, FootprintStatus)>
+where
+    F: FnMut(&Path) -> Result<String, std::io::Error>,
+{
+    ticad_lib::compare::compare_board(board, tolerance, include, |lib_id| {
+        let Ok(path) = libs.find(lib_id) else {
+            return LibraryItem::Missing;
+        };
+        let src = match read_file(&path) {
+            Ok(s) => s,
+            Err(e) => return LibraryItem::Unreadable(e.to_string()),
+        };
+        match ticad_model::read::read_footprint_file(&src) {
+            Ok((f, _)) => LibraryItem::Found(Box::new(f)),
+            Err(e) => LibraryItem::Unreadable(e.to_string()),
+        }
+    })
 }
 
 impl Engine {
@@ -410,6 +156,8 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use ticad_model::LayerId;
 
     const LIB_FP: &str = r#"(footprint "R_0603"
   (layer "F.Cu")

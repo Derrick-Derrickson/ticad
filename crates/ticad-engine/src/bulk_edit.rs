@@ -2,8 +2,10 @@
 //! find-and-replace patterns (T2.432, REQ_UI_157, REQ_UI_158, ARCH_EDIT_004, ARCH_UNIT_001).
 
 use std::collections::HashSet;
-use ticad_core::ops::{find_item, ItemRef};
+use ticad_core::mech_owner;
+use ticad_core::ops::{find_item, BoardPart, ItemRef};
 use ticad_core::{Op, Snapshot};
+use ticad_lib::padstack_expr;
 use ticad_model::annot::{Barcode, Dimension, Leader, Table, TextItem};
 use ticad_model::area::Area;
 use ticad_model::board::{Board, Footprint, Graphic, Pad, Track, Via, Zone};
@@ -11,6 +13,7 @@ use ticad_model::expr::{eval, eval_angle, eval_ratio};
 use ticad_model::fab::FabNote;
 use ticad_model::group::{Generated, Group};
 use ticad_model::item::{Item, ItemKind};
+use ticad_model::model_pose;
 use ticad_model::layer::LayerSet;
 use ticad_model::netclass::{Captures, Regex};
 use ticad_model::numeric::{parse_angle, parse_length, LengthUnit, Udeg, UDEG_PER_DEG};
@@ -667,6 +670,12 @@ pub fn bulk_set(
     }
 
     let b = &snapshot.board;
+    if name == mech_owner::PROPERTY {
+        return bulk_set_owned(b, selection, raw_value, default_unit);
+    }
+    if model_pose::PROPERTIES.contains(&name) {
+        return bulk_set_model_pose(b, selection, name, raw_value);
+    }
     let mut seen = HashSet::new();
     let mut ops = Vec::new();
     let mut updated = 0usize;
@@ -688,10 +697,18 @@ pub fn bulk_set(
         }
         let cur = reflected_get(&item, name)
             .map_err(|e| EngineError(format!("edit.set: {e}")))?;
-        let new_val = eval_item_value(b, name, &cur, raw_value, default_unit)
+        // A dependent padstack dimension given as an expression is recorded, and every one is
+        // recomputed in this commit (REQ_LIB_035).
+        let change = padstack_expr::change_for(&item, name, raw_value);
+        let text = change.as_ref().map_or(raw_value, |c| c.plain());
+        let new_val = eval_item_value(b, name, &cur, text, default_unit)
             .map_err(|e| EngineError(format!("edit.set: {name}: {e}")))?;
         reflected_set(&mut item, name, new_val)
             .map_err(|e| EngineError(format!("edit.set: {e}")))?;
+        if let Some(c) = &change {
+            padstack_expr::record_item(&mut item, c);
+        }
+        padstack_expr::resolve_item(&mut item).map_err(|e| EngineError(format!("edit.set: {e}")))?;
         ops.push(Op::Replace(item));
         updated += 1;
     }
@@ -699,6 +716,66 @@ pub fn bulk_set(
     Ok(BulkSetOutcome {
         ops,
         updated,
+        skipped,
+        property: name.to_owned(),
+    })
+}
+
+/// A 3D model property across a selection (REQ_LIB_115). The board holds the poses, so the whole
+/// selection is one operation; items with no 3D model are skipped.
+fn bulk_set_model_pose(b: &Board, selection: &[String], name: &str, raw_value: &str) -> Result<BulkSetOutcome, EngineError> {
+    let mut seen = HashSet::new();
+    let mut poses = b.model_poses.clone();
+    let mut updated = 0usize;
+    let mut skipped = 0usize;
+    for uuid in selection {
+        if !seen.insert(uuid.as_str()) {
+            continue;
+        }
+        let item = find_any_item(b, uuid).ok_or_else(|| EngineError(format!("no object {uuid}")))?;
+        if item.kind() == ItemKind::Footprint && b.model_paths.contains_key(uuid) {
+            model_pose::set_of_footprint(b, &mut poses, uuid, name, raw_value).map_err(|m| EngineError(format!("edit.set: {m}")))?;
+            updated += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    let ops = if poses == b.model_poses { vec![] } else { vec![Op::SetBoardPart(BoardPart::ModelPoses(poses))] };
+    Ok(BulkSetOutcome { ops, updated, skipped, property: name.to_owned() })
+}
+
+/// The mechanically owned flag across a selection. It is held by the board, so the whole selection
+/// is one operation.
+fn bulk_set_owned(
+    b: &Board,
+    selection: &[String],
+    raw_value: &str,
+    default_unit: LengthUnit,
+) -> Result<BulkSetOutcome, EngineError> {
+    let name = mech_owner::PROPERTY;
+    let owned = match eval_item_value(b, name, &Value::Bool(false), raw_value, default_unit) {
+        Ok(Value::Bool(v)) => v,
+        Ok(_) => return Err(EngineError(format!("edit.set: {name}: expected true or false"))),
+        Err(e) => return Err(EngineError(format!("edit.set: {name}: {e}"))),
+    };
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    let mut skipped = 0usize;
+    for uuid in selection {
+        if !seen.insert(uuid.as_str()) {
+            continue;
+        }
+        let item = find_any_item(b, uuid).ok_or_else(|| EngineError(format!("no object {uuid}")))?;
+        if mech_owner::can_be_owned(item.kind()) {
+            items.push(ItemRef::new(item.kind(), uuid));
+        } else {
+            skipped += 1;
+        }
+    }
+    let op = mech_owner::set_owned_op(b, &items, owned).map_err(|e| EngineError(format!("edit.set: {}", e.0)))?;
+    Ok(BulkSetOutcome {
+        ops: op.into_iter().collect(),
+        updated: items.len(),
         skipped,
         property: name.to_owned(),
     })
