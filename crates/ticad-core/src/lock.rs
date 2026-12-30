@@ -109,7 +109,7 @@ pub fn describe_item(b: &Board, kind: Option<ItemKind>, uuid: &str) -> String {
 }
 
 fn locked_err(b: &Board, kind: Option<ItemKind>, uuid: &str) -> OpError {
-    OpError(format!("{} is locked", describe_item(b, kind, uuid)))
+    OpError(format!("{} is locked: unlock it first", describe_item(b, kind, uuid)))
 }
 
 fn owning_footprint_locked<'a>(b: &'a Board, kind: ItemKind, uuid: &str) -> Option<&'a str> {

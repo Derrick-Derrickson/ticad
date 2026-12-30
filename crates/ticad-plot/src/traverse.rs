@@ -65,6 +65,7 @@ pub fn plot<A: PlotAppearance + ?Sized>(snapshot: &Snapshot, appearance: &A, opt
         plotter.begin_page(&page);
         plotter.begin_layer(&layer);
         for element in &elements {
+            plotter.object(element.class);
             match &element.shape {
                 Primitive::Line { a, b, width } => plotter.line(*a, *b, *width),
                 Primitive::Arc { start, mid, end, width } => plotter.arc(*start, *mid, *end, *width),

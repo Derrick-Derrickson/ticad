@@ -133,7 +133,7 @@ pub fn on_branch(e: &mut Engine, title: &str, accept: bool, body: impl FnOnce(&m
         return st;
     }
     if work.s().map(|s| !s.log_complete()).unwrap_or(false) {
-        st.stop = format!("{}; run not accepted: it restored a checkpoint made before the run, which cannot be landed as operations", st.stop);
+        st.stop = format!("{}; run not accepted: it replaced its board or restored a checkpoint made before the run, which cannot be landed as operations", st.stop);
         return st;
     }
     let (log, nets) = match work.s_mut() {

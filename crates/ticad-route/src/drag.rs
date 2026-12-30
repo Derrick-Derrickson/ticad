@@ -257,7 +257,7 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             };
             let t = &b.tracks[seg_idx];
             match protection(b, t) {
-                Some(Protection::Locked) => return Err(format!("cannot drag locked track '{uuid}'")),
+                Some(Protection::Locked) => return Err(format!("cannot drag locked track '{uuid}': unlock it first")),
                 Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned track '{uuid}'")),
                 None => {}
             }
@@ -305,7 +305,7 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
             };
             let via = &b.vias[via_idx];
             match protection(b, via) {
-                Some(Protection::Locked) => return Err(format!("cannot drag locked via '{uuid}'")),
+                Some(Protection::Locked) => return Err(format!("cannot drag locked via '{uuid}': unlock it first")),
                 Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned via '{uuid}'")),
                 None => {}
             }
@@ -817,7 +817,7 @@ pub(crate) fn verify_ops_with_nets(
         let mut after = (*snapshot.board).clone();
         for op in ops_list {
             ticad_core::ops::apply(&mut after, op.clone())
-                .map_err(|e| format!("kernel operation failed: {e}"))?;
+                .map_err(|e| format!("could not apply the change to the board: {e}"))?;
         }
         let before_rn = ticad_conn::ratsnest(&snapshot.board);
         let after_rn = ticad_conn::ratsnest(&after);
