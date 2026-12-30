@@ -162,11 +162,12 @@ fn footprint_storages(cfb: &CfbFile<'_>) -> Result<Vec<(String, String)>, LibErr
 }
 
 fn read_limited(path: &Path) -> Result<Vec<u8>, LibError> {
-    let len = std::fs::metadata(path)?.len();
+    let read = |e| LibError::Io(e).in_file(path);
+    let len = std::fs::metadata(path).map_err(read)?.len();
     if len > MAX_FILE_BYTES {
         return Err(parse_err(format!("{} is {len} bytes, more than the {MAX_FILE_BYTES} read", path.display())));
     }
-    Ok(std::fs::read(path)?)
+    std::fs::read(path).map_err(read)
 }
 
 fn build_index(bytes: &[u8]) -> Result<Index, LibError> {
@@ -636,7 +637,7 @@ impl AltiumLibrary {
     }
 
     fn index(&self) -> Result<Arc<Index>, LibError> {
-        let meta = std::fs::metadata(&self.path)?;
+        let meta = std::fs::metadata(&self.path).map_err(|e| LibError::Io(e).in_file(&self.path))?;
         let modified = meta.modified().ok();
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = cache.as_ref()
@@ -646,7 +647,7 @@ impl AltiumLibrary {
             return Ok(c.index.clone());
         }
         let bytes = read_limited(&self.path)?;
-        let index = Arc::new(build_index(&bytes)?);
+        let index = Arc::new(build_index(&bytes).map_err(|e| e.in_file(&self.path))?);
         *cache = Some(Cached { modified, len: meta.len(), index: index.clone() });
         Ok(index)
     }

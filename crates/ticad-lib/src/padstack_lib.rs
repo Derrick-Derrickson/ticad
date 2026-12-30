@@ -189,6 +189,18 @@ fn allowed_spans(board: &Board) -> String {
     if list.is_empty() { "none".to_owned() } else { list.join(", ") }
 }
 
+/// Does a slotted hole leave copper around it in a round pad of diameter `pad`, both centred? The
+/// farthest point of the hole from its centre is at half the length of a round-ended slot, and at
+/// half the diagonal of a square-cornered one.
+pub(crate) fn slot_inside(s: HoleSlot, pad: Nm) -> bool {
+    let square = |x: Nm| i128::from(x) * i128::from(x);
+    let reach = match s.shape {
+        SlotShape::Oval => square(s.length),
+        SlotShape::Rect => square(s.length) + square(s.width),
+    };
+    reach < square(pad)
+}
+
 impl PadstackDef {
     fn new(name: &str, kind: PadstackKind, shape: PadShape, size: (Nm, Nm), drill: Option<DrillDef>) -> PadstackDef {
         PadstackDef {
@@ -301,14 +313,7 @@ impl PadstackDef {
         if drill.size.0 != s.width {
             return invalid(format!("padstack `{n}`: a slotted hole is drilled with its width; leave the drill out"));
         }
-        // The farthest point of the hole from its centre: half the length of a round-ended slot,
-        // half the diagonal of a square-cornered one.
-        let square = |x: Nm| i128::from(x) * i128::from(x);
-        let reach = match s.shape {
-            SlotShape::Oval => square(s.length),
-            SlotShape::Rect => square(s.length) + square(s.width),
-        };
-        if reach >= square(pad) {
+        if !slot_inside(s, pad) {
             return invalid(format!("padstack `{n}`: the slot must be inside the pad"));
         }
         Ok(())
@@ -338,12 +343,19 @@ impl PadstackDef {
         ))
     }
 
+    /// What a pad or via records of the definition it was given (`Padstack::applied`): the file's
+    /// text on one line.
+    fn record(&self) -> String {
+        self.to_text().replace("\n\t", " ").replace('\n', "")
+    }
+
     /// The padstack a pad or via gets from this definition; `old` is the one it has.
     fn placed(&self, stack: &LayerStack, old: &Padstack) -> R<Padstack> {
         let mut p = self.padstack.clone();
         p.uuid = old.uuid.clone();
         p.test_point = old.test_point;
         p.library = self.name.clone();
+        p.applied = self.record();
         for &(face, size, stop) in &self.backdrill_to {
             let uid = stack.layers.iter().find(|l| l.kind == StackKind::Copper && LayerId::from_name(&l.name) == Some(stop)).map(|l| l.uid);
             let Some(uid) = uid else { return invalid(format!("padstack `{}`: the stack has no layer {} to back-drill to", self.name, stop.name())) };
@@ -369,6 +381,11 @@ impl PadstackDef {
         self.validate()?;
         let PadstackKind::Via(v) = self.kind else { return invalid(format!("padstack `{}` is for pads, not vias", self.name)) };
         self.check_span(board)?;
+        self.set_on_via(v, via, board)
+    }
+
+    /// What applying a via definition writes, whether or not the stack allows its span.
+    pub(crate) fn set_on_via(&self, v: ViaLayers, via: &mut Via, board: &Board) -> R<()> {
         let c = copper(board);
         let at = |l| c.iter().position(|x| x.0 == l);
         let drill = self.drill.as_ref().map(|d| (d.size.0, d.tolerance)).unwrap_or_default();
@@ -484,7 +501,7 @@ impl PadstackDef {
     }
 
     fn capture(&mut self, placed: &Padstack, stack: &LayerStack) -> R<()> {
-        let mut p = Padstack { uuid: String::new(), library: String::new(), test_point: None, ..placed.clone() };
+        let mut p = Padstack { uuid: String::new(), library: String::new(), applied: String::new(), test_point: None, ..placed.clone() };
         for (face, cut) in [(Face::Top, &mut p.back_drill.top), (Face::Bottom, &mut p.back_drill.bottom)] {
             let Some(BackDrillCut { stop: BackDrillStop::Layer(uid), size }) = *cut else { continue };
             let Some(stop) = stack.layer_by_uid(uid).and_then(|l| LayerId::from_name(&l.name)) else {
@@ -576,7 +593,7 @@ impl PadstackDef {
     /// Read the text of a definition file. Anything not understood is an error, so that saving
     /// a definition never drops part of it.
     pub fn from_text(src: &str) -> R<PadstackDef> {
-        let root = ticad_sexpr::parse(src).map_err(|e| PadstackError::Parse(format!("{e:?}")))?;
+        let root = ticad_sexpr::parse(src).map_err(|e| PadstackError::Parse(e.to_string()))?;
         if !root.is("padstack") {
             return Err(PadstackError::Parse("it does not start with (padstack".to_owned()));
         }
@@ -905,7 +922,10 @@ impl PadstackLib {
             std::io::ErrorKind::NotFound => PadstackError::NotFound(name.to_owned()),
             _ => PadstackError::Io(file.clone(), e),
         })?;
-        let mut def = PadstackDef::from_text(&src).map_err(|e| PadstackError::Parse(format!("{}: {e}", file.display())))?;
+        let mut def = PadstackDef::from_text(&src).map_err(|e| match e {
+            PadstackError::Parse(m) => PadstackError::Parse(format!("{}: {m}", file.display())),
+            other => other,
+        })?;
         def.name = name.to_owned();
         Ok(def)
     }

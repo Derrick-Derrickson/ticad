@@ -1114,7 +1114,8 @@ impl PadsLibrary {
     }
 
     fn data(&self) -> Result<Arc<Vec<PadsDecal>>, LibError> {
-        let meta = std::fs::metadata(&self.path)?;
+        let read = |e| LibError::Io(e).in_file(&self.path);
+        let meta = std::fs::metadata(&self.path).map_err(read)?;
         let modified = meta.modified().ok();
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = cache.as_ref()
@@ -1124,10 +1125,10 @@ impl PadsLibrary {
             return Ok(c.decals.clone());
         }
         if meta.len() > MAX_FILE_BYTES {
-            return Err(parse_err(format!("library file is {} bytes, more than the {MAX_FILE_BYTES} that are read", meta.len())));
+            return Err(parse_err(format!("library file is {} bytes, more than the {MAX_FILE_BYTES} that are read", meta.len())).in_file(&self.path));
         }
-        let bytes = std::fs::read(&self.path)?;
-        let decals = Arc::new(parse_decals(&decode_text(&bytes))?);
+        let bytes = std::fs::read(&self.path).map_err(read)?;
+        let decals = Arc::new(parse_decals(&decode_text(&bytes)).map_err(|e| e.in_file(&self.path))?);
         *cache = Some(Cached { modified, len: meta.len(), decals: decals.clone() });
         Ok(decals)
     }

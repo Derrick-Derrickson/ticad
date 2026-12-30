@@ -88,17 +88,17 @@ impl PlotFormat for DxfFormat {
         let units = match settings.get_str("units").unwrap_or("mm") {
             "mm" => DxfUnits::Millimetre,
             "inch" => DxfUnits::Inch,
-            other => return Err(format!("unknown DXF unit `{other}` (available: mm, inch)")),
+            other => return Err(format!("setting `units`: unknown DXF unit `{other}` (available: mm, inch)")),
         };
         let fill = match settings.get_str("mode").unwrap_or("filled") {
             "filled" => DxfFill::Filled,
             "outline" => DxfFill::Outline,
-            other => return Err(format!("unknown DXF mode `{other}` (available: filled, outline)")),
+            other => return Err(format!("setting `mode`: unknown DXF mode `{other}` (available: filled, outline)")),
         };
         let polygons = match settings.get_str("polygons").unwrap_or("polyline") {
             "polyline" => DxfPolygons::Polyline,
             "hatch" => DxfPolygons::Hatch,
-            other => return Err(format!("unknown DXF polygon mode `{other}` (available: polyline, hatch)")),
+            other => return Err(format!("setting `polygons`: unknown DXF polygon mode `{other}` (available: polyline, hatch)")),
         };
         let mut layers = BTreeMap::new();
         for entry in settings.get_str_list("layer_map").unwrap_or_default() {
@@ -111,7 +111,7 @@ impl PlotFormat for DxfFormat {
 
 /// One `layer_map` entry.
 fn parse_mapping(entry: &str) -> Result<(LayerId, DxfLayer), String> {
-    let bad = || format!("bad DXF layer mapping `{entry}` (expected Layer=NAME[:COLOUR])");
+    let bad = || format!("setting `layer_map`: bad DXF layer mapping `{entry}` (expected Layer=NAME[:COLOUR])");
     let (layer, target) = entry.split_once('=').ok_or_else(bad)?;
     let (name, color) = match target.rsplit_once(':') {
         Some((name, color)) => {
@@ -124,7 +124,8 @@ fn parse_mapping(entry: &str) -> Result<(LayerId, DxfLayer), String> {
     if name.is_none() && color.is_none() {
         return Err(bad());
     }
-    Ok((parse_layer(layer.trim())?, DxfLayer { name, color }))
+    let layer = parse_layer(layer.trim()).map_err(|e| format!("setting `layer_map`: {e}"))?;
+    Ok((layer, DxfLayer { name, color }))
 }
 
 // ---- Geometry, in output units with y up. ----

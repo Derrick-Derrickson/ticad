@@ -559,11 +559,12 @@ impl AllegroLibrary {
     }
 
     fn sources(&self) -> Result<(Vec<PathBuf>, Signature), LibError> {
-        let meta = std::fs::metadata(&self.path)?;
+        let read = |e| LibError::Io(e).in_file(&self.path);
+        let meta = std::fs::metadata(&self.path).map_err(read)?;
         let mut files = Vec::new();
         if meta.is_dir() {
-            for e in std::fs::read_dir(&self.path)? {
-                let p = e?.path();
+            for e in std::fs::read_dir(&self.path).map_err(read)? {
+                let p = e.map_err(read)?.path();
                 if p.is_file() {
                     files.push(p);
                 }
@@ -574,7 +575,8 @@ impl AllegroLibrary {
         }
         let mut sig = Vec::new();
         for f in &files {
-            let m = std::fs::metadata(f)?;
+            let read = |e| LibError::Io(e).in_file(f);
+            let m = std::fs::metadata(f).map_err(read)?;
             sig.push((f.clone(), m.modified().ok(), m.len()));
         }
         Ok((files, Signature(sig)))
@@ -591,14 +593,15 @@ impl AllegroLibrary {
         let single = !self.path.is_dir();
         let mut data = Data { symbols: BTreeMap::new(), binary: BTreeMap::new(), files: BTreeMap::new() };
         for f in &files {
-            let len = std::fs::metadata(f)?.len();
+            let read = |e| LibError::Io(e).in_file(f);
+            let len = std::fs::metadata(f).map_err(read)?.len();
             if len > MAX_FILE_BYTES {
                 return Err(parse_err(format!("{} is {len} bytes, more than the {MAX_FILE_BYTES} that are read", f.display())));
             }
             let mut head = vec![0u8; 4096.min(usize::try_from(len).unwrap_or(4096))];
             {
                 use std::io::Read as _;
-                std::fs::File::open(f)?.read_exact(&mut head)?;
+                std::fs::File::open(f).and_then(|mut file| file.read_exact(&mut head)).map_err(read)?;
             }
             let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("symbol").to_owned();
             let fname = f.file_name().and_then(|s| s.to_str()).unwrap_or("symbol").to_owned();
@@ -611,7 +614,7 @@ impl AllegroLibrary {
                 // Some other binary file of a directory (an image, say): not a symbol.
                 continue;
             }
-            let parsed = parse_export(&decode_text(&std::fs::read(f)?));
+            let parsed = parse_export(&decode_text(&std::fs::read(f).map_err(read)?));
             match parsed {
                 Ok(syms) => {
                     for (name, s) in syms {
@@ -621,7 +624,7 @@ impl AllegroLibrary {
                 }
                 // A directory holds other files too: only the one named by the library is
                 // required to be an export.
-                Err(e) if single => return Err(e),
+                Err(e) if single => return Err(e.in_file(f)),
                 Err(_) => {}
             }
         }
