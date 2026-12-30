@@ -1691,6 +1691,37 @@ dialog-fpupdate-truncated = { $count ->
 dialog-fpupdate-action = [Ŭpđåŧē Føøŧpřīñŧş ·····]
 dialog-fpupdate-close = [Čŀøşē ··]
 
+# Update Matching Footprints dialog (T3.183)
+dialog-fpglobal-title = [Ŭpđåŧē Ṁåŧčħīñg Ƒøøŧpřīñŧş ······]
+dialog-fpglobal-reference-label = [Řēƒēřēñčē: ··]
+dialog-fpglobal-value-label = [Ṽåŀŭē: ··]
+dialog-fpglobal-library-label = [Łīƀřåřy īđēñŧīƒīēř: ·····]
+dialog-fpglobal-name-label = [Ƒøøŧpřīñŧ ñåmē: ····]
+dialog-fpglobal-side-label = [Şīđē: ·]
+dialog-fpglobal-side-both = [Bøŧħ şīđēş ··]
+dialog-fpglobal-side-front = [Ƒřøñŧ ·]
+dialog-fpglobal-side-back = [Båčķ ·]
+dialog-fpglobal-selected-label = [Şēŀēčŧīøñ: ··]
+dialog-fpglobal-selected = [Şēŀēčŧēđ ƒøøŧpřīñŧş øñŀy ······]
+dialog-fpglobal-change-label = [Čħåñgē ŧø: ··]
+dialog-fpglobal-change-hint = [Ēåčħ ƒøøŧpřīñŧ'ş øwñ ŀīƀřåřy īŧēm ········]
+dialog-fpglobal-col-value = [Ṽåŀŭē ·]
+dialog-fpglobal-col-side = [Şīđē ·]
+dialog-fpglobal-empty = [Ñø čømpøñēñŧ måŧčħēş ŧħē ƒīŀŧēř. ········]
+dialog-fpglobal-action-change = [Čħåñgē Ƒøøŧpřīñŧş ····]
+dialog-fpglobal-matching = { $count ->
+    [one] [1 måŧčħīñg čømpøñēñŧ ·····]
+   *[other] [{ $count } måŧčħīñg čømpøñēñŧş ········]
+}
+dialog-fpglobal-to-change = { $count ->
+    [one] [1 ƒøøŧpřīñŧ ŧø čħåñgē ·····]
+   *[other] [{ $count } ƒøøŧpřīñŧş ŧø čħåñgē ········]
+}
+dialog-fpglobal-truncated = { $count ->
+    [one] [1 møřē čømpøñēñŧ īş ñøŧ ŀīşŧēđ. Ŧħē čħåñgē čøvēřş ēvēřy måŧčħīñg čømpøñēñŧ. ···················]
+   *[other] [{ $count } møřē čømpøñēñŧş åřē ñøŧ ŀīşŧēđ. Ŧħē čħåñgē čøvēřş ēvēřy måŧčħīñg čømpøñēñŧ. ······················]
+}
+
 # Clean Up Tracks and Vias dialog (T3.015)
 dialog-cleanup-title = [Čŀēåñ Ŭp Řøŭŧīñğ ····]
 dialog-cleanup-scope-label = [Şčøpē: ··]

@@ -4622,6 +4622,7 @@ dependencies = [
  "ticad-platform",
  "ticad-project",
  "ticad-sexpr",
+ "ticad-testkit",
  "toml",
 ]
 

@@ -205,6 +205,7 @@ pub struct ShellState {
     show_import_report: bool,
     pub(crate) open_cleanup_requested: bool,
     pub(crate) open_update_footprints_requested: bool,
+    pub(crate) open_global_footprints_requested: bool,
     /// A reuse command whose partial mapping waits for the mapping dialog.
     open_reuse_mapping_requested: Option<crate::dialogs::reuse_mapping::ReuseRequest>,
     /// Footprint UUIDs the mapping dialog marks on the canvas.
@@ -570,6 +571,7 @@ impl ShellState {
             show_import_report: false,
             open_cleanup_requested: false,
             open_update_footprints_requested: false,
+            open_global_footprints_requested: false,
             open_reuse_mapping_requested: None,
             reuse_highlight: Vec::new(),
             unsaved_cached: false,
@@ -1755,6 +1757,10 @@ impl ShellState {
             self.open_update_footprints_requested = true;
             return;
         }
+        if id == "footprint.update_matching" && params.0.is_empty() && !from_cmdline {
+            self.open_global_footprints_requested = true;
+            return;
+        }
         // The menu and palette start a pair on the canvas: the route tool in pair mode.
         if id == "route.pair" && params.0.is_empty() && !from_cmdline {
             if self.activate_interactive_tool("route")
@@ -2506,6 +2512,7 @@ pub struct Shell {
     pub import_board: crate::dialogs::import_board::ImportBoardDialog,
     pub cleanup: crate::dialogs::cleanup::CleanupDialog,
     pub update_footprints: crate::dialogs::update_footprints::UpdateFootprintsDialog,
+    pub global_footprints: crate::dialogs::global_footprints::GlobalFootprintsDialog,
     pub reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -2597,6 +2604,7 @@ impl Shell {
             import_board: crate::dialogs::import_board::ImportBoardDialog::new(),
             cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
             update_footprints: Default::default(),
+            global_footprints: Default::default(),
             reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -3267,6 +3275,7 @@ impl Shell {
             self.import_board.close();
             self.cleanup.close();
             self.update_footprints.close();
+            self.global_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.preferences.open();
         }
@@ -3277,6 +3286,7 @@ impl Shell {
             self.import_board.close();
             self.cleanup.close();
             self.update_footprints.close();
+            self.global_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.shortcuts.open();
         }
@@ -3287,6 +3297,7 @@ impl Shell {
             self.import_board.close();
             self.cleanup.close();
             self.update_footprints.close();
+            self.global_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.toolbars.open();
         }
@@ -3297,6 +3308,7 @@ impl Shell {
             self.toolbars.close();
             self.cleanup.close();
             self.update_footprints.close();
+            self.global_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.import_board.open(&self.state, file, format);
         }
@@ -3312,6 +3324,7 @@ impl Shell {
             self.import_board.close();
             self.reuse_mapping.close(&mut self.state);
             self.update_footprints.close();
+            self.global_footprints.close();
             self.cleanup.open();
         }
         if std::mem::take(&mut self.state.open_update_footprints_requested) {
@@ -3322,7 +3335,19 @@ impl Shell {
             self.import_board.close();
             self.cleanup.close();
             self.reuse_mapping.close(&mut self.state);
+            self.global_footprints.close();
             self.update_footprints.open();
+        }
+        if std::mem::take(&mut self.state.open_global_footprints_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.import_board.close();
+            self.cleanup.close();
+            self.update_footprints.close();
+            self.reuse_mapping.close(&mut self.state);
+            self.global_footprints.open();
         }
         if let Some(request) = self.state.open_reuse_mapping_requested.take() {
             self.board_setup.close();
@@ -3332,6 +3357,7 @@ impl Shell {
             self.import_board.close();
             self.cleanup.close();
             self.update_footprints.close();
+            self.global_footprints.close();
             self.reuse_mapping.open(&mut self.state, request);
         }
         self.frame_regions = FrameRegions::default();
@@ -3361,6 +3387,7 @@ impl Shell {
             || self.import_board.is_open()
             || self.cleanup.is_open()
             || self.update_footprints.is_open()
+            || self.global_footprints.is_open()
             || self.reuse_mapping.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
@@ -4726,6 +4753,7 @@ impl Core {
             shell.import_board.draw(root.ctx(), &mut shell.state);
             shell.cleanup.draw(root.ctx(), &mut shell.state);
             shell.update_footprints.draw(root.ctx(), &mut shell.state);
+            shell.global_footprints.draw(root.ctx(), &mut shell.state);
             shell.reuse_mapping.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
@@ -6394,6 +6422,13 @@ mod tests {
         let mut app = App::new(None);
         app.shell.state.send_command("footprint.update", Params::new());
         assert!(app.shell.state.open_update_footprints_requested);
+    }
+
+    #[test]
+    fn footprint_update_matching_menu_opens_dialog_without_applying() {
+        let mut app = App::new(None);
+        app.shell.state.send_command("footprint.update_matching", Params::new());
+        assert!(app.shell.state.open_global_footprints_requested);
     }
 
     #[test]
