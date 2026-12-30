@@ -593,3 +593,9 @@ model.remap_paths
 # Auto-route keep and discard (T3.071).
 route.auto_keep
 route.auto_discard
+# Interactive 3D view (T4.088).
+view3d.open
+view3d.preset
+view3d.orbit
+view3d.zoom
+view3d.fit

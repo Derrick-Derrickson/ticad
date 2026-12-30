@@ -1985,3 +1985,14 @@ padstack-editor-col-offset = Hole offset
 padstack-editor-col-anti-pad = Anti-pad
 padstack-editor-col-thermal = Thermal
 padstack-editor-no-layers = No copper layers.
+
+## 3D board view (T4.088)
+view3d-2d = 2D
+view3d-top = Top
+view3d-bottom = Bottom
+view3d-front = Front
+view3d-back = Back
+view3d-left = Left
+view3d-right = Right
+view3d-isometric = Isometric
+view3d-fit = Fit

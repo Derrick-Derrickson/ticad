@@ -15,8 +15,10 @@ ticad-model = { path = "../ticad-model" }
 ticad-geom = { path = "../ticad-geom" }
 # Path variables and library tables of model references.
 ticad-lib = { path = "../ticad-lib" }
-# The 2D renderer's tessellation; nothing here touches the GPU.
+# The 2D renderer's tessellation, and its device for the 3D renderer.
 ticad-render = { path = "../ticad-render" }
+wgpu = "30"
+bytemuck = { version = "1", features = ["derive"] }
 flate2 = "1"
 rayon = "1"
 sha2 = "0.11"

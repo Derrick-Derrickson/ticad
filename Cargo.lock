@@ -4277,6 +4277,7 @@ dependencies = [
 name = "ticad-3d"
 version = "0.3.0"
 dependencies = [
+ "bytemuck",
  "cc",
  "flate2",
  "quick-xml",
@@ -4290,6 +4291,7 @@ dependencies = [
  "ticad-model",
  "ticad-platform",
  "ticad-render",
+ "wgpu",
 ]
 
 [[package]]
@@ -4431,6 +4433,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "ticad-3d",
  "ticad-conn",
  "ticad-core",
  "ticad-doc",
@@ -4807,6 +4810,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "ticad-3d",
  "ticad-agent",
  "ticad-conn",
  "ticad-core",
@@ -4814,6 +4818,7 @@ dependencies = [
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-fab",
  "ticad-geom",
  "ticad-interop",
  "ticad-lib",
