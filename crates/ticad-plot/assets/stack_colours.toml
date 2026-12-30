@@ -1,0 +1,31 @@
+# Physical colours of a board, for plots in the colours of the layer stack. `named` holds the
+# solder mask and silkscreen colour names a stackup may use; any other colour of a stackup is
+# written there as "#RRGGBB" or "#RRGGBBAA". A surface finish not listed leaves bare copper.
+
+copper = "#B87333"
+paste = "#8C8C8C"
+
+# What a stackup with no colour on a layer means.
+[unspecified]
+mask = "Green"
+silkscreen = "White"
+
+[named]
+Green = "#143324"
+Red = "#B51315"
+Blue = "#023BA2"
+Purple = "#200235"
+Black = "#0B0B0B"
+White = "#F5F5F5"
+Yellow = "#C2C300"
+
+[finish]
+"ENIG" = "#D9AE43"
+"ENEPIG" = "#D9AE43"
+"Hard gold" = "#D9AE43"
+"Immersion gold" = "#D9AE43"
+"HAL SnPb" = "#C4C7CA"
+"HAL lead-free" = "#C4C7CA"
+"Immersion tin" = "#C4C7CA"
+"Immersion silver" = "#C4C7CA"
+"Immersion nickel" = "#C4C7CA"

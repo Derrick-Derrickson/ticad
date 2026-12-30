@@ -596,6 +596,10 @@ pub struct Padstack {
     /// Name of the library padstack this pad or via took its definition from (REQ_LIB_032);
     /// empty when none.
     pub library: String,
+    /// The library definition the pad or via was last given, as the text of its file on one line;
+    /// empty when not recorded. A setting that differs from what it gives was changed on the item
+    /// (REQ_LIB_033, see `ticad_lib::padstack_update`).
+    pub applied: String,
     /// A via's hole when it is a slot (REQ_LIB_038). A pad's slot is its drill size instead.
     pub slot: Option<HoleSlot>,
     /// The dimensions that follow an expression, as the text typed. The number each gives is
@@ -684,8 +688,8 @@ impl Padstack {
 
     /// The extension value holding what KiCad's nodes cannot express: the protection when it is
     /// not `is_native` (a map with `top` and `bottom`, each the list of its set flags, absent when
-    /// unset), `test_point` when given, the `library` name, the hole `slot` and the `sizing`
-    /// expressions. `None` when none of them is needed.
+    /// unset), `test_point` when given, the `library` name and the `applied` definition, the hole
+    /// `slot` and the `sizing` expressions. `None` when none of them is needed.
     pub fn protection_to_value(&self, test_point: Option<TestPoint>) -> Option<Value> {
         let mut m = BTreeMap::new();
         if !self.protection.is_native() {
@@ -701,6 +705,9 @@ impl Padstack {
         }
         if !self.library.is_empty() {
             m.insert("library".to_owned(), Value::Str(self.library.clone()));
+        }
+        if !self.applied.is_empty() {
+            m.insert("applied".to_owned(), Value::Str(self.applied.clone()));
         }
         if let Some(s) = self.slot {
             m.insert("slot".to_owned(), s.to_value());
@@ -725,6 +732,10 @@ impl Padstack {
         self.test_point = m.get("test_point").and_then(TestPoint::from_value);
         self.library = match m.get("library") {
             Some(Value::Str(n)) => n.clone(),
+            _ => String::new(),
+        };
+        self.applied = match m.get("applied") {
+            Some(Value::Str(t)) => t.clone(),
             _ => String::new(),
         };
         self.slot = m.get("slot").and_then(HoleSlot::from_value);

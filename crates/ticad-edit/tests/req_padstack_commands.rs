@@ -184,3 +184,85 @@ fn padstack_apply_takes_the_selection_and_leaves_what_cannot_use_it() {
     assert_eq!(b.vias.iter().find(|v| v.uuid == via).unwrap().size, 700_000);
     assert_eq!(b.footprint("U1").unwrap().pads.iter().find(|p| p.uuid == pad.uuid).unwrap(), &pad);
 }
+
+fn via_of(e: &Engine, uuid: &str) -> ticad_model::board::Via {
+    e.board().unwrap().vias.iter().find(|v| v.uuid == uuid).unwrap().clone()
+}
+
+/// U1.1 and U1.2 given the padstack `P`, one via the padstack `V`; returns the via.
+fn placed(e: &mut Engine) -> String {
+    let via = e.board().unwrap().vias.iter().next().unwrap().uuid.clone();
+    ok(e, "padstack.new", &[("name", "P"), ("size", "2.2"), ("height", "1.8"), ("shape", "oval"), ("drill", "1.0"), ("mask_margin", "0.05")]);
+    ok(e, "padstack.new", &[("name", "V"), ("kind", "via"), ("size", "0.8"), ("drill", "0.4")]);
+    ok(e, "padstack.apply", &[("name", "P"), ("items", "U1.1 U1.2")]);
+    ok(e, "padstack.apply", &[("name", "V"), ("items", &via)]);
+    via
+}
+
+// req: REQ_LIB_033, REQ_LIB_034
+#[test]
+fn req_lib_033_update_command_previews_then_changes_in_one_undo_step() {
+    let (_dir, mut e) = project("update");
+    let via = placed(&mut e);
+    ok(&mut e, "padstack.save", &[("name", "P"), ("height", "1.6"), ("mask_margin", "0.07")]);
+    ok(&mut e, "padstack.save", &[("name", "V"), ("size", "0.9")]);
+    let state = |e: &Engine| (pad(e, "U1", "1"), pad(e, "U1", "2"), via_of(e, &via));
+    let before = state(&e);
+
+    // A preview changes neither the board nor the history: the last step is still the via apply.
+    let preview = ok(&mut e, "padstack.update", &[("preview", "true")]);
+    assert_eq!(state(&e), before);
+    e.undo().unwrap();
+    assert_eq!(via_of(&e, &via).padstack.library, "", "the preview added no history entry");
+    e.redo().unwrap();
+    assert_eq!(state(&e), before);
+
+    let report = ok(&mut e, "padstack.update", &[]);
+    assert_eq!(report, preview, "the preview is the report of the change");
+    for part in ["padstack P (project library): Size, Mask_Margin", "U1.1: Size, Mask_Margin", "U1.2: Size, Mask_Margin", "padstack V (project library): Size"] {
+        assert!(report.contains(part), "{part} not in\n{report}");
+    }
+    let after = state(&e);
+    assert_eq!((after.0.size, after.0.mask_margin), ((2_200_000, 1_600_000), Some(70_000)));
+    assert_eq!((after.1.size, after.2.size), ((2_200_000, 1_600_000), 900_000));
+    e.undo().unwrap();
+    assert_eq!(state(&e), before, "one undo restores every pad and via");
+    e.redo().unwrap();
+    assert_eq!(state(&e), after);
+    assert_eq!(ok(&mut e, "padstack.update", &[]), "no padstack differs from its library definition");
+
+    assert!(refused(&mut e, "padstack.update", &[("items", "no-such-thing")]).contains("no-such-thing"));
+}
+
+// req: REQ_LIB_033
+#[test]
+fn req_lib_033_update_command_keeps_or_replaces_local_edits_after_reload() {
+    let (dir, mut e) = project("update_keep");
+    let via = placed(&mut e);
+    ok(&mut e, "object.set", &[("target", "U1.1"), ("props", "Drill_Size=1.3mm 1.3mm")]);
+    ok(&mut e, "object.set", &[("target", &via), ("props", "Diameter=1.1mm")]);
+    ok(&mut e, "padstack.save", &[("name", "P"), ("drill", "1.1"), ("mask_margin", "0.07")]);
+    ok(&mut e, "padstack.save", &[("name", "V"), ("size", "0.9"), ("drill", "0.5")]);
+    // What each item was given is read back from the file.
+    ok(&mut e, "board.save", &[]);
+    let mut e = Engine::new();
+    e.open(&dir.0.join("board.kicad_pcb")).unwrap();
+
+    // Keeping is the default. A footprint reference stands for its pads.
+    let report = ok(&mut e, "padstack.update", &[("items", "U1"), ("preview", "true")]);
+    assert!(report.contains("kept local overrides:") && report.contains("U1.1 (P): Drill"), "{report}");
+    assert!(!report.contains("padstack V"), "{report}");
+    let report = ok(&mut e, "padstack.update", &[]);
+    assert!(report.contains(&format!("via {via} (V): Size")), "{report}");
+    let (one, two, v) = (pad(&e, "U1", "1"), pad(&e, "U1", "2"), via_of(&e, &via));
+    assert_eq!((one.drill.unwrap().size.0, one.mask_margin), (1_300_000, Some(70_000)), "the margin was never edited");
+    assert_eq!(two.drill.unwrap().size.0, 1_100_000);
+    assert_eq!((v.size, v.drill), (1_100_000, 500_000));
+
+    let report = ok(&mut e, "padstack.update", &[("keep_overrides", "false")]);
+    assert!(!report.contains("kept local overrides"), "{report}");
+    assert_eq!(pad(&e, "U1", "1").drill.unwrap().size.0, 1_100_000);
+    assert_eq!(via_of(&e, &via).size, 900_000);
+    e.undo().unwrap();
+    assert_eq!((pad(&e, "U1", "1").drill.unwrap().size.0, via_of(&e, &via).size), (1_300_000, 1_100_000));
+}
