@@ -16,7 +16,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use ticad_geom::par::{par_items, NoCtx};
-use ticad_model::stack::StackKind;
+use ticad_model::stack::{StackKind, StackLayer};
 use ticad_model::{LayerId, Point};
 
 use crate::drill::spans::SpanKind;
@@ -33,6 +33,13 @@ const DATE: &str = "19700101.000000";
 /// The same date for zip entries, which cannot go before 1980: 1 January 1980.
 const ZIP_DATE: u16 = 0x0021;
 const STEP: &str = "steps/pcb";
+/// The component layers of the top and bottom sides.
+const COMPONENT_LAYERS: [&str; 2] = ["comp_+_top", "comp_+_bot"];
+
+/// Returns the name of the dielectric layer `number`, which counts from 1 at the top.
+fn dielectric_name(number: usize) -> String {
+    format!("dielectric_{number}")
+}
 
 /// How the job tree is written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -126,6 +133,8 @@ fn distinct(raw: &[&str], write: fn(&str) -> String) -> Vec<String> {
 struct Row {
     name: String,
     kind: &'static str,
+    /// The `ADD_TYPE` subtype, which only a back drill has.
+    add_type: Option<&'static str>,
     /// The first and last copper layer of a drill layer.
     span: Option<(String, String)>,
 }
@@ -160,8 +169,14 @@ impl Job {
             };
             format!("{kind}_{}-{}", s.span.start.name(), s.span.end.name())
         }));
-        let raw: Vec<&str> = raw.iter().map(String::as_str).collect();
-        let layers = distinct(&raw, entity);
+        // The job adds component and dielectric layers, whose names a board layer must not
+        // take: they come first, so that the board layer is the one that gets a number.
+        let mut reserved: Vec<String> = COMPONENT_LAYERS.map(String::from).into();
+        let dielectrics = model.stack.layers.layers.iter();
+        let dielectrics = dielectrics.filter(|l| l.kind == StackKind::Dielectric).count();
+        reserved.extend((1..=dielectrics).map(dielectric_name));
+        let raw: Vec<&str> = reserved.iter().chain(&raw).map(String::as_str).collect();
+        let layers = distinct(&raw, entity).split_off(reserved.len());
 
         let indices: Vec<usize> = (0..layers.len()).collect();
         let built: Vec<LayerFiles> = par_items(&indices, &NoCtx, |_, &i, _| {
@@ -205,7 +220,7 @@ impl Job {
         }
 
         let (data, components) = eda::files(&design, &layers);
-        for (layer, text) in ["comp_+_top", "comp_+_bot"].into_iter().zip(components) {
+        for (layer, text) in COMPONENT_LAYERS.into_iter().zip(components) {
             job.add(format!("{STEP}/layers/{layer}/components"), text);
             job.add(
                 format!("{STEP}/layers/{layer}/features"),
@@ -437,7 +452,12 @@ fn matrix_rows(
     layers: &[String],
     copper: &BTreeMap<LayerId, &str>,
 ) -> (Vec<Row>, Vec<(String, String)>) {
-    let row = |name: &str, kind| Row { name: name.to_string(), kind, span: None };
+    let row = |name: &str, kind| Row {
+        name: name.to_string(),
+        kind,
+        add_type: None,
+        span: None,
+    };
     let named = || model.layers.iter().zip(layers);
     let technical = |wanted: LayerFunction, kind| {
         named().filter(move |(l, _)| l.function == wanted).map(move |(_, n)| row(n, kind))
@@ -445,7 +465,7 @@ fn matrix_rows(
     use LayerFunction::{Legend, Paste, SolderMask};
     use LayerSide::{Bottom, Top};
 
-    let mut rows = vec![row("comp_+_top", "COMPONENT")];
+    let mut rows = vec![row(COMPONENT_LAYERS[0], "COMPONENT")];
     rows.extend(technical(Legend(Top), "SILK_SCREEN"));
     rows.extend(technical(Paste(Top), "SOLDER_PASTE"));
     rows.extend(technical(SolderMask(Top), "SOLDER_MASK"));
@@ -457,19 +477,9 @@ fn matrix_rows(
         match l.kind {
             StackKind::Copper => rows.extend(signals.next()),
             StackKind::Dielectric => {
-                let name = format!("dielectric_{}", dielectrics.len() + 1);
-                let mut attrs = format!("UNITS=MM\n.layer_dielectric={}\n", mm(l.thickness()));
-                if let Some(er) = l.slab.epsilon_r {
-                    let _ = writeln!(attrs, ".dielectric_constant={er}");
-                }
-                if let Some(tan) = l.slab.loss_tangent {
-                    let _ = writeln!(attrs, ".loss_tangent={tan}");
-                }
-                if !l.slab.material.is_empty() {
-                    let _ = writeln!(attrs, ".material={}", token(&l.slab.material));
-                }
+                let name = dielectric_name(dielectrics.len() + 1);
                 rows.push(row(&name, "DIELECTRIC"));
-                dielectrics.push((name, attrs));
+                dielectrics.push((name, slab_attributes(l)));
             }
             _ => {}
         }
@@ -479,12 +489,13 @@ fn matrix_rows(
     rows.extend(technical(SolderMask(Bottom), "SOLDER_MASK"));
     rows.extend(technical(Paste(Bottom), "SOLDER_PASTE"));
     rows.extend(technical(Legend(Bottom), "SILK_SCREEN"));
-    rows.push(row("comp_+_bot", "COMPONENT"));
+    rows.push(row(COMPONENT_LAYERS[1], "COMPONENT"));
     for (span, name) in model.drills.iter().zip(&layers[model.layers.len()..]) {
         let end = |l: LayerId| copper.get(&l).map_or_else(|| entity(&l.name()), |n| n.to_string());
         rows.push(Row {
             name: name.clone(),
             kind: "DRILL",
+            add_type: (span.kind == SpanKind::BackDrill).then_some("BACKDRILL"),
             span: Some((end(span.span.start), end(span.span.end))),
         });
     }
@@ -508,9 +519,10 @@ fn matrix(rows: &[Row]) -> String {
     let mut out = String::from("STEP {\n    COL=1\n    NAME=PCB\n}\n");
     for (i, r) in rows.iter().enumerate() {
         let (start, end) = r.span.clone().unwrap_or_default();
+        let add_type = r.add_type.map_or_else(String::new, |t| format!("    ADD_TYPE={t}\n"));
         let _ = write!(
             out,
-            "\nLAYER {{\n    ROW={}\n    CONTEXT=BOARD\n    TYPE={}\n    NAME={}\n    \
+            "\nLAYER {{\n    ROW={}\n    CONTEXT=BOARD\n    TYPE={}\n{add_type}    NAME={}\n    \
              POLARITY=POSITIVE\n    START_NAME={}\n    END_NAME={}\n    OLD_NAME=\n}}\n",
             i + 1,
             r.kind,
@@ -522,15 +534,31 @@ fn matrix(rows: &[Row]) -> String {
     out
 }
 
-/// Returns the attribute list of the layer `name`: the copper thickness, in micrometres.
+/// Returns the attribute list of the layer `name`: the copper thickness in micrometres, or
+/// the thickness and material of a solder mask.
 fn layer_attributes(model: &FabModel, name: &str) -> String {
-    let stack = &model.stack.layers.layers;
-    stack
-        .iter()
-        .find(|l| l.kind == StackKind::Copper && l.name == name)
-        .map_or_else(String::new, |l| {
-            format!("UNITS=MM\n.copper_weight={}\n", features::um(l.thickness()))
-        })
+    let layer = model.stack.layers.layers.iter().find(|l| l.name == name);
+    layer.map_or_else(String::new, |l| match l.kind {
+        StackKind::Copper => format!("UNITS=MM\n.copper_weight={}\n", features::um(l.thickness())),
+        StackKind::SolderMask => slab_attributes(l),
+        _ => String::new(),
+    })
+}
+
+/// Returns the attribute list of an insulating layer of the stack: its thickness in
+/// millimetres and, where set, its dielectric constant, loss tangent and material.
+fn slab_attributes(l: &StackLayer) -> String {
+    let mut attrs = format!("UNITS=MM\n.layer_dielectric={}\n", mm(l.thickness()));
+    if let Some(er) = l.slab.epsilon_r {
+        let _ = writeln!(attrs, ".dielectric_constant={er}");
+    }
+    if let Some(tan) = l.slab.loss_tangent {
+        let _ = writeln!(attrs, ".loss_tangent={tan}");
+    }
+    if !l.slab.material.is_empty() {
+        let _ = writeln!(attrs, ".material={}", token(&l.slab.material));
+    }
+    attrs
 }
 
 /// Returns the standard font, drawn with the stroke font of the board texts. Its sizes are in
