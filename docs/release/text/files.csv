@@ -586,7 +586,7 @@ error,,crates/ticad-fab/src/framework.rs,838,fabrication export was cancelled,,o
 error,,crates/ticad-fab/src/framework.rs,949,duplicate fabrication file name {},,ok
 error,,crates/ticad-fab/src/gerber/format.rs,31,invalid Gerber integer_digits `{integer_digits}` (expected 1..=6),,ok
 error,,crates/ticad-fab/src/gerber/format.rs,36,invalid Gerber decimal_digits `{decimal_digits}` (expected 1..=6),,ok
-error,,crates/ticad-fab/src/gerber/format.rs,100,coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); use more integer digits in the coordinate format,,finding FIL-02
+error,,crates/ticad-fab/src/gerber/format.rs,100,coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); raise setting `integer_digits` (Gerber plots) or `coordinate_format` (Gerber drill files),,fixed
 reply,,crates/ticad-fab/src/gerber/format.rs,111,X{x}Y{y},,not user text
 error,,crates/ticad-fab/src/gerber/naming.rs,53,gerber naming produced duplicate filename `{name}`,,ok
 error,,crates/ticad-fab/src/gerber/naming.rs,92,gerber naming pattern cannot be empty,,ok
@@ -1482,37 +1482,37 @@ message,,crates/ticad-interop/src/lib_allegro.rs,426,pin {} has no pad size,,ok
 message,,crates/ticad-interop/src/lib_allegro.rs,439,pad shape {other} drawn as a rectangle of its bounding size,,ok
 message,,crates/ticad-interop/src/lib_allegro.rs,501,"{name} is a binary Allegro symbol file, which only Allegro can decode. In Allegro open the symbol and run the extracta tool (Tools > Extract) with a view of the symbol's pins and graphics to write it as ASCII, then add the exported file to the library table (format allegro)",,ok
 error,,crates/ticad-interop/src/lib_allegro.rs,549,"library format ""{format}"" is not allegro",,ok
-error,,crates/ticad-interop/src/lib_allegro.rs,593,"{} is {len} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
-error,,crates/ticad-interop/src/lib_allegro.rs,655,symbol {name}: {e},,ok
-error,,crates/ticad-interop/src/lib_allegro.rs,675,Allegro library {} cannot be written (saving {name}),,ok
-error,,crates/ticad-interop/src/lib_allegro.rs,679,Allegro library {} cannot be written (deleting {name}),,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,596,"{} is {len} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,658,symbol {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,678,Allegro library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,682,Allegro library {} cannot be written (deleting {name}),,ok
 message,,crates/ticad-interop/src/lib_altium.rs,58,compound file: {e},,ok
 error,,crates/ticad-interop/src/lib_altium.rs,127,an embedded library of the IntLib is neither a compound file nor a deflated one,,ok
-error,,crates/ticad-interop/src/lib_altium.rs,167,"{} is {len} bytes, more than the {MAX_FILE_BYTES} read",,ok
-error,,crates/ticad-interop/src/lib_altium.rs,245,footprint data is shorter than its name block,,ok
-error,,crates/ticad-interop/src/lib_altium.rs,249,footprint name block runs past the end of its data,,ok
-error,,crates/ticad-interop/src/lib_altium.rs,265,record header runs past the end of the data,,ok
-error,,crates/ticad-interop/src/lib_altium.rs,270,record 0x{rtype:02x} at offset {off} runs past the end of the data,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,338,layer {layer} drawn on {l},,ok
-message,,crates/ticad-interop/src/lib_altium.rs,343,layer {layer} has no footprint layer,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,392,"pad {} is on layer {}, which has no footprint layer",,ok
-message,,crates/ticad-interop/src/lib_altium.rs,406,"pad {}: rounded-rectangle corner radius is not read, 25% is used",,ok
-message,,crates/ticad-interop/src/lib_altium.rs,411,pad {}: shape code {other} drawn as a rectangle,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,430,pad {} is on every layer but has no hole: drawn as a top surface pad,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,445,pad {}: slot hole without a length drawn as a round hole,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,473,arc with a zero radius or an angle that is not a number,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,509,cut-out and keep-out regions have no counterpart in a footprint,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,515,fewer than three vertices,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,519,holes of the region are not read,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,532,rotation is not a number,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,564,record type 0x{other:02x},,ok
-message,,crates/ticad-interop/src/lib_altium.rs,567,{what} has no counterpart in a footprint,,ok
-message,,crates/ticad-interop/src/lib_altium.rs,568,{what} is not read,,ok
-error,,crates/ticad-interop/src/lib_altium.rs,626,"library format ""{format}"" is not altium",,ok
-error,,crates/ticad-interop/src/lib_altium.rs,679,footprint {name}: {e},,ok
-error,,crates/ticad-interop/src/lib_altium.rs,682,footprint {name}: {e},,ok
-error,,crates/ticad-interop/src/lib_altium.rs,702,Altium library {} cannot be written (saving {name}),,ok
-error,,crates/ticad-interop/src/lib_altium.rs,706,Altium library {} cannot be written (deleting {name}),,ok
+error,,crates/ticad-interop/src/lib_altium.rs,168,"{} is {len} bytes, more than the {MAX_FILE_BYTES} read",,ok
+error,,crates/ticad-interop/src/lib_altium.rs,246,footprint data is shorter than its name block,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,250,footprint name block runs past the end of its data,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,266,record header runs past the end of the data,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,271,record 0x{rtype:02x} at offset {off} runs past the end of the data,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,339,layer {layer} drawn on {l},,ok
+message,,crates/ticad-interop/src/lib_altium.rs,344,layer {layer} has no footprint layer,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,393,"pad {} is on layer {}, which has no footprint layer",,ok
+message,,crates/ticad-interop/src/lib_altium.rs,407,"pad {}: rounded-rectangle corner radius is not read, 25% is used",,ok
+message,,crates/ticad-interop/src/lib_altium.rs,412,pad {}: shape code {other} drawn as a rectangle,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,431,pad {} is on every layer but has no hole: drawn as a top surface pad,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,446,pad {}: slot hole without a length drawn as a round hole,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,474,arc with a zero radius or an angle that is not a number,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,510,cut-out and keep-out regions have no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,516,fewer than three vertices,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,520,holes of the region are not read,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,533,rotation is not a number,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,565,record type 0x{other:02x},,ok
+message,,crates/ticad-interop/src/lib_altium.rs,568,{what} has no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,569,{what} is not read,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,627,"library format ""{format}"" is not altium",,ok
+error,,crates/ticad-interop/src/lib_altium.rs,680,footprint {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_altium.rs,683,footprint {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_altium.rs,703,Altium library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_altium.rs,707,Altium library {} cannot be written (deleting {name}),,ok
 error,,crates/ticad-interop/src/lib_eagle.rs,105,line {line}: bad attribute: {er},,ok
 error,,crates/ticad-interop/src/lib_eagle.rs,109,line {line}: bad attribute value: {er},,ok
 error,,crates/ticad-interop/src/lib_eagle.rs,128,line {}: {e},,ok
@@ -1544,9 +1544,9 @@ message,,crates/ticad-interop/src/lib_eagle.rs,922,dimension lines have no count
 message,,crates/ticad-interop/src/lib_eagle.rs,923,drawing frames have no counterpart in a footprint,,ok
 message,,crates/ticad-interop/src/lib_eagle.rs,924,element <{other}> is not read,,ok
 error,,crates/ticad-interop/src/lib_eagle.rs,982,"library format ""{format}"" is not eagle",,ok
-error,,crates/ticad-interop/src/lib_eagle.rs,1013,package {name}: {e},,ok
-error,,crates/ticad-interop/src/lib_eagle.rs,1035,Eagle library {} cannot be written (saving {name}),,ok
-error,,crates/ticad-interop/src/lib_eagle.rs,1039,Eagle library {} cannot be written (deleting {name}),,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,1014,package {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,1036,Eagle library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,1040,Eagle library {} cannot be written (deleting {name}),,ok
 error,,crates/ticad-interop/src/lib_pads.rs,95,"line {line}: ""{tok}"" is not a number",,ok
 error,,crates/ticad-interop/src/lib_pads.rs,304,"line {line}: {what} count ""{tok}"" is not a number up to {MAX_RECORDS}",,ok
 error,,crates/ticad-interop/src/lib_pads.rs,308,"line {line}: ""{tok}"" is not an integer",,ok
@@ -1585,10 +1585,10 @@ message,,crates/ticad-interop/src/lib_pads.rs,968,the stack has no copper size: 
 message,,crates/ticad-interop/src/lib_pads.rs,980,the chamfered corner of the pad is drawn square,,ok
 message,,crates/ticad-interop/src/lib_pads.rs,999,pad shape {other} drawn as a round pad,,ok
 error,,crates/ticad-interop/src/lib_pads.rs,1108,"library format ""{format}"" is not pads",,ok
-error,,crates/ticad-interop/src/lib_pads.rs,1128,"library file is {} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
-error,,crates/ticad-interop/src/lib_pads.rs,1142,decal {name}: {e},,ok
-error,,crates/ticad-interop/src/lib_pads.rs,1163,PADS library {} cannot be written (saving {name}),,ok
-error,,crates/ticad-interop/src/lib_pads.rs,1167,PADS library {} cannot be written (deleting {name}),,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1129,"library file is {} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1143,decal {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1164,PADS library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1168,PADS library {} cannot be written (deleting {name}),,ok
 message,,crates/ticad-lib/src/assoc.rs,16,library item,,ok
 message,,crates/ticad-lib/src/assoc.rs,16,netlist footprint,,ok
 message,,crates/ticad-lib/src/assoc.rs,16,symbol path,,ok
@@ -1872,14 +1872,14 @@ message,,crates/ticad-lib/src/index.rs,140,not valid UTF-8 text,,ok
 message,,crates/ticad-lib/src/index.rs,251,cannot read: {e},,ok
 error,,crates/ticad-lib/src/index.rs,286,index refresh cancelled,,ok
 error,,crates/ticad-lib/src/index.rs,312,error,,ok
-error,LibError::Io,crates/ticad-lib/src/library.rs,34,library I/O error: {e},,ok
-error,LibError::Parse,crates/ticad-lib/src/library.rs,35,library parse error: {msg},,ok
-error,LibError::NotFound,crates/ticad-lib/src/library.rs,36,library item not found: {name},,ok
-error,LibError::ReadOnly,crates/ticad-lib/src/library.rs,37,library is read-only: {msg},,ok
-error,LibError::InvalidId,crates/ticad-lib/src/library.rs,38,invalid library identifier: {id},,ok
-message,,crates/ticad-lib/src/library.rs,258,undefined path variables {},,ok
-message,,crates/ticad-lib/src/library.rs,262,path variables refer to themselves {},,ok
-message,,crates/ticad-lib/src/library.rs,265,user path variables not read: {e},,ok
+error,LibError::Io,crates/ticad-lib/src/library.rs,38,library I/O error: {e},,ok
+error,LibError::Parse,crates/ticad-lib/src/library.rs,39,library parse error: {msg},,ok
+error,LibError::NotFound,crates/ticad-lib/src/library.rs,40,library item not found: {name},,ok
+error,LibError::ReadOnly,crates/ticad-lib/src/library.rs,41,library is read-only: {msg},,ok
+error,LibError::InvalidId,crates/ticad-lib/src/library.rs,42,invalid library identifier: {id},,ok
+message,,crates/ticad-lib/src/library.rs,262,undefined path variables {},,ok
+message,,crates/ticad-lib/src/library.rs,266,path variables refer to themselves {},,ok
+message,,crates/ticad-lib/src/library.rs,269,user path variables not read: {e},,ok
 error,,crates/ticad-lib/src/managed/mod.rs,191,`{name}` is checked out by {},,ok
 error,,crates/ticad-lib/src/managed/mod.rs,202,`{name}` is not checked out,,ok
 error,,crates/ticad-lib/src/managed/mod.rs,249,"`{name}` has revisions, which are permanent",,ok
@@ -1916,32 +1916,32 @@ message,,crates/ticad-lib/src/package.rs,35,Manufacturer Part Number,,ok
 error,,crates/ticad-lib/src/package.rs,169,the archive is truncated,,ok
 error,,crates/ticad-lib/src/package.rs,174,the archive is truncated,,ok
 error,,crates/ticad-lib/src/package.rs,184,the archive has an entry with an unsafe path: {raw:?},,ok
-error,,crates/ticad-lib/src/package.rs,201,the archive is too large (over {} MiB),,ok
-error,,crates/ticad-lib/src/package.rs,207,not a ZIP archive,,ok
-error,,crates/ticad-lib/src/package.rs,211,ZIP64 archives are not read,,ok
-error,,crates/ticad-lib/src/package.rs,218,the archive's directory is damaged,,ok
-error,,crates/ticad-lib/src/package.rs,222,the archive is truncated,,ok
-error,,crates/ticad-lib/src/package.rs,226,the archive's contents are too large,,ok
-error,,crates/ticad-lib/src/package.rs,239,the archive's directory is damaged,,ok
-error,,crates/ticad-lib/src/package.rs,249,the entry is encrypted,,ok
-error,,crates/ticad-lib/src/package.rs,251,the archive is truncated,,ok
-error,,crates/ticad-lib/src/package.rs,253,the entry's header is damaged,,ok
-error,,crates/ticad-lib/src/package.rs,260,the archive is truncated,,ok
-error,,crates/ticad-lib/src/package.rs,267,compression method {m} is not read,,ok
-error,,crates/ticad-lib/src/package.rs,270,the entry is not of the size the archive declares,,ok
-error,,crates/ticad-lib/src/package.rs,275,the entry's checksum is wrong,,ok
-message,,crates/ticad-lib/src/package.rs,335,imported {} footprint(s) (layout {}),,ok
-message,,crates/ticad-lib/src/package.rs,337,none attached,,ok
-message,,crates/ticad-lib/src/package.rs,379,{from}: another footprint named {} is in the package; this one is left out,,ok
-error,,crates/ticad-lib/src/package.rs,387,{}: not UTF-8 text,,ok
-message,,crates/ticad-lib/src/package.rs,432,"{}: too large for metadata, not read",,ok
-message,,crates/ticad-lib/src/package.rs,552,", and {more} more",,ok
-error,,crates/ticad-lib/src/package.rs,566,no package layout finds a footprint (looked for {}); the archive holds {} file(s): {},,ok
-error,,crates/ticad-lib/src/package.rs,576,the package's footprint files hold no footprint,,ok
-error,,crates/ticad-lib/src/package.rs,590,the import would write too much (over {} bytes),,ok
-error,,crates/ticad-lib/src/package.rs,613,{}: not a 3D model file name,,ok
-message,,crates/ticad-lib/src/package.rs,634,no 3D model attached to {}: none of the package's model files ({}) is referenced by it or named like it,,ok
-error,,crates/ticad-lib/src/package.rs,645,the library has {} already,,ok
+error,,crates/ticad-lib/src/package.rs,202,the archive is too large (over {} MiB),,ok
+error,,crates/ticad-lib/src/package.rs,208,not a ZIP archive,,ok
+error,,crates/ticad-lib/src/package.rs,212,ZIP64 archives are not read,,ok
+error,,crates/ticad-lib/src/package.rs,219,the archive's directory is damaged,,ok
+error,,crates/ticad-lib/src/package.rs,223,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,227,the archive's contents are too large,,ok
+error,,crates/ticad-lib/src/package.rs,240,the archive's directory is damaged,,ok
+error,,crates/ticad-lib/src/package.rs,250,the entry is encrypted,,ok
+error,,crates/ticad-lib/src/package.rs,252,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,254,the entry's header is damaged,,ok
+error,,crates/ticad-lib/src/package.rs,261,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,268,compression method {m} is not read,,ok
+error,,crates/ticad-lib/src/package.rs,271,the entry is not of the size the archive declares,,ok
+error,,crates/ticad-lib/src/package.rs,276,the entry's checksum is wrong,,ok
+message,,crates/ticad-lib/src/package.rs,336,imported {} footprint(s) (layout {}),,ok
+message,,crates/ticad-lib/src/package.rs,338,none attached,,ok
+message,,crates/ticad-lib/src/package.rs,380,{from}: another footprint named {} is in the package; this one is left out,,ok
+error,,crates/ticad-lib/src/package.rs,388,{}: not UTF-8 text,,ok
+message,,crates/ticad-lib/src/package.rs,433,"{}: too large for metadata, not read",,ok
+message,,crates/ticad-lib/src/package.rs,553,", and {more} more",,ok
+error,,crates/ticad-lib/src/package.rs,567,no package layout finds a footprint (looked for {}); the archive holds {} file(s): {},,ok
+error,,crates/ticad-lib/src/package.rs,577,the package's footprint files hold no footprint,,ok
+error,,crates/ticad-lib/src/package.rs,591,the import would write too much (over {} bytes),,ok
+error,,crates/ticad-lib/src/package.rs,614,{}: not a 3D model file name,,ok
+message,,crates/ticad-lib/src/package.rs,635,no 3D model attached to {}: none of the package's model files ({}) is referenced by it or named like it,,ok
+error,,crates/ticad-lib/src/package.rs,646,the library has {} already,,ok
 error,,crates/ticad-lib/src/padstack_expr.rs,247,cyclic reference: {},,ok
 error,,crates/ticad-lib/src/padstack_expr.rs,258,"the size must be greater than zero, not {} mm",,ok
 error,,crates/ticad-lib/src/padstack_expr.rs,261,the gap cannot be negative ({} mm),,ok
@@ -2061,7 +2061,7 @@ message,,crates/ticad-lib/src/upgrade.rs,410,Sheet file,,ok
 message,,crates/ticad-lib/src/upgrade.rs,411,Sheet name,,ok
 message,,crates/ticad-lib/src/upgrade.rs,529,net tie,,ok
 message,,crates/ticad-lib/src/watch.rs,313,"{} was changed by another program while {} has unsaved edits: reload the file and lose your edits, or keep your version",,ok
-message,,crates/ticad-lib/src/watch.rs,331,{} changed but cannot be loaded: {}. The editor keeps the footprint it has; correct the file or save over it,,ok
+message,,crates/ticad-lib/src/watch.rs,332,{path} changed but cannot be loaded: {error}. The editor keeps the footprint it has; correct the file or save over it,,fixed
 error,,crates/ticad-plot/src/generator.rs,39,duplicate plot format `{}`,,ok
 error,,crates/ticad-plot/src/generator.rs,49,none yet,,ok
 error,,crates/ticad-plot/src/generator.rs,50,setting `format`: unknown plot format `{id}` (available: {ids}),,fixed

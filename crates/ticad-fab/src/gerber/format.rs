@@ -97,7 +97,7 @@ impl GerberFormat {
                 GerberUnits::Inch => "inch",
             };
             return Err(format!(
-                "coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); use more integer digits in the coordinate format",
+                "coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); raise setting `integer_digits` (Gerber plots) or `coordinate_format` (Gerber drill files)",
                 self.integer_digits, self.decimal_digits, self.integer_digits
             ));
         }

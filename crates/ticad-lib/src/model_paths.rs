@@ -248,8 +248,9 @@ pub fn apply_to_board(board: &Board, changes: &[Change]) -> BTreeMap<String, Vec
 }
 
 fn read_item(dir: &Path, name: &str) -> Result<Sexpr, LibError> {
-    let src = std::fs::read_to_string(dir.join(format!("{name}.kicad_mod")))?;
-    ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(format!("{name}: {e}")))
+    let path = dir.join(format!("{name}.kicad_mod"));
+    let src = std::fs::read_to_string(&path).map_err(|e| LibError::Io(e).in_file(&path))?;
+    ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()).in_file(&path))
 }
 
 /// Every 3D model reference of the footprints in the `.pretty` directory `dir`, by item name.
@@ -258,8 +259,9 @@ pub fn library_refs(dir: &Path, resolver: &ModelPathResolver) -> Result<Vec<Mode
         return Err(LibError::NotFound(dir.display().to_string()));
     }
     let mut names = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+    let read = |e| LibError::Io(e).in_file(dir);
+    for entry in std::fs::read_dir(dir).map_err(read)? {
+        let path = entry.map_err(read)?.path();
         if path.is_file()
             && path.extension().is_some_and(|e| e == "kicad_mod")
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())

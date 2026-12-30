@@ -1,11 +1,12 @@
 //! T5.082: text review of the file, import, export and output messages.
 
 use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ticad_interop::import::{ipc2581, ImportOptions, ImporterRegistry};
 use ticad_interop::loss::LossKind;
-use ticad_lib::Library;
+use ticad_lib::{LibError, Library, TableError};
 
 fn read(rel: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel);
@@ -155,6 +156,46 @@ fn parse_errors_name_file_and_line() {
     let toml = dir.file("ticad.toml", "[[output]]\ngenerator = \"nothing\"\n");
     let registry = ticad_fab::framework::Registry::with_defaults();
     names(ticad_fab::framework::load_outputs(&toml, &registry).unwrap_err(), "ticad.toml", 2);
+}
+
+/// The message names `path`, once.
+fn names_once(message: impl std::fmt::Display, path: &Path) {
+    let message = message.to_string();
+    assert_eq!(message.matches(&path.display().to_string()).count(), 1, "{} is not named once: {message}", path.display());
+}
+
+#[test]
+fn library_read_errors_name_the_file() {
+    let dir = Scratch::new("unread");
+    let lbr = dir.0.join("missing.lbr");
+    let e = ticad_interop::lib_eagle::EagleLibrary::open(&lbr).list().unwrap_err();
+    assert!(matches!(&e, LibError::Io(io) if io.kind() == ErrorKind::NotFound), "{e:?}");
+    names_once(e, &lbr);
+    let decals = dir.0.join("missing.d");
+    names_once(ticad_interop::lib_pads::PadsLibrary::open(&decals).list().unwrap_err(), &decals);
+    let altium = dir.0.join("missing.PcbLib");
+    names_once(ticad_interop::lib_altium::AltiumLibrary::open(&altium).list().unwrap_err(), &altium);
+    let allegro = dir.0.join("missing.txt");
+    names_once(ticad_interop::lib_allegro::AllegroLibrary::open(&allegro).list().unwrap_err(), &allegro);
+
+    // A file where the directory should be, and a directory where the footprint file should be.
+    let file = dir.file("file.pretty", "");
+    names_once(ticad_lib::PrettyLibrary::open(&file).list().unwrap_err(), &file);
+    let item = dir.0.join("y.pretty/D.kicad_mod");
+    std::fs::create_dir_all(&item).unwrap();
+    let e = ticad_lib::PrettyLibrary::open(dir.0.join("y.pretty")).load("D").unwrap_err();
+    assert!(matches!(e, LibError::Io(_)), "{e:?}");
+    names_once(e, &item);
+
+    let table = dir.0.join("fp-lib-table");
+    let gone = std::io::Error::new(ErrorKind::PermissionDenied, "denied");
+    let e = LibError::from(TableError::Io(table.clone(), gone));
+    assert!(matches!(&e, LibError::Io(io) if io.kind() == ErrorKind::PermissionDenied), "{e:?}");
+    names_once(e, &table);
+
+    // The footprint editor names the file of a failed reload once.
+    let error = LibError::Parse("line 1: bad".into()).in_file(&item);
+    names_once(ticad_lib::ReloadFailure { path: item.clone(), error }, &item);
 }
 
 #[test]

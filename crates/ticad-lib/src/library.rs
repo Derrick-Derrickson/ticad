@@ -17,12 +17,16 @@ pub enum LibError {
 }
 
 impl LibError {
-    /// A parse error with the file it came from. Other errors, and messages that name the file
+    /// A read or parse error with the file or directory it came from. An I/O error keeps its
+    /// kind, so that callers can still match on it. Other errors, and messages that name the file
     /// already, are unchanged.
     pub fn in_file(self, path: &std::path::Path) -> Self {
         let file = path.display().to_string();
         match self {
             LibError::Parse(msg) if !msg.contains(&file) => LibError::Parse(format!("{file}: {msg}")),
+            LibError::Io(e) if !e.to_string().contains(&file) => {
+                LibError::Io(std::io::Error::new(e.kind(), format!("{file}: {e}")))
+            }
             other => other,
         }
     }
