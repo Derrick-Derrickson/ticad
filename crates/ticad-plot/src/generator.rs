@@ -30,7 +30,13 @@ pub struct Formats(Vec<Arc<dyn PlotFormat>>);
 impl Formats {
     /// The formats this crate has. Each format module adds its line here.
     pub fn builtin() -> Formats {
-        Formats(vec![Arc::new(crate::pdf::PdfFormat), Arc::new(crate::svg::SvgFormat), Arc::new(crate::dxf::DxfFormat)])
+        Formats(vec![
+            Arc::new(crate::pdf::PdfFormat),
+            Arc::new(crate::svg::SvgFormat),
+            Arc::new(crate::dxf::DxfFormat),
+            Arc::new(crate::ps::PsFormat),
+            Arc::new(crate::hpgl::HpglFormat),
+        ])
     }
 
     /// Add `format`, rejecting a second one with the same id.
@@ -87,8 +93,9 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 
 /// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, for PDF
 /// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
-/// (see [`crate::svg::SvgFormat`]) and for DXF `units`, `mode`, `polygons` and `layer_map` (see
-/// [`crate::dxf::DxfFormat`]).
+/// (see [`crate::svg::SvgFormat`]), for DXF `units`, `mode`, `polygons` and `layer_map` (see
+/// [`crate::dxf::DxfFormat`]), for PostScript `page` (see [`crate::ps::PsFormat`]) and for HPGL
+/// `page`, `pen` and `pen_diameter` (see [`crate::hpgl::HpglFormat`]).
 pub struct PlotGenerator {
     formats: Formats,
 }
@@ -109,7 +116,7 @@ impl Generator for PlotGenerator {
             .required("format", SettingKind::Text, "Vector file format")
             .field("layers", SettingKind::TextList, "Layers to plot (default: all)")
             .field("multi_page", SettingKind::Bool, "One multi-page file instead of one file per layer")
-            .field("page", SettingKind::Text, "PDF or SVG page size: auto (default), sheet or board")
+            .field("page", SettingKind::Text, "PDF, SVG, PostScript or HPGL page size: auto (default), sheet or board")
             .field("created", SettingKind::Text, "PDF creation date (default: none)")
             .field("precision", SettingKind::Int, "SVG decimals of a millimetre, 1 to 6 (default: 4)")
             .field("text", SettingKind::Text, "SVG text: elements (default) or strokes")
@@ -117,6 +124,8 @@ impl Generator for PlotGenerator {
             .field("mode", SettingKind::Text, "DXF tracks and pads: filled (default) or outline")
             .field("polygons", SettingKind::Text, "DXF zones: polyline (default) or hatch")
             .field("layer_map", SettingKind::TextList, "DXF layers as Board.Layer=NAME[:COLOUR index]")
+            .field("pen", SettingKind::Int, "HPGL pen number, 1 to 255 (default: 1)")
+            .field("pen_diameter", SettingKind::Float, "HPGL pen diameter in mm (default: 0.3)")
     }
 
     fn generate(&self, snapshot: &Snapshot, settings: &Settings, sink: &mut OutputSink) -> Result<(), String> {
