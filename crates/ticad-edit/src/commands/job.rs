@@ -13,9 +13,10 @@ use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_fab::framework::{OutputSink, Registry as Generators, SettingKind, Settings, Snapshot};
 use ticad_model::Board;
+use ticad_model::annot::vars::{GivenVars, variable_value};
 use ticad_project::{
-    GeneratedFile, Job, JobCtx, JobMonitor, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, StepResult, StepRunner, StepState,
-    parse_job_param, run_job,
+    GeneratedFile, Job, JobCtx, JobDate, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
+    PathTemplateError, StepResult, StepRunner, StepState, TemplateCtx, parse_job_param, path_from, run_job,
 };
 
 struct Schemas(Generators);
@@ -197,10 +198,15 @@ struct Generate {
     registry: Generators,
     snapshot: Snapshot,
     tasks: JobTasks,
+    /// The job's path and name templates.
+    templates: Result<JobTemplates, PathTemplateError>,
+    /// When the run started, the same for every name of it.
+    date: JobDate,
+    out_dir: PathBuf,
 }
 
 impl StepRunner for Generate {
-    fn generate(&self, step: &JobStep, earlier: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String> {
+    fn generate(&self, number: usize, step: &JobStep, earlier: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String> {
         if step.source != JobSource::Board {
             return Err(format!("there is no {} data to generate from yet", step.source.as_str()));
         }
@@ -215,14 +221,35 @@ impl StepRunner for Generate {
             Some(v) => Snapshot::new(with_variant(&self.snapshot.board, v)?, self.snapshot.name.clone()),
             None => self.snapshot.clone(),
         };
+        let templates = self.templates.as_ref().map_err(ToString::to_string)?;
+        let board = &snapshot.board;
+        let variant = settings.get_str("variant").map(str::to_owned).or_else(|| board.active_variant().map(|v| v.name.clone()));
+        let vars = |name: &str, given: GivenVars<'_>| variable_value(board, name, given);
+        let ctx = TemplateCtx { project: &snapshot.name, date: self.date, root: &self.out_dir, vars: &vars };
+        let variant = variant.as_deref();
         let mut sink = OutputSink::new();
-        // The Gerber job file describes the files already there; they are not its own output.
+        // The Gerber job file describes the files already there, by their paths from its own
+        // folder; they are not its own output.
         let given = if generator.id() == "gerber_job" { earlier } else { &[] };
-        for f in given {
-            sink.push_bytes(f.name.clone(), f.bytes.clone());
+        if !given.is_empty() {
+            let own = format!("{}-job.gbrjob", snapshot.name);
+            let item = OutputItem { step: number, variant, layer: None, default_name: &own };
+            let path = templates.output_paths(&[item], &ctx).map_err(|e| e.to_string())?;
+            let folder = path.first().and_then(|p| p.parent()).unwrap_or(Path::new(""));
+            for f in given {
+                sink.push_bytes(path_from(&self.out_dir, folder, &f.name), f.bytes.clone());
+            }
         }
         generator.generate_ctx(&snapshot, &settings, &mut sink, &self.tasks)?;
-        Ok(sink.into_files().into_iter().skip(given.len()).map(|f| GeneratedFile { name: f.name, bytes: f.bytes }).collect())
+        let layers: Vec<Option<String>> = sink.files().iter().skip(given.len()).map(|f| sink.layer(&f.name).map(|l| board.layer_name(l))).collect();
+        let made: Vec<_> = sink.into_files().into_iter().skip(given.len()).collect();
+        let items: Vec<OutputItem> = made
+            .iter()
+            .zip(&layers)
+            .map(|(f, layer)| OutputItem { step: number, variant, layer: layer.as_deref(), default_name: &f.name })
+            .collect();
+        let paths = templates.output_paths(&items, &ctx).map_err(|e| e.to_string())?;
+        Ok(paths.into_iter().zip(made).map(|(path, f)| GeneratedFile { name: path.to_string_lossy().into_owned(), bytes: f.bytes }).collect())
     }
 }
 
@@ -287,6 +314,8 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
     // The revision of the design as it would be saved, before any refill for output.
     let text = e.s().map_err(|x| x.0)?.to_kicad_string();
     let uuids = ticad_core::capture_uuid_sequence();
+    let templates = JobTemplates::of(&job);
+    let date = JobDate::from_unix(e.eco_now_ms() / 1000);
     let title = format!("Run output job {}", job.name());
     let (job_name, out_dir) = (job.name().to_owned(), dir.clone());
     Ok(e.run_job(
@@ -296,7 +325,8 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
             ticad_core::with_captured_uuid_sequence(uuids, || {
                 let revision: String = ticad_project::board_hash(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
                 let (board, warnings) = ticad_engine::refill_for_output(&source, ctx)?;
-                let runner = Generate { registry, snapshot: Snapshot::new(board, board_name), tasks: ctx.tasks() };
+                let snapshot = Snapshot::new(board, board_name);
+                let runner = Generate { registry, snapshot, tasks: ctx.tasks(), templates, date, out_dir: dir.clone() };
                 let results = run_job(&job, &JobCtx { out_dir: &dir, revision: &revision, runner: &runner, monitor: &Monitor(ctx) });
                 Ok::<_, String>((results, warnings))
             })
@@ -413,7 +443,7 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
     let mut s = spec(
         "job.run",
         "Run Output Job",
-        "Generate all outputs of an output job from one snapshot of the board, report each step's success or failure, and record the written files in outputs.lock.",
+        "Generate all outputs of an output job from one snapshot of the board, name them by the job's path and file-name templates, report each step's success or failure, and record the written files in outputs.lock.",
         vec![
             job_param(),
             ParamSpec::optional("dir", ParamType::Text, Value::Text(String::new()))
