@@ -115,12 +115,18 @@ pub enum BoardPart {
     Guides(ticad_model::guides::GuideSet),
     /// Named reusable via structures (T2.543).
     ViaStructures(ticad_model::via_structure::ViaStructureSet),
+    /// Replacement footprint nodes (`Board::footprint_nodes`), keyed by footprint uuid.
+    FootprintNodes(std::collections::BTreeMap<String, String>),
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     NeverMoved(std::collections::BTreeSet<String>),
     /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`).
     MechanicalOwner(std::collections::BTreeSet<String>),
     /// Routing bundles (REQ_RTE_055).
     Bundles(Vec<ticad_model::bundle::Bundle>),
+    /// The 3D model paths of footprints, keyed by footprint uuid (REQ_BRD_192).
+    ModelPaths(std::collections::BTreeMap<String, Vec<String>>),
+    /// The offset, rotation, scale, opacity and visibility of those models (REQ_LIB_115).
+    ModelPoses(std::collections::BTreeMap<String, Vec<ticad_model::model_pose::ModelPose>>),
 }
 
 impl BoardPart {
@@ -147,8 +153,11 @@ impl BoardPart {
             BoardPart::Guides(_) => "guides",
             BoardPart::ViaStructures(_) => "via_structures",
             BoardPart::NeverMoved(_) => "never_moved",
+            BoardPart::FootprintNodes(_) => "footprint_nodes",
             BoardPart::MechanicalOwner(_) => "mechanical_owner",
             BoardPart::Bundles(_) => "bundles",
+            BoardPart::ModelPaths(_) => "model_paths",
+            BoardPart::ModelPoses(_) => "model_poses",
         }
     }
 }
@@ -175,8 +184,11 @@ fn swap_board_part(b: &mut Board, part: BoardPart) -> BoardPart {
         BoardPart::Guides(g) => BoardPart::Guides(std::mem::replace(&mut b.guides, g)),
         BoardPart::ViaStructures(v) => BoardPart::ViaStructures(std::mem::replace(&mut b.via_structures, v)),
         BoardPart::NeverMoved(n) => BoardPart::NeverMoved(std::mem::replace(&mut b.never_moved, n)),
+        BoardPart::FootprintNodes(n) => BoardPart::FootprintNodes(std::mem::replace(&mut b.footprint_nodes, n)),
         BoardPart::MechanicalOwner(m) => BoardPart::MechanicalOwner(std::mem::replace(&mut b.mechanical_owner, m)),
         BoardPart::Bundles(v) => BoardPart::Bundles(std::mem::replace(&mut b.bundles, v)),
+        BoardPart::ModelPaths(m) => BoardPart::ModelPaths(std::mem::replace(&mut b.model_paths, m)),
+        BoardPart::ModelPoses(m) => BoardPart::ModelPoses(std::mem::replace(&mut b.model_poses, m)),
     }
 }
 
@@ -370,7 +382,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::FlipFootprint { reference, axis } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
             if b.footprints[id].locked {
-                return Err(OpError(format!("{reference} is locked")));
+                return Err(OpError(format!("{reference} is locked: unlock it first")));
             }
             let pairs = b.layer_pairs.clone();
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
@@ -380,7 +392,7 @@ pub fn apply(b: &mut Board, op: Op) -> Result<Op, OpError> {
         Op::PlaceFootprint { reference, pos, angle } => {
             let id = b.footprints.by_key(&reference).ok_or_else(|| OpError(format!("no footprint {reference}")))?;
             if b.footprints[id].locked {
-                return Err(OpError(format!("{reference} is locked")));
+                return Err(OpError(format!("{reference} is locked: unlock it first")));
             }
             let f = b.footprints.get_mut(id).expect("indexed footprint is live");
             let inv = Op::PlaceFootprint { reference: reference.clone(), pos: f.pos, angle: f.angle };
@@ -645,13 +657,16 @@ fn pred<T>(v: &[T], i: usize, uuid_of: impl Fn(&T) -> &str) -> (Option<String>, 
 }
 
 /// Pad and graphic uuids inside `f` must be unique on the board (except the footprint `f` replaces).
+/// Within `f`, pads of one number may share a uuid: KiCad writes stacked pads that way, and the
+/// reader keeps them (`dedup_uuids`).
 fn check_footprint_children(b: &Board, f: &Footprint) -> Result<(), OpError> {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     let others = || b.footprints.iter().filter(|o| o.uuid != f.uuid);
-    let mut pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
+    let pads: HashSet<&str> = others().flat_map(|o| o.pads.iter().map(|p| p.uuid.as_str())).collect();
     let mut gfx: HashSet<&str> = b.graphics.iter().chain(others().flat_map(|o| &o.graphics)).map(|g| g.uuid.as_str()).collect();
+    let mut own: HashMap<&str, &str> = HashMap::new();
     for p in &f.pads {
-        if !p.uuid.is_empty() && !pads.insert(&p.uuid) {
+        if !p.uuid.is_empty() && (pads.contains(p.uuid.as_str()) || own.insert(&p.uuid, &p.number).is_some_and(|n| n != p.number)) {
             return Err(dup(ItemKind::Pad, &p.uuid));
         }
     }
@@ -1119,16 +1134,16 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         "rules.pad_to_paste_ratio" => {
             let Value::Float(r) = value else { return Err(bad("expected a number")) };
             if !r.is_finite() || !(-1.0..=1.0).contains(&r) {
-                return Err(bad("paste clearance ratio must be between -1.0 and 1.0"));
+                return Err(bad(&format!("paste clearance ratio must be between -1.0 and 1.0, got {r}")));
             }
             Value::Float(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).pad_to_paste_ratio, r))
         }
         "rules.tent_vias_front" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_front, v))
         }
         "rules.tent_vias_back" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut std::sync::Arc::make_mut(&mut b.rules).tent_vias_back, v))
         }
         "rules.min_silk_clearance" => length!(std::sync::Arc::make_mut(&mut b.rules).min_silk_clearance),
@@ -1146,7 +1161,7 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         }
         "stack.via_plating" => length!(b.stack.via_plating),
         "stack.symmetric" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut b.stack.symmetric, v))
         }
         // The board's custom design rules (`.kicad_dru` text), replaced as a whole.
@@ -1249,11 +1264,11 @@ fn set_setting(b: &mut Board, path: &str, value: Value) -> Result<Op, OpError> {
         p if p.starts_with("defaults.zone.") => apply_zone_default(b, p, value)?,
         p if p.starts_with("defaults.") => apply_tg_default(b, p, value)?,
         "zones.auto_refill" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut b.auto_refill, v))
         }
         "teardrops.auto_update" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a boolean")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(!std::mem::replace(&mut b.teardrop_update_off, !v))
         }
         "sheet.size" => {
@@ -1341,11 +1356,11 @@ fn apply_tg_default(b: &mut Board, path: &str, value: Value) -> Result<Value, Op
             Value::Length(std::mem::replace(&mut cls.text_thickness, n))
         }
         "italic" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut cls.italic, v))
         }
         "keep_upright" => {
-            let Value::Bool(v) = value else { return Err(bad("expected a bool")) };
+            let Value::Bool(v) = value else { return Err(bad("expected true or false")) };
             Value::Bool(std::mem::replace(&mut cls.keep_upright, v))
         }
         _ => return Err(bad("unknown setting")),

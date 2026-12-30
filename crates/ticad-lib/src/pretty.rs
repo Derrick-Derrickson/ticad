@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use ticad_model::{Board, Footprint, PadShape};
 use ticad_sexpr::{FormatMode, Sexpr};
 
-const KICAD_MOD_VERSION: u32 = 20241229;
+pub(crate) const KICAD_MOD_VERSION: u32 = 20241229;
 const KICAD_MOD_GENERATOR: &str = "ticad";
 
 /// A native KiCad `.pretty` directory holding `<name>.kicad_mod` footprint files.
@@ -177,11 +177,11 @@ impl Library<Footprint> for PrettyLibrary {
         let entries = match std::fs::read_dir(&self.dir) {
             Ok(e) => e,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(LibError::Io(e)),
+            Err(e) => return Err(LibError::Io(e).in_file(&self.dir)),
         };
         let mut names = Vec::new();
         for entry in entries {
-            let entry = entry?;
+            let entry = entry.map_err(|e| LibError::Io(e).in_file(&self.dir))?;
             let path = entry.path();
             if path.is_file()
                 && path.extension().and_then(|s| s.to_str()) == Some("kicad_mod")
@@ -199,10 +199,11 @@ impl Library<Footprint> for PrettyLibrary {
         let src = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(LibError::NotFound(name.to_owned())),
-            Err(e) => return Err(LibError::Io(e)),
+            Err(e) => return Err(LibError::Io(e).in_file(&path)),
         };
-        let mut tree = ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()))?;
-        let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| LibError::Parse(e.to_string()))?;
+        let parse = |e: String| LibError::Parse(e).in_file(&path);
+        let mut tree = ticad_sexpr::parse(&src).map_err(|e| parse(e.to_string()))?;
+        let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| parse(e.to_string()))?;
         ticad_model::read::dedup_uuids(&mut tree);
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(name.to_owned(), (tree, fp.clone()));
@@ -228,8 +229,8 @@ impl Library<Footprint> for PrettyLibrary {
             render_footprint_sexpr(orig, name, item)?
         };
         let text = ticad_sexpr::to_kicad_string(&tree, FormatMode::Normal);
-        std::fs::create_dir_all(&self.dir)?;
-        std::fs::write(&path, text.as_bytes())?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| LibError::Io(e).in_file(&self.dir))?;
+        std::fs::write(&path, text.as_bytes()).map_err(|e| LibError::Io(e).in_file(&path))?;
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(name.to_owned(), (tree, item.clone()));
         Ok(())
@@ -240,7 +241,7 @@ impl Library<Footprint> for PrettyLibrary {
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(LibError::NotFound(name.to_owned())),
-            Err(e) => return Err(LibError::Io(e)),
+            Err(e) => return Err(LibError::Io(e).in_file(&path)),
         }
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.remove(name);

@@ -26,3 +26,4 @@ ticad-geom = { path = "../ticad-geom" }
 ticad-sexpr = { path = "../ticad-sexpr" }
 ticad-testkit = { path = "../ticad-testkit" }
 ticad-edit = { path = "../ticad-edit" }
+serde_json = "1"

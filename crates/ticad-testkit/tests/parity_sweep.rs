@@ -42,6 +42,7 @@ const CASES: &[Case] = &[
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
     Case { id: "view.analysis_overlay", pre: &["analysis.run stub"], line: Some("view.analysis_overlay stub") },
     Case { id: "mech.release", pre: &["object.set U1 Mechanical_Owner=true"], line: None },
+    Case { id: "block.save", pre: &[], line: Some("block.save Reuse:Block U1 description=\"one part\"") },
     Case { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
     Case { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     Case { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
@@ -63,6 +64,10 @@ const CASES: &[Case] = &[
     Case { id: "export.altium", pre: &[], line: Some("export.altium {DIR}/board.PcbDoc") },
     Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
+    Case { id: "export.idf", pre: &[], line: Some("export.idf {DIR}/board.emn") },
+    Case { id: "export.ipc2581", pre: &[], line: Some("export.ipc2581 {DIR}/board.xml") },
+    Case { id: "export.odb", pre: &[], line: Some("export.odb {DIR}/board.tgz") },
+    Case { id: "import.idf", pre: &["export.idf {DIR}/board.emn", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("import.idf {DIR}/board.emn") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
     Case { id: "padstack.apply", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.apply V04 items={V0}") },
@@ -70,10 +75,14 @@ const CASES: &[Case] = &[
     Case { id: "job.remove_step", pre: &["job.new release", "job.add_step release gerber"], line: None },
     Case { id: "job.move_step", pre: &["job.new release", "job.add_step release gerber", "job.add_step release excellon"], line: None },
     Case { id: "job.set", pre: &["job.new release", "job.add_step release excellon"], line: None },
+    Case { id: "job.run", pre: &["job.new release", "job.add_step release excellon"], line: None },
+    Case { id: "job.import", pre: &[], line: Some("job.import {DIR}/other/release.ticad_job") },
     Case { id: "panel.array", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.array sweep.ticad_panel pic_programmer.kicad_pcb 1 2 spacing_x=2") },
     Case { id: "panel.add_instance", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.add_instance sweep.ticad_panel pic_programmer.kicad_pcb x=300 rotation=90 mirror=true") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
+    Case { id: "footprint.update", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.update library_id footprints:TO-92") },
+    Case { id: "footprint.change", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.change U1 footprints:TO-92") },
     Case { id: "lib.pin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.pin Mine") },
     Case { id: "lib.unpin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty", "lib.pin Mine"], line: Some("lib.unpin Mine") },
     Case { id: "lib.rename", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
@@ -90,6 +99,9 @@ const CASES: &[Case] = &[
     Case { id: "lib.footprint_cut", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.footprint_cut Mine:NewPart permanent=true") },
     Case { id: "lib.footprint_paste", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: None },
     Case { id: "lib.generate", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.generate stub pins=2 to=Mine") },
+    // A named library: `all` would take in the user's global table.
+    Case { id: "lib.upgrade", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.upgrade Mine") },
+    Case { id: "lib.import_package", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.import_package {REPO}/crates/ticad-lib/tests/data/package.zip to=Mine") },
     Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
     Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
@@ -163,6 +175,8 @@ const CASES: &[Case] = &[
     Case { id: "via.structure_define", pre: &["select.set {V0}"], line: Some("via.structure_define HS_VIA") },
     Case { id: "text.assembly", pre: &[], line: Some("text.assembly U1") },
     Case { id: "route.auto", pre: &["route.begin {P0} layer=F.Cu width=0.25"], line: Some("route.auto {P1}") },
+    Case { id: "route.auto_discard", pre: &["route.unroute board", "route.auto scope=connection:{P0}-{P1} hold=true"], line: None },
+    Case { id: "route.auto_keep", pre: &["route.unroute board", "route.auto scope=connection:{P0}-{P1} hold=true"], line: None },
     Case { id: "route.cleanup", pre: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net=GND\""], line: Some("route.cleanup") },
     Case { id: "route.bus", pre: &[], line: Some("route.bus from=R15.1,R16.1 to=RV1.1,RV1.3") },
     Case { id: "route.pair", pre: &["diffpair.define P Net-(R15-Pad1) Net-(R16-Pad1)"], line: Some("route.pair R15.1") },
@@ -176,6 +190,7 @@ const CASES: &[Case] = &[
     Case { id: "route.follow", pre: &["region.add flex_tail flex 181,115,188,118", "route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.follow flex_tail 0.5 x=182.69 y=116.84") },
     Case { id: "route.pick", pre: &["route.variants {P0} {P1} count=4"], line: None },
     Case { id: "route.selected", pre: &["route.unroute board"], line: Some("route.selected {P0} {P1}") },
+    Case { id: "route.sketch", pre: &["route.unroute board"], line: Some("route.sketch \"186.69,114.3 186.69,125.73\" U1.6-U6.6 tolerance=3") },
     Case { id: "route.shove", pre: &["route.begin U1.5 layer=F.Cu width=0.25"], line: Some("route.shove x=182.69 y=116.84") },
     Case { id: "route.teardrops_add", pre: &[], line: Some("route.teardrops_add board") },
     Case { id: "route.teardrops_remove", pre: &["route.teardrops_add board"], line: Some("route.teardrops_remove board") },
@@ -342,6 +357,7 @@ const CASES: &[Case] = &[
 /// Commands the sweep does not run, each with the reason. A command is either swept or listed here.
 const EXEMPT: &[(&str, &str)] = &[
     ("board.new", "refuses to overwrite the file it creates, and the three legs run in turn with the same parameters: a second leg would find the first leg's file. One command line names one path, and `pre` cannot remove the file the first leg wrote, so each leg needs a path of its own, which the sweep does not yet vary"),
+    ("project.new", "refuses to overwrite the project it creates, so, as for board.new, the second leg would find the first leg's files"),
     ("check.repair", "repairs a finding: the corpus board has no integrity finding to repair"),
     ("git.commit", "needs an author identity from the Git configuration, and the commit ID in its reply depends on the clock; `vcs_commands_run_from_tl_and_mcp` in ticad-edit runs it through tl and MCP"),
     ("script.run", "runs a Python script, which the default build leaves out (`python` feature): every front-end refuses it"),
@@ -463,16 +479,30 @@ const IPC_STACK: &str = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIM
 /// A board with one track for `reuse.append` to read.
 const MODULE_BOARD: &str = "(kicad_pcb (version 20260206) (layers (0 \"F.Cu\" signal) (2 \"B.Cu\" signal)) (segment (start 0 0) (end 10 0) (width 0.25) (layer \"F.Cu\") (net \"MODULE\") (uuid \"00000000-0000-4000-8000-000000000001\")))\n";
 
+/// The library item `footprint.update` updates the board's `footprints:TO-92` from.
+const LIBRARY_TO92: &str = r#"(footprint "TO-92" (version 20241229) (generator "pcbnew")
+  (layer "F.Cu")
+  (attr through_hole)
+  (pad "1" thru_hole rect (at 0 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "2" thru_hole circle (at 2.54 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+  (pad "3" thru_hole circle (at 5.08 0) (size 1.3 1.3) (drill 0.8) (layers "*.Cu" "*.Mask"))
+)
+"#;
+
 /// The input files the examples read, written into `dir`, and the placeholders that name the
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
+    std::fs::create_dir_all(dir.join("other")).expect("other project directory");
+    std::fs::write(dir.join("other/release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n").expect("write another project's job");
     std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
     std::fs::write(dir.join("stack.xml"), IPC_STACK).expect("write IPC-2581 stack");
     std::fs::write(dir.join("module.kicad_pcb"), MODULE_BOARD).expect("write module board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
+    std::fs::create_dir_all(dir.join("footprints.pretty")).expect("library directory");
+    std::fs::write(dir.join("footprints.pretty/TO-92.kicad_mod"), LIBRARY_TO92).expect("write library footprint");
     let mut e = Engine::new();
     e.open(board).unwrap_or_else(|err| panic!("open {}: {}", board.display(), err.0));
     let b = e.board().expect("a board is open");

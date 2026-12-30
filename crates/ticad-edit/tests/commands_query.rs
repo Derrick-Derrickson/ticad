@@ -488,6 +488,12 @@ fn commands_query_make_no_commit() {
     let pcad_out_str = pcad_out_path.to_string_lossy().into_owned();
     let dsn_out_path = std::env::temp_dir().join(format!("ticad_cq_dsn_{}.dsn", std::process::id()));
     let dsn_out_str = dsn_out_path.to_string_lossy().into_owned();
+    let idf_out_path = std::env::temp_dir().join(format!("ticad_cq_idf_{}.emn", std::process::id()));
+    let idf_out_str = idf_out_path.to_string_lossy().into_owned();
+    let ipc_out_path = std::env::temp_dir().join(format!("ticad_cq_ipc2581_{}.xml", std::process::id()));
+    let ipc_out_str = ipc_out_path.to_string_lossy().into_owned();
+    let odb_out_path = std::env::temp_dir().join(format!("ticad_cq_odb_{}.tgz", std::process::id()));
+    let odb_out_str = odb_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
     let analysis_path = std::env::temp_dir().join(format!("ticad_cq_analysis_{}.csv", std::process::id()));
@@ -778,6 +784,7 @@ fn commands_query_make_no_commit() {
         ("route.next_mode", Params::new()),
         ("route.toggle_posture", Params::new()),
         ("file.history_list", Params::new()),
+        ("project.files", Params::new()),
         (
             "check.export_findings",
             Params::new().text("file", &findings_str),
@@ -801,8 +808,10 @@ fn commands_query_make_no_commit() {
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.generators", Params::new()),
         ("lib.compare", Params::new()),
+        ("inspect.footprint_associations", Params::new()),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
+        ("project.templates", Params::new()),
         ("guide.list", Params::new()),
         ("help.contents", Params::new()),
         ("help.open", Params::new().text("id", "route.begin")),
@@ -815,6 +824,9 @@ fn commands_query_make_no_commit() {
         ("export.altium", Params::new().text("file", &altium_out_str)),
         ("export.pcad", Params::new().text("file", &pcad_out_str)),
         ("export.dsn", Params::new().text("file", &dsn_out_str)),
+        ("export.idf", Params::new().text("file", &idf_out_str)),
+        ("export.ipc2581", Params::new().text("file", &ipc_out_str)),
+        ("export.odb", Params::new().text("file", &odb_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
@@ -913,10 +925,14 @@ fn commands_query_make_no_commit() {
         std::env::temp_dir().join(format!("ticad_cq_macro_{}.tl", std::process::id())),
     );
     let _ = std::fs::remove_file(&findings_path);
+    let _ = std::fs::remove_file(&idf_out_path);
+    let _ = std::fs::remove_file(idf_out_path.with_extension("emp"));
     let _ = std::fs::remove_file(&report_path);
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&pcad_out_path);
     let _ = std::fs::remove_file(&dsn_out_path);
+    let _ = std::fs::remove_file(&ipc_out_path);
+    let _ = std::fs::remove_file(&odb_out_path);
     let _ = std::fs::remove_file(&net_report_path);
     let _ = std::fs::remove_file(&analysis_path);
 }

@@ -588,8 +588,18 @@ pub struct Board {
     pub lib_texts: std::collections::BTreeMap<String, crate::footprint::LibTextDefaults>,
     /// UUIDs of footprints that have never been moved since they were added (`ticad:never_moved`).
     pub never_moved: std::collections::BTreeSet<String>,
+    /// Footprint nodes that take the place of those loaded from the file, keyed by footprint
+    /// uuid, as KiCad text: a footprint replaced from a library keeps what the model does not hold
+    /// (3D models, custom shapes) this way. A save writes them; they are not stored themselves.
+    pub footprint_nodes: std::collections::BTreeMap<String, String>,
     /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`), see [`crate::mech_owner`].
     pub mechanical_owner: std::collections::BTreeSet<String>,
+    /// The 3D model paths of the footprints read from a file, keyed by footprint uuid, one per
+    /// `(model ...)` node in order (REQ_BRD_192).
+    pub model_paths: std::collections::BTreeMap<String, Vec<String>>,
+    /// Offset, rotation, scale, opacity and visibility of those models (REQ_LIB_115), in the
+    /// same order; see [`crate::model_pose`].
+    pub model_poses: std::collections::BTreeMap<String, Vec<crate::model_pose::ModelPose>>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,

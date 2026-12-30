@@ -45,7 +45,7 @@ impl Inner {
         match std::fs::read_to_string(path) {
             Ok(text) => serde_json::from_str(&text).map_err(|e| LibError::Parse(format!("{}: {e}", path.display()))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(State::default()),
-            Err(e) => Err(LibError::Io(e)),
+            Err(e) => Err(LibError::Io(e).in_file(path)),
         }
     }
 

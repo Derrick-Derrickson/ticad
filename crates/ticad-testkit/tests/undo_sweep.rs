@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append"];
+const MUST_CHANGE: &[&str] = &["route.auto_keep", "edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update", "footprint.change", "model.remap_paths"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -37,15 +37,18 @@ const DRAW_LIMIT: usize = 200;
 
 /// Commands the sweep does not run, each with its reason. A dotted entry covers every ID under it.
 const NOT_SWEPT: &[(&str, &str)] = &[
+    ("block.save", "writes a design block into a library: it is not part of the board or its history"),
     ("board.open", "opens a board: it is not an edit of one"),
     ("project.open_recent", "opens a board: it is not an edit of one"),
     ("board.new", "replaces the open board with a new file"),
+    ("project.new", "replaces the open board with that of a new project folder"),
+    ("project.open_file", "opens a board of the project: it is not an edit of one"),
     ("import.board", "opens an imported board as a new board: it is not an edit of one"),
     ("board.save", "writes a file outside the board"),
     ("board.save_template", "writes a template directory"),
     ("samples.open", "copies a shipped sample to a folder and opens it: it is not an edit of a board"),
     ("fab.", "writes fabrication output files"),
-    ("job.", "writes an output job file beside the board: the file is not part of the board or its history"),
+    ("job.", "writes an output job file or a job's outputs: the files are not part of the board or its history"),
     ("rules.export", "writes a rule file"),
     ("lib.table_add", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_edit", "edits a library table file beside the board: the table is not part of the board or its history"),
@@ -66,6 +69,8 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
+    ("lib.upgrade", "rewrites library files in the current format: they are not part of the board or its history"),
+    ("lib.import_package", "files a downloaded package into a library: it is not part of the board or its history"),
     ("lib.generate", "writes a generated footprint into a library: it is not part of the board or its history"),
     ("padstack.new", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
@@ -215,6 +220,8 @@ const CASES: &[Case] = &[
     Case { id: "text.reset", setup: &["text.move {R0} reference +2,-3"], line: "text.reset {R0} reference", setup_may_refuse: false },
     Case { id: "text.assembly", setup: &[], line: "text.assembly {R0}", setup_may_refuse: false },
     Case { id: "dimension.add", setup: &[], line: "dimension.add kind=aligned from={R0}.1 to={R0}.2", setup_may_refuse: false },
+    // The export in the setup is refused for the open outline of the all-kinds fixture.
+    Case { id: "import.idf", setup: &["export.idf {DIR}/idf.emn", "place.move {R0} x=12.5 y=30 rotation=90"], line: "import.idf {DIR}/idf.emn", setup_may_refuse: true },
     Case { id: "leader.add", setup: &[], line: "leader.add target={R0}.1 text=\"Pin 1\" x=10mm y=5mm", setup_may_refuse: false },
     Case { id: "place.find", setup: &[], line: "place.find {R0} x=25 y=25", setup_may_refuse: false },
     Case { id: "place.flip", setup: &[], line: "place.flip {R0} axis=left-right", setup_may_refuse: false },
@@ -229,7 +236,10 @@ const CASES: &[Case] = &[
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.auto", setup: &["route.unroute board"], line: "route.auto scope=net:{NP}", setup_may_refuse: false },
+    Case { id: "route.auto_discard", setup: &["route.unroute board", "route.auto scope=all seconds=5 rip=false hold=true"], line: "route.auto_discard", setup_may_refuse: false },
+    Case { id: "route.auto_keep", setup: &["route.unroute board", "route.auto scope=all seconds=5 rip=false hold=true"], line: "route.auto_keep", setup_may_refuse: false },
     Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected {P0} {P1}", setup_may_refuse: false },
+    Case { id: "route.sketch", setup: &["route.unroute board"], line: "route.sketch \"74.705,95.915 76.405,95.915\" VR201.1-VR201.2", setup_may_refuse: false },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
     Case { id: "route.teardrops_remove", setup: &["route.teardrops_add board"], line: "route.teardrops_remove board", setup_may_refuse: false },
     Case { id: "route.unfillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu", "route.fillet 1mm", "select.all_on_layer F.Cu"], line: "route.unfillet", setup_may_refuse: false },
@@ -251,6 +261,8 @@ const CASES: &[Case] = &[
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
     Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS, setup_may_refuse: false },
+    // The registry example matches no path on the test boards; this rule rewrites every one.
+    Case { id: "model.remap_paths", setup: &[], line: "model.remap_paths rules=\"pattern:^=sweep/\"", setup_may_refuse: false },
     Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply", setup_may_refuse: false },
     Case { id: "swap.gates", setup: &["netlist.import {DIR}/swap.net"], line: "swap.gates {SWAP_REF} A B", setup_may_refuse: false },
     Case { id: "swap.optimise", setup: &["netlist.import {DIR}/swap_opt.net"], line: "swap.optimise all", setup_may_refuse: false },
@@ -306,6 +318,8 @@ const CASES: &[Case] = &[
     Case { id: "thieving.add", setup: &[], line: "thieving.add board F.Cu dots 0.6mm 2.0mm 0.4mm", setup_may_refuse: false },
     Case { id: "setup.import", setup: &["board.save {DIR}/import_src.kicad_pcb", "setup.sizes add track 0.77mm"], line: "setup.import {DIR}/import_src.kicad_pcb defaults", setup_may_refuse: false },
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
+    Case { id: "footprint.update", setup: &[], line: "footprint.update reference {R0}", setup_may_refuse: false },
+    Case { id: "footprint.change", setup: &[], line: "footprint.change {R0} sweep_change:Changed", setup_may_refuse: false },
 ];
 
 /// A directory under the system temp dir, removed on drop.
@@ -491,6 +505,27 @@ struct Step {
     setup_may_refuse: bool,
 }
 
+/// Writes, beside the board in `dir`, the library item of the board's first footprint as
+/// `footprint.update` finds it: that footprint's pad numbers in another arrangement.
+fn write_library_footprint(e: &Engine, dir: &Scratch) {
+    let Some(f) = e.board().expect("a board is open").footprints.iter().next() else { return };
+    let (lib, name) = f.lib_id.split_once(':').unwrap_or(("", &f.lib_id));
+    let folder = if lib.is_empty() { dir.0.clone() } else { dir.0.join(format!("{lib}.pretty")) };
+    std::fs::create_dir_all(&folder).expect("library directory");
+    let pads: String = f
+        .pads
+        .iter()
+        .enumerate()
+        .map(|(i, p)| format!("  (pad \"{}\" smd rect (at {} 0) (size 1.3 1.1) (layers \"F.Cu\" \"F.Mask\"))\n", p.number, 2 * i))
+        .collect();
+    let source = format!("(footprint \"{name}\" (version 20241229) (generator \"pcbnew\")\n  (layer \"F.Cu\")\n  (attr smd)\n{pads})\n");
+    std::fs::write(folder.join(format!("{name}.kicad_mod")), &source).expect("write library footprint");
+    // The other item `footprint.change` gives that footprint.
+    let other = dir.0.join("sweep_change.pretty");
+    std::fs::create_dir_all(&other).expect("library directory");
+    std::fs::write(other.join("Changed.kicad_mod"), source).expect("write library footprint");
+}
+
 /// The steps of the swept commands on `e`'s board: each case's lines, or the registry example.
 fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     let w = words(e);
@@ -500,6 +535,7 @@ fn steps(reg: &Registry, e: &Engine, dir: &Scratch) -> Vec<Step> {
     );
     let netlist_path = dir.0.join("sweep.net");
     std::fs::write(&netlist_path, netlist_src).expect("write netlist");
+    write_library_footprint(e, dir);
     let stack_xml = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
     std::fs::write(dir.0.join("stack.xml"), stack_xml).expect("write IPC-2581 stack");
     let swap_netlist_src = format!(

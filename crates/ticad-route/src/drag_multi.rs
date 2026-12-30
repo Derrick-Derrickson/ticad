@@ -108,7 +108,7 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
                 };
                 let t = &b.tracks[idx];
                 match protection(b, t) {
-                    Some(Protection::Locked) => return Err(format!("cannot drag locked track '{uuid}'")),
+                    Some(Protection::Locked) => return Err(format!("cannot drag locked track '{uuid}': unlock it first")),
                     Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned track '{uuid}'")),
                     None => {}
                 }
@@ -130,7 +130,7 @@ fn resolve_multi_targets(b: &Board, items: &[DragItem]) -> Result<ResolvedMulti,
                 };
                 let v = &b.vias[idx];
                 match protection(b, v) {
-                    Some(Protection::Locked) => return Err(format!("cannot drag locked via '{uuid}'")),
+                    Some(Protection::Locked) => return Err(format!("cannot drag locked via '{uuid}': unlock it first")),
                     Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned via '{uuid}'")),
                     None => {}
                 }

@@ -54,9 +54,13 @@ pub struct Route {
     pub zones: Vec<ticad_model::Zone>,
     pub groups: Vec<ticad_model::group::Group>,
     /// Undo stack of pending steps: true = via, false = track.
-    steps: Vec<(bool, Point, LayerId)>,
-    /// Extra `(tracks_count, vias_count, zones_count)` for multi-item chain/structure steps keyed by step index.
-    chain_batches: Vec<(usize, usize, usize, usize)>,
+    pub(crate) steps: Vec<(bool, Point, LayerId)>,
+    /// Return vias and stitching capacitors added by layer changes (see [`crate::return_via`]).
+    pub(crate) returns: Vec<crate::return_via::ReturnPath>,
+    /// What layer changes had to say about return paths, until the caller takes it.
+    pub(crate) step_notes: Vec<String>,
+    /// Extra `(step, tracks, vias, zones, groups)` counts of multi-item chain/structure steps.
+    chain_batches: Vec<(usize, usize, usize, usize, usize)>,
     /// Clearance violations created in `ConflictMode::Ignore`, keyed by step index.
     step_violations: Vec<(usize, Blocker)>,
     /// Violations created by the most recent accepted step.
@@ -383,6 +387,8 @@ impl Route {
             zones: Vec::new(),
             groups: Vec::new(),
             steps: Vec::new(),
+            returns: Vec::new(),
+            step_notes: Vec::new(),
             chain_batches: Vec::new(),
             step_violations: Vec::new(),
             last_step_violations: Vec::new(),
@@ -1113,8 +1119,17 @@ impl Route {
         }
     }
 
-    fn effective_board_and_index(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
-        if self.step_shoves.is_empty() {
+    /// Forget the cached board of [`Route::effective_board_and_index`].
+    pub(crate) fn invalidate_effective(&self) {
+        self.shove_cache.invalidate();
+    }
+
+    /// `b` with the pending pushes applied and the pending stitching capacitors placed, when
+    /// there are any.
+    pub(crate) fn effective_board_and_index(&self, b: &Board) -> Option<Arc<(Board, CopperIndex)>> {
+        // A board that already holds the capacitors (a pair's or a bus's) is used as it is, and
+        // stays out of the cache, which tells boards apart by address.
+        if self.step_shoves.is_empty() && self.pending_footprints().all(|f| b.footprints.by_uuid(&f.uuid).is_some()) {
             return None;
         }
         let shove_len = self.step_shoves.len();
@@ -1129,6 +1144,11 @@ impl Route {
         let mut out = b.clone();
         for (_, pushed) in &self.step_shoves {
             Self::apply_shove_to_board(&mut out, pushed);
+        }
+        for f in self.pending_footprints() {
+            if out.footprints.by_uuid(&f.uuid).is_none() {
+                out.footprints.push(f.clone());
+            }
         }
         let idx = CopperIndex::build(&out);
         let data = Arc::new((out, idx));
@@ -1940,7 +1960,12 @@ impl Route {
             layer,
             self.settings.via_kind,
         ) {
-            return self.place_microvia_chain(b, idx, layer, style);
+            let step = self.steps.len();
+            let out = self.place_microvia_chain(b, idx, layer, style);
+            if matches!(out, Outcome::Accepted { .. }) {
+                crate::return_via::add_return_path(self, b, idx, step, &[], None);
+            }
+            return out;
         }
         let mut pad = match crate::via::via_for_board_with_kind(
             b,
@@ -1984,6 +2009,7 @@ impl Route {
         self.layer = layer;
         self.refresh_sizes(b);
         self.on_fixed_point();
+        crate::return_via::add_return_path(self, b, idx, self.steps.len() - 1, &[], None);
         Outcome::Accepted { head: self.head, reached_pad: self.pad_at(b, self.head) }
     }
 
@@ -2086,7 +2112,7 @@ impl Route {
         tracks: Vec<Track>,
         vias: Vec<Via>,
         zones: Vec<ticad_model::Zone>,
-        group: ticad_model::group::Group,
+        group: Option<ticad_model::group::Group>,
         layer: LayerId,
     ) {
         let step_idx = self.steps.len();
@@ -2096,9 +2122,10 @@ impl Route {
         self.tracks.extend(tracks);
         self.vias.extend(vias);
         self.zones.extend(zones);
-        self.groups.push(group);
+        let n_groups = usize::from(group.is_some());
+        self.groups.extend(group);
         self.steps.push((true, self.head, self.layer));
-        self.chain_batches.push((step_idx, n_tracks, n_vias, n_zones));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, n_zones, n_groups));
         self.layer = layer;
         self.refresh_sizes(b);
         self.on_fixed_point();
@@ -2237,7 +2264,7 @@ impl Route {
         self.vias.extend(chain.vias);
         self.groups.push(chain.group);
         self.steps.push((true, self.head, self.layer));
-        self.chain_batches.push((step_idx, n_tracks, n_vias, 0));
+        self.chain_batches.push((step_idx, n_tracks, n_vias, 0, 1));
         self.head = chain.end_pos;
         self.layer = layer;
         self.refresh_sizes(b);
@@ -2252,18 +2279,29 @@ impl Route {
         self.via(&snap.board, idx, layer)
     }
 
+    /// Pending vias of the via steps after step `step`: one each, or as many as its chain or
+    /// structure placed.
+    pub(crate) fn vias_after_step(&self, step: usize) -> usize {
+        (step + 1..self.steps.len())
+            .filter(|&s| self.steps[s].0)
+            .map(|s| self.chain_batches.iter().find(|c| c.0 == s).map_or(1, |c| c.2))
+            .sum()
+    }
+
     pub fn undo(&mut self, n: usize) -> usize {
         self.last_step_violations.clear();
         let mut k = 0;
         while k < n {
             let step_idx = self.steps.len().saturating_sub(1);
             let Some((is_via, head, layer)) = self.steps.pop() else { break };
-            if self.chain_batches.last().is_some_and(|&(idx, _, _, _)| idx == step_idx) {
-                let (_, nt, nv, nz) = self.chain_batches.pop().unwrap();
+            // First, so that the via removal below takes the signal via.
+            self.drop_return_path(step_idx);
+            if self.chain_batches.last().is_some_and(|&(idx, ..)| idx == step_idx) {
+                let (_, nt, nv, nz, ng) = self.chain_batches.pop().unwrap();
                 self.tracks.truncate(self.tracks.len().saturating_sub(nt));
                 self.vias.truncate(self.vias.len().saturating_sub(nv));
                 self.zones.truncate(self.zones.len().saturating_sub(nz));
-                self.groups.pop();
+                self.groups.truncate(self.groups.len().saturating_sub(ng));
             } else if is_via {
                 self.vias.pop();
             } else {
@@ -2394,6 +2432,8 @@ impl Route {
         ops.extend(self.vias.iter().cloned().map(Op::AddVia));
         ops.extend(self.zones.iter().cloned().map(|z| Op::Add(ticad_model::item::Item::Zone(z))));
         ops.extend(self.groups.iter().cloned().map(|g| Op::Add(ticad_model::item::Item::Group(g))));
+        ops.extend(self.pending_footprints().cloned().map(|f| Op::Add(ticad_model::item::Item::Footprint(f))));
+        ops.extend(self.pending_marks().cloned().map(|t| Op::Add(ticad_model::item::Item::Text(t))));
         if let Some(split) = &self.start_split {
             let split_uuids = [split.parts[0].uuid.as_str(), split.parts[1].uuid.as_str()];
             ops.extend(loop_removals.into_iter().filter(|op| {
@@ -2416,7 +2456,7 @@ impl Route {
             return None;
         }
         let layer0 = self.tracks[0].layer;
-        if self.steps.len() == self.tracks.len() + self.vias.len() {
+        if self.steps.len() == self.tracks.len() + self.step_via_count() {
             if self.steps.first().is_some_and(|&(is_via, _, _)| is_via) {
                 return None;
             }
@@ -2455,7 +2495,7 @@ impl Route {
         }
         let n = self.tracks.len();
         let layer_last = self.tracks[n - 1].layer;
-        if self.steps.len() == self.tracks.len() + self.vias.len() {
+        if self.steps.len() == self.tracks.len() + self.step_via_count() {
             if self.steps.last().is_some_and(|&(is_via, _, _)| is_via) {
                 return None;
             }
@@ -2492,7 +2532,7 @@ impl Route {
         assert!(range.start < range.end && range.end <= self.tracks.len(), "invalid track run range");
         assert!(!new_tracks.is_empty(), "replacement track run must not be empty");
         let old_len = self.tracks.len();
-        let has_matching_steps = self.steps.len() == self.tracks.len() + self.vias.len();
+        let has_matching_steps = self.steps.len() == self.tracks.len() + self.step_via_count();
         let mut ends_with_track_step = !has_matching_steps && self.vias.is_empty();
         let mut starts_with_track_step = !has_matching_steps && self.vias.is_empty();
 
@@ -2570,6 +2610,7 @@ impl Route {
                 .collect(),
             settings: RouteSettingsState::from_settings(&self.settings, &self.opts),
             single_leg: self.is_single_leg(),
+            return_paths: self.return_path_states(b),
         }
     }
 
@@ -2666,6 +2707,7 @@ impl Route {
         route.tracks = tracks;
         route.vias = vias;
         route.steps = steps;
+        route.restore_return_paths(&snap.board, &state.return_paths);
         Ok(route)
     }
 }

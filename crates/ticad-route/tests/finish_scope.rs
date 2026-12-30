@@ -1,11 +1,12 @@
 //! Acceptance tests for T3.018: autorouting scopes and routing selected connections.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use ticad_drc::DrcOptions;
 use ticad_geom::CopperIndex;
 use ticad_model::*;
-use ticad_route::finish::{finish, FinishOptions, Finished};
+use ticad_route::finish::{finish, Cancel, FinishOptions, Finished};
 use ticad_route::RouteScope;
 
 const MM: Nm = 1_000_000;
@@ -262,4 +263,31 @@ fn req_rte_153_stray_copper_does_not_hide_a_scoped_connection() {
         assert_eq!((f.routed, f.failed), (1, 0), "{scope:?}: {:?}", f.log);
         assert!(ticad_conn::ratsnest(&c).iter().all(|e| e.net != net || [e.a, e.b].contains(&Point { x: 5 * MM, y: 0 })), "{scope:?}");
     }
+}
+
+/// A stop at any poll of a run that has to rip up: the attempt lands whole (the ripped net routed
+/// again) or not at all.
+// req: REQ_RTE_157
+#[test]
+fn req_rte_157_a_stop_during_rip_up_gives_the_whole_attempt_up() {
+    let b = walled();
+    let missing = ticad_conn::ratsnest(&b).len();
+    let mut outcomes = BTreeSet::new();
+    for polls in 0.. {
+        let asked = AtomicUsize::new(0);
+        let cancel = Cancel::new(move || asked.fetch_add(1, Ordering::SeqCst) >= polls);
+        let f = finish(&b, &FinishOptions { scope: RouteScope::Net("A".into()), layers: Some(vec![LayerId::F_CU]), rip_outside: true, cancel, ..Default::default() });
+        let after = ticad_conn::ratsnest(&applied(&b, &f)).len();
+        if f.routed_by_rip == 0 {
+            assert!(f.added_tracks.is_empty() && f.removed_tracks.is_empty(), "after {polls} polls: {:?}", f.log);
+            assert_eq!(after, missing);
+        } else {
+            assert_eq!(after, 0, "after {polls} polls: {:?}", f.log);
+        }
+        outcomes.insert((f.cancelled, f.routed_by_rip));
+        if !f.cancelled {
+            break;
+        }
+    }
+    assert!(outcomes.contains(&(true, 0)) && outcomes.contains(&(false, 1)), "{outcomes:?}");
 }

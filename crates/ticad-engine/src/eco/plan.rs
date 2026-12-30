@@ -7,6 +7,7 @@ use std::fmt;
 use std::path::PathBuf;
 use ticad_core::ops::ItemRef;
 use ticad_core::{Op, Snapshot};
+use ticad_lib::assoc::{match_components, netlist_footprint_agrees};
 use ticad_model::*;
 use ticad_project::Project;
 use ticad_sexpr::Sexpr;
@@ -848,14 +849,6 @@ fn parse_lib_footprint(board: &Board, m: &Sexpr, c: &NetComp, fields: &ticad_fab
     }
 }
 
-fn lib_id_matches(board_lib_id: &str, netlist_fp: &str) -> bool {
-    if netlist_fp.is_empty() || netlist_fp == board_lib_id {
-        return true;
-    }
-    let short = netlist_fp.rsplit(':').next().unwrap_or("");
-    board_lib_id.ends_with(&format!(":{short}"))
-}
-
 /// Plan a netlist update against an immutable board [`Snapshot`], returning an [`Eco`] without
 /// modifying the board. Footprints are matched by persistent `symbol_path` first, falling back
 /// to `reference`.
@@ -872,39 +865,13 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
         .collect();
 
     // Match netlist components to board footprints: persistent symbol path first, then reference.
-    let mut by_path: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut by_ref: BTreeMap<&str, usize> = BTreeMap::new();
-    for (fi, f) in b.footprints.iter().enumerate() {
-        let sp = f.symbol_path();
-        if !sp.is_empty() {
-            by_path.entry(sp).or_insert(fi);
-        }
-        if !f.reference.is_empty() {
-            by_ref.entry(f.reference.as_str()).or_insert(fi);
-        }
-    }
-
-    let mut matched_fp: Vec<Option<usize>> = vec![None; nl.comps.len()];
-    let mut used_fp: BTreeSet<usize> = BTreeSet::new();
-
-    if options.match_by == MatchBy::PersistentId {
-        for (ci, c) in nl.comps.iter().enumerate() {
-            if !c.symbol_path.is_empty()
-                && let Some(&fi) = by_path.get(c.symbol_path.as_str())
-                && used_fp.insert(fi)
-            {
-                matched_fp[ci] = Some(fi);
-            }
-        }
-    }
-    for (ci, c) in nl.comps.iter().enumerate() {
-        if matched_fp[ci].is_none()
-            && let Some(&fi) = by_ref.get(c.reference.as_str())
-            && used_fp.insert(fi)
-        {
-            matched_fp[ci] = Some(fi);
-        }
-    }
+    // The footprint association report matches the same way.
+    let matched_fp = match_components(
+        b,
+        nl.comps.iter().map(|c| (c.reference.as_str(), c.symbol_path.as_str())),
+        options.match_by == MatchBy::PersistentId,
+    );
+    let used_fp: BTreeSet<usize> = matched_fp.iter().flatten().copied().collect();
 
     let mut changes: Vec<Change> = Vec::new();
     let mut not_found: Vec<String> = Vec::new();
@@ -1002,7 +969,7 @@ pub fn plan_update(snapshot: &Snapshot, nl: &Netlist, options: &PlanOptions) -> 
             });
         }
 
-        if !lib_id_matches(&f.lib_id, &c.footprint) {
+        if !netlist_footprint_agrees(&f.lib_id, &c.footprint) {
             if options.replace_footprints
                 && (options.override_locks || !is_locked)
                 && let Ok(m) = load_lib(&c.footprint)

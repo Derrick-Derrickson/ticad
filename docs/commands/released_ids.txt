@@ -4,6 +4,7 @@
 # Stage 1 command IDs, as recorded by the parity sweep (T1.147).
 area.add
 barcode.add
+block.save
 board.close
 board.info
 board.new
@@ -60,6 +61,7 @@ job.add_step
 job.move_step
 job.new
 job.remove_step
+job.run
 job.set
 layer.add_user
 layer.pair
@@ -572,3 +574,30 @@ usage.show
 usage.reset_id
 calc.tline
 reuse.append
+# Update footprints from the library (T3.155).
+footprint.update
+export.idf
+import.idf
+# Change footprint (T3.156).
+footprint.change
+project.files
+project.open_file
+route.sketch
+project.new
+project.templates
+# Footprint association report (T3.157).
+inspect.footprint_associations
+# Batch library format upgrade (T3.159).
+lib.upgrade
+model.remap_paths
+# Auto-route keep and discard (T3.071).
+route.auto_keep
+route.auto_discard
+# Vendor library package import (T3.160).
+lib.import_package
+# IPC-2581 writer (T4.037).
+export.ipc2581
+# Output job import (T4.064).
+job.import
+# ODB++ job export (T4.038).
+export.odb

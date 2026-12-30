@@ -71,7 +71,7 @@ fn exists_error(what: &Path) -> LibError {
 }
 
 /// A name beside `path`, for what is being written before it takes `path`'s place.
-fn temp_beside(path: &Path) -> PathBuf {
+pub(crate) fn temp_beside(path: &Path) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     path.with_file_name(format!(".{name}.{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)))
@@ -260,7 +260,7 @@ fn existing_item(lib: &PrettyLibrary, name: &str) -> Result<PathBuf, LibError> {
 }
 
 fn read_item(path: &Path) -> Result<(String, Sexpr), LibError> {
-    let text = std::fs::read_to_string(path)?;
+    let text = std::fs::read_to_string(path).map_err(|e| LibError::Io(e).in_file(path))?;
     let tree = ticad_sexpr::parse(&text).map_err(|e| LibError::Parse(format!("{}: {e}", path.display())))?;
     if !tree.is("footprint") && !tree.is("module") {
         return Err(LibError::Parse(format!("{} is not a footprint file", path.display())));

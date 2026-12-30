@@ -66,6 +66,15 @@ impl Generator for GerberGenerator {
                 });
             }
         }
+        // The layer of each file made for one layer; `add_to_all` layers do not count.
+        let own: Vec<(String, LayerId)> = layer_comp
+            .files
+            .iter()
+            .filter_map(|f| match f.layers[..] {
+                [l] => Some((f.stem.clone(), l)),
+                _ => None,
+            })
+            .collect();
         let mut comp = layer_comp.compose();
         // A file that held only review markup is not written at all (REQ_RUL_202).
         comp.retain_mut(|f| {
@@ -87,7 +96,10 @@ impl Generator for GerberGenerator {
         .into_iter()
         .collect::<Result<Vec<_>, String>>()?;
 
-        for (file, text) in rendered {
+        for (f, (file, text)) in comp.iter().zip(rendered) {
+            if let Some((_, l)) = own.iter().find(|(stem, _)| *stem == f.stem) {
+                sink.set_layer(file.clone(), *l);
+            }
             sink.push_text(file, text);
         }
         Ok(())
