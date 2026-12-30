@@ -61,7 +61,7 @@ impl std::error::Error for TableError {}
 impl From<TableError> for LibError {
     fn from(e: TableError) -> Self {
         match e {
-            TableError::Io(_, e) => LibError::Io(e),
+            TableError::Io(p, e) => LibError::Io(e).in_file(&p),
             TableError::NoEntry(n) => LibError::NotFound(n),
             other => LibError::Parse(other.to_string()),
         }

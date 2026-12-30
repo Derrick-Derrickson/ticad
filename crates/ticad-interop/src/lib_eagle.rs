@@ -989,7 +989,8 @@ impl EagleLibrary {
     }
 
     fn data(&self) -> Result<Arc<EagleLbr>, LibError> {
-        let meta = std::fs::metadata(&self.path)?;
+        let read = |e| LibError::Io(e).in_file(&self.path);
+        let meta = std::fs::metadata(&self.path).map_err(read)?;
         let modified = meta.modified().ok();
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = cache.as_ref()
@@ -998,8 +999,8 @@ impl EagleLibrary {
         {
             return Ok(c.lbr.clone());
         }
-        let bytes = std::fs::read(&self.path)?;
-        let lbr = Arc::new(parse_lbr(&decode_text(&bytes))?);
+        let bytes = std::fs::read(&self.path).map_err(read)?;
+        let lbr = Arc::new(parse_lbr(&decode_text(&bytes)).map_err(|e| e.in_file(&self.path))?);
         *cache = Some(Cached { modified, len: meta.len(), lbr: lbr.clone() });
         Ok(lbr)
     }

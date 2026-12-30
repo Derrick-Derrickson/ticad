@@ -56,7 +56,7 @@ impl Format {
             "dir" => Ok(Self::Directory),
             "" | "tgz" => Ok(Self::Tgz),
             "zip" => Ok(Self::Zip),
-            other => Err(format!("unknown ODB++ format `{other}` (expected dir, tgz or zip)")),
+            other => Err(format!("setting `format`: unknown ODB++ format `{other}` (expected dir, tgz or zip)")),
         }
     }
 
@@ -307,7 +307,7 @@ impl Job {
         })
         .expect("no cancellation");
 
-        let too_large = |_| io::Error::other("the job is too large for a zip archive");
+        let too_large = |_| io::Error::other("the job is too large for a zip archive; set `format` to tgz or dir");
         let count = u16::try_from(entries.len()).map_err(too_large)?;
         let (mut out, mut central) = (Vec::new(), Vec::new());
         for ((path, data), packed) in entries.iter().zip(packed) {
@@ -363,7 +363,7 @@ impl Job {
             Ok(mut entries) => {
                 if entries.next().is_some() && !root.join("matrix/matrix").is_file() {
                     return Err(format!(
-                        "{}: the directory is not empty and holds no ODB++ job",
+                        "{}: the directory is not empty and holds no ODB++ job; choose a new or empty directory",
                         root.display()
                     ));
                 }
@@ -404,7 +404,10 @@ impl Job {
 
 /// Returns a name beside `path` for writing it.
 fn temporary(path: &Path) -> Result<PathBuf, String> {
-    let mut name = path.file_name().ok_or("the path names no file")?.to_os_string();
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| format!("{}: the path names no file; give a file name", path.display()))?
+        .to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     Ok(path.with_file_name(name))
 }
@@ -419,7 +422,7 @@ fn tar_header(path: &str, size: usize, directory: bool) -> io::Result<[u8; 512]>
     } else {
         let split = (0..bytes.len() - 1)
             .find(|&i| bytes[i] == b'/' && bytes.len() - i - 1 <= 100 && i <= 155)
-            .ok_or_else(|| io::Error::other(format!("{path}: too long for a tar archive")))?;
+            .ok_or_else(|| io::Error::other(format!("{path}: too long for a tar archive; set `format` to zip or dir")))?;
         (&bytes[..split], &bytes[split + 1..])
     };
     h[..name.len()].copy_from_slice(name);

@@ -38,7 +38,7 @@ pub(crate) fn page_setting(settings: &Settings, format: &str) -> Result<PdfPage,
         "auto" => Ok(PdfPage::Auto),
         "sheet" => Ok(PdfPage::Sheet),
         "board" => Ok(PdfPage::Board),
-        other => Err(format!("unknown {format} page size `{other}` (available: auto, sheet, board)")),
+        other => Err(format!("setting `page`: unknown {format} page size `{other}` (available: auto, sheet, board)")),
     }
 }
 

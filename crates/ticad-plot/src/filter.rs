@@ -96,7 +96,7 @@ impl PlotFilter {
             None | Some("none") => DrillMarks::Off,
             Some("small") => DrillMarks::Small,
             Some("actual") => DrillMarks::Actual,
-            Some(other) => return Err(format!("plot drill marks `{other}` are not none, small or actual")),
+            Some(other) => return Err(format!("setting `drill_marks`: plot drill marks `{other}` are not none, small or actual")),
         };
         let default = PlotFilter::default();
         let switch = |key: &str, default: bool| settings.get_bool(key).unwrap_or(default);
