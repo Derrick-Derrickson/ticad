@@ -6,7 +6,7 @@ use ticad_model::footprint::{Field, Footprint};
 use ticad_model::layer::LayerId;
 use ticad_model::stack::LayerStack;
 use ticad_model::units::Point;
-use ticad_model::annot::vars::{resolve_text, MAX_LEN};
+use ticad_model::annot::vars::{resolve_text, variable_value, MAX_LEN};
 use ticad_model::read::board_from_tree;
 use ticad_sexpr::parse;
 
@@ -251,4 +251,29 @@ fn req_brd_080_branching_self_reference_is_bounded() {
     // The output stays near the length limit, and the unexpanded reference stays visible.
     assert!(out.len() <= 2 * MAX_LEN, "output is {} bytes", out.len());
     assert!(out.contains("${X}"));
+}
+
+#[test]
+fn variable_value_of_text_on_no_item() {
+    let mut b = Board::default();
+    b.vars.title = "Main board".into();
+    for (k, v) in [("PART", "${TITLE} 1"), ("BROKEN", "a-${NOWHERE}"), ("SUFFIX", "x-${LAYER}"), ("WHEN", "${DATE}")] {
+        b.vars.user.insert(k.into(), v.into());
+    }
+    let none = |_: &str| None;
+    assert_eq!(variable_value(&b, "title", &none).as_deref(), Some("Main board"));
+    assert_eq!(variable_value(&b, "PART", &none).as_deref(), Some("Main board 1"));
+    for name in ["NOWHERE", "BROKEN", "LAYER", "SUFFIX"] {
+        assert_eq!(variable_value(&b, name, &none), None, "{name}");
+    }
+    // The caller's names come first at every level, and their values are taken as they are.
+    let given = |name: &str| match name {
+        "LAYER" => Some(Some("B.Cu".to_string())),
+        "DATE" => Some(Some("${TITLE}".to_string())),
+        "TITLE" => Some(None),
+        _ => None,
+    };
+    assert_eq!(variable_value(&b, "SUFFIX", &given).as_deref(), Some("x-B.Cu"));
+    assert_eq!(variable_value(&b, "WHEN", &given).as_deref(), Some("${TITLE}"));
+    assert_eq!(variable_value(&b, "PART", &given), None);
 }
