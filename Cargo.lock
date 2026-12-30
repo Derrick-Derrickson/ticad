@@ -4535,6 +4535,7 @@ dependencies = [
 name = "ticad-fab"
 version = "0.3.0"
 dependencies = [
+ "flate2",
  "ipc2581",
  "png 0.18.1",
  "rayon",

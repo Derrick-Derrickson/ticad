@@ -597,3 +597,5 @@ route.auto_discard
 lib.import_package
 # IPC-2581 writer (T4.037).
 export.ipc2581
+# ODB++ job export (T4.038).
+export.odb
