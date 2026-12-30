@@ -559,31 +559,31 @@ message,,crates/ticad-fab/src/framework.rs,52,array of strings,,ok
 error,,crates/ticad-fab/src/framework.rs,132,unknown setting `{k}`,,ok
 error,,crates/ticad-fab/src/framework.rs,136,setting `{k}` expects {},,ok
 error,,crates/ticad-fab/src/framework.rs,143,missing required setting `{}`,,ok
-error,,crates/ticad-fab/src/framework.rs,362,duplicate generator id `{id}`,,ok
-message,,crates/ticad-fab/src/framework.rs,426,a TOML table,,ok
-error,,crates/ticad-fab/src/framework.rs,502,`generator` must be a string,,ok
-error,,crates/ticad-fab/src/framework.rs,512,`kind` must be a string,,ok
-error,,crates/ticad-fab/src/framework.rs,523,unknown output kind `{other}`,,ok
-error,,crates/ticad-fab/src/framework.rs,537,unknown generator `{gen_id}`,,ok
-error,,crates/ticad-fab/src/framework.rs,555,unknown setting `{key}` for generator `{gen_id}`,,ok
-error,,crates/ticad-fab/src/framework.rs,563,setting `{key}` expects {},,ok
-error,,crates/ticad-fab/src/framework.rs,579,missing required setting `{}` for generator `{gen_id}`,,ok
-error,,crates/ticad-fab/src/framework.rs,660,{gen_id}: {e}; change the file name setting of this output,,fixed
-error,,crates/ticad-fab/src/framework.rs,664,{gen_id}: duplicate fabrication file name {}; give one of the outputs another file name,,fixed
-error,,crates/ticad-fab/src/framework.rs,695,unknown generator `{}`,,ok
-error,,crates/ticad-fab/src/framework.rs,721,fabrication export was cancelled,,ok
-error,,crates/ticad-fab/src/framework.rs,731,fabrication export was cancelled,,ok
-error,,crates/ticad-fab/src/framework.rs,746,fabrication export was cancelled,,ok
-error,,crates/ticad-fab/src/framework.rs,781,output filename cannot be empty,,ok
-error,,crates/ticad-fab/src/framework.rs,785,output filename `{name}` cannot end with a path separator,,ok
-error,,crates/ticad-fab/src/framework.rs,790,output filename `{name}` cannot be an absolute path,,ok
-error,,crates/ticad-fab/src/framework.rs,796,output filename `{name}` cannot contain a drive prefix,,ok
-error,,crates/ticad-fab/src/framework.rs,802,output filename `{name}` cannot be an absolute path,,ok
-error,,crates/ticad-fab/src/framework.rs,809,output filename `{name}` cannot be an absolute path,,ok
-error,,crates/ticad-fab/src/framework.rs,814,output filename `{name}` cannot contain parent directory traversal (`..`),,ok
-error,,crates/ticad-fab/src/framework.rs,822,output filename `{name}` cannot contain parent directory traversal (`..`),,ok
-error,,crates/ticad-fab/src/framework.rs,852,fabrication export was cancelled,,ok
-error,,crates/ticad-fab/src/framework.rs,963,duplicate fabrication file name {},,ok
+error,,crates/ticad-fab/src/framework.rs,363,duplicate generator id `{id}`,,ok
+message,,crates/ticad-fab/src/framework.rs,427,a TOML table,,ok
+error,,crates/ticad-fab/src/framework.rs,503,`generator` must be a string,,ok
+error,,crates/ticad-fab/src/framework.rs,513,`kind` must be a string,,ok
+error,,crates/ticad-fab/src/framework.rs,524,unknown output kind `{other}`,,ok
+error,,crates/ticad-fab/src/framework.rs,538,unknown generator `{gen_id}`,,ok
+error,,crates/ticad-fab/src/framework.rs,556,unknown setting `{key}` for generator `{gen_id}`,,ok
+error,,crates/ticad-fab/src/framework.rs,564,setting `{key}` expects {},,ok
+error,,crates/ticad-fab/src/framework.rs,580,missing required setting `{}` for generator `{gen_id}`,,ok
+error,,crates/ticad-fab/src/framework.rs,661,{gen_id}: {e}; change the file name setting of this output,,fixed
+error,,crates/ticad-fab/src/framework.rs,665,{gen_id}: duplicate fabrication file name {}; give one of the outputs another file name,,fixed
+error,,crates/ticad-fab/src/framework.rs,696,unknown generator `{}`,,ok
+error,,crates/ticad-fab/src/framework.rs,722,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,732,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,747,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,782,output filename cannot be empty,,ok
+error,,crates/ticad-fab/src/framework.rs,786,output filename `{name}` cannot end with a path separator,,ok
+error,,crates/ticad-fab/src/framework.rs,791,output filename `{name}` cannot be an absolute path,,ok
+error,,crates/ticad-fab/src/framework.rs,797,output filename `{name}` cannot contain a drive prefix,,ok
+error,,crates/ticad-fab/src/framework.rs,803,output filename `{name}` cannot be an absolute path,,ok
+error,,crates/ticad-fab/src/framework.rs,810,output filename `{name}` cannot be an absolute path,,ok
+error,,crates/ticad-fab/src/framework.rs,815,output filename `{name}` cannot contain parent directory traversal (`..`),,ok
+error,,crates/ticad-fab/src/framework.rs,823,output filename `{name}` cannot contain parent directory traversal (`..`),,ok
+error,,crates/ticad-fab/src/framework.rs,853,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,964,duplicate fabrication file name {},,ok
 error,,crates/ticad-fab/src/gerber/format.rs,31,invalid Gerber integer_digits `{integer_digits}` (expected 1..=6),,ok
 error,,crates/ticad-fab/src/gerber/format.rs,36,invalid Gerber decimal_digits `{decimal_digits}` (expected 1..=6),,ok
 error,,crates/ticad-fab/src/gerber/format.rs,100,coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); raise setting `integer_digits` (Gerber plots) or `coordinate_format` (Gerber drill files),,fixed
@@ -688,6 +688,88 @@ error,,crates/ticad-fab/src/jobfile_read.rs,92,job file: a file entry has no `Pa
 reply,,crates/ticad-fab/src/jobfile_read.rs,120,LayerNumber,,not user text
 reply,,crates/ticad-fab/src/jobfile_read.rs,123,BoardThickness,,not user text
 reply,,crates/ticad-fab/src/jobfile_read.rs,125,Finish,,not user text
+message,,crates/ticad-fab/src/odb/eda.rs,359,"# PKG {i}
+PKG {name} {} {} {} {} {}",,not user text
+message,,crates/ticad-fab/src/odb/eda.rs,411,"UNITS=MM
+#
+#Feature attribute names
+#
+@0 .comp_mount_type
+@1 .no_pop
+",,not user text
+message,,crates/ticad-fab/src/odb/eda.rs,430,"# CMP {number}
+CMP {} {} {angle} {mirror} {} {} ;0={mount}{populate}",,not user text
+message,,crates/ticad-fab/src/odb/eda.rs,480,"HDR ticad {VERSION}
+UNITS=MM
+LYR {}
+",,not user text
+message,,crates/ticad-fab/src/odb/eda.rs,482,"#NET {i}
+NET {name}",,not user text
+message,,crates/ticad-fab/src/odb/eda.rs,515,"#
+#Netlist points
+#
+",,not user text
+message,,crates/ticad-fab/src/odb/features.rs,241,"UNITS=MM
+#
+#Num Features
+#
+F {}
+",,not user text
+message,,crates/ticad-fab/src/odb/features.rs,242,"#
+#Feature symbol names
+#
+",,not user text
+message,,crates/ticad-fab/src/odb/features.rs,246,"#
+#Feature attribute names
+#
+",,not user text
+message,,crates/ticad-fab/src/odb/features.rs,250,"#
+#Layer features
+#
+",,not user text
+message,,crates/ticad-fab/src/odb/features.rs,409,"UNITS=MM
+THICKNESS=0
+USER_PARAMS=
+",,not user text
+message,,crates/ticad-fab/src/odb/features.rs,421,"TOOLS {{
+    NUM={}
+    TYPE={kind}
+    TYPE2=STANDARD
+    MIN_TOL={}
+    MAX_TOL={}
+    BIT=
+    FINISH_SIZE={}
+    DRILL_SIZE={}
+}}
+",,not user text
+error,,crates/ticad-fab/src/odb/mod.rs,59,"setting `format`: unknown ODB++ format `{other}` (expected dir, tgz or zip)",,fixed
+message,,crates/ticad-fab/src/odb/mod.rs,241,"JOB_NAME={}
+UNITS=MM
+ODB_VERSION_MAJOR=8
+ODB_VERSION_MINOR=1
+ODB_SOURCE=ticad
+CREATION_DATE={DATE}
+SAVE_DATE={DATE}
+SAVE_APP=ticad {VERSION}
+SAVE_USER=
+",,not user text
+error,,crates/ticad-fab/src/odb/mod.rs,310,the job is too large for a zip archive; set `format` to tgz or dir,,fixed
+error,,crates/ticad-fab/src/odb/mod.rs,366,{}: the directory is not empty and holds no ODB++ job; choose a new or empty directory,,fixed
+error,,crates/ticad-fab/src/odb/mod.rs,409,{}: the path names no file; give a file name,,fixed
+error,,crates/ticad-fab/src/odb/mod.rs,425,{path}: too long for a tar archive; set `format` to zip or dir,,fixed
+message,,crates/ticad-fab/src/odb/mod.rs,528,"
+LAYER {{
+    ROW={}
+    CONTEXT=BOARD
+    TYPE={}
+{add_type}    NAME={}
+    POLARITY=POSITIVE
+    START_NAME={}
+    END_NAME={}
+    OLD_NAME=
+}}
+",,not user text
+message,,crates/ticad-fab/src/odb/mod.rs,641,"tgz (the default), zip or dir",,ok
 error,,crates/ticad-fab/src/origin.rs,50,"setting `origin`: unknown origin '{other}' (expected absolute, user, aux, placement, or drill)",,fixed
 error,,crates/ticad-fab/src/outputs.rs,182,"unclosed {{ in ""{t}""",,ok
 error,,crates/ticad-fab/src/outputs.rs,193,"unknown placeholder {{{key}}} in ""{t}""",,ok
@@ -2076,25 +2158,42 @@ error,,crates/ticad-plot/src/dxf.rs,96,"setting `mode`: unknown DXF mode `{other
 error,,crates/ticad-plot/src/dxf.rs,101,"setting `polygons`: unknown DXF polygon mode `{other}` (available: polyline, hatch)",,fixed
 message,,crates/ticad-plot/src/dxf.rs,114,setting `layer_map`: bad DXF layer mapping `{entry}` (expected Layer=NAME[:COLOUR]),,fixed
 error,,crates/ticad-plot/src/dxf.rs,127,setting `layer_map`: {e},,fixed
-error,,crates/ticad-plot/src/generator.rs,45,duplicate plot format `{}`,,ok
-error,,crates/ticad-plot/src/generator.rs,55,none yet,,ok
-error,,crates/ticad-plot/src/generator.rs,56,setting `format`: unknown plot format `{id}` (available: {ids}),,fixed
-error,,crates/ticad-plot/src/generator.rs,72,no layer to plot: set `layers` to layers of the board,,fixed
-error,,crates/ticad-plot/src/generator.rs,89,"plot format `{}` made {} documents, not {}",,ok
-message,,crates/ticad-plot/src/generator.rs,116,Vector file format,,ok
-message,,crates/ticad-plot/src/generator.rs,117,Layers to plot (default: all),,ok
-message,,crates/ticad-plot/src/generator.rs,118,One multi-page file instead of one file per layer,,ok
-message,,crates/ticad-plot/src/generator.rs,119,"PDF, SVG, PostScript or HPGL page size: auto (default), sheet or board",,ok
-message,,crates/ticad-plot/src/generator.rs,120,PDF creation date (default: none),,ok
-message,,crates/ticad-plot/src/generator.rs,121,"SVG decimals of a millimetre, 1 to 6 (default: 4)",,ok
-message,,crates/ticad-plot/src/generator.rs,122,SVG text: elements (default) or strokes,,ok
-message,,crates/ticad-plot/src/generator.rs,123,DXF unit: mm (default) or inch,,ok
-message,,crates/ticad-plot/src/generator.rs,124,DXF tracks and pads: filled (default) or outline,,ok
-message,,crates/ticad-plot/src/generator.rs,125,DXF zones: polyline (default) or hatch,,ok
-message,,crates/ticad-plot/src/generator.rs,126,DXF layers as Board.Layer=NAME[:COLOUR index],,ok
-message,,crates/ticad-plot/src/generator.rs,127,"HPGL pen number, 1 to 255 (default: 1)",,ok
-message,,crates/ticad-plot/src/generator.rs,128,HPGL pen diameter in mm (default: 0.3),,ok
-error,,crates/ticad-plot/src/generator.rs,137,setting `layers`: {e},,fixed
+error,,crates/ticad-plot/src/filter.rs,99,"setting `drill_marks`: plot drill marks `{other}` are not none, small or actual",,fixed
+reply,,crates/ticad-plot/src/filter.rs,105,references,,not user text
+reply,,crates/ticad-plot/src/filter.rs,106,values,,not user text
+message,,crates/ticad-plot/src/filter.rs,434,Company: {}  Rev: {},,ok
+message,,crates/ticad-plot/src/filter.rs,435,Date: {}  Size: {},,ok
+error,,crates/ticad-plot/src/generator.rs,46,duplicate plot format `{}`,,ok
+error,,crates/ticad-plot/src/generator.rs,56,none yet,,ok
+error,,crates/ticad-plot/src/generator.rs,57,setting `format`: unknown plot format `{id}` (available: {ids}),,fixed
+error,,crates/ticad-plot/src/generator.rs,73,no layer to plot: set `layers` to layers of the board,,fixed
+error,,crates/ticad-plot/src/generator.rs,90,"plot format `{}` made {} documents, not {}",,ok
+message,,crates/ticad-plot/src/generator.rs,121,Vector file format,,ok
+message,,crates/ticad-plot/src/generator.rs,122,Layers to plot (default: all),,ok
+message,,crates/ticad-plot/src/generator.rs,123,One multi-page file instead of one file per layer,,ok
+message,,crates/ticad-plot/src/generator.rs,124,"Plot scale: ""1:1"" (default), ""fit"" (to the sheet) or a factor",,ok
+message,,crates/ticad-plot/src/generator.rs,125,"Mirroring: off (default), mirrored or readable_text",,ok
+message,,crates/ticad-plot/src/generator.rs,126,X scale correction factor (default: 1),,ok
+message,,crates/ticad-plot/src/generator.rs,127,Y scale correction factor (default: 1),,ok
+message,,crates/ticad-plot/src/generator.rs,128,"mm added to stroke widths; pads, vias and fills keep their size",,ok
+message,,crates/ticad-plot/src/generator.rs,129,"Holes: none (default), small or actual size",,ok
+message,,crates/ticad-plot/src/generator.rs,130,Footprint reference designators (default: true),,ok
+message,,crates/ticad-plot/src/generator.rs,131,Footprint values (default: true),,ok
+message,,crates/ticad-plot/src/generator.rs,132,Other footprint texts (default: true),,ok
+message,,crates/ticad-plot/src/generator.rs,133,Pad numbers (default: false),,ok
+message,,crates/ticad-plot/src/generator.rs,134,Drawing sheet border and title block (default: false),,ok
+message,,crates/ticad-plot/src/generator.rs,135,Pads as outlines on F.Fab and B.Fab (default: false),,ok
+message,,crates/ticad-plot/src/generator.rs,136,"PDF, SVG, PostScript or HPGL page size: auto (default), sheet or board",,ok
+message,,crates/ticad-plot/src/generator.rs,137,PDF creation date (default: none),,ok
+message,,crates/ticad-plot/src/generator.rs,138,"SVG decimals of a millimetre, 1 to 6 (default: 4)",,ok
+message,,crates/ticad-plot/src/generator.rs,139,SVG text: elements (default) or strokes,,ok
+message,,crates/ticad-plot/src/generator.rs,140,DXF unit: mm (default) or inch,,ok
+message,,crates/ticad-plot/src/generator.rs,141,DXF tracks and pads: filled (default) or outline,,ok
+message,,crates/ticad-plot/src/generator.rs,142,DXF zones: polyline (default) or hatch,,ok
+message,,crates/ticad-plot/src/generator.rs,143,DXF layers as Board.Layer=NAME[:COLOUR index],,ok
+message,,crates/ticad-plot/src/generator.rs,144,"HPGL pen number, 1 to 255 (default: 1)",,ok
+message,,crates/ticad-plot/src/generator.rs,145,HPGL pen diameter in mm (default: 0.3),,ok
+error,,crates/ticad-plot/src/generator.rs,154,setting `layers`: {e},,fixed
 error,,crates/ticad-plot/src/hpgl.rs,62,setting `pen`: HPGL pen {pen} is not between 1 and 255,,fixed
 error,,crates/ticad-plot/src/hpgl.rs,66,setting `pen_diameter`: HPGL pen diameter {diameter} mm is not between {min} and {max} mm,,fixed
 message,,crates/ticad-plot/src/hpgl.rs,287,"IN;
@@ -2172,6 +2271,10 @@ message,,crates/ticad-plot/src/svg.rs,297,"<?xml version=""1.0"" encoding=""UTF-
 <svg xmlns=""http://www.w3.org/2000/svg"" version=""1.1"" width=""{width}mm"" height=""{height}mm"" viewBox=""{x} {y} {width} {height}"">
 ",,not user text
 message,,crates/ticad-plot/src/svg.rs,402," fill=""none"" stroke-width=""{}""",,not user text
+error,,crates/ticad-plot/src/transform.rs,88,setting `{setting}`: plot factor {factor} is not between {MIN_FACTOR} and {MAX_FACTOR},,fixed
+error,,crates/ticad-plot/src/transform.rs,175,"setting `scale`: plot scale {value} is not ""1:1"", ""fit"" or a factor",,fixed
+error,,crates/ticad-plot/src/transform.rs,182,"setting `mirror`: plot mirror `{other}` is not off, mirrored or readable_text",,fixed
+error,,crates/ticad-plot/src/transform.rs,187,setting `width_adjust`: plot width adjustment {adjust} mm is not between -{MAX_ADJUST_MM} and {MAX_ADJUST_MM},,fixed
 error,HistoryError::NotFound,crates/ticad-project/src/history.rs,125,history entry '{id}' not found,,ok
 error,HistoryError::Corrupt,crates/ticad-project/src/history.rs,126,corrupt history data: {msg},,ok
 error,,crates/ticad-project/src/history.rs,502,gzip compress: {e},,ok
