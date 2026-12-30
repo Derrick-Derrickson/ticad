@@ -411,7 +411,7 @@ fn other_side(h: HAlign) -> HAlign {
 
 /// Points along the arc through `start`, `mid` and `end` (the full circle when `start == end`),
 /// close enough that chords between them stay within [`CHORD_ERROR`] after scaling by `factor`.
-fn chords(start: Point, mid: Point, end: Point, factor: f64) -> Vec<Point> {
+pub(crate) fn chords(start: Point, mid: Point, end: Point, factor: f64) -> Vec<Point> {
     // Relative to the start.
     let at = |p: Point| ((p.x - start.x) as f64, (p.y - start.y) as f64);
     let (m, e) = (at(mid), at(end));
@@ -458,7 +458,7 @@ fn step(radius: f64, factor: f64) -> f64 {
 
 /// The outline of the round-ended stroke from `a` to `b` (a disc when they are one point), with
 /// chords as [`step`] allows.
-fn capsule(a: Point, b: Point, width: Nm, factor: f64) -> Vec<Point> {
+pub(crate) fn capsule(a: Point, b: Point, width: Nm, factor: f64) -> Vec<Point> {
     let radius = width as f64 / 2.0;
     // An even number of chords to each end, so that a disc reaches its full size both ways.
     let n = 2 * (PI / step(radius, factor) / 2.0).ceil().clamp(2.0, 2048.0) as u32;
