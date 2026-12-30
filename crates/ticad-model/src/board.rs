@@ -595,8 +595,11 @@ pub struct Board {
     /// UUIDs of mechanically owned objects (`ticad:mechanical_owner`), see [`crate::mech_owner`].
     pub mechanical_owner: std::collections::BTreeSet<String>,
     /// The 3D model paths of the footprints read from a file, keyed by footprint uuid, one per
-    /// `(model ...)` node in order (REQ_BRD_192). The rest of each node is not modelled.
+    /// `(model ...)` node in order (REQ_BRD_192).
     pub model_paths: std::collections::BTreeMap<String, Vec<String>>,
+    /// Offset, rotation, scale, opacity and visibility of those models (REQ_LIB_115), in the
+    /// same order; see [`crate::model_pose`].
+    pub model_poses: std::collections::BTreeMap<String, Vec<crate::model_pose::ModelPose>>,
     pub variants: Store<crate::variant::Variant>,
     pub groups: Store<crate::group::Group>,
     pub generated: Store<crate::group::Generated>,

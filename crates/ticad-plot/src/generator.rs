@@ -30,7 +30,7 @@ pub struct Formats(Vec<Arc<dyn PlotFormat>>);
 impl Formats {
     /// The formats this crate has. Each format module adds its line here.
     pub fn builtin() -> Formats {
-        Formats(vec![Arc::new(crate::pdf::PdfFormat)])
+        Formats(vec![Arc::new(crate::pdf::PdfFormat), Arc::new(crate::svg::SvgFormat)])
     }
 
     /// Add `format`, rejecting a second one with the same id.
@@ -85,8 +85,9 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
     Ok(names.into_iter().zip(documents).map(|(name, bytes)| OutputFile { name, bytes }).collect())
 }
 
-/// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, and for
-/// PDF `page` and `created` (see [`crate::pdf::PdfFormat`]).
+/// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, for PDF
+/// `page` and `created` (see [`crate::pdf::PdfFormat`]) and for SVG `page`, `precision` and `text`
+/// (see [`crate::svg::SvgFormat`]).
 pub struct PlotGenerator {
     formats: Formats,
 }
@@ -107,8 +108,10 @@ impl Generator for PlotGenerator {
             .required("format", SettingKind::Text, "Vector file format")
             .field("layers", SettingKind::TextList, "Layers to plot (default: all)")
             .field("multi_page", SettingKind::Bool, "One multi-page file instead of one file per layer")
-            .field("page", SettingKind::Text, "PDF page size: auto (default), sheet or board")
+            .field("page", SettingKind::Text, "PDF or SVG page size: auto (default), sheet or board")
             .field("created", SettingKind::Text, "PDF creation date (default: none)")
+            .field("precision", SettingKind::Int, "SVG decimals of a millimetre, 1 to 6 (default: 4)")
+            .field("text", SettingKind::Text, "SVG text: elements (default) or strokes")
     }
 
     fn generate(&self, snapshot: &Snapshot, settings: &Settings, sink: &mut OutputSink) -> Result<(), String> {

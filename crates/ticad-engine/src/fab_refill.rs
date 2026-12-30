@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use ticad_core::jobs::{JobClass, Jobs};
+use ticad_core::jobs::{JobClass, JobCtx, Jobs};
 use ticad_core::snapshot::Snapshot as CoreSnapshot;
 use ticad_fab::framework::{write_outputs_partial_ctx, OutputDef, Registry, Snapshot as FabSnapshot};
 use ticad_model::{Board, Zone};
@@ -42,14 +42,8 @@ pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJob
         "Export fabrication outputs",
         move |ctx| {
             ticad_core::with_captured_uuid_sequence(seq, || {
-                let board = if input.refill && !stale.is_empty() {
-                    let ops = fill(&input.core_snap, &stale, ctx)
-                        .map_err(|_| "fabrication export was cancelled".to_string())?;
-                    let mut b = input.core_snap.board.as_ref().clone();
-                    for op in &ops {
-                        ticad_core::ops::apply(&mut b, op.clone()).map_err(|e| e.0)?;
-                    }
-                    Arc::new(b)
+                let board = if input.refill {
+                    refilled(&input.core_snap, &stale, ctx)?
                 } else {
                     Arc::clone(&input.core_snap.board)
                 };
@@ -78,6 +72,28 @@ pub(crate) fn run_fab_job(jobs: &Arc<Jobs>, input: FabJobInput) -> Result<FabJob
         Some(Err(_)) => Err("fabrication export panicked".into()),
         None => Err("fabrication export was cancelled".into()),
     }
+}
+
+/// The board of `snap` with the zones `stale` refilled (REQ_OUT_015).
+fn refilled(snap: &CoreSnapshot, stale: &[ZoneId], ctx: &JobCtx) -> Result<Arc<Board>, String> {
+    if stale.is_empty() {
+        return Ok(Arc::clone(&snap.board));
+    }
+    let ops = fill(snap, stale, ctx).map_err(|_| "fabrication export was cancelled".to_string())?;
+    let mut b = snap.board.as_ref().clone();
+    for op in &ops {
+        ticad_core::ops::apply(&mut b, op.clone()).map_err(|e| e.0)?;
+    }
+    Ok(Arc::new(b))
+}
+
+/// What outputs are generated from, inside a job: the board of `snap` with its out-of-date zones
+/// refilled, and a warning for each zone still without fills.
+pub fn refill_for_output(snap: &CoreSnapshot, ctx: &JobCtx) -> Result<(Arc<Board>, Vec<String>), String> {
+    let stale = out_of_date(snap);
+    let board = refilled(snap, &stale, ctx)?;
+    let warnings = collect_warnings(&board, &stale, true);
+    Ok((board, warnings))
 }
 
 /// Format the fabrication export reply, appending any zone warnings.

@@ -32,7 +32,11 @@ impl From<&JobInfo> for JobProgress {
     fn from(info: &JobInfo) -> Self {
         Self {
             key: info.key.clone(),
-            title: info.title.clone(),
+            title: if info.title == ticad_engine::route_job::JOB_TITLE {
+                crate::tr!("status-job-autoroute", context: "Status bar title of the auto-routing job")
+            } else {
+                info.title.clone()
+            },
             progress: info.progress,
             cancelled: info.cancelled,
         }

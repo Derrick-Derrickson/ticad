@@ -181,6 +181,8 @@ struct FixtureCase {
 
 const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
+    FixtureCase { id: "route.auto_discard", pre: &["route.unroute board", "route.auto scope=connection:{P0}-{P1} hold=true"], line: None },
+    FixtureCase { id: "route.auto_keep", pre: &["route.unroute board", "route.auto scope=connection:{P0}-{P1} hold=true"], line: None },
     FixtureCase { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     FixtureCase { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
     FixtureCase { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
