@@ -350,7 +350,10 @@ impl Job {
     pub fn load(dir: &Path, name: &str) -> Result<Job, JobError> {
         let path = Job::path(dir, name)?;
         match std::fs::read_to_string(&path) {
-            Ok(text) => Job::parse(name, &text),
+            Ok(text) => Job::parse(name, &text).map_err(|e| match e {
+                JobError::Format(name, m) => JobError::Format(name, format!("{}: {m}", path.display())),
+                other => other,
+            }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(JobError::Missing(path)),
             Err(e) => Err(JobError::Io(path, e)),
         }

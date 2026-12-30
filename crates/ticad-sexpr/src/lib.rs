@@ -20,11 +20,19 @@ pub enum Sexpr {
 pub struct ParseError {
     pub offset: usize,
     pub msg: &'static str,
+    /// 1-based line of `offset`.
+    pub line: usize,
+    /// Head of the innermost list that was being read; empty outside every list.
+    pub construct: String,
 }
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "s-expression parse error at byte {}: {}", self.offset, self.msg)
+        write!(f, "syntax error at line {}", self.line)?;
+        if !self.construct.is_empty() {
+            write!(f, " in ({} ...)", self.construct)?;
+        }
+        write!(f, ": {}", self.msg)
     }
 }
 impl std::error::Error for ParseError {}
@@ -122,7 +130,7 @@ pub fn parse(src: &str) -> Result<Sexpr, ParseError> {
     let e = p.expr()?;
     p.ws();
     if p.i != p.s.len() {
-        return Err(ParseError { offset: p.i, msg: "trailing data" });
+        return Err(p.err("trailing data"));
     }
     Ok(e)
 }
@@ -158,13 +166,54 @@ pub fn split_top(src: &str) -> Option<Vec<std::ops::Range<usize>>> {
     (end == s.len()).then_some(out)
 }
 
+/// 1-based line of the element at `path` in `src`, a well-formed list. Each step of the path is an
+/// index into the arguments of a list, the head excluded.
+pub fn line_of_arg(src: &str, path: &[usize]) -> Option<usize> {
+    let mut range = 0..src.len();
+    for &i in path {
+        let part = split_top(&src[range.clone()])?.get(i + 1)?.clone();
+        range = range.start + part.start..range.start + part.end;
+    }
+    Some(line_at(src.as_bytes(), range.start))
+}
+
+fn line_at(s: &[u8], offset: usize) -> usize {
+    s[..offset].iter().filter(|&&b| b == b'\n').count() + 1
+}
+
+/// Head of the innermost list that is still open at `offset`.
+fn open_head(s: &[u8], offset: usize) -> String {
+    let mut open = Vec::new();
+    let mut i = 0;
+    while i < offset {
+        match s[i] {
+            b'(' => open.push(i + 1),
+            b')' => {
+                open.pop();
+            }
+            b'"' => match skip_string(s, i) {
+                Some(end) => {
+                    i = end;
+                    continue;
+                }
+                None => break,
+            },
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(&start) = open.last() else { return String::new() };
+    let head = s[start..].split(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r' | b'(' | b')' | b'"')).next();
+    String::from_utf8_lossy(head.unwrap_or_default()).into_owned()
+}
+
 /// Parse the element at `range` of `src`, as found by [`split_top`]. Error offsets are positions
 /// in `src`, not in the range.
 pub fn parse_range(src: &str, range: std::ops::Range<usize>) -> Result<Sexpr, ParseError> {
     let mut p = Parser { s: &src.as_bytes()[..range.end], i: range.start };
     let e = p.expr()?;
     if p.i != range.end {
-        return Err(ParseError { offset: p.i, msg: "trailing data" });
+        return Err(p.err("trailing data"));
     }
     Ok(e)
 }
@@ -231,7 +280,9 @@ impl Parser<'_> {
         }
     }
     fn err(&self, msg: &'static str) -> ParseError {
-        ParseError { offset: self.i, msg }
+        // At the end of the text, name the last line that holds something.
+        let at = if self.i == self.s.len() { self.s.trim_ascii_end().len() } else { self.i };
+        ParseError { offset: self.i, msg, line: line_at(self.s, at), construct: open_head(self.s, self.i) }
     }
     fn expr(&mut self) -> Result<Sexpr, ParseError> {
         // Iterative to survive deeply nested files without blowing the stack.

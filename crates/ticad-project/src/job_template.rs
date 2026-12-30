@@ -49,13 +49,13 @@ pub enum PathTemplateError {
 impl std::fmt::Display for PathTemplateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unknown { name, template } => write!(f, "unknown placeholder ${{{name}}} in `{template}`"),
-            Self::Syntax { template, reason } => write!(f, "`{template}`: {reason}"),
-            Self::NoLayer(t) => write!(f, "`{t}`: ${{LAYER}} has no value, the output belongs to no layer"),
-            Self::Escapes(p) => write!(f, "`{p}` leaves the output root; set {OUTSIDE_KEY} = true in the job to allow that"),
-            Self::BadName(n) => write!(f, "`{n}` cannot be used as an output file name"),
-            Self::SameName { path, steps: (a, b) } if a == b => write!(f, "step {a} writes `{path}` twice"),
-            Self::SameName { path, steps: (a, b) } => write!(f, "steps {a} and {b} both write `{path}`"),
+            Self::Unknown { name, template } => write!(f, "unknown placeholder ${{{name}}} in the `output_path` or `file_name` template `{template}`"),
+            Self::Syntax { template, reason } => write!(f, "`output_path` or `file_name` template `{template}`: {reason}"),
+            Self::NoLayer(t) => write!(f, "`{t}`: ${{LAYER}} has no value, the output belongs to no layer; take it out of `output_path` or `file_name`"),
+            Self::Escapes(p) => write!(f, "`{p}` leaves the output root; change `output_path`, or set {OUTSIDE_KEY} = true in the job to allow that"),
+            Self::BadName(n) => write!(f, "`{n}` cannot be used as an output file name; change `file_name` or `output_path`"),
+            Self::SameName { path, steps: (a, b) } if a == b => write!(f, "step {a} writes `{path}` twice; change its `file_name`"),
+            Self::SameName { path, steps: (a, b) } => write!(f, "steps {a} and {b} both write `{path}`; change `file_name` or `output_path` of one"),
             Self::Setting(m) => f.write_str(m),
         }
     }

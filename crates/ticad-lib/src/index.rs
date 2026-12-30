@@ -217,7 +217,7 @@ impl LibraryIndex {
         match std::fs::read_dir(dir) {
             Ok(rd) => {
                 for entry in rd {
-                    let path = entry?.path();
+                    let path = entry.map_err(|e| LibError::Io(e).in_file(dir))?.path();
                     if path.extension().and_then(|s| s.to_str()) == Some("kicad_mod")
                         && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
                     {
@@ -226,7 +226,7 @@ impl LibraryIndex {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(LibError::Io(e)),
+            Err(e) => return Err(LibError::Io(e).in_file(dir)),
         }
         files.sort_by(|a, b| a.0.cmp(&b.0));
 

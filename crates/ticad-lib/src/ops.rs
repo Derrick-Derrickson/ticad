@@ -260,7 +260,7 @@ fn existing_item(lib: &PrettyLibrary, name: &str) -> Result<PathBuf, LibError> {
 }
 
 fn read_item(path: &Path) -> Result<(String, Sexpr), LibError> {
-    let text = std::fs::read_to_string(path)?;
+    let text = std::fs::read_to_string(path).map_err(|e| LibError::Io(e).in_file(path))?;
     let tree = ticad_sexpr::parse(&text).map_err(|e| LibError::Parse(format!("{}: {e}", path.display())))?;
     if !tree.is("footprint") && !tree.is("module") {
         return Err(LibError::Parse(format!("{} is not a footprint file", path.display())));

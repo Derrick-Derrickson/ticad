@@ -10,8 +10,9 @@
 //! [`PlotFilter`] applies the [`PlotTransform`] itself, between its two halves: holes are cut after
 //! strokes have their final width, and the drawing sheet frame is neither scaled nor mirrored.
 //! So give the transform to the filter rather than adding it as a hook of its own, and add hooks
-//! that choose or restyle elements before the filter. What the filter adds follows its own
-//! switches, not the object visibility of the appearance.
+//! that choose or restyle elements before the filter ([`crate::style::PlotStyle`] excepted: it
+//! goes after). What the filter adds follows its own switches, not the object visibility of the
+//! appearance.
 
 use crate::options::PlotHook;
 use crate::plotter::{Element, Page, PlotLayer, Primitive};
@@ -96,7 +97,7 @@ impl PlotFilter {
             None | Some("none") => DrillMarks::Off,
             Some("small") => DrillMarks::Small,
             Some("actual") => DrillMarks::Actual,
-            Some(other) => return Err(format!("plot drill marks `{other}` are not none, small or actual")),
+            Some(other) => return Err(format!("setting `drill_marks`: plot drill marks `{other}` are not none, small or actual")),
         };
         let default = PlotFilter::default();
         let switch = |key: &str, default: bool| settings.get_bool(key).unwrap_or(default);
@@ -304,12 +305,12 @@ fn to_p(p: Point) -> P {
     P::new(p.x as f64, p.y as f64)
 }
 
-fn points(polys: &Polys) -> Vec<Vec<Point>> {
+pub(crate) fn points(polys: &Polys) -> Vec<Vec<Point>> {
     polys.rings().iter().map(|r| r.iter().map(|p| Point::new(p.x.round() as Nm, p.y.round() as Nm)).collect()).collect()
 }
 
 /// The extents of what `shape` covers. None for a text, which is never cut.
-fn extent(shape: &Primitive) -> Option<Rect> {
+pub(crate) fn extent(shape: &Primitive) -> Option<Rect> {
     let mut r = Rect::EMPTY;
     let width = match shape {
         Primitive::Line { a, b, width } => {
@@ -330,7 +331,7 @@ fn extent(shape: &Primitive) -> Option<Rect> {
 }
 
 /// The area `shape` covers. None for a text or a hairline.
-fn area(shape: &Primitive) -> Option<Polys> {
+pub(crate) fn area(shape: &Primitive) -> Option<Polys> {
     let stroke = |points: &[P], width: Nm| poly::stroke(points, width as f64 / 2.0, Join::Round, End::Round);
     match shape {
         Primitive::Line { a, b, width } if *width > 0 => {

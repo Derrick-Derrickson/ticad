@@ -1248,6 +1248,7 @@ mod grow_tests {
             protection: Default::default(),
             test_point: None,
             library: String::new(),
+            applied: String::new(),
             slot: None,
             sizing: Default::default(),
         };

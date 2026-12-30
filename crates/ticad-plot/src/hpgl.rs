@@ -59,11 +59,11 @@ impl PlotFormat for HpglFormat {
 
     fn plotter(&self, settings: &Settings) -> Result<Box<dyn FormatPlotter>, String> {
         let pen = settings.get_int("pen").unwrap_or(i64::from(DEFAULT_PEN));
-        let pen = u8::try_from(pen).ok().filter(|&p| p > 0).ok_or_else(|| format!("HPGL pen {pen} is not between 1 and 255"))?;
+        let pen = u8::try_from(pen).ok().filter(|&p| p > 0).ok_or_else(|| format!("setting `pen`: HPGL pen {pen} is not between 1 and 255"))?;
         let diameter = settings.get_float("pen_diameter").unwrap_or(DEFAULT_PEN_DIAMETER);
         if !PEN_DIAMETERS.contains(&diameter) {
             let (min, max) = PEN_DIAMETERS.into_inner();
-            return Err(format!("HPGL pen diameter {diameter} mm is not between {min} and {max} mm"));
+            return Err(format!("setting `pen_diameter`: HPGL pen diameter {diameter} mm is not between {min} and {max} mm"));
         }
         let pen_diameter = (diameter * 1e6).round() as Nm;
         let page = page_setting(settings, "HPGL")?;

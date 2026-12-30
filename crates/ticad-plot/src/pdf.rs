@@ -82,7 +82,7 @@ impl PlotFormat for PdfFormat {
             "auto" => PdfPage::Auto,
             "sheet" => PdfPage::Sheet,
             "board" => PdfPage::Board,
-            other => return Err(format!("unknown PDF page size `{other}` (available: auto, sheet, board)")),
+            other => return Err(format!("setting `page`: unknown PDF page size `{other}` (available: auto, sheet, board)")),
         };
         let created = settings.get_str("created").map(str::to_owned);
         Ok(Box::new(PdfPlotter::new(PdfOptions { page, created })))
@@ -345,12 +345,17 @@ impl Plotter for PdfPlotter {
         let size = (window.width() as f64 / 1e6 * PT_PER_MM, window.height() as f64 / 1e6 * PT_PER_MM);
         let (x, y) = mm(window.min);
         // Everything after this is in board millimetres with y down.
-        let content = format!(
+        let mut content = format!(
             "{k:.9} 0 0 -{k:.9} {} {} cm\n1 J 1 j\n",
             num(-x * PT_PER_MM),
             num(size.1 + y * PT_PER_MM),
             k = PT_PER_MM,
         );
+        if let Some(background) = page.background {
+            let [r, g, b] = background.map(|c| num(f64::from(c) / 255.0));
+            let (w, h) = (num(window.width() as f64 / 1e6), num(window.height() as f64 / 1e6));
+            let _ = write!(content, "q\n{r} {g} {b} rg\n{} {} {w} {h} re\nf\nQ\n", num(x), num(y));
+        }
         self.pages.push(PageData { size, content, in_layer: false });
     }
 

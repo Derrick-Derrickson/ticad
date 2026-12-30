@@ -206,7 +206,7 @@ fn canvas(gpu: &Gpu, scene: &ticad_render::GpuScene, board: &Board, layer: Layer
 }
 
 fn page_of(snapshot: &Snapshot) -> Page {
-    Page { index: 0, count: 1, bbox: snapshot.board.bbox(), sheet: snapshot.board.sheet.clone() }
+    Page { index: 0, count: 1, bbox: snapshot.board.bbox(), sheet: snapshot.board.sheet.clone(), background: None }
 }
 
 fn names(files: &[OutputFile]) -> Vec<&str> {

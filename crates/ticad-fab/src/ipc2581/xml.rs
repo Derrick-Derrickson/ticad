@@ -19,7 +19,7 @@ impl Units {
             "" | "mm" | "millimetre" | "millimeter" => Ok(Self::Millimetre),
             "in" | "inch" => Ok(Self::Inch),
             "um" | "micron" => Ok(Self::Micron),
-            other => Err(format!("unknown units `{other}` (expected mm, inch or micron)")),
+            other => Err(format!("setting `units`: unknown units `{other}` (expected mm, inch or micron)")),
         }
     }
 
