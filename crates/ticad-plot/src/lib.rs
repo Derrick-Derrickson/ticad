@@ -7,9 +7,11 @@
 
 pub mod dxf;
 mod generator;
+pub mod hpgl;
 pub mod options;
 pub mod pdf;
 pub mod plotter;
+pub mod ps;
 pub mod record;
 pub mod svg;
 pub mod traverse;
