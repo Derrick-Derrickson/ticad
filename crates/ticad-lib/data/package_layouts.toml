@@ -1,0 +1,47 @@
+# Layouts of downloaded library packages (`lib.import_package`): where in an archive the footprint,
+# the 3D model and the metadata are. Add your own rows to ticad/package_layouts.toml in your
+# configuration directory: they are tried before these, and their [keys] add to these.
+#
+# Patterns match the paths inside the archive without regard to case: `*` is any run of characters
+# and `?` one character within a folder or file name, `**/` is any number of folders. The layouts
+# are tried in order; the first whose `footprint` patterns match an entry is used. `format` is
+# `kicad` for a native footprint, or a foreign format ticad reads: eagle, altium, pads, allegro.
+# The patterns of `model` are in order of preference. A footprint gets the model that it references,
+# else the one named like it, else the only one of the package. `metadata` files are JSON objects or lines of
+# `key: value` or `key=value`.
+
+# The metadata keys of each footprint field, in order of preference. Case, spaces, `_` and `-` do
+# not matter.
+[keys]
+description = ["description"]
+keywords = ["keywords", "tags"]
+part_number = ["manufacturer part number", "mpn", "part number"]
+datasheet = ["datasheet", "datasheet url", "datasheet link"]
+
+[[layout]]
+name = "kicad"
+footprint = ["**/*.kicad_mod"]
+format = "kicad"
+model = ["**/*.step", "**/*.stp", "**/*.wrl"]
+metadata = ["**/*.json", "**/*.txt", "**/*.ini"]
+
+[[layout]]
+name = "eagle"
+footprint = ["**/*.lbr"]
+format = "eagle"
+model = ["**/*.step", "**/*.stp", "**/*.wrl"]
+metadata = ["**/*.json", "**/*.txt", "**/*.ini"]
+
+[[layout]]
+name = "altium"
+footprint = ["**/*.pcblib", "**/*.intlib"]
+format = "altium"
+model = ["**/*.step", "**/*.stp", "**/*.wrl"]
+metadata = ["**/*.json", "**/*.txt", "**/*.ini"]
+
+[[layout]]
+name = "pads"
+footprint = ["**/*.d"]
+format = "pads"
+model = ["**/*.step", "**/*.stp", "**/*.wrl"]
+metadata = ["**/*.json", "**/*.txt", "**/*.ini"]
