@@ -2,7 +2,7 @@
 
 use crate::plotter::{Element, Page, PlotLayer};
 use std::sync::Arc;
-use ticad_model::{Board, LayerId};
+use ticad_model::{Board, LayerId, Point};
 use ticad_render::ClassTable;
 
 /// What a plot reads from a view's appearance. `ticad_edit::appearance::Appearance`, the value
@@ -50,6 +50,10 @@ pub enum PlotFiles {
 /// A change to the plot between the traversal and the plotter (scale, mirror, filters, styles),
 /// so that every format gets it.
 pub trait PlotHook: Send + Sync {
+    /// Move `points` of the board to where this hook puts them on `page`, which is as `apply`
+    /// takes it. A hook that moves nothing leaves them.
+    fn place(&self, _page: &Page, _points: &mut [Point]) {}
+
     /// Change one page before it is drawn. Called once per page, in page order.
     fn apply(&self, board: &Board, page: &mut Page, layer: &mut PlotLayer, elements: &mut Vec<Element>);
 }

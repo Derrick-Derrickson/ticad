@@ -209,6 +209,10 @@ impl PlotFilter {
 }
 
 impl PlotHook for PlotFilter {
+    fn place(&self, page: &Page, points: &mut [Point]) {
+        self.transform.place(page, points);
+    }
+
     fn apply(&self, board: &Board, page: &mut Page, layer: &mut PlotLayer, elements: &mut Vec<Element>) {
         let l = layer.id;
         elements.retain(|e| self.keeps(e));
