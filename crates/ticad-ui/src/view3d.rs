@@ -3,8 +3,9 @@
 //! It is drawn in the canvas pane by the canvas's own device: [`view3d_ui`] shows the picture and
 //! takes pointer input, [`handle_key`] the keys, and a [`View3dRenderer`] per view draws after
 //! the UI pass, only when the camera, the scene, the colours or the size changed (UIG-109). The
-//! scene is built and uploaded on the renderer's own thread and patched from the change sets, so
-//! the UI thread never waits for it (UIG-107); until it arrives the previous picture stays.
+//! pipelines are made and the scene is built and uploaded on the renderer's own thread, the scene
+//! patched from the change sets, so the UI thread never waits for them (UIG-107); until a scene
+//! arrives the previous picture stays.
 //!
 //! Pointer (UIG-085, UIG-088): drag orbits; drag with the pan button (and the middle button)
 //! pans; the wheel and a pinch zoom about the pointer; Shift+wheel and Ctrl+wheel pan; a
@@ -15,7 +16,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use ticad_3d::render::{Palette, Renderer3d, SceneBuffers, Target3d, BODY_COLOR};
 use ticad_3d::{Camera, ModelCache, Models, Preset, Scene3d};
@@ -331,8 +332,10 @@ struct Asked {
     palette: Palette,
 }
 
-/// The thread that keeps the scene of one view and uploads it.
+/// The thread that makes the renderer of one view, keeps its scene and uploads it.
 struct Worker {
+    /// Set before the first scene is built.
+    renderer: Arc<OnceLock<Arc<Renderer3d>>>,
     tx: Sender<Job>,
     rx: Receiver<Arc<SceneBuffers>>,
     /// Jobs sent and not finished. The thread wakes the UI before it counts one down.
@@ -340,12 +343,16 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(gpu: Gpu, renderer: Arc<Renderer3d>) -> Worker {
+    fn new(gpu: Gpu) -> Worker {
+        let shared = Arc::new(OnceLock::new());
+        let made_renderer = shared.clone();
         let (tx, jobs) = channel::<Job>();
         let (done, rx) = channel();
         let building = Arc::new(AtomicUsize::new(0));
         let counter = building.clone();
         let _ = std::thread::Builder::new().name("ticad-scene3d".into()).spawn(move || {
+            // Shader and pipeline creation can take longer than a frame.
+            let renderer = made_renderer.get_or_init(|| Arc::new(Renderer3d::new(&gpu))).clone();
             let cache = Arc::new(ModelCache::default());
             let mut kept: Option<(Scene3d, Arc<Snapshot>, Option<PathBuf>)> = None;
             let mut buffers: Option<Arc<SceneBuffers>> = None;
@@ -386,7 +393,7 @@ impl Worker {
                 counter.fetch_sub(taken, Ordering::AcqRel);
             }
         });
-        Worker { tx, rx, building }
+        Worker { renderer: shared, tx, rx, building }
     }
 }
 
@@ -402,7 +409,6 @@ struct Drawn {
 /// The 3D view of one board view: its scene thread and its picture.
 #[derive(Default)]
 pub(crate) struct View3dRenderer {
-    renderer: Option<Arc<Renderer3d>>,
     worker: Option<Worker>,
     asked: Option<(Asked, Arc<Board>)>,
     buffers: Option<Arc<SceneBuffers>>,
@@ -431,8 +437,7 @@ impl View3dRenderer {
         let Some(snapshot) = state.snapshot.clone() else {
             return false;
         };
-        let renderer = self.renderer.get_or_insert_with(|| Arc::new(Renderer3d::new(gpu))).clone();
-        let worker = self.worker.get_or_insert_with(|| Worker::new(gpu.clone(), renderer.clone()));
+        let worker = self.worker.get_or_insert_with(|| Worker::new(gpu.clone()));
         state.view3d.building = Some(worker.building.clone());
 
         let (_, theme) = state.appearance_and_theme();
@@ -459,6 +464,11 @@ impl View3dRenderer {
         while let Ok(buffers) = worker.rx.try_recv() {
             self.buffers = Some(buffers);
         }
+
+        // The first scene's wake draws, once the thread has made the renderer.
+        let Some(renderer) = worker.renderer.get() else {
+            return false;
+        };
 
         // A view that is not on screen keeps its scene current and its picture as it was.
         let Some((width, height)) = want_px.filter(|&(w, h)| w > 0 && h > 0) else {

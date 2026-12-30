@@ -16,7 +16,7 @@ use ticad_engine::{Engine, Reply};
 
 /// Zoom step of `view3d.zoom` when no factor is given.
 const ZOOM_STEP: f64 = 1.25;
-/// Orbit step when no angle is given, degrees.
+/// Azimuth turn when neither angle is given, degrees.
 const ORBIT_STEP: f64 = 15.0;
 
 impl From<&ViewState> for View2d {
@@ -169,27 +169,30 @@ pub fn register(r: &mut Registry) -> Result<(), String> {
     let mut orbit = spec(
         "view3d.orbit",
         "Orbit 3D View",
-        "Turn the 3D camera about the point it looks at.",
+        "Turn the 3D camera about the point it looks at; an angle left out is no turn, and with neither the azimuth turns 15 degrees.",
         "View/3D View",
         "view3d.orbit azimuth=15 elevation=-10",
     );
     orbit.params = vec![
-        ParamSpec::optional("azimuth", ParamType::Angle, Value::Angle(ORBIT_STEP))
+        ParamSpec::optional_keep("azimuth", ParamType::Angle)
             .unit("deg")
-            .doc("Turn about the board's normal."),
-        ParamSpec::optional("elevation", ParamType::Angle, Value::Angle(0.0))
+            .doc("Turn about the board's normal; 0 if left out, 15 if both angles are left out."),
+        ParamSpec::optional_keep("elevation", ParamType::Angle)
             .unit("deg")
-            .doc("Tilt towards a view from above (positive) or below."),
+            .doc("Tilt towards a view from above (positive) or below; 0 if left out."),
     ];
     add(
         r,
         orbit,
         Box::new(|_, view, p| {
             let turn = |name: &str| match p.0.get(name) {
-                Some(Value::Angle(v) | Value::Num(v)) => *v,
-                _ => 0.0,
+                Some(Value::Angle(v) | Value::Num(v)) => Some(*v),
+                _ => None,
             };
-            let (azimuth, elevation) = (turn("azimuth"), turn("elevation"));
+            let (azimuth, elevation) = match (turn("azimuth"), turn("elevation")) {
+                (None, None) => (ORBIT_STEP, 0.0),
+                (azimuth, elevation) => (azimuth.unwrap_or(0.0), elevation.unwrap_or(0.0)),
+            };
             let (camera, _) = view.move_camera3d(|camera, _| camera.orbit(azimuth, elevation));
             Reply::text(pose(&camera))
         }),

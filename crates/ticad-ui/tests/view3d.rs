@@ -300,6 +300,11 @@ fn req_lib_120_3d_view_renders_board_layers_components_with_orbit_pan_zoom_prese
     let start = camera(&kit);
     run(&mut kit, "view3d.orbit azimuth=30 elevation=-20");
     assert_eq!((camera(&kit).azimuth_deg, camera(&kit).elevation_deg), (30.0, 70.0));
+    // An angle left out is no turn; with neither, the azimuth takes one step.
+    run(&mut kit, "view3d.orbit elevation=-10");
+    assert_eq!((camera(&kit).azimuth_deg, camera(&kit).elevation_deg), (30.0, 60.0));
+    run(&mut kit, "view3d.orbit");
+    assert_eq!((camera(&kit).azimuth_deg, camera(&kit).elevation_deg), (45.0, 60.0));
     run(&mut kit, "view3d.zoom 2");
     assert!((camera(&kit).distance - start.distance / 2.0).abs() < 1.0);
     run(&mut kit, "view3d.fit");
@@ -352,7 +357,8 @@ fn view3d_redraws_only_on_change() {
     assert_eq!(kit.shell().state.view3d_draws, draws + 2);
 }
 
-/// Two boards in one file, each with a track close to the edge that faces the other.
+/// Two boards in one file, each with a track close to the edge that faces the other. The first
+/// has a rectangular cut-out.
 fn two_boards() -> String {
     format!(
         r#"(kicad_pcb (version 20240108) (generator "pcbnew")
@@ -364,6 +370,7 @@ fn two_boards() -> String {
   (net 2 "N2")
   (gr_rect (start 0 0) (end 12 20) (layer "Edge.Cuts") (width 0.1) (uuid "edge-a"))
   (gr_rect (start 18 0) (end 30 20) (layer "Edge.Cuts") (width 0.1) (uuid "edge-b"))
+  (gr_rect (start 2 2) (end 5 5) (layer "Edge.Cuts") (width 0.1) (uuid "cutout-a"))
   (segment (start 11.7 5) (end 11.7 15) (width 0.25) (layer "F.Cu") (net 1) (uuid "trk-a"))
   (segment (start 18.3 5) (end 18.3 15) (width 0.25) (layer "F.Cu") (net 2) (uuid "trk-b")))
 "#
@@ -444,30 +451,42 @@ fn req_brd_017_disjoint_outlines_are_separate_bodies_in_drc_3d_view_and_fabricat
         }
     }
     assert!(points.iter().all(|p| ranges.iter().any(|(lo, hi)| (*lo..=*hi).contains(&p.0))));
-
-    // Both are in the profile of the fabrication model, which the IPC-2581 writer serialises.
-    let input = ticad_fab::framework::Snapshot::new(snapshot.board.clone(), "outlines");
-    let model = ticad_fab::fabmodel::FabModel::from_snapshot(&input, &Default::default()).expect("model");
-    let profile = model
-        .layers
-        .iter()
-        .find(|l| l.function == ticad_fab::fabmodel::LayerFunction::Profile)
-        .expect("profile layer");
-    let ends: Vec<(f64, f64)> = profile
-        .features
-        .iter()
-        .flat_map(|f| match &f.shape {
-            ticad_fab::fabmodel::FeatureShape::Line { a, b, .. } => [*a, *b],
-            other => panic!("a straight outline: {other:?}"),
-        })
-        .map(|p| (p.x as f64 / 1e6, p.y as f64 / 1e6))
-        .collect();
-    assert_eq!(profile.features.len(), 8, "four sides for each outline");
-    for (lo, hi) in ranges {
-        for corner in [(lo, 0.0), (hi, 0.0), (lo, 20.0), (hi, 20.0)] {
-            assert!(ends.contains(&corner), "{corner:?} not in {ends:?}");
-        }
+    for corner in [(2.0, 2.0), (5.0, 2.0), (2.0, 5.0), (5.0, 5.0)] {
+        assert!(points.contains(&corner), "{corner:?} not in {points:?}");
     }
+
+    // Both are bodies in the IPC-2581 file, and neither is a cut-out of the other.
+    let input = ticad_fab::framework::Snapshot::new(snapshot.board.clone(), "outlines");
+    for revision in ["B", "C"] {
+        let mut settings = ticad_fab::framework::Settings::new();
+        settings.set("revision", revision.into());
+        let mut bytes = Vec::new();
+        ticad_fab::ipc2581::export(&input, &settings, &mut bytes).expect("IPC-2581");
+        let xml = String::from_utf8(bytes).expect("UTF-8");
+        let outlines = x_ranges(&xml, "Polygon", "Profile");
+        assert_eq!(outlines, ranges, "revision {revision}: the outline of each body\n{xml}");
+        assert_eq!(x_ranges(&xml, "Cutout", "Profile"), [(2.0, 5.0)], "revision {revision}\n{xml}");
+    }
+}
+
+/// The least and greatest X (mm) of each `tag` contour inside the `parent` elements of `xml`.
+fn x_ranges(xml: &str, tag: &str, parent: &str) -> Vec<(f64, f64)> {
+    fn blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+        let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+        xml.split(&open).skip(1).map(|t| t.split(&close).next().expect("end tag")).collect()
+    }
+    let mut out: Vec<(f64, f64)> = blocks(xml, parent)
+        .into_iter()
+        .flat_map(|p| blocks(p, tag))
+        .map(|ring| {
+            ring.split(" x=\"")
+                .skip(1)
+                .map(|t| t.split('"').next().and_then(|x| x.parse::<f64>().ok()).expect("x"))
+                .fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
 }
 
 /// A repeatable pseudo-random sequence (xorshift), in `0.0..1.0`.
