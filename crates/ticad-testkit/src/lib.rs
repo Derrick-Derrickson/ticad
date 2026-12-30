@@ -39,15 +39,24 @@ pub fn fixture(name: &str) -> PathBuf {
     p
 }
 
-/// The board as saved bytes: the engine saves to a unique temporary file, which is read back and
-/// removed.
+/// The board (or the open drawing) as saved bytes: the engine saves to a unique temporary file,
+/// which is read back and removed.
 pub fn saved_bytes(e: &mut Engine) -> Vec<u8> {
-    saved_bytes_with(|p| e.save(Some(p)).map(|_| ()).map_err(|err| err.0))
+    saved_bytes_with(extension(e.is_drawing()), |p| e.save(Some(p)).map(|_| ()).map_err(|err| err.0))
+}
+
+/// The extension of the open document's file: a drawing is saved as one.
+fn extension(drawing: bool) -> &'static str {
+    if drawing {
+        "ticad_dwg"
+    } else {
+        "kicad_pcb"
+    }
 }
 
 /// The board as saved bytes through a board on a commit thread: `board.save` to a temporary file.
 pub fn handle_saved_bytes(h: &EngineHandle) -> Vec<u8> {
-    saved_bytes_with(|p| {
+    saved_bytes_with(extension(h.query(|e| e.is_drawing()).unwrap_or(false)), |p| {
         let r = h.invoke_wait("board.save", Params::new().text("path", &p.display().to_string()));
         if r.is_error {
             Err(r.text)
@@ -69,11 +78,12 @@ pub(crate) fn remove_scratch_board(board_path: &Path) {
 }
 
 /// `save` writes the board to the path it is given; the bytes are read back and the files removed.
-fn saved_bytes_with(save: impl FnOnce(&Path) -> Result<(), String>) -> Vec<u8> {
+fn saved_bytes_with(extension: &str, save: impl FnOnce(&Path) -> Result<(), String>) -> Vec<u8> {
     static N: AtomicUsize = AtomicUsize::new(0);
-    let p = std::env::temp_dir().join(format!("ticad_testkit_{}_{}.kicad_pcb", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let p = std::env::temp_dir().join(format!("ticad_testkit_{}_{}.{extension}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
     save(&p).unwrap_or_else(|err| panic!("save failed: {err}"));
     let bytes = std::fs::read(&p).expect("saved board readable");
+    std::fs::remove_file(&p).ok();
     remove_scratch_board(&p);
     bytes
 }

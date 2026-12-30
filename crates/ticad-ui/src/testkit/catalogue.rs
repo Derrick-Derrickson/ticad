@@ -51,6 +51,7 @@ pub struct ScreenEntry {
 pub fn panel_id_for_screen(screen_id: &str) -> &str {
     match screen_id {
         "history.rows" => "history",
+        "sheets.rows" => "sheets",
         other => other,
     }
 }
@@ -118,6 +119,23 @@ fn show_fixture_libraries(s: &mut HeadlessShell) {
     }
 }
 
+/// Show the Sheets panel on two fixed sheets, so that its table and buttons are on screen: a
+/// second document tab would not keep the theme and language a harness has set.
+fn show_fixture_sheets(s: &mut HeadlessShell) {
+    use crate::drawing_doc::{SheetsPanel, PANEL_ID};
+    let sheets = [("catalogue-sheet-1", "Fabrication", 1), ("catalogue-sheet-2", "Assembly", 2)].map(|(uuid, name, views)| {
+        ticad_doc::commands::SheetInfo {
+            uuid: uuid.to_owned(),
+            name: name.to_owned(),
+            paper: Default::default(),
+            origin: ticad_model::Point::ZERO,
+            views,
+        }
+    });
+    s.shell.workspace.show_panel(PANEL_ID);
+    s.shell.workspace.panel_mut::<SheetsPanel>(PANEL_ID).expect("the Sheets panel").show_fixture(sheets.into());
+}
+
 /// Extensible catalogue of all application screens checked by the conformance harness.
 pub struct ScreenCatalogue {
     entries: Vec<ScreenEntry>,
@@ -164,6 +182,7 @@ impl ScreenCatalogue {
             ("route_settings", "Route Settings"),
             ("search", "Search"),
             ("select_filter", "Selection Filter"),
+            ("sheets", "Sheets"),
             ("netlist_changes", "Netlist Changes"),
             ("unplaced", "Unplaced Components"),
             ("violations", "Violations"),
@@ -213,6 +232,7 @@ impl ScreenCatalogue {
                     "route_settings" => |s| { s.shell.workspace.show_panel("route_settings"); },
                     "search" => |s| { s.shell.workspace.show_panel("search"); },
                     "select_filter" => |s| { s.shell.workspace.show_panel("select_filter"); },
+                    "sheets" => |s| { s.shell.workspace.show_panel("sheets"); },
                     "netlist_changes" => |s| { s.shell.workspace.show_panel("netlist_changes"); },
                     "unplaced" => |s| { s.shell.workspace.show_panel("unplaced"); },
                     "violations" => |s| { s.shell.workspace.show_panel("violations"); },
@@ -270,6 +290,18 @@ impl ScreenCatalogue {
             deactivate: |s| {
                 send_command_and_wait_rev(s, "edit.undo", Params::new());
                 s.shell.state.status.transient = None;
+                s.shell.workspace.reset();
+            },
+        });
+
+        entries.push(ScreenEntry {
+            id: "sheets.rows",
+            kind: ScreenKind::Panel,
+            title: "Sheets (with rows)",
+            activate: show_fixture_sheets,
+            deactivate: |s| {
+                use crate::drawing_doc::{SheetsPanel, PANEL_ID};
+                s.shell.workspace.panel_mut::<SheetsPanel>(PANEL_ID).expect("the Sheets panel").clear_fixture();
                 s.shell.workspace.reset();
             },
         });
@@ -1060,6 +1092,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "query_builder" => ui!("panels/query_builder.rs", "T5.062"),
         "search" => ui!("panels/search.rs", "T5.062"),
         "select_filter" => ui!("panels/select_filter.rs", "T5.062"),
+        "sheets" | "sheets.rows" => ui!("drawing_doc.rs", "T5.062"),
         "unplaced" => ui!("panels/unplaced.rs", "T5.062"),
         "constraints" => ui!("panels/constraints.rs", "T5.063"),
         "design_status" => ui!("panels/design_status.rs", "T5.063"),
@@ -1257,6 +1290,7 @@ pub fn screens(shell: &HeadlessShell) -> Vec<Screen> {
         ("main_window", ScreenKind::MainWindow),
         ("empty_window", ScreenKind::Placeholder),
         ("history.rows", ScreenKind::Panel),
+        ("sheets.rows", ScreenKind::Panel),
         ("recovery_bar", ScreenKind::MessageBar),
         ("file_change_bar", ScreenKind::MessageBar),
         ("violation_marker", ScreenKind::MainWindow),

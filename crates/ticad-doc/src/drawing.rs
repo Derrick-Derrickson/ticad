@@ -221,6 +221,8 @@ pub struct DrawingSheet {
     pub annotations: Vec<Annotation>,
     /// Tables; each names its source in [`Table::source`].
     pub tables: Vec<Table>,
+    /// The UUIDs of the sheet's views, annotations and tables that are locked.
+    pub locked: BTreeSet<String>,
     /// Nodes of the file this version does not know, written back as they were.
     pub extra: Vec<Sexpr>,
 }
@@ -242,7 +244,7 @@ impl Drawing {
     }
 
     /// Refuses a drawing that its file could not hold exactly.
-    fn check(&self) -> Result<(), DocError> {
+    pub(crate) fn check(&self) -> Result<(), DocError> {
         self.validate()?;
         if file::parse(&file::to_text(self))? != *self {
             return Err(DocError("the drawing holds a value its file cannot store".to_owned()));
@@ -281,12 +283,22 @@ impl Drawing {
                     return Err(DocError("a table needs one cell for every row and column".to_owned()));
                 }
             }
+            let held: HashSet<&str> = sheet
+                .views
+                .iter()
+                .map(|v| v.uuid.as_str())
+                .chain(sheet.annotations.iter().filter_map(Annotation::uuid))
+                .chain(sheet.tables.iter().map(|t| t.uuid.as_str()))
+                .collect();
+            if let Some(id) = sheet.locked.iter().find(|id| !held.contains(id.as_str())) {
+                return Err(DocError(format!("a lock names {id:?}, which is not on its sheet")));
+            }
         }
         Ok(())
     }
 
     /// Drops the outline-font render caches, which the file does not keep.
-    fn drop_caches(&mut self) {
+    pub(crate) fn drop_caches(&mut self) {
         let cached = |a: &Annotation| match a {
             Annotation::Text(t) => t.outline.is_some(),
             Annotation::Leader(l) => l.callout.outline.is_some(),

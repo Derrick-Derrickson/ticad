@@ -760,6 +760,7 @@ impl Registry {
                 e.spec.id.as_str(),
                 "board.open"
                     | "board.new"
+                    | "drawing.new"
                     | "import.board"
                     | "samples.open"
                     | "project.open_file"

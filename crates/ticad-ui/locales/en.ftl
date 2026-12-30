@@ -365,6 +365,7 @@ versions-summary-none = No changes
 versions-summary-unavailable = Summary unavailable
 versions-empty-no-board = No board open. Open or save a board to record local history.
 versions-empty-no-history = No local history versions yet. Save the board to record a version.
+versions-empty-drawing = A drawing has no local history.
 versions-btn-restore = Restore Version
 versions-btn-diff = Show Differences
 versions-btn-hide-diff = Hide Differences
@@ -2005,3 +2006,15 @@ project-files-tip-staged = Changes are staged for the next commit.
 project-files-tip-untracked = New, and not yet known to Git.
 project-files-tip-ignored = Left out by a Git ignore rule.
 project-files-tip-conflicted = A merge left conflicting changes.
+
+# Drawing editor (T4.049)
+panel-sheets-title = Sheets
+panel-sheets-no-drawing = Open a drawing to list its sheets.
+drawing-empty = This drawing has no sheets.
+drawing-add-sheet = Add Sheet
+drawing-remove-sheet = Remove Sheet
+sheets-empty = This drawing has no sheets.
+sheets-col-number = No.
+sheets-col-name = Name
+sheets-col-paper = Paper
+sheets-col-views = Views

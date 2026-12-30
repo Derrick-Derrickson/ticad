@@ -256,7 +256,12 @@ pub(crate) fn canvas_ui(
         && rect.width() > 0.0
         && rect.height() > 0.0
         && let Some(snap) = &state.snapshot
+        // A drawing is fitted when it has a sheet to fit.
+        && !crate::drawing_doc::has_no_sheets(&snap.board)
     {
+        if ticad_doc::commands::is_drawing(&snap.board) {
+            crate::drawing_doc::show_layers(state);
+        }
         state.editor.view = state
             .editor
             .view

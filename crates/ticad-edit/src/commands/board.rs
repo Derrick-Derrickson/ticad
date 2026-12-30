@@ -97,7 +97,7 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = spec("board.open", "Open Board", "Open a KiCad .kicad_pcb board and return a summary (outline, layers, rules, unrouted count), or, when a GUI is attached, queue opening or reloading it in a document tab on the next UI poll and reply that the open was requested, after which board.info gives the summary once the tab is active.");
     s.keywords = ["open", "load", "file", "board", "pcb"].iter().map(|k| k.to_string()).collect();
     s.example = Some("board.open path=board.kicad_pcb".into());
-    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to a .kicad_pcb file.")];
+    s.params = vec![ParamSpec::required("path", ParamType::Text).doc("Path to a .kicad_pcb board or a .ticad_dwg drawing.")];
     s.mcp_name = Some("board_open".into());
     s.menu = Some("File/Open".into());
     reg.register(

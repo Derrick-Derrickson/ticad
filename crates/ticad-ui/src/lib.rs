@@ -8,6 +8,7 @@ pub mod canvas;
 pub mod cmdline;
 pub mod dialogs;
 pub mod documents;
+pub mod drawing_doc;
 pub mod drc_prefill;
 pub mod fps;
 pub mod i18n;

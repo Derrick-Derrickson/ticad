@@ -870,6 +870,7 @@ fn commands_query_make_no_commit() {
         ("project.clear_recent", Params::new()),
         ("help.tour", Params::new()),
         ("help.tour_skip", Params::new()),
+        ("drawing.goto_sheet", Params::new().text("sheet", "1")),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -900,13 +901,30 @@ fn commands_query_make_no_commit() {
     git_e.open(&git_board).unwrap();
     let init = r.invoke(&mut git_e, "git.init", Params::new());
     assert!(!init.is_error, "{}", init.text);
+    // `drawing.goto_sheet` goes to a sheet of an open drawing.
+    let drawing_dir = TempDir(std::env::temp_dir().join(format!("ticad_cq_drawing_{}", std::process::id())));
+    std::fs::create_dir_all(&drawing_dir.0).unwrap();
+    let drawing_board = drawing_dir.0.join("pic_programmer.kicad_pcb");
+    std::fs::copy(&git_board, &drawing_board).unwrap();
+    let mut drawing_e = Engine::new();
+    drawing_e.open(&drawing_board).unwrap();
+    for (id, p) in [("drawing.new", Params::new().text("path", "fab.ticad_dwg")), ("drawing.add_sheet", Params::new())] {
+        let reply = r.invoke(&mut drawing_e, id, p);
+        assert!(!reply.is_error, "{id}: {}", reply.text);
+    }
     for (id, p) in calls {
         assert!(
             r.get(id).unwrap().read_only,
             "{id} must be declared read-only"
         );
         // Git looks above the board for a repository: the corpus board would give it this checkout.
-        let e = if id.starts_with("git.") { &mut git_e } else { &mut e };
+        let e = if id.starts_with("git.") {
+            &mut git_e
+        } else if id.starts_with("drawing.") {
+            &mut drawing_e
+        } else {
+            &mut e
+        };
         let before = rev(e);
         let hist = e.s_mut().unwrap().history().len();
         let reply = r.invoke(e, id, p);

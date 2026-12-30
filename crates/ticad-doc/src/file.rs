@@ -6,7 +6,7 @@
 //! holds anything this version would not write again is an error.
 
 use crate::drawing::{Annotation, DocError, Drawing, DrawingSheet, Scale, ViewRef};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use ticad_model::annot::dimstyle::{
@@ -102,11 +102,18 @@ fn sheet_node(s: &DrawingSheet) -> Sexpr {
     v.extend(s.views.iter().map(view_node));
     v.extend(s.annotations.iter().map(annotation_node));
     v.extend(s.tables.iter().map(table_node));
+    if !s.locked.is_empty() {
+        v.push(locked_node(&s.locked));
+    }
     v.extend(s.extra.iter().cloned());
     node("sheet", v)
 }
 
-fn view_node(view: &ViewRef) -> Sexpr {
+fn locked_node(locked: &BTreeSet<String>) -> Sexpr {
+    node("locked", locked.iter().map(Sexpr::string).collect())
+}
+
+pub(crate) fn view_node(view: &ViewRef) -> Sexpr {
     let mut v = vec![string("uuid", &view.uuid), node("at", vec![xy(view.at)])];
     if let Some(r) = view.region {
         v.push(node("region", vec![xy(r.min), xy(r.max)]));
@@ -313,13 +320,18 @@ fn parse_sheet(e: &Sexpr) -> Result<DrawingSheet, DocError> {
                 s.annotations.push(whole(c, parse_annotation(c)?, annotation_node)?);
             }
             Some("drawing_table") => s.tables.push(whole(c, parse_table(c)?, table_node)?),
+            Some("locked") => {
+                once(&mut seen, c)?;
+                let ids = c.args().iter().filter_map(Sexpr::as_str).map(str::to_owned).collect();
+                s.locked = whole(c, ids, locked_node)?;
+            }
             _ => s.extra.push(c.clone()),
         }
     }
     Ok(s)
 }
 
-fn parse_view(e: &Sexpr) -> Result<ViewRef, DocError> {
+pub(crate) fn parse_view(e: &Sexpr) -> Result<ViewRef, DocError> {
     let region = match e.child("region") {
         Some(r) => Some(Rect { min: point(r.arg(0))?, max: point(r.arg(1))? }),
         None => None,

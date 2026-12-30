@@ -89,6 +89,8 @@ select.idle,Tool,crates/ticad-edit/src/tools/select.rs,T5.073
 select.lasso.busy,Tool,crates/ticad-edit/src/tools/select_shapes.rs,T5.073
 select.lasso.idle,Tool,crates/ticad-edit/src/tools/select_shapes.rs,T5.073
 select_filter,Panel,crates/ticad-ui/src/panels/select_filter.rs,T5.062
+sheets,Panel,crates/ticad-ui/src/drawing_doc.rs,T5.062
+sheets.rows,Panel,crates/ticad-ui/src/drawing_doc.rs,T5.062
 shortcuts,Dialog,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
 shortcuts.panel,DialogPage,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068
 shortcuts.text_field,DialogPage,crates/ticad-ui/src/dialogs/shortcuts.rs,T5.068

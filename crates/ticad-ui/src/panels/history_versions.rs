@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use ticad_doc::commands::is_drawing_path;
 use ticad_engine::command::Params;
 use ticad_model::Board;
 use ticad_project::{History, HistoryEntry, HistoryKind};
@@ -174,7 +175,7 @@ impl Drop for VersionsPanel {
 impl VersionsPanel {
     /// Create a new Versions panel.
     pub fn new() -> Self {
-        let initial_model = build_table_model(&[], false, 0);
+        let initial_model = build_table_model(&[], None, 0);
         Self {
             slot: TableModelSlot::new(initial_model),
             rows: Arc::new(Mutex::new(Vec::new())),
@@ -263,10 +264,9 @@ impl VersionsPanel {
                     continue;
                 }
 
-                let has_board = req.board_path.is_some();
-                let loaded_rows = match req.board_path {
+                let loaded_rows = match history_source(req.board_path.as_deref()) {
                     Some(path) => load_history_rows(
-                        &path,
+                        path,
                         req.load_gen,
                         &active_gen,
                         &mut board_cache,
@@ -283,7 +283,7 @@ impl VersionsPanel {
                 }
 
                 let ver = model_ver.fetch_add(1, Ordering::Relaxed) + 1;
-                let model = build_table_model(&loaded_rows, has_board, ver);
+                let model = build_table_model(&loaded_rows, req.board_path.as_deref(), ver);
                 *rows_out.lock().unwrap() = loaded_rows;
                 slot.swap(model);
                 delivered_gen.store(req.load_gen, Ordering::Release);
@@ -356,10 +356,7 @@ impl Panel for VersionsPanel {
 
         let mut stamp_changed = false;
         if should_poll_stamp {
-            let entries_stamp = state
-                .board_path
-                .as_deref()
-                .and_then(history_entries_stamp);
+            let entries_stamp = history_source(state.board_path.as_deref()).and_then(history_entries_stamp);
             self.last_stamp_check = Some(Instant::now());
             if self.last_entries_stamp != entries_stamp {
                 self.last_entries_stamp = entries_stamp;
@@ -373,7 +370,7 @@ impl Panel for VersionsPanel {
             self.last_locale = loc;
             let rows_snapshot = self.rows.lock().unwrap().clone();
             let next_ver = self.model_version.fetch_add(1, Ordering::Relaxed) + 1;
-            let model = build_table_model(&rows_snapshot, state.board_path.is_some(), next_ver);
+            let model = build_table_model(&rows_snapshot, state.board_path.as_deref(), next_ver);
             self.slot.swap(model);
         }
 
@@ -518,17 +515,26 @@ fn table_columns() -> Vec<TableColumn> {
     ]
 }
 
-fn build_table_model(rows: &[VersionRow], has_board: bool, version: u64) -> TableModel {
-    let empty_message = if has_board {
-        tr!(
-            "versions-empty-no-history",
-            context: "Empty placeholder when no local history versions exist"
-        )
-    } else {
-        tr!(
+/// The open document when it has a local history. A drawing has none, and a history is named by
+/// file stem, so asking for a drawing's would find that of the board beside it.
+fn history_source(open: Option<&Path>) -> Option<&Path> {
+    open.filter(|p| !is_drawing_path(p))
+}
+
+fn build_table_model(rows: &[VersionRow], open: Option<&Path>, version: u64) -> TableModel {
+    let empty_message = match open {
+        None => tr!(
             "versions-empty-no-board",
             context: "Empty placeholder when no board is open"
-        )
+        ),
+        Some(p) if is_drawing_path(p) => tr!(
+            "versions-empty-drawing",
+            context: "Empty placeholder of the Versions panel while a drawing is open"
+        ),
+        Some(_) => tr!(
+            "versions-empty-no-history",
+            context: "Empty placeholder when no local history versions exist"
+        ),
     };
 
     let table_rows = rows
@@ -933,7 +939,7 @@ mod tests {
         }
         assert_eq!(
             panel.slot_handle().snapshot().empty_message,
-            build_table_model(&[], true, 0).empty_message
+            build_table_model(&[], Some(Path::new("board.kicad_pcb")), 0).empty_message
         );
         let _ = std::fs::remove_dir_all(dir);
     }

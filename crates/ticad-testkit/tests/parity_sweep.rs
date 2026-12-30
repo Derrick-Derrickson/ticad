@@ -38,6 +38,12 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    // The drawing commands act on an open drawing (T4.049), made beside the board copy.
+    Case { id: "drawing.add_sheet", pre: &["drawing.new sweep.ticad_dwg"], line: None },
+    Case { id: "drawing.remove_sheet", pre: &["drawing.new sweep.ticad_dwg", "drawing.add_sheet"], line: None },
+    Case { id: "drawing.rename_sheet", pre: &["drawing.new sweep.ticad_dwg", "drawing.add_sheet"], line: None },
+    Case { id: "drawing.place_view", pre: &["drawing.new sweep.ticad_dwg", "drawing.add_sheet"], line: None },
+    Case { id: "drawing.goto_sheet", pre: &["drawing.new sweep.ticad_dwg", "drawing.add_sheet"], line: None },
     Case { id: "analysis.export", pre: &["analysis.run stub"], line: Some("analysis.export stub {DIR}/analysis.csv") },
     Case { id: "analysis.run", pre: &[], line: Some("analysis.run stub") },
     Case { id: "view.analysis_overlay", pre: &["analysis.run stub"], line: Some("view.analysis_overlay stub") },
