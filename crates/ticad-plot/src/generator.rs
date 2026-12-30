@@ -2,6 +2,7 @@
 
 use crate::options::{BoardAppearance, PlotAppearance, PlotFiles, PlotOptions};
 use crate::plotter::Plotter;
+use crate::transform::PlotTransform;
 use crate::traverse::{plot, plot_layers};
 use std::sync::Arc;
 use ticad_fab::compose::parse_layer;
@@ -91,7 +92,9 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
     Ok(names.into_iter().zip(documents).map(|(name, bytes)| OutputFile { name, bytes }).collect())
 }
 
-/// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, for PDF
+/// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, `scale`,
+/// `mirror`, `x_correction`, `y_correction` and `width_adjust` (see
+/// [`PlotTransform::from_settings`]), for PDF
 /// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
 /// (see [`crate::svg::SvgFormat`]), for DXF `units`, `mode`, `polygons` and `layer_map` (see
 /// [`crate::dxf::DxfFormat`]), for PostScript `page` (see [`crate::ps::PsFormat`]) and for HPGL
@@ -116,6 +119,11 @@ impl Generator for PlotGenerator {
             .required("format", SettingKind::Text, "Vector file format")
             .field("layers", SettingKind::TextList, "Layers to plot (default: all)")
             .field("multi_page", SettingKind::Bool, "One multi-page file instead of one file per layer")
+            .field("scale", SettingKind::Any, "Plot scale: \"1:1\" (default), \"fit\" (to the sheet) or a factor")
+            .field("mirror", SettingKind::Text, "Mirroring: off (default), mirrored or readable_text")
+            .field("x_correction", SettingKind::Float, "X scale correction factor (default: 1)")
+            .field("y_correction", SettingKind::Float, "Y scale correction factor (default: 1)")
+            .field("width_adjust", SettingKind::Float, "mm added to stroke widths; pads, vias and fills keep their size")
             .field("page", SettingKind::Text, "PDF, SVG, PostScript or HPGL page size: auto (default), sheet or board")
             .field("created", SettingKind::Text, "PDF creation date (default: none)")
             .field("precision", SettingKind::Int, "SVG decimals of a millimetre, 1 to 6 (default: 4)")
@@ -135,7 +143,8 @@ impl Generator for PlotGenerator {
             .map(|names| names.into_iter().map(parse_layer).collect::<Result<Vec<_>, _>>())
             .transpose()?;
         let files = if settings.get_bool("multi_page") == Some(true) { PlotFiles::MultiPage } else { PlotFiles::PerLayer };
-        let options = PlotOptions { layers, files, ..PlotOptions::default() };
+        let mut options = PlotOptions { layers, files, ..PlotOptions::default() };
+        options.hooks.push(Arc::new(PlotTransform::from_settings(settings)?));
         let documents = plot_files(snapshot, &BoardAppearance, &options, format, settings)?;
         if options.files == PlotFiles::PerLayer {
             // One document for each layer, in their order.
