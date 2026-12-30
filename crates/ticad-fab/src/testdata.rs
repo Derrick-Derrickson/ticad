@@ -127,7 +127,7 @@ fn csv_style(settings: &Settings) -> Result<(&str, Quote), String> {
         "always" => Quote::Always,
         "needed" => Quote::Needed,
         "never" => Quote::Never,
-        other => return Err(format!("unknown quote mode `{other}` (expected always, needed or never)")),
+        other => return Err(format!("setting `quote`: unknown quote mode `{other}` (expected always, needed or never)")),
     };
     Ok((settings.get_str("separator").unwrap_or(","), quote))
 }
@@ -363,18 +363,18 @@ impl Generator for ProbeLocationGenerator {
         let (method, default_per) = match settings.get_str("method").unwrap_or("ict") {
             "ict" => ("ict", "net"),
             "flying_probe" => ("flying-probe", "point"),
-            other => return Err(format!("unknown test method `{other}` (expected ict or flying_probe)")),
+            other => return Err(format!("setting `method`: unknown test method `{other}` (expected ict or flying_probe)")),
         };
         let per_net = match settings.get_str("per").unwrap_or(default_per) {
             "net" => true,
             "point" => false,
-            other => return Err(format!("unknown `per` value `{other}` (expected net or point)")),
+            other => return Err(format!("setting `per`: unknown value `{other}` (expected net or point)")),
         };
         let allowed = match settings.get_str("side").unwrap_or("both") {
             "both" => [true, true],
             "top" => [true, false],
             "bottom" => [false, true],
-            other => return Err(format!("unknown side `{other}` (expected both, top or bottom)")),
+            other => return Err(format!("setting `side`: unknown side `{other}` (expected both, top or bottom)")),
         };
         let types = probe_types(settings)?;
         let (separator, quote) = csv_style(settings)?;

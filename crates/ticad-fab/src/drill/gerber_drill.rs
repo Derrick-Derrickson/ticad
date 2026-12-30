@@ -77,7 +77,7 @@ impl GerberDrillSettings {
                     out.integer_digits = 2;
                     GerberUnits::Inch
                 }
-                _ => return Err(format!("unknown Gerber units `{u}` (expected mm or inch)")),
+                _ => return Err(format!("setting `units`: unknown Gerber units `{u}` (expected mm or inch)")),
             };
         }
 

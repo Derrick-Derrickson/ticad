@@ -3,6 +3,7 @@
 //! The objects of each page are listed in a fixed order, turned into primitives in parallel and
 //! joined in that order, so a plot does not depend on the thread count (ARCH_CORE_009).
 
+use crate::filter::footprint_text_class;
 use crate::options::{PlotAppearance, PlotFiles, PlotOptions};
 use crate::plotter::{Element, Page, PlotLayer, Plotter, Primitive};
 use ticad_conn::Connectivity;
@@ -65,6 +66,7 @@ pub fn plot<A: PlotAppearance + ?Sized>(snapshot: &Snapshot, appearance: &A, opt
         plotter.begin_page(&page);
         plotter.begin_layer(&layer);
         for element in &elements {
+            plotter.object(element.class);
             match &element.shape {
                 Primitive::Line { a, b, width } => plotter.line(*a, *b, *width),
                 Primitive::Arc { start, mid, end, width } => plotter.arc(*start, *mid, *end, *width),
@@ -290,7 +292,14 @@ impl Out<'_> {
     }
 }
 
-fn pad_class(p: &Pad) -> ObjectClass {
+/// What the pad draws on `l`.
+pub(crate) fn pad_primitives(p: &Pad, l: LayerId) -> Vec<Primitive> {
+    let mut elements = Vec::new();
+    Out { elements: &mut elements, class: pad_class(p), footprint: None }.pad(p, l);
+    elements.into_iter().map(|e| e.shape).collect()
+}
+
+pub(crate) fn pad_class(p: &Pad) -> ObjectClass {
     match p.kind {
         PadKind::ThruHole | PadKind::NpThruHole => ObjectClass::PadThru,
         _ if p.layers.contains(LayerId::B_CU) && !p.layers.contains(LayerId::F_CU) => ObjectClass::PadBack,
@@ -298,7 +307,8 @@ fn pad_class(p: &Pad) -> ObjectClass {
     }
 }
 
-/// The elements of one object on layer `l`, classed as the renderer classes them.
+/// The elements of one object on layer `l`, classed as the renderer classes them, save that a
+/// footprint text takes its role from the model (see [`footprint_text_class`]).
 fn emit(b: &Board, l: LayerId, item: Item, elements: &mut Vec<Element>) {
     let mut out = Out { elements, class: ObjectClass::Graphic, footprint: None };
     let footprint = |id: ItemId| b.footprints.get(id).expect("listed footprint");
@@ -318,15 +328,7 @@ fn emit(b: &Board, l: LayerId, item: Item, elements: &mut Vec<Element>) {
             out.footprint = Some(id);
             let g = resolved_graphic(b, Some(f), &f.graphics[i]);
             out.class = match &g.geom {
-                GraphicGeom::Text { item, .. } => {
-                    if !f.reference.is_empty() && (item.text == f.reference || item.text == "${REFERENCE}") {
-                        ObjectClass::Reference
-                    } else if !f.value.is_empty() && item.text == f.value {
-                        ObjectClass::Value
-                    } else {
-                        ObjectClass::Text
-                    }
-                }
+                GraphicGeom::Text { .. } => footprint_text_class(f, &f.graphics[i]),
                 _ if f.layer == LayerId::B_CU => ObjectClass::FootprintBack,
                 _ => ObjectClass::FootprintFront,
             };

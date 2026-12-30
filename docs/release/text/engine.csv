@@ -250,22 +250,27 @@ error,,crates/ticad-core/src/save.rs,890,a footprint text was added without a uu
 error,,crates/ticad-core/src/save.rs,894,a footprint text was removed; texts are written as fields,,ok
 error,,crates/ticad-core/src/save.rs,906,a footprint text changed; its text cannot be written yet,,ok
 error,,crates/ticad-core/src/save.rs,925,"text ""{}"" has no uuid (tstamp), so its layer, mirror, justification, position or angle cannot be written",,ok
-message,,crates/ticad-core/src/session.rs,20,Board is open read-only,,ok
-error,,crates/ticad-core/src/session.rs,724,the project rules cannot be re-read on a working copy,,ok
-message,,crates/ticad-core/src/session.rs,974,undo user {user}'s change '{title}',,ok
-message,,crates/ticad-core/src/session.rs,994,redo user {user}'s change '{base}',,ok
-error,,crates/ticad-core/src/session.rs,1011,cannot {what}: user {} has since changed {},,ok
-error,,crates/ticad-core/src/session.rs,1436,no checkpoint '{name}',,ok
-error,,crates/ticad-core/src/session.rs,1500,no path,,ok
-error,,crates/ticad-core/src/session.rs,1505,"not saved, the board has changes this save cannot write:
+message,,crates/ticad-core/src/session.rs,21,Board is open read-only,,ok
+error,,crates/ticad-core/src/session.rs,759,the project rules cannot be re-read on a working copy,,ok
+message,,crates/ticad-core/src/session.rs,1010,undo user {user}'s change '{title}',,ok
+message,,crates/ticad-core/src/session.rs,1030,redo user {user}'s change '{base}',,ok
+error,,crates/ticad-core/src/session.rs,1047,cannot {what}: user {} has since changed {},,ok
+error,,crates/ticad-core/src/session.rs,1483,no checkpoint '{name}',,ok
+error,,crates/ticad-core/src/session.rs,1550,"not saved: this is a private copy of the board, and its changes are not committed",,ok
+error,,crates/ticad-core/src/session.rs,1552,board not saved: no path,,fixed
+error,,crates/ticad-core/src/session.rs,1557,"not saved, the board has changes this save cannot write:
 {}",,ok
-error,,crates/ticad-core/src/session.rs,1508,write {}: {e},,ok
-error,,crates/ticad-core/src/session.rs,1545,read {}: {e},,ok
-error,,crates/ticad-core/src/session.rs,1601,write {}: {e},,ok
-error,,crates/ticad-core/src/session.rs,1646,write {}: {e},,ok
-message,,crates/ticad-core/src/session.rs,1697,refill {fills} zones,,ok
-message,,crates/ticad-core/src/session.rs,1700,{nets} net changes,,ok
-message,,crates/ticad-core/src/session.rs,1703,{other} item edits,,ok
+error,,crates/ticad-core/src/session.rs,1560,board not saved: {}: {e},,fixed
+error,,crates/ticad-core/src/session.rs,1565,project settings and rules were,,fixed
+error,,crates/ticad-core/src/session.rs,1565,project settings were,,fixed
+error,,crates/ticad-core/src/session.rs,1566,"board file {} was saved, but its {what} not: {e}",,fixed
+error,,crates/ticad-core/src/session.rs,1569,"board file {} was saved, but its rules were not: {e}",,fixed
+error,,crates/ticad-core/src/session.rs,1614,read {}: {e},,ok
+error,,crates/ticad-core/src/session.rs,1670,write {}: {e},,ok
+error,,crates/ticad-core/src/session.rs,1720,write {}: {e},,ok
+message,,crates/ticad-core/src/session.rs,1768,refill {fills} zones,,ok
+message,,crates/ticad-core/src/session.rs,1771,{nets} net changes,,ok
+message,,crates/ticad-core/src/session.rs,1774,{other} item edits,,ok
 message,,crates/ticad-drc/src/checks/assertion.rs,107,{}: missing assertion expression,,ok
 message,,crates/ticad-drc/src/checks/clearance.rs,155,"shorting items ({n1}, {n2})",,ok
 message,,crates/ticad-drc/src/checks/clearance.rs,157,shorting items,,ok

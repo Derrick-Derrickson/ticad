@@ -89,7 +89,7 @@ pub(crate) fn components_for_board(
                 .variants
                 .iter()
                 .find(|v| v.name == name)
-                .ok_or_else(|| format!("unknown variant `{name}`"))?;
+                .ok_or_else(|| format!("setting `variant`: the board has no variant `{name}`"))?;
             Some(v)
         }
         None => board.active_variant(),

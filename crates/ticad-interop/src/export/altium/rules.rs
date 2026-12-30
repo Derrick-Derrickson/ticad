@@ -221,7 +221,7 @@ fn expr_to_altium_query(board: &Board, expr: &Expr, target: char) -> Result<Stri
             ("inArea", [Expr::Str(area)]) => Ok(format!("InNamedPolygon({})", quote_query(area))),
             _ => Err(format!("unsupported scope call '{t}.{name}'")),
         },
-        other => Err(format!("unsupported scope expression '{other:?}'")),
+        _ => Err("unsupported scope expression: only comparisons of object properties and inArea() can be exported".to_owned()),
     }
 }
 
