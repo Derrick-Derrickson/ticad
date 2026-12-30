@@ -47,7 +47,7 @@ impl OutputOrigin {
             "aux" | "auxiliary" | "placement" => Ok(Self::Aux),
             "drill" => Ok(Self::Drill),
             other => Err(format!(
-                "unknown origin '{other}' (expected absolute, user, aux, placement, or drill)"
+                "setting `origin`: unknown origin '{other}' (expected absolute, user, aux, placement, or drill)"
             )),
         }
     }

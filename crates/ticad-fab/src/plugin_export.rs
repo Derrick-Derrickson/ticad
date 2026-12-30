@@ -445,7 +445,7 @@ impl Generator for ExternalExporterGenerator {
         }
         let data = build_neutral_data(snapshot, settings)?;
         let json_bytes = serde_json::to_vec(&data)
-            .map_err(|e| format!("failed to serialize neutral export JSON: {e}"))?;
+            .map_err(|e| format!("cannot write the board data for the exporter: {e}"))?;
         let filename = default_output_filename(snapshot, settings, &self.spec.extension);
 
         let id = self.spec.id.clone();
@@ -471,7 +471,7 @@ impl Generator for ExternalExporterGenerator {
                 );
                 let _ = tx.send(res);
             })
-            .map_err(|e| format!("failed to spawn exporter service thread: {e}"))?;
+            .map_err(|e| format!("cannot start the exporter: {e}"))?;
 
         let start = Instant::now();
         let backstop = timeout.saturating_add(Duration::from_secs(2));
@@ -492,7 +492,7 @@ impl Generator for ExternalExporterGenerator {
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     let _ = handle.join();
-                    return Err(format!("exporter `{}` service thread panicked", self.spec.id));
+                    return Err(format!("exporter `{}` stopped with an internal fault", self.spec.id));
                 }
             }
         };
@@ -703,7 +703,7 @@ impl Generator for PythonExporterGenerator {
         }
         let data = build_neutral_data(snapshot, settings)?;
         let json_str = serde_json::to_string(&data)
-            .map_err(|e| format!("failed to serialize neutral export JSON: {e}"))?;
+            .map_err(|e| format!("cannot write the board data for the exporter: {e}"))?;
         let default_name = default_output_filename(snapshot, settings, &self.extension);
         let files = (self.runner)(&self.id, &json_str, &default_name, &|| ctx.cancelled())?;
         for (name, bytes) in files {

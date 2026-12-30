@@ -80,12 +80,12 @@ impl Default for PlotTransform {
     }
 }
 
-/// `factor` in parts per billion, if it is within range.
-fn ppb(factor: f64, what: &str) -> Result<i64, String> {
+/// `factor` in parts per billion, if it is within range; `setting` is where it came from.
+fn ppb(factor: f64, setting: &str) -> Result<i64, String> {
     if (MIN_FACTOR..=MAX_FACTOR).contains(&factor) {
         Ok((factor * ONE as f64).round() as i64)
     } else {
-        Err(format!("plot {what} {factor} is not between {MIN_FACTOR} and {MAX_FACTOR}"))
+        Err(format!("setting `{setting}`: plot factor {factor} is not between {MIN_FACTOR} and {MAX_FACTOR}"))
     }
 }
 
@@ -158,7 +158,7 @@ impl PlotTransform {
         if let PlotScale::Custom(factor) = scale {
             ppb(factor, "scale")?;
         }
-        let correction = (ppb(correction.0, "X scale correction")?, ppb(correction.1, "Y scale correction")?);
+        let correction = (ppb(correction.0, "x_correction")?, ppb(correction.1, "y_correction")?);
         Ok(PlotTransform { scale, mirror, correction, width_adjust })
     }
 
@@ -172,19 +172,19 @@ impl PlotTransform {
                 (Some("1:1"), _) => PlotScale::OneToOne,
                 (Some("fit"), _) => PlotScale::Fit,
                 (_, Some(factor)) => PlotScale::Custom(factor),
-                _ => return Err(format!("plot scale {value} is not \"1:1\", \"fit\" or a factor")),
+                _ => return Err(format!("setting `scale`: plot scale {value} is not \"1:1\", \"fit\" or a factor")),
             },
         };
         let mirror = match settings.get_str("mirror") {
             None | Some("off") => PlotMirror::Off,
             Some("mirrored") => PlotMirror::Mirrored,
             Some("readable_text") => PlotMirror::ReadableText,
-            Some(other) => return Err(format!("plot mirror `{other}` is not off, mirrored or readable_text")),
+            Some(other) => return Err(format!("setting `mirror`: plot mirror `{other}` is not off, mirrored or readable_text")),
         };
         let correction = |key: &str| settings.get_float(key).unwrap_or(1.0);
         let adjust = settings.get_float("width_adjust").unwrap_or(0.0);
         if !(-MAX_ADJUST_MM..=MAX_ADJUST_MM).contains(&adjust) {
-            return Err(format!("plot width adjustment {adjust} mm is not between -{MAX_ADJUST_MM} and {MAX_ADJUST_MM}"));
+            return Err(format!("setting `width_adjust`: plot width adjustment {adjust} mm is not between -{MAX_ADJUST_MM} and {MAX_ADJUST_MM}"));
         }
         let adjust = (adjust * 1e6).round() as Nm;
         PlotTransform::new(scale, mirror, (correction("x_correction"), correction("y_correction")), adjust)

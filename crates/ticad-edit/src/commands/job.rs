@@ -1,7 +1,8 @@
 //! Output job commands (T4.005, REQ_OUT_144, REQ_OUT_145): `job.new`, `job.add_step`,
 //! `job.remove_step`, `job.move_step` and `job.set`. They edit `<name>.ticad_job` files beside the
-//! open board. `job.run` (T4.062, REQ_OUT_152, REQ_OUT_153) generates a job's outputs. None of
-//! them changes the board, so they make no history entry.
+//! open board. `job.run` (T4.062, REQ_OUT_152, REQ_OUT_153) generates a job's outputs, and
+//! `job.import` (T4.064, REQ_OUT_146) copies a job from another project. None of them changes the
+//! board, so they make no history entry.
 
 use crate::commands::script::PluginState;
 use crate::params::{ParamSpec, ParamType};
@@ -12,11 +13,12 @@ use ticad_core::jobs::{JobCtx as TaskCtx, JobTasks};
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_fab::framework::{OutputSink, Registry as Generators, SettingKind, Settings, Snapshot};
-use ticad_model::Board;
+use ticad_model::{Board, LayerId};
 use ticad_model::annot::vars::{GivenVars, variable_value};
 use ticad_project::{
-    GeneratedFile, Job, JobCtx, JobDate, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
-    PathTemplateError, StepResult, StepRunner, StepState, TemplateCtx, parse_job_param, path_from, run_job,
+    GeneratedFile, Job, JobCtx, JobDate, JobError, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
+    PathTemplateError, StepProblem, StepResult, StepRunner, StepState, TemplateCtx, JobTarget, default_output_dir, import_job, parse_job_param,
+    path_from, run_job, step_problems,
 };
 
 struct Schemas(Generators);
@@ -42,6 +44,53 @@ impl JobSchemas for Schemas {
                 .collect(),
         )
     }
+}
+
+/// What the open board and its project have, to check another project's job against.
+struct Target {
+    schemas: Schemas,
+    board: Arc<Board>,
+}
+
+impl JobSchemas for Target {
+    fn rules(&self, generator: &str) -> Option<Vec<ParamRule>> {
+        self.schemas.rules(generator)
+    }
+}
+
+impl JobTarget for Target {
+    fn has_variant(&self, name: &str) -> bool {
+        self.board.variants.iter().any(|v| v.name == name)
+    }
+    fn has_layer(&self, name: &str) -> bool {
+        ticad_fab::compose::parse_layer(name).is_ok_and(|l| {
+            if l.is_copper() {
+                self.board.copper_stack().contains(&l)
+            } else {
+                // A user layer is there only once the board defines it.
+                l.0 <= LayerId::RESCUE.0 || self.board.layers.iter().any(|d| d.id == l)
+            }
+        })
+    }
+}
+
+fn target(e: &Engine, plugins: &PluginState) -> Result<Target, String> {
+    Ok(Target { schemas: schemas(e, plugins)?, board: Arc::new(e.board().map_err(|x| x.0)?.clone()) })
+}
+
+fn import(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> {
+    let dir = project_dir(e)?;
+    // A relative file starts beside the board.
+    let file = dir.join(name(p, "file"));
+    let new = name(p, "as");
+    // `job.import FILE as NAME` gives both words to the one trailing parameter.
+    let new = new.strip_prefix("as ").unwrap_or(new).trim();
+    let target = target(e, plugins)?;
+    let report = import_job(&file, &dir, Some(new).filter(|n| !n.is_empty()), &target).map_err(|x| match x {
+        JobError::Exists(_) => format!("{x}; import it under another name with job.import FILE as NAME"),
+        x => x.to_string(),
+    })?;
+    Ok(report.to_string())
 }
 
 fn spec(id: &str, title: &str, description: &str, params: Vec<ParamSpec>, example: &str) -> CommandSpec {
@@ -178,6 +227,24 @@ fn set(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> 
                 job.set_variant(n, v.as_deref()).map_err(|x| x.to_string())?;
             }
             "source" => job.set_source(n, source(text)?).map_err(|x| x.to_string())?,
+            "enabled" => {
+                let on = match text {
+                    "" | "true" => true,
+                    "false" => false,
+                    _ => return Err(format!("`{text}` is not true or false")),
+                };
+                // Only a step that fits the board may be turned on.
+                if on && !job.enabled(n)
+                    && let Some(step) = job.steps().get(n.wrapping_sub(1))
+                {
+                    let problems = step_problems(step, &target(e, plugins)?);
+                    if !problems.is_empty() {
+                        let why: Vec<String> = problems.iter().map(StepProblem::what).collect();
+                        return Err(format!("step {n} cannot be enabled: {}; change the step first", why.join("; ")));
+                    }
+                }
+                job.set_enabled(n, on).map_err(|x| x.to_string())?;
+            }
             _ if text.is_empty() => {
                 job.set_param(n, key, None, &schemas(e, plugins)?).map_err(|x| x.to_string())?;
             }
@@ -282,11 +349,15 @@ fn report(name: &str, dir: &Path, results: &[StepResult], warnings: &[String]) -
         return Reply::error(format!("output job `{name}` was cancelled: nothing was written"));
     }
     let done = results.iter().filter(|r| r.state == StepState::Done).count();
-    let mut out = format!("output job `{name}`: {done} of {} steps succeeded, output in {}", results.len(), dir.display());
+    let disabled = results.iter().filter(|r| r.state == StepState::Disabled).count();
+    let ran = results.len() - disabled;
+    let skipped = if disabled == 0 { String::new() } else { format!(", {disabled} disabled") };
+    let mut out = format!("output job `{name}`: {done} of {ran} steps succeeded{skipped}, output in {}", dir.display());
     for r in results {
         let files: Vec<String> = r.files.iter().map(|f| f.strip_prefix(dir).unwrap_or(f).display().to_string()).collect();
         let how = match r.state {
             StepState::Done => format!("done: {}", if files.is_empty() { "no files".into() } else { files.join(", ") }),
+            StepState::Disabled => "disabled, not run".into(),
             _ => format!("failed: {}", r.message),
         };
         out.push_str(&format!("\nstep {} {}: {how}", r.step, r.generator));
@@ -295,7 +366,7 @@ fn report(name: &str, dir: &Path, results: &[StepResult], warnings: &[String]) -
         out.push('\n');
         out.push_str(w);
     }
-    if done == results.len() { Reply::text(out) } else { Reply::error(out) }
+    if done == ran { Reply::text(out) } else { Reply::error(out) }
 }
 
 /// Run the job as one foreground job, on a snapshot of the board as it is now.
@@ -305,9 +376,13 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
     if job.steps().is_empty() {
         return Err(format!("output job `{}` has no steps", job.name()));
     }
+    if !(1..=job.steps().len()).any(|n| job.enabled(n)) {
+        let name = job.name();
+        return Err(format!("output job `{name}` has no enabled step; enable one with job.set {name} STEP enabled true"));
+    }
     let dir = match p.str("dir").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
-        None => project.join("outputs").join(job.name()),
+        None => default_output_dir(&project, job.name()),
     };
     let registry = e.output_registry(&plugins.exporter_generators()).map_err(|x| x.0)?;
     let (source, board_name) = e.output_source().map_err(|x| x.0)?;
@@ -421,16 +496,33 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
         }),
     )?;
 
+    let import_plugins = Arc::clone(&plugins);
+    reg.register(
+        spec(
+            "job.import",
+            "Import Output Job",
+            "Copy an output job from another project beside this board, re-basing its output paths and listing each step kept disabled because its generator, variant, layers or settings are not available here.",
+            vec![
+                ParamSpec::required("file", ParamType::Text).doc("The other project's <name>.ticad_job file; a relative path starts beside the board."),
+                ParamSpec::optional("as", ParamType::Text, Value::Text(String::new()))
+                    .rest()
+                    .doc("Name of the imported job; the source file's name by default."),
+            ],
+            "job.import ../other/release.ticad_job",
+        ),
+        Box::new(move |e: &mut Engine, p: &Params| reply(import(e, p, &import_plugins))),
+    )?;
+
     let set_plugins = Arc::clone(&plugins);
     reg.register(
         spec(
             "job.set",
             "Set Output Job Step Value",
-            "Set the variant, data source or one generator parameter of an output job step, or remove it with an empty value.",
+            "Set the variant, data source, enabled state or one generator parameter of an output job step, or remove it with an empty value.",
             vec![
                 job_param(),
                 step_param(),
-                ParamSpec::required("key", ParamType::Text).doc("variant, source or a setting of the step's generator."),
+                ParamSpec::required("key", ParamType::Text).doc("variant, source, enabled or a setting of the step's generator."),
                 ParamSpec::optional("value", ParamType::Text, Value::Text(String::new()))
                     .rest()
                     .doc("New value; empty removes the variant or parameter. A list is comma-separated words or a TOML array; write texts inside it in single quotes."),

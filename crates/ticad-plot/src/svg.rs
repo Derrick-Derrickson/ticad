@@ -94,17 +94,17 @@ impl PlotFormat for SvgFormat {
         let precision = u8::try_from(precision)
             .ok()
             .filter(|p| (1..=MAX_PRECISION).contains(p))
-            .ok_or_else(|| format!("SVG precision {precision} is not between 1 and {MAX_PRECISION} decimals"))?;
+            .ok_or_else(|| format!("setting `precision`: SVG precision {precision} is not between 1 and {MAX_PRECISION} decimals"))?;
         let page = match settings.get_str("page").unwrap_or("auto") {
             "auto" => SvgPage::Auto,
             "sheet" => SvgPage::Sheet,
             "board" => SvgPage::Board,
-            other => return Err(format!("unknown SVG page size `{other}` (available: auto, sheet, board)")),
+            other => return Err(format!("setting `page`: unknown SVG page size `{other}` (available: auto, sheet, board)")),
         };
         let text = match settings.get_str("text").unwrap_or("elements") {
             "elements" => SvgText::Elements,
             "strokes" => SvgText::Strokes,
-            other => return Err(format!("unknown SVG text form `{other}` (available: elements, strokes)")),
+            other => return Err(format!("setting `text`: unknown SVG text form `{other}` (available: elements, strokes)")),
         };
         Ok(Box::new(SvgPlotter::new(SvgOptions { precision, page, text })))
     }

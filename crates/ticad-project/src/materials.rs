@@ -163,8 +163,12 @@ impl Materials {
 
     /// Reads a library file.
     pub fn load(path: &Path) -> Result<Materials, MaterialsError> {
-        let text = std::fs::read_to_string(path).map_err(MaterialsError::Io)?;
-        Materials::parse(&text)
+        let at = |m: &dyn std::fmt::Display| format!("{}: {m}", path.display());
+        let text = std::fs::read_to_string(path).map_err(|e| MaterialsError::Io(std::io::Error::new(e.kind(), at(&e))))?;
+        Materials::parse(&text).map_err(|e| match e {
+            MaterialsError::Parse(m) => MaterialsError::Parse(at(&m)),
+            other => other,
+        })
     }
 
     pub fn parse(text: &str) -> Result<Materials, MaterialsError> {
