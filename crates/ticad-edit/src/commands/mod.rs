@@ -50,6 +50,7 @@ pub mod lib_update;
 pub mod lib_filter;
 pub mod lib_gen;
 pub mod lib_ops;
+pub mod lib_package;
 pub mod lib_recent;
 pub mod lib_search;
 pub mod lib_table;
@@ -216,6 +217,7 @@ pub(crate) fn build_registry_with_macro(
     model_paths::register(&mut reg).expect("model path command family");
     lib_ops::register(&mut reg).expect("library editing command family");
     lib_upgrade::register(&mut reg).expect("library upgrade command");
+    lib_package::register(&mut reg).expect("library package import command");
     lib_gen::register(&mut reg).expect("footprint generator command family");
     lib_recent::register(&mut reg).expect("library favourites command family");
     padstack::register(&mut reg).expect("padstack library command family");

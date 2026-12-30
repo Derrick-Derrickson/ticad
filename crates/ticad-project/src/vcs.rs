@@ -148,6 +148,12 @@ pub trait Vcs {
     /// [`Vcs::log`], watched. The length of the history is not known in advance, so it reports
     /// no progress.
     fn log_with(&self, limit: usize, monitor: &dyn Monitor) -> VcsResult<Vec<CommitInfo>>;
+    /// Whether the file `path` is untracked and matched by an ignore rule, so that `status`
+    /// leaves it out.
+    fn is_ignored(&self, path: &Path) -> VcsResult<bool>;
+    /// The files and folders of the repository's own state: a change to what `status` says that
+    /// is not a change to the working tree changes one of them.
+    fn state_files(&self) -> Vec<PathBuf>;
     /// The content of the file `path` in the commit `revision`.
     fn read_blob(&self, revision: &str, path: &Path) -> VcsResult<Vec<u8>>;
 }

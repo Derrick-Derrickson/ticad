@@ -2,12 +2,17 @@
 
 mod common;
 
+use std::sync::{PoisonError, RwLock};
 use std::time::{Duration, Instant};
 use ticad_edit::Registry;
 use ticad_engine::command::Params;
 use ticad_ui::app::HeadlessShell;
 use ticad_ui::palette::CommandPalette;
 use ticad_ui::testkit::UiTestKit;
+
+/// The timed test holds this for writing and every other test for reading, so that the timing is
+/// not of a search sharing the processors with the other tests' software rendering.
+static PROCESSORS: RwLock<()> = RwLock::new(());
 
 fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
     egui::Event::Key {
@@ -42,6 +47,7 @@ fn wait_until(kit: &mut UiTestKit, timeout: Duration, mut pred: impl FnMut(&UiTe
 
 #[test]
 fn palette_opens_filters_and_runs() {
+    let _processors = PROCESSORS.read().unwrap_or_else(PoisonError::into_inner);
     let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
 
@@ -163,6 +169,7 @@ fn palette_opens_filters_and_runs() {
 
 #[test]
 fn palette_steps_through_parameters() {
+    let _processors = PROCESSORS.read().unwrap_or_else(PoisonError::into_inner);
     let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
 
@@ -259,6 +266,7 @@ fn palette_steps_through_parameters() {
 
 #[test]
 fn palette_first_results_within_budget() {
+    let _processors = PROCESSORS.write().unwrap_or_else(PoisonError::into_inner);
     let shell = HeadlessShell::new(None, [800, 600]).expect("headless shell starts");
     let mut palette = CommandPalette::new();
     palette.open();
@@ -292,6 +300,7 @@ fn palette_first_results_within_budget() {
 // req: REQ_UI_198
 #[test]
 fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
+    let _processors = PROCESSORS.read().unwrap_or_else(PoisonError::into_inner);
     let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
 
@@ -426,6 +435,7 @@ fn req_ui_198_palette_fuzzy_finds_any_command_shows_hotkey_and_runs_it() {
 
 #[test]
 fn palette_finds_command_by_menu_path() {
+    let _processors = PROCESSORS.read().unwrap_or_else(PoisonError::into_inner);
     let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
 
@@ -465,6 +475,7 @@ fn palette_finds_command_by_menu_path() {
 
 #[test]
 fn palette_disables_tool_back_without_active_tool_and_sorts_below_undo() {
+    let _processors = PROCESSORS.read().unwrap_or_else(PoisonError::into_inner);
     let mut kit = common::start_with_corpus("ecc83/ecc83-pp.kicad_pcb", UiTestKit::DEFAULT_SIZE);
     kit.render_initial();
 
@@ -546,6 +557,7 @@ fn palette_disables_tool_back_without_active_tool_and_sorts_below_undo() {
 
 #[test]
 fn target_tool_enables_and_runs_tool_back_in_palette_and_menu() {
+    let _processors = PROCESSORS.read().unwrap_or_else(PoisonError::into_inner);
     use ticad_edit::pick::Filter;
     use ticad_edit::tools::target::TargetPickTool;
     use ticad_edit::view::ViewportSize;
