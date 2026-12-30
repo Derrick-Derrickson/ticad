@@ -120,6 +120,9 @@ fn drawing_save_refuses_what_the_file_cannot_hold() {
         ("region.add flex_tail flex 10,10,40,30", "region"),
         ("draw.line Dwgs.User 0,0 10,0", "graphic"),
         ("guide.add g1 horizontal 5", "guide line"),
+        ("layer.pair F.Fab Cmts.User", "changes to layer pairs"),
+        ("route.layer_pair sig F.Cu B.Cu", "routing layer pairs"),
+        ("project.set_revision B2", "project revision"),
     ] {
         ok(&reg, &mut e, line);
         let r = run(&reg, &mut e, "board.save");
@@ -155,4 +158,87 @@ fn drawing_save_ignores_what_it_rebuilds() {
     let again = reopen(&path);
     let names: Vec<String> = ticad_doc::commands::sheets(again.board().unwrap()).into_iter().map(|s| s.name).collect();
     assert_eq!(names, ["One", "Two"]);
+}
+
+/// Puts one of every kind of annotation, a table and a snap point on the sheet whose left edge is
+/// at `left` mm. The leader and the dimension hang from a view placed on it.
+fn fill_sheet(reg: &Registry, e: &mut Engine, sheet: usize, left: i32) {
+    ok(reg, e, &format!("drawing.place_view {sheet} 30 40 region=0,0,20,10"));
+    let view = e.board().unwrap().generated.iter().find(|g| g.kind == "ticad_drawing_view").expect("a view").members[0].clone();
+    ok(reg, e, &format!("text.add text=deburr x={}mm y=150mm", left + 20));
+    ok(reg, e, &format!("table.add rows=2 cols=2 x={}mm y=100mm", left + 60));
+    ok(reg, e, &format!("barcode.add kind=qrcode content=SN1 x={}mm y=180mm", left + 30));
+    ok(reg, e, &format!("snap_point.add datum {} 10", left + 10));
+    ok(reg, e, &format!("dimension.add kind=aligned from={view}.0 to={view}.1"));
+    ok(reg, e, &format!("leader.add target={view}.0 text=datum x={}mm y=20mm", left + 25));
+}
+
+/// Where everything on a filled canvas stands, from the top left corner of the sheet `name`.
+fn placed(e: &Engine, name: &str) -> Vec<(String, i64, i64)> {
+    let b = e.board().unwrap();
+    let origin = ticad_doc::commands::find_sheet(b, name).expect("the sheet").origin;
+    let mut out: Vec<(String, i64, i64)> = Vec::new();
+    let mut put = |what: &str, p: ticad_model::Point| out.push((what.to_owned(), p.x - origin.x, p.y - origin.y));
+    for t in b.texts.iter().filter(|t| !t.uuid.ends_with("-name")) {
+        put(&t.text, t.at);
+    }
+    for t in b.tables.iter() {
+        put("table", t.at);
+    }
+    for c in b.barcodes.iter() {
+        put("barcode", c.at);
+    }
+    for p in &b.guides.points {
+        put("snap point", p.pos);
+    }
+    for d in b.dimensions.iter() {
+        put("dimension start", d.last[0]);
+        put("dimension end", d.last[1]);
+    }
+    for l in b.leaders.iter() {
+        put("leader text", l.callout.at);
+        put("leader tip", l.last);
+    }
+    out.sort();
+    out
+}
+
+/// Removing a sheet leaves the later ones where they are on the canvas; their content still saves.
+// req: REQ_OUT_092
+#[test]
+fn drawing_save_after_removing_an_earlier_sheet() {
+    let dir = Dir::new("removed");
+    let reg = ticad_testkit::standard_registry();
+    let mut e = Engine::new();
+    let path = new_drawing(&reg, &mut e, &dir);
+    // Sheet Two starts after an A4 landscape sheet and the gap between sheets.
+    fill_sheet(&reg, &mut e, 2, 317);
+    ok(&reg, &mut e, "drawing.remove_sheet 1");
+    ok(&reg, &mut e, "text.add text=later x=360mm y=50mm");
+    let before = placed(&e, "Two");
+    assert_eq!(before.len(), 9, "{before:?}");
+    ok(&reg, &mut e, "board.save");
+    assert!(!e.s().unwrap().unsaved());
+
+    let again = reopen(&path);
+    assert_eq!(ticad_doc::commands::find_sheet(again.board().unwrap(), "Two").unwrap().origin.x, 0);
+    assert_eq!(placed(&again, "Two"), before);
+}
+
+/// Moving a sheet's frame leaves its content where it is; the file holds it from the new corner.
+// req: REQ_OUT_092
+#[test]
+fn drawing_save_after_moving_a_sheet_with_content() {
+    let dir = Dir::new("moved");
+    let reg = ticad_testkit::standard_registry();
+    let mut e = Engine::new();
+    let path = new_drawing(&reg, &mut e, &dir);
+    fill_sheet(&reg, &mut e, 2, 317);
+    let frame = ticad_doc::commands::find_sheet(e.board().unwrap(), "Two").unwrap().uuid;
+    ok(&reg, &mut e, &format!("edit.unlock {frame}"));
+    ok(&reg, &mut e, &format!("edit.move +10,+5 items={frame}"));
+    let before = placed(&e, "Two");
+    assert_eq!(before.len(), 8, "{before:?}");
+    ok(&reg, &mut e, "board.save");
+    assert_eq!(placed(&reopen(&path), "Two"), before);
 }

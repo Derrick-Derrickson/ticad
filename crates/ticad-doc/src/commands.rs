@@ -207,6 +207,21 @@ fn stands_at(a: &Annotation) -> Point {
 
 /// The canvas of a drawing. `extents` is the size of the board its views show, when known.
 pub fn to_board(drawing: &Drawing, extents: Option<Rect>) -> Result<Board, DocError> {
+    let mut left = 0;
+    let origins: Vec<Point> = drawing
+        .sheets
+        .iter()
+        .map(|sheet| {
+            let origin = Point::new(left, 0);
+            left += sheet.paper.effective_size().0 + GAP;
+            origin
+        })
+        .collect();
+    lay_out(drawing, extents, &origins)
+}
+
+/// The canvas of a drawing whose sheets have their top left corners at `origins`, one for each.
+fn lay_out(drawing: &Drawing, extents: Option<Rect>, origins: &[Point]) -> Result<Board, DocError> {
     let tree = ticad_sexpr::parse(CANVAS).map_err(|e| DocError(e.to_string()))?;
     let mut b = ticad_model::read::board_from_tree(&tree, None).map_err(|e| DocError(e.to_string()))?;
     let mut params = Vec::new();
@@ -216,11 +231,8 @@ pub fn to_board(drawing: &Drawing, extents: Option<Rect>) -> Result<Board, DocEr
     params.extend(drawing.extra.iter().map(|e| atom("extra", vec![e.clone()])));
     b.generated.push(record(DRAWING, DRAWING_UUID.to_owned(), String::new(), params, Vec::new()));
 
-    let mut left = 0;
-    for sheet in &drawing.sheets {
-        let origin = Point::new(left, 0);
+    for (sheet, &origin) in drawing.sheets.iter().zip(origins) {
         let (w, h) = sheet.paper.effective_size();
-        left += w + GAP;
         b.graphics.push(frame_graphic(&sheet.uuid, Rect { min: origin, max: origin + Point::new(w, h) }));
         b.texts.push(name_text(&sheet.uuid, &sheet.name, origin));
         b.locks.insert(sheet.uuid.clone());
@@ -471,17 +483,20 @@ pub fn place_view(board: &Board, key: &str, spec: ViewSpec, extents: Option<Rect
 }
 
 /// Refuses a canvas holding what the file of `drawing`, read from it, cannot, rather than losing
-/// it. The canvas is compared with the one that file opens as, so a kind of content added to the
-/// board is refused here without being listed. Editor settings (grids, origins, default sizes and
-/// styles) are not content.
+/// it. The canvas is compared with the one that file holds, laid out with each sheet where it
+/// stands now (removing or moving a sheet leaves the others in place). [`compare`] finds the
+/// objects and most board-wide data; what it leaves out is listed here by hand, so new board-wide
+/// data that it does not cover has to be added to that list. Editor settings (grids, origins,
+/// default sizes and styles, refill and teardrop switches) are not content.
 fn check_holds(board: &Board, drawing: &Drawing) -> Result<(), DocError> {
-    let rebuilt = to_board(drawing, None)?;
+    let infos = sheets(board);
+    let origins: Vec<Point> = infos.iter().map(|s| s.origin).collect();
+    let rebuilt = lay_out(drawing, None, &origins)?;
     // A table's source is stored beside it: on the canvas it has none.
     let mut canvas = board.clone();
     canvas.tables = board.tables.iter().cloned().map(|t| Table { source: TableSource::None, ..t }).collect();
 
     // What is derived from the sheets may differ: their frames, names and records.
-    let infos = sheets(board);
     let mut frames: HashSet<&str> = infos.iter().map(|s| s.uuid.as_str()).collect();
     frames.extend(views(board).filter_map(|(g, _)| g.members.first().map(String::as_str)));
     let names: HashSet<String> = infos.iter().map(|s| name_uuid(&s.uuid)).collect();
@@ -517,8 +532,20 @@ fn check_holds(board: &Board, drawing: &Drawing) -> Result<(), DocError> {
     if board.texts.iter().any(|t| infos.iter().any(|s| t.uuid == name_uuid(&s.uuid) && t.text != s.name)) {
         changed.insert("sheet name text (use drawing.rename_sheet)".to_owned());
     }
-    if board.texts.iter().any(|t| board.mechanical_owner.contains(&t.uuid)) {
-        changed.insert("mechanical owner".to_owned());
+    for (differs, what) in [
+        (board.mechanical_owner != rebuilt.mechanical_owner, "mechanical owner"),
+        (board.layer_pairs != rebuilt.layer_pairs, "layer pairs"),
+        (board.route_layer_pairs != rebuilt.route_layer_pairs, "routing layer pairs"),
+        (board.via_structures != rebuilt.via_structures, "via structures"),
+        (board.rules.net_to_class() != rebuilt.rules.net_to_class(), "net class assignments"),
+        (board.sim_setup != rebuilt.sim_setup, "simulation setup"),
+        (board.schematic_rule_origins != rebuilt.schematic_rule_origins, "schematic rule origins"),
+        (board.project_revision != rebuilt.project_revision, "project revision"),
+        (board.swap_log != rebuilt.swap_log, "swap log"),
+    ] {
+        if differs {
+            changed.insert(what.to_owned());
+        }
     }
 
     let mut held: Vec<String> = added.iter().map(|(kind, n)| format!("{n} {}(s)", kind.replace('_', " "))).collect();
