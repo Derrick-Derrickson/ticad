@@ -8,7 +8,7 @@ use ticad_engine::{Engine, Reply};
 use ticad_route::RouteScope;
 
 /// The parameters of a scoped run that only `route.auto scope=` and `route.selected` read.
-const RUN_PARAMS: [&str; 4] = ["seconds", "rip", "rip_outside", "on"];
+const RUN_PARAMS: [&str; 5] = ["seconds", "rip", "rip_outside", "on", "hold"];
 
 fn opt<'a>(p: &'a Params, name: &str) -> Option<&'a str> {
     p.str(name).filter(|s| !s.trim().is_empty())
@@ -24,13 +24,14 @@ fn on() -> ParamSpec {
 
 /// Run a scoped autoroute, on the layers of `on` if given.
 fn run(e: &mut Engine, p: &Params, command: &'static str, scope: RouteScope, rip: bool, rip_outside: bool) -> Reply {
+    let hold = p.bool("hold").unwrap_or(false);
     let saved = e.auto_layers.clone();
     if let Some(l) = opt(p, "on")
         && let Err(err) = e.set_auto_layers(Some(l))
     {
         return Reply::error(err.0);
     }
-    let r = e.route_scope_reply(command, scope, p.num("seconds").unwrap_or(120.0), rip, rip_outside);
+    let r = e.route_scope_reply(command, scope, p.num("seconds").unwrap_or(120.0), rip, rip_outside, hold);
     e.auto_layers = saved;
     r
 }
@@ -45,7 +46,7 @@ fn connections_of(e: &Engine, selection: Vec<String>) -> Vec<String> {
 /// `route.auto`, registered among the routing commands.
 pub(crate) fn register_auto(r: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("route.auto", "Auto-Route to Target");
-    s.description = "Auto-route from the head of the active route to a pad (\"R12.1\") or a point (\"x,y\") with a walkaround router (A*, vias allowed); every segment is verified by the exact rule checker; or, with scope= and no active route, auto-route the missing connections of one scope as one undoable change and report routed, failed and ripped counts.".into();
+    s.description = "Auto-route from the head of the active route to a pad (\"R12.1\") or a point (\"x,y\") with a walkaround router (A*, vias allowed); every segment is verified by the exact rule checker; or, with scope= and no active route, auto-route the missing connections of one scope as one undoable change and report routed, failed and ripped counts, as a job that route.auto_keep and route.auto_discard stop.".into();
     s.tl_short = Some(">>".into());
     s.mcp_name = Some("route_auto".into());
     s.aliases = vec!["route_auto".into(), ">>".into()];
@@ -59,6 +60,7 @@ pub(crate) fn register_auto(r: &mut Registry) -> Result<(), String> {
         ParamSpec::optional_keep("rip", ParamType::Bool).doc("With scope: allow ripping up other nets (default true)."),
         ParamSpec::optional_keep("rip_outside", ParamType::Bool).doc("With scope: let rip-up cross nets outside the scope (default false)."),
         on(),
+        ParamSpec::optional_keep("hold", ParamType::Bool).doc("With scope: leave the routes on a branch, the board unchanged, until route.auto_keep or route.auto_discard (default false)."),
     ];
     let sel = r.selection();
     r.register(

@@ -263,3 +263,21 @@ fn branch_board_settings_refused_when_main_moved() {
     assert!(err.to_string().contains("board settings"), "message names the cause: {err}");
     assert_eq!(s.rev(), rev);
 }
+
+#[test]
+fn working_copy_log_does_not_describe_a_replaced_board() {
+    let mut s = open();
+    let other = Board::clone(&s.board);
+    let mut copy = s.working_copy();
+    assert!(copy.log_complete());
+    assert!(copy.replace_board_undoable("Replaced", other.clone()));
+    assert!(!copy.log_complete());
+    assert!(copy.undo() && copy.redo());
+    assert!(!copy.log_complete());
+    let mut copy = s.working_copy();
+    assert!(copy.replace_board(other.clone()));
+    assert!(!copy.log_complete());
+    // An ordinary session keeps no log for a replacement to spoil.
+    assert!(s.replace_board_undoable("Replaced", other));
+    assert!(s.log_complete());
+}
