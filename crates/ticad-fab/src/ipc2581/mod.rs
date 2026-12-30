@@ -409,15 +409,15 @@ fn package_pins(c: &FabComponent, stacks: &Stacks, model: &FabModel) -> Vec<Pack
 
 /// One segment of a board outline.
 #[derive(Clone, Copy)]
-struct Segment {
-    a: Point,
-    b: Point,
+pub(crate) struct Segment {
+    pub(crate) a: Point,
+    pub(crate) b: Point,
     /// The centre and whether the file turns clockwise, for an arc.
-    arc: Option<(Point, bool)>,
+    pub(crate) arc: Option<(Point, bool)>,
 }
 
 impl Segment {
-    fn arc_through(a: Point, mid: Point, b: Point) -> Self {
+    pub(crate) fn arc_through(a: Point, mid: Point, b: Point) -> Self {
         let arc = arc_center(a, mid, b).map(|(x, y, _)| {
             // Model Y points down, so this cross product has the opposite sign in the file.
             let cross = i128::from(mid.x - a.x) * i128::from(b.y - mid.y)
@@ -427,14 +427,14 @@ impl Segment {
         Self { a, b, arc }
     }
 
-    fn reversed(self) -> Self {
+    pub(crate) fn reversed(self) -> Self {
         Self { a: self.b, b: self.a, arc: self.arc.map(|(c, cw)| (c, !cw)) }
     }
 }
 
 /// Joins the lines and arcs of the profile layer into closed contours, the largest first. It
 /// drops a chain that does not close.
-fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
+pub(crate) fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
     let mut free = Vec::new();
     let mut out: Vec<Vec<Segment>> = Vec::new();
     let profile = model.layers.iter().filter(|l| l.function == LayerFunction::Profile);

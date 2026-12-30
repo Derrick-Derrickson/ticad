@@ -599,3 +599,5 @@ lib.import_package
 export.ipc2581
 # Output job import (T4.064).
 job.import
+# ODB++ job export (T4.038).
+export.odb
