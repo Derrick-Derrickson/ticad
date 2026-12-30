@@ -54,11 +54,11 @@ impl MultiRoute {
     /// centre-line point.
     pub fn new(routes: Vec<Route>, offsets: Vec<Nm>, centre: Point) -> Result<Self, RouteError> {
         if routes.is_empty() {
-            return Err(RouteError("MultiRoute requires at least one member route".into()));
+            return Err(RouteError("a multi-track route needs at least one track".into()));
         }
         if routes.len() != offsets.len() {
             return Err(RouteError(format!(
-                "MultiRoute routes count ({}) does not match offsets count ({})",
+                "a multi-track route needs one offset for each track: {} tracks, {} offsets",
                 routes.len(),
                 offsets.len()
             )));
