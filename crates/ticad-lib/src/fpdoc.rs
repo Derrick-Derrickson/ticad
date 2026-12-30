@@ -189,6 +189,10 @@ fn empty_footprint(board: &Board, name: &str) -> Footprint {
         (None, Ok((f, _))) => f,
         (None, Err(_)) => unreachable!("an empty footprint node reads"),
     };
+    // A made-up uuid of the document is not the footprint's.
+    if is_fallback(&f.uuid) {
+        f.uuid.clear();
+    }
     f.pads.clear();
     f.zones.clear();
     f.graphics.clear();
@@ -284,6 +288,10 @@ impl Loaded {
                 .collect()
         });
         let mut doc = read.clone();
+        // Commands find the footprint by its uuid; library files name none.
+        if doc.uuid.is_empty() {
+            doc.uuid = fallback_uuid(0, 0);
+        }
         for (i, p) in doc.pads.iter_mut().enumerate() {
             if p.uuid.is_empty() {
                 p.uuid = fallback_uuid(1, i);

@@ -333,6 +333,96 @@ fn footprint_document_undo_and_tl_work() {
     assert_eq!(e.board().unwrap().footprints.len(), 1);
 }
 
+/// `text` without its uuid nodes, as the footprints of KiCad's own libraries have pads and the
+/// footprint itself.
+fn without_uuids(text: &str) -> String {
+    text.lines().filter(|l| !l.trim_start().starts_with("(uuid ")).map(|l| format!("{l}\n")).collect()
+}
+
+// req: REQ_LIB_044
+#[test]
+fn footprint_without_uuids_is_edited_and_saved_without_made_up_ones() {
+    let tmp = TempDir::new("no_uuid");
+    let value = "\t(property \"Value\" \"Part\"\n\t\t(at 0 4 0)\n\t\t(layer \"F.Fab\")\n\t)\n";
+    let path = write_library(&tmp.0, "Part", value, "");
+    let text = without_uuids(&std::fs::read_to_string(&path).unwrap());
+    assert!(!text.contains("uuid"));
+    std::fs::write(&path, &text).unwrap();
+
+    let mut e = ticad_dsl::front_end_engine();
+    let exec = |e: &mut Engine, line: &str| {
+        let r = ticad_dsl::exec_line(e, line).expect("a command");
+        assert!(!r.reply.is_error, "{line}: {}", r.reply.text);
+        r.reply.text
+    };
+    exec(&mut e, &format!("board.open {}", path.display()));
+    exec(&mut e, "save");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "untouched content");
+
+    let pads = |b: &Board| {
+        let mut v: Vec<Point> = b.footprints.iter().flat_map(|f| f.pads.iter().map(|p| p.pos)).collect();
+        v.sort_by_key(|p| (p.x, p.y));
+        v
+    };
+    let start = pads(e.board().unwrap());
+    exec(&mut e, "select.all");
+    exec(&mut e, "edit.move +1,+1");
+    assert_ne!(pads(e.board().unwrap()), start);
+    exec(&mut e, "edit.rotate items=REF**");
+    exec(&mut e, "edit.flip items=REF**");
+    exec(&mut e, "edit.move +1,+0 items=REF**");
+    assert!(exec(&mut e, "object.get REF**").contains("REF**"));
+    exec(&mut e, "select.all");
+    exec(&mut e, "edit.rotate");
+    exec(&mut e, "edit.flip");
+    exec(&mut e, "text.hide REF**");
+    let edited = pads(e.board().unwrap());
+    let graphics = e.board().unwrap().graphics.len();
+    exec(&mut e, "save");
+
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("f007"), "a made-up uuid is in the file: {saved}");
+    let back = open_doc(&path);
+    assert_eq!(pads(&back), edited);
+    assert_eq!(back.graphics.len(), graphics);
+    let fp = back.footprints.iter().next().expect("footprint");
+    assert!(!fp.field("Reference").expect("reference").visible);
+
+    // Written to a file that is not there yet, the document's made-up uuids stay out of it too.
+    let other = path.with_file_name("Other.kicad_mod");
+    let doc = FootprintDoc::open_file(&path).expect("open");
+    ticad_lib::fpdoc::save_document(&doc.board, &path.with_file_name("Gone.kicad_mod"), &other).expect("save");
+    let copy = std::fs::read_to_string(&other).unwrap();
+    assert!(!copy.contains("f007"), "{copy}");
+}
+
+// req: REQ_LIB_044
+#[test]
+fn footprint_document_reverts_to_saved_file() {
+    let tmp = TempDir::new("revert");
+    let path = write_library(&tmp.0, "Part", "", "");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let mut e = ticad_dsl::front_end_engine();
+    let exec = |e: &mut Engine, line: &str| {
+        let r = ticad_dsl::exec_line(e, line).expect("a command");
+        assert!(!r.reply.is_error, "{line}: {}", r.reply.text);
+        r.reply.text
+    };
+    exec(&mut e, &format!("board.open {}", path.display()));
+    let start = graphic_keys(e.board().unwrap());
+    exec(&mut e, "draw.line F.Fab 0,0 2,0");
+    let drawn = graphic_keys(e.board().unwrap());
+    exec(&mut e, "file.revert");
+    assert_eq!(graphic_keys(e.board().unwrap()), start);
+    assert!(e.is_footprint_document());
+    assert_eq!(e.board().unwrap().footprints.len(), 1);
+    exec(&mut e, "undo");
+    assert_eq!(graphic_keys(e.board().unwrap()), drawn);
+    exec(&mut e, "redo");
+    exec(&mut e, "save");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+}
+
 // req: REQ_LIB_044
 #[test]
 fn commands_not_applicable_are_disabled_not_hidden() {

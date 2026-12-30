@@ -1109,11 +1109,16 @@ impl Engine {
         let path = self
             .board_path()
             .ok_or_else(|| EngineError("no board file path (save the board first)".into()))?;
-        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
-        let (board, _tree, _notes) = install_carrying_uuids(&jobs, || {
-            ticad_model::read::load_with_notes(&path)
-        })
-        .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
+        let board = if ticad_lib::fpdoc::is_footprint_file(&path) {
+            ticad_lib::FootprintDoc::open_file(&path)
+                .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?
+                .board
+        } else {
+            let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+            install_carrying_uuids(&jobs, || ticad_model::read::load_with_notes(&path))
+                .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?
+                .0
+        };
         self.apply_whole_board_replacement("Revert to saved", board, true)?;
         self.last_saved_hash = std::fs::read(&path).ok().map(|b| ticad_project::board_hash(&b));
         Ok(format!("reverted to {}", path.display()))
