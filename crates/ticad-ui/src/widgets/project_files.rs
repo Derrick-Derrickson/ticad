@@ -1,7 +1,9 @@
 //! The Project Files tree (T4.103, ARCH_IO_007): the files of the open board's project, each with
 //! its version-control status as an icon and text (UIG-133). A thread reads the files and their
 //! status, and reads them again when a file or the state of the repository changes, so the UI
-//! thread never reads the disk (UIG-107). A panel hosts the tree with [`ProjectFiles::show`].
+//! thread never reads the disk (UIG-107). A panel hosts the tree with [`ProjectFiles::show`], or
+//! draws a tree of its own and takes the status of each row from here ([`ProjectFiles::follow`]
+//! and [`ProjectFiles::row`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -69,6 +71,33 @@ impl FileState {
         }
     }
 
+    /// The status of a folder that holds files in these states: the one most in need of notice,
+    /// and `Ignored` only if every file is.
+    pub fn of_folder(states: impl IntoIterator<Item = FileState>) -> Option<FileState> {
+        states.into_iter().max_by_key(|s| match s {
+            FileState::Ignored => 0,
+            FileState::Unmodified => 1,
+            FileState::Untracked => 2,
+            FileState::Staged => 3,
+            FileState::Modified => 4,
+            FileState::Conflicted => 5,
+        })
+    }
+
+    /// The icon of the state, with its meaning as tooltip.
+    pub fn show_icon(self, ui: &mut egui::Ui, state: &mut ShellState) {
+        let (icon, role) = self.icon();
+        let colour = role.resolve(&state.ui_tokens);
+        if let Some(image) = state.icons.image(ui, icon, IconSize::Menu, colour) {
+            ui.add(image.alt_text(self.label())).on_hover_text(self.tooltip());
+        }
+    }
+
+    /// The state in words (UIG-133).
+    pub fn show_label(self, ui: &mut egui::Ui) {
+        named_label(ui, &self.label(), None);
+    }
+
     /// A different shape for each state, so the colour adds nothing that is needed.
     fn icon(self) -> (&'static str, IconColorRole) {
         match self {
@@ -100,6 +129,8 @@ struct ProjectFile {
     staged: bool,
     /// The last commit holds the file.
     committed: bool,
+    /// Gone from the folder, though Git knows it.
+    deleted: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,7 +214,10 @@ fn list(dir: &Path) -> Listing {
         };
         let staged = found.and_then(|f| f.staged);
         let committed = !matches!(state, FileState::Untracked | FileState::Ignored) && staged != Some(Change::New);
-        ProjectFile { path, repo_path, state, staged: staged.is_some(), committed }
+        let deleted = found.is_some_and(|f| {
+            f.unstaged == Some(Change::Deleted) || (f.unstaged.is_none() && f.staged == Some(Change::Deleted))
+        });
+        ProjectFile { path, repo_path, state, staged: staged.is_some(), committed, deleted }
     });
     let files: Vec<ProjectFile> = files.collect();
     let rows = rows(&files);
@@ -330,6 +364,18 @@ fn placeholder(ui: &mut egui::Ui, state: &ShellState, text: String) {
     named_label(ui, &text, Some(state.ui_tokens.fg_inactive));
 }
 
+/// Whether the statuses of a followed project are known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repository<'a> {
+    /// Not read yet.
+    Loading,
+    /// The project is not in a Git repository.
+    Missing,
+    /// The status could not be read, and why.
+    Failed(&'a str),
+    Present,
+}
+
 /// The Project Files tree widget.
 #[derive(Default)]
 pub struct ProjectFiles {
@@ -348,10 +394,74 @@ impl ProjectFiles {
 
     /// The status the tree shows for the file at `path`, relative to the project folder.
     pub fn state_of(&self, path: &str) -> Option<FileState> {
-        match self.listing.as_deref()? {
-            Listing::Files(files, _) => files.iter().find(|f| f.path == path).map(|f| f.state),
-            _ => None,
+        self.file(path).map(|f| f.state)
+    }
+
+    /// The listed files, sorted by path.
+    fn files(&self) -> &[ProjectFile] {
+        match self.listing.as_deref() {
+            Some(Listing::Files(files, _)) => files,
+            _ => &[],
         }
+    }
+
+    fn file(&self, path: &str) -> Option<&ProjectFile> {
+        let files = self.files();
+        files.binary_search_by(|f| f.path.as_str().cmp(path)).ok().map(|i| &files[i])
+    }
+
+    /// The paths of the listed files, relative to the project folder, sorted.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files().iter().map(|f| f.path.as_str())
+    }
+
+    /// Whether Git knows the file at `path` and it is gone from the folder.
+    pub fn is_deleted(&self, path: &str) -> bool {
+        self.file(path).is_some_and(|f| f.deleted)
+    }
+
+    pub fn repository(&self) -> Repository<'_> {
+        match self.listing.as_deref() {
+            None => Repository::Loading,
+            Some(Listing::NoRepository) => Repository::Missing,
+            Some(Listing::Failed(error)) => Repository::Failed(error),
+            Some(Listing::Files(..)) => Repository::Present,
+        }
+    }
+
+    /// Follow the project folder `dir` on a thread and take the newest listing from it. True if
+    /// the listing changed. [`ProjectFiles::show`] does this for the open board itself.
+    pub fn follow(&mut self, dir: &Path, state: &ShellState) -> bool {
+        let mut changed = false;
+        if self.watcher.as_ref().is_none_or(|w| w.dir != dir) {
+            self.watcher = Some(Watcher::start(dir.to_path_buf(), state.async_wake()));
+            self.listing = None;
+            self.closed.clear();
+            self.visible.clear();
+            changed = true;
+        }
+        if let Some(next) = self.watcher.as_ref().and_then(|w| w.rx.try_iter().last()) {
+            self.listing = Some(next);
+            self.update_visible();
+            changed = true;
+        }
+        changed
+    }
+
+    /// One row of a host's tree for the file at `path`: the status icon, `name` to select, and the
+    /// status in words, with the file's Git menu. `None`, and nothing drawn, for a file without a
+    /// status.
+    pub fn row(
+        &self,
+        ui: &mut egui::Ui,
+        state: &mut ShellState,
+        path: &str,
+        name: &str,
+        selected: bool,
+    ) -> Option<(Response, Option<ProjectFilesAction>)> {
+        let file = self.file(path)?;
+        // A host does not compare boards, so it offers no comparison it could not make.
+        Some(file_row(ui, state, file, name, selected, false))
     }
 
     fn update_visible(&mut self) {
@@ -373,16 +483,8 @@ impl ProjectFiles {
             placeholder(ui, state, tr!("project-files-no-board"));
             return None;
         };
-        let dir = board.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        if self.watcher.as_ref().is_none_or(|w| w.dir != dir) {
-            self.watcher = Some(Watcher::start(dir.to_path_buf(), state.async_wake()));
-            self.listing = None;
-            self.closed.clear();
-        }
-        if let Some(next) = self.watcher.as_ref().and_then(|w| w.rx.try_iter().last()) {
-            self.listing = Some(next);
-            self.update_visible();
-        }
+        let dir = board.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+        self.follow(&dir, state);
         let Some(listing) = self.listing.clone() else {
             placeholder(ui, state, tr!("project-files-loading"));
             return None;
@@ -428,21 +530,12 @@ impl ProjectFiles {
                             }
                         }
                         Some(file) => {
-                            let (label, tooltip) = (file.state.label(), file.state.tooltip());
-                            let (icon, role) = file.state.icon();
-                            let colour = role.resolve(&state.ui_tokens);
-                            if let Some(image) = state.icons.image(ui, icon, IconSize::Menu, colour) {
-                                ui.add(image.alt_text(&label)).on_hover_text(&tooltip);
-                            }
                             let selected = self.selected.as_ref() == Some(&file.path);
-                            let response = ui.add(Button::selectable(selected, &row.name)).on_hover_text(&tooltip);
+                            let (response, chosen) = file_row(ui, state, file, &row.name, selected, true);
                             if response.clicked() || response.secondary_clicked() {
                                 self.selected = Some(file.path.clone());
                             }
-                            // The row's menu takes the place of the panel's.
-                            state.panel_context_menu_handled |= response.secondary_clicked();
-                            action = file_menu(&response, file, state).or(action.take());
-                            named_label(ui, &label, None);
+                            action = chosen.or(action.take());
                         }
                     }
                 });
@@ -458,7 +551,29 @@ impl ProjectFiles {
     }
 }
 
-fn file_menu(response: &Response, file: &ProjectFile, state: &mut ShellState) -> Option<ProjectFilesAction> {
+fn file_row(
+    ui: &mut egui::Ui,
+    state: &mut ShellState,
+    file: &ProjectFile,
+    name: &str,
+    selected: bool,
+    can_compare: bool,
+) -> (Response, Option<ProjectFilesAction>) {
+    file.state.show_icon(ui, state);
+    let response = ui.add(Button::selectable(selected, name)).on_hover_text(file.state.tooltip());
+    // The row's menu takes the place of the panel's.
+    state.panel_context_menu_handled |= response.secondary_clicked();
+    let action = file_menu(&response, file, state, can_compare);
+    file.state.show_label(ui);
+    (response, action)
+}
+
+fn file_menu(
+    response: &Response,
+    file: &ProjectFile,
+    state: &mut ShellState,
+    can_compare: bool,
+) -> Option<ProjectFilesAction> {
     let mut action = None;
     response.context_menu(|ui| {
         let item = |ui: &mut egui::Ui, enabled: bool, label: String| {
@@ -478,8 +593,15 @@ fn file_menu(response: &Response, file: &ProjectFile, state: &mut ShellState) ->
             state.send_command("git.unstage", path());
         }
         // Boards are what ticad compares.
-        if item(ui, file.committed && file.path.ends_with(".kicad_pcb"), tr!("project-files-compare")) {
-            action = Some(ProjectFilesAction::CompareWithLastCommit(file.repo_path.clone()));
+        let comparable = file.committed && file.path.ends_with(".kicad_pcb");
+        if can_compare {
+            if item(ui, comparable, tr!("project-files-compare")) {
+                action = Some(ProjectFilesAction::CompareWithLastCommit(file.repo_path.clone()));
+            }
+        } else if file.path.ends_with(".kicad_pcb") {
+            // Disabled, not hidden (UIG-008).
+            ui.add_enabled(false, Button::new(tr!("project-files-compare")))
+                .on_disabled_hover_text(tr!("project-panel-compare-unavailable"));
         }
     });
     action
