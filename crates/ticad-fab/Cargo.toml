@@ -18,6 +18,8 @@ toml = "0.8"
 toml_edit = "0.22"
 
 [dev-dependencies]
+# Carries the published IPC-2581C schema for validation.
+ipc2581 = "=0.3.3"
 toml = "0.8"
 png = "0.18"
 ticad-model = { path = "../ticad-model" }
