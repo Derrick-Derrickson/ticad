@@ -342,6 +342,7 @@ impl Registry {
         r.register(crate::fixture::FixtureDrillGenerator).expect("unique built-in id");
         r.register(crate::stencil::StencilGenerator).expect("unique built-in id");
         r.register(crate::ipc2581::Ipc2581Generator).expect("unique built-in id");
+        r.register(crate::odb::OdbGenerator).expect("unique built-in id");
         for kind in crate::report::ReportKind::ALL {
             r.register(crate::report::ReportGenerator(kind)).expect("unique built-in id");
         }
@@ -638,6 +639,15 @@ impl OutputCollector {
         }
     }
 
+    /// Ends the run with `msg` when strict; else records it, and the other outputs go on.
+    fn fail(&mut self, msg: String) -> Result<(), String> {
+        if self.strict {
+            return Err(msg);
+        }
+        self.errors.push(msg);
+        Ok(())
+    }
+
     fn collect(
         &mut self,
         gen_id: &str,
@@ -648,32 +658,18 @@ impl OutputCollector {
             Ok(sink) => {
                 for f in sink.into_files().into_iter().skip(skip_first) {
                     if self.validate_names && let Err(e) = validate_output_filename(&f.name) {
-                        if self.strict {
-                            return Err(e);
-                        }
-                        self.errors.push(format!("{gen_id}: {e}"));
+                        self.fail(format!("{gen_id}: {e}; change the file name setting of this output"))?;
                         continue;
                     }
                     if !self.seen.insert(f.name.clone()) {
-                        let msg = format!("duplicate fabrication file name {}", f.name);
-                        if self.strict {
-                            return Err(msg);
-                        }
-                        self.errors.push(msg);
+                        self.fail(format!("{gen_id}: duplicate fabrication file name {}; give one of the outputs another file name", f.name))?;
                         continue;
                     }
                     self.out.push(f);
                 }
                 Ok(())
             }
-            Err(e) => {
-                if self.strict {
-                    Err(e)
-                } else {
-                    self.errors.push(format!("{gen_id}: {e}"));
-                    Ok(())
-                }
-            }
+            Err(e) => self.fail(format!("{gen_id}: {e}")),
         }
     }
 }
@@ -698,7 +694,7 @@ fn run_outputs_inner<C: ticad_model::par::TaskCtx>(
             let generator = registry
                 .get(&d.generator)
                 .ok_or_else(|| format!("unknown generator `{}`", d.generator))?;
-            generator.settings().validate(&d.settings)?;
+            generator.settings().validate(&d.settings).map_err(|e| format!("{}: {e}", d.generator))?;
             Ok((generator, &d.settings))
         })
         .collect::<Result<Vec<_>, String>>()?;

@@ -603,3 +603,7 @@ view3d.preset
 view3d.orbit
 view3d.zoom
 view3d.fit
+# Output job import (T4.064).
+job.import
+# ODB++ job export (T4.038).
+export.odb

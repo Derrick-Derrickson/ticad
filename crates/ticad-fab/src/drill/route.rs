@@ -60,7 +60,7 @@ impl ToolCompensation {
             "outside" | "offset" | "out" => Ok(Self::Outside),
             "inside" | "in" => Ok(Self::Inside),
             other => Err(format!(
-                "unknown tool compensation `{other}` (expected none, outside, or inside)"
+                "setting `compensation`: unknown tool compensation `{other}` (expected none, outside, or inside)"
             )),
         }
     }
@@ -113,7 +113,7 @@ impl NcRouteSettings {
         let tool_diameter_nm = match settings.get_float("tool_diameter") {
             Some(mm) => {
                 if !mm.is_finite() || mm <= 0.0 {
-                    return Err(format!("tool_diameter must be > 0 mm (got {mm})"));
+                    return Err(format!("setting `tool_diameter` must be above 0 mm, not {mm}"));
                 }
                 (mm * 1_000_000.0).round() as Nm
             }
@@ -137,7 +137,7 @@ impl NcRouteSettings {
             out.units = match u.to_ascii_lowercase().as_str() {
                 "mm" | "millimetre" | "millimeter" | "metric" => ExcellonUnits::Mm,
                 "inch" | "in" | "imperial" => ExcellonUnits::Inch,
-                _ => return Err(format!("unknown units `{u}` (expected mm or inch)")),
+                _ => return Err(format!("setting `units`: unknown units `{u}` (expected mm or inch)")),
             };
         }
 
@@ -492,7 +492,7 @@ pub fn render_nc_route(
     settings: &NcRouteSettings,
 ) -> Result<String, String> {
     if settings.tool_diameter_nm <= 0 {
-        return Err("tool_diameter must be > 0".into());
+        return Err("setting `tool_diameter` must be above 0 mm".into());
     }
 
     let fmt = settings

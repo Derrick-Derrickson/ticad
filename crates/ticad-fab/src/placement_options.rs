@@ -26,7 +26,7 @@ impl RotationDirection {
             }
             "cw" | "clockwise" => Ok(Self::Clockwise),
             other => Err(format!(
-                "unknown rotation direction `{other}` (expected ccw or cw)"
+                "setting `rotation_direction`: unknown rotation direction `{other}` (expected ccw or cw)"
             )),
         }
     }
@@ -51,7 +51,7 @@ impl BottomRotation {
                 Ok(Self::FromBottom)
             }
             other => Err(format!(
-                "unknown bottom rotation reference `{other}` (expected from_top or from_bottom)"
+                "setting `bottom_rotation`: unknown bottom rotation reference `{other}` (expected from_top or from_bottom)"
             )),
         }
     }

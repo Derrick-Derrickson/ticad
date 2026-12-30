@@ -55,7 +55,7 @@ impl Revision {
         match s.trim().to_ascii_uppercase().as_str() {
             "B" => Ok(Self::B),
             "" | "C" => Ok(Self::C),
-            other => Err(format!("unknown IPC-2581 revision `{other}` (expected B or C)")),
+            other => Err(format!("setting `revision`: unknown IPC-2581 revision `{other}` (expected B or C)")),
         }
     }
 
@@ -134,7 +134,7 @@ impl Ipc2581Options {
     pub fn from_settings(settings: &Settings) -> Result<Self, String> {
         let precision = settings.get_int("precision").unwrap_or(6);
         if !(0..=9).contains(&precision) {
-            return Err(format!("precision {precision} is not in 0 to 9"));
+            return Err(format!("setting `precision` must be 0 to 9, not {precision}"));
         }
         Ok(Self {
             revision: Revision::parse(settings.get_str("revision").unwrap_or(""))?,
@@ -159,7 +159,10 @@ pub fn export(snapshot: &Snapshot, settings: &Settings, out: impl Write) -> Resu
 /// Exports to `path` through a temporary file, so a failure leaves no partial file there.
 pub fn export_file(snapshot: &Snapshot, settings: &Settings, path: &Path) -> Result<(), String> {
     let at = |e: io::Error| format!("{}: {e}", path.display());
-    let mut name = path.file_name().ok_or("the path names no file")?.to_os_string();
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| format!("{}: the path names no file; give a file name", path.display()))?
+        .to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let temp = path.with_file_name(name);
     let file = std::fs::File::create(&temp).map_err(at)?;
@@ -415,15 +418,15 @@ fn package_pins(c: &FabComponent, stacks: &Stacks, model: &FabModel) -> Vec<Pack
 
 /// One segment of a board outline.
 #[derive(Clone, Copy)]
-struct Segment {
-    a: Point,
-    b: Point,
+pub(crate) struct Segment {
+    pub(crate) a: Point,
+    pub(crate) b: Point,
     /// The centre and whether the file turns clockwise, for an arc.
-    arc: Option<(Point, bool)>,
+    pub(crate) arc: Option<(Point, bool)>,
 }
 
 impl Segment {
-    fn arc_through(a: Point, mid: Point, b: Point) -> Self {
+    pub(crate) fn arc_through(a: Point, mid: Point, b: Point) -> Self {
         let arc = arc_center(a, mid, b).map(|(x, y, _)| {
             // Model Y points down, so this cross product has the opposite sign in the file.
             let cross = i128::from(mid.x - a.x) * i128::from(b.y - mid.y)
@@ -433,14 +436,14 @@ impl Segment {
         Self { a, b, arc }
     }
 
-    fn reversed(self) -> Self {
+    pub(crate) fn reversed(self) -> Self {
         Self { a: self.b, b: self.a, arc: self.arc.map(|(c, cw)| (c, !cw)) }
     }
 }
 
 /// Joins the lines and arcs of the profile layer into closed contours, the largest first. It
 /// drops a chain that does not close.
-fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
+pub(crate) fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
     let mut free = Vec::new();
     let mut out: Vec<Vec<Segment>> = Vec::new();
     let profile = model.layers.iter().filter(|l| l.function == LayerFunction::Profile);

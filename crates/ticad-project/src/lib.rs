@@ -5,6 +5,7 @@
 pub mod history;
 mod inventory;
 mod job;
+mod job_import;
 mod job_run;
 mod job_template;
 pub mod journal;
@@ -26,6 +27,7 @@ pub mod watch;
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
 pub use inventory::{FileGroup, FileKind, Inventory, InventoryEntry, InventoryWatcher};
 pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, parse_job_param};
+pub use job_import::{DisabledStep, ImportReport, JobTarget, RebasedPath, StepProblem, default_output_dir, import_job, step_problems};
 pub use job_run::{
     GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepResult, StepRunner, StepState, read_lock, run_job,
 };

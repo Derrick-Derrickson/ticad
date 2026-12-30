@@ -1,5 +1,5 @@
-//! Running an output job (REQ_OUT_152, REQ_OUT_153, ARCH_OUT_009): every step in order, one result
-//! per step, and a record of what was written.
+//! Running an output job (REQ_OUT_152, REQ_OUT_153, ARCH_OUT_009): every enabled step in order,
+//! one result per step, and a record of what was written.
 //!
 //! The generators live above this crate, so the caller runs them through a [`StepRunner`] and
 //! hands over progress and cancellation of its background job through a [`JobMonitor`]. All files
@@ -62,6 +62,8 @@ pub struct JobCtx<'a> {
 pub enum StepState {
     Done,
     Failed,
+    /// The step is disabled in the job and was not run.
+    Disabled,
     /// The run was cancelled: nothing of any step was written.
     Cancelled,
 }
@@ -112,7 +114,7 @@ pub fn read_lock(dir: &Path) -> Result<Vec<OutputRecord>, String> {
     Ok(lock.file)
 }
 
-/// Run all steps of `job` in order. A failing step does not stop the others; its files are not
+/// Run all enabled steps of `job` in order. A failing step does not stop the others; its files are not
 /// written. Call it from the background job `ctx.monitor` stands for.
 pub fn run_job(job: &Job, ctx: &JobCtx) -> Vec<StepResult> {
     let steps = job.steps();
@@ -130,6 +132,10 @@ pub fn run_job(job: &Job, ctx: &JobCtx) -> Vec<StepResult> {
         ctx.monitor.progress(i, steps.len());
         if ctx.monitor.cancelled() {
             return cancelled(results);
+        }
+        if !job.enabled(i + 1) {
+            results[i].state = StepState::Disabled;
+            continue;
         }
         let made = ctx.runner.generate(i + 1, step, &files);
         // A generator stopped by the cancellation reports an error that is not the step's.

@@ -155,10 +155,13 @@ impl ImporterRegistry {
         let importer = match format.filter(|s| !s.trim().is_empty()) {
             Some(fmt) => self
                 .get(fmt.trim())
-                .ok_or_else(|| ImportError(format!("unknown board import format '{fmt}'")))?,
+                .ok_or_else(|| {
+                    let ids: Vec<&str> = self.importers.iter().map(|i| i.id()).collect();
+                    ImportError(format!("unknown board import format '{fmt}': use one of {}", ids.join(", ")))
+                })?,
             None => self
                 .probe_file(path)?
-                .ok_or_else(|| ImportError(format!("unrecognized board format: {}", path.display())))?,
+                .ok_or_else(|| ImportError(format!("{}: unrecognised board format; give the format to read it as", path.display())))?,
         };
         Ok(importer)
     }
