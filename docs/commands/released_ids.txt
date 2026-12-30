@@ -599,3 +599,5 @@ lib.import_package
 export.ipc2581
 # ODB++ job export (T4.038).
 export.odb
+# IPC-D-356A test netlist (T4.039).
+export.ipcd356
