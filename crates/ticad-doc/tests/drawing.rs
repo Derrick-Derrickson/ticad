@@ -126,6 +126,7 @@ fn full_drawing() -> Drawing {
             Annotation::RefPoint(SnapPoint { name: "datum".into(), pos: mm(0, 1), color: Some("red".into()) }),
         ],
         tables: vec![table],
+        locked: ["b1", "d1", "l1", "t1", "tb1", "v1"].map(String::from).into(),
         extra: Vec::new(),
     };
     let second = DrawingSheet { uuid: "s2".into(), name: "Assembly".into(), paper: Paper::custom(300_000_000, 200_000_000, false).unwrap(), ..Default::default() };

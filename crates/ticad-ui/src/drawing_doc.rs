@@ -102,6 +102,7 @@ pub struct SheetsPanel {
     shown: Vec<SheetInfo>,
     locale: String,
     model: Option<TableModel>,
+    fixture: Option<Vec<SheetInfo>>,
 }
 
 impl Default for SheetsPanel {
@@ -120,7 +121,21 @@ impl SheetsPanel {
             shown: Vec::new(),
             locale: String::new(),
             model: None,
+            fixture: None,
         }
+    }
+
+    /// Show `sheets`, the first one selected, instead of those of the open document, so that the
+    /// screen catalogue has the table and its buttons without opening a drawing.
+    pub fn show_fixture(&mut self, sheets: Vec<SheetInfo>) {
+        *self = Self::new();
+        self.selected = sheets.first().map(|s| s.uuid.clone());
+        self.fixture = Some(sheets);
+    }
+
+    /// Show the open drawing's sheets again.
+    pub fn clear_fixture(&mut self) {
+        *self = Self::new();
     }
 
     /// Register the panel on `shell`, hidden on the leading dock edge by default.
@@ -138,16 +153,24 @@ impl Panel for SheetsPanel {
         tr!("panel-sheets-title")
     }
 
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, state: &mut ShellState) {
         let tokens = state.ui_tokens.clone();
-        let Some(snapshot) = state.snapshot.clone().filter(|s| is_drawing(&s.board)) else {
+        let open = state.snapshot.as_ref().filter(|s| is_drawing(&s.board));
+        let Some(all) = self.fixture.clone().or_else(|| open.map(|s| sheets(&s.board))) else {
             ui.centered_and_justified(|ui| {
                 ui.label(RichText::new(tr!("panel-sheets-no-drawing")).color(tokens.fg_inactive));
             });
             return;
         };
 
-        let all = sheets(&snapshot.board);
         let locale = crate::i18n::locale();
         if self.model.is_none() || all != self.shown || locale != self.locale {
             self.version += 1;

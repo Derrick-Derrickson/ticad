@@ -5,11 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ticad_doc::commands::{sheets, SheetInfo};
-use ticad_doc::{file, Annotation};
+use ticad_doc::{file, Annotation, Drawing, DrawingSheet};
 use ticad_engine::command::{Params, Value};
 use ticad_model::Point;
+use ticad_project::{History, HistoryKind};
 use ticad_testkit::{parity_run, standard_registry};
 use ticad_ui::app::HeadlessShell;
+use ticad_ui::panels::history_versions::VersionsPanel;
+use ticad_ui::testkit::UiTestKit;
 
 const MM: i64 = 1_000_000;
 /// The width of the window, in pixels and points.
@@ -195,6 +198,128 @@ fn req_out_092_multi_sheet_drawing_editor() {
     // Saving what was just opened writes the same bytes.
     save(&mut shell);
     assert_eq!(std::fs::read_to_string(&drawing).unwrap(), saved);
+}
+
+/// Writes a drawing with these sheets as `name` in the project.
+fn write_drawing(dir: &Dir, name: &str, sheet_names: &[&str]) -> PathBuf {
+    let sheets = sheet_names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| std::sync::Arc::new(DrawingSheet { uuid: format!("s{i}"), name: (*n).to_owned(), ..Default::default() }))
+        .collect();
+    let path = dir.0.join(name);
+    std::fs::write(&path, file::to_text(&Drawing { sheets, ..Default::default() })).unwrap();
+    path
+}
+
+fn kit_pump(kit: &mut UiTestKit, what: &str, mut pred: impl FnMut(&UiTestKit) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while std::time::Instant::now() < deadline {
+        kit.step_frame();
+        if pred(kit) {
+            kit.settle();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let names: Vec<String> = kit.widget_tree().into_iter().filter_map(|n| n.name).collect();
+    panic!("timed out waiting for {what}: {names:?}");
+}
+
+fn kit_sheets(kit: &UiTestKit) -> Vec<SheetInfo> {
+    kit.shell().state.snapshot.as_ref().map(|s| sheets(&s.board)).unwrap_or_default()
+}
+
+fn kit_names(kit: &UiTestKit) -> Vec<String> {
+    kit_sheets(kit).into_iter().map(|s| s.name).collect()
+}
+
+/// A point of the name cell of the table row of the sheet `name`.
+fn name_cell(kit: &UiTestKit, name: &str) -> egui::Pos2 {
+    let row = kit
+        .widget_tree()
+        .into_iter()
+        .find(|n| n.name.as_deref().is_some_and(|label| label.contains(name) && label.contains(" | ")))
+        .and_then(|n| n.bounds)
+        .unwrap_or_else(|| panic!("no table row for sheet {name}"));
+    // The name column follows the narrow number column.
+    egui::pos2(row.left() + 50.0, row.center().y)
+}
+
+fn press(kit: &mut UiTestKit, key: egui::Key, modifiers: egui::Modifiers) {
+    for pressed in [true, false] {
+        kit.feed_event(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+    }
+}
+
+fn button_disabled(kit: &UiTestKit, name: &str) -> bool {
+    kit.find_by_name(name).unwrap_or_else(|| panic!("no button {name}")).disabled
+}
+
+/// The empty drawing's button and the Sheets panel's buttons, rows and name cells each send their
+/// command.
+// req: REQ_OUT_092
+#[test]
+fn sheets_panel_and_placeholder_drive_the_drawing_commands() {
+    let dir = Dir::new("panel");
+    let drawing = write_drawing(&dir, "fab.ticad_dwg", &[]);
+    let mut kit = UiTestKit::new(Some(&drawing), [WIDTH, 800]).expect("start shell");
+    kit.render_initial();
+    kit_pump(&mut kit, "the placeholder", |k| k.find_by_name("Add Sheet").is_some());
+
+    // The placeholder of a drawing without sheets adds the first one.
+    kit.click_by_name("Add Sheet").expect("the placeholder's button");
+    kit_pump(&mut kit, "the first sheet", |k| kit_names(k) == ["Sheet 1"]);
+
+    kit.shell_mut().state.send_command("panel.show", Params::new().text("id", "sheets"));
+    kit_pump(&mut kit, "the Sheets panel", |k| k.find_by_name("Remove Sheet").is_some());
+    assert!(button_disabled(&kit, "Remove Sheet"), "no sheet is selected");
+
+    kit.click_by_name("Add Sheet").expect("the panel's button");
+    kit_pump(&mut kit, "the second sheet", |k| kit_names(k) == ["Sheet 1", "Sheet 2"]);
+
+    // Selecting a row goes to that sheet.
+    let view = |k: &UiTestKit| k.shell().state.view_handle().expect("a view").state();
+    let before = view(&kit);
+    kit.click_pos(name_cell(&kit, "Sheet 2"));
+    kit_pump(&mut kit, "the view to move to the sheet", |k| view(k) != before);
+    let second = kit_sheets(&kit)[1].frame();
+    assert!((view(&kit).center.x - (second.min.x + second.max.x) / 2).abs() < MM, "{:?}", view(&kit));
+    assert!(!button_disabled(&kit, "Remove Sheet"));
+
+    // The name is edited in place.
+    press(&mut kit, egui::Key::F2, egui::Modifiers::NONE);
+    press(&mut kit, egui::Key::A, egui::Modifiers::COMMAND);
+    kit.feed_event(egui::Event::Text("Assembly".to_owned()));
+    press(&mut kit, egui::Key::Enter, egui::Modifiers::NONE);
+    kit_pump(&mut kit, "the new name", |k| kit_names(k) == ["Sheet 1", "Assembly"]);
+
+    kit.click_by_name("Remove Sheet").expect("remove the selected sheet");
+    kit_pump(&mut kit, "the sheet to go", |k| kit_names(k) == ["Sheet 1"]);
+    assert!(button_disabled(&kit, "Remove Sheet"), "the selected sheet is gone");
+}
+
+/// A history is named by file stem, so the drawing beside `amp.kicad_pcb` must not be given the
+/// board's versions, and showing the panel on a drawing creates no history directory.
+// req: REQ_OUT_092
+#[test]
+fn versions_panel_has_no_history_for_a_drawing() {
+    const PLACEHOLDER: &str = "A drawing has no local history.";
+    let dir = Dir::new("versions");
+    History::open(dir.board()).unwrap().record(BOARD, HistoryKind::Save).unwrap();
+    for name in ["amp.ticad_dwg", "fab.ticad_dwg"] {
+        let drawing = write_drawing(&dir, name, &["One"]);
+        let mut kit = UiTestKit::new(Some(&drawing), [WIDTH, 800]).expect("start shell");
+        kit.render_initial();
+        kit_pump(&mut kit, "the drawing", |k| k.shell().state.snapshot.is_some());
+        kit.shell_mut().state.send_command("panel.show", Params::new().text("id", "versions"));
+        // Said only once the panel has looked at the open document.
+        kit_pump(&mut kit, "the placeholder", |k| k.widget_tree().iter().any(|n| n.name.as_deref().is_some_and(|l| l.contains(PLACEHOLDER))));
+        let panel = kit.shell().workspace.panel::<VersionsPanel>("versions").expect("the Versions panel");
+        assert!(panel.rows_handle().lock().unwrap().is_empty(), "{name} lists versions");
+        assert!(button_disabled(&kit, "Restore Version"));
+    }
+    assert!(!History::dir_for_board(&dir.0.join("fab.ticad_dwg")).exists());
 }
 
 /// Each drawing command does the same through the registry, tl and MCP.

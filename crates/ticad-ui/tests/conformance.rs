@@ -2181,6 +2181,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
         }
         // Fixture netclass name in Constraints panel.
         "constraints" => t == "Default",
+        // Fixture sheet names and paper size of the Sheets screen.
+        "sheets.rows" => matches!(t, "Fabrication" | "Assembly" | "A4"),
         // Fixture library and footprint names of the Libraries screen.
         "libraries" => matches!(
             t,
@@ -2679,6 +2681,7 @@ fn no_control_outside_its_container_in_qps() {
                     | "unplaced"
                     | "library_browser"
                     | "model_paths"
+                    | "sheets.rows"
             );
 
             if let Some((cname, crect)) =

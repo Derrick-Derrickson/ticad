@@ -344,6 +344,7 @@ versions-summary-none = No changes
 versions-summary-unavailable = Summary unavailable
 versions-empty-no-board = No board open. Open or save a board to record local history.
 versions-empty-no-history = No local history versions yet. Save the board to record a version.
+versions-empty-drawing = A drawing has no local history.
 versions-btn-restore = Restore Version
 versions-btn-diff = Show Differences
 versions-btn-hide-diff = Hide Differences

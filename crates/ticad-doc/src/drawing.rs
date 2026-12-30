@@ -221,6 +221,8 @@ pub struct DrawingSheet {
     pub annotations: Vec<Annotation>,
     /// Tables; each names its source in [`Table::source`].
     pub tables: Vec<Table>,
+    /// The UUIDs of the sheet's views, annotations and tables that are locked.
+    pub locked: BTreeSet<String>,
     /// Nodes of the file this version does not know, written back as they were.
     pub extra: Vec<Sexpr>,
 }
@@ -280,6 +282,16 @@ impl Drawing {
                 if t.cells.is_empty() || t.cells.len() != t.rows() * t.columns() {
                     return Err(DocError("a table needs one cell for every row and column".to_owned()));
                 }
+            }
+            let held: HashSet<&str> = sheet
+                .views
+                .iter()
+                .map(|v| v.uuid.as_str())
+                .chain(sheet.annotations.iter().filter_map(Annotation::uuid))
+                .chain(sheet.tables.iter().map(|t| t.uuid.as_str()))
+                .collect();
+            if let Some(id) = sheet.locked.iter().find(|id| !held.contains(id.as_str())) {
+                return Err(DocError(format!("a lock names {id:?}, which is not on its sheet")));
             }
         }
         Ok(())

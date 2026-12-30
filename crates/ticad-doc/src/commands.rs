@@ -9,18 +9,22 @@
 //! * what the canvas holds nowhere else (sheet names, view settings, table sources, nodes this
 //!   version does not know) is in `generated` records, which the history carries like any item;
 //! * annotations and tables are the board's own items. Each belongs to the sheet whose column it
-//!   stands in, and is stored relative to that sheet's top left corner.
+//!   stands in, and is stored relative to that sheet's top left corner. A lock on one, or on a
+//!   view, is stored with its sheet.
+//!
+//! Anything else the canvas can be given has no place in the file, so [`from_board`] refuses it.
 //!
 //! The operations only return [`Op`]s, so each command is one commit of the open document.
 
 use crate::drawing::{Annotation, DocError, Drawing, DrawingSheet, Scale, ViewRef};
 use crate::file;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use ticad_core::ops::{BoardPart, ItemRef};
 use ticad_core::{Op, new_uuid};
-use ticad_model::annot::{HAlign, TableSource, TextItem, VAlign};
+use ticad_model::annot::{HAlign, Table, TableSource, TextItem, VAlign};
+use ticad_model::compare::{Change, Section, compare};
 use ticad_model::group::Generated;
 use ticad_model::sheet::Sheet as Paper;
 use ticad_model::{Board, Graphic, GraphicGeom, Item, ItemKind, LayerId, NetId, Nm, Point, Rect, Shape, fmt_mm, parse_mm};
@@ -260,6 +264,7 @@ pub fn to_board(drawing: &Drawing, extents: Option<Rect>) -> Result<Board, DocEr
             b.tables.push(t);
         }
         b.generated.push(sheet_record(&sheet.uuid, &sheet.name, &sheet.paper, &sheet.extra, sources));
+        b.locks.extend(sheet.locked.iter().cloned());
     }
     Ok(b)
 }
@@ -465,22 +470,59 @@ pub fn place_view(board: &Board, key: &str, spec: ViewSpec, extents: Option<Rect
     Ok((ops, sheet.name))
 }
 
-/// Refuses a canvas holding what a drawing file cannot, rather than losing it.
-fn check_holds(board: &Board, frames: &HashSet<&str>) -> Result<(), DocError> {
-    let graphics = board.graphics.iter().filter(|g| !frames.contains(g.uuid.as_str())).count();
-    let other = board.generated.iter().filter(|g| ![DRAWING, SHEET, VIEW].contains(&g.kind.as_str())).count();
-    let counts = [
-        (board.footprints.len(), "footprint"),
-        (board.tracks.len(), "track"),
-        (board.vias.len(), "via"),
-        (board.zones.len(), "zone"),
-        (graphics, "graphic"),
-        (board.wire_bonds.len(), "wire bond"),
-        (board.groups.len(), "group"),
-        (board.guides.lines.len(), "guide line"),
-        (other, "generated object"),
-    ];
-    let held: Vec<String> = counts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}(s)")).collect();
+/// Refuses a canvas holding what the file of `drawing`, read from it, cannot, rather than losing
+/// it. The canvas is compared with the one that file opens as, so a kind of content added to the
+/// board is refused here without being listed. Editor settings (grids, origins, default sizes and
+/// styles) are not content.
+fn check_holds(board: &Board, drawing: &Drawing) -> Result<(), DocError> {
+    let rebuilt = to_board(drawing, None)?;
+    // A table's source is stored beside it: on the canvas it has none.
+    let mut canvas = board.clone();
+    canvas.tables = board.tables.iter().cloned().map(|t| Table { source: TableSource::None, ..t }).collect();
+
+    // What is derived from the sheets may differ: their frames, names and records.
+    let infos = sheets(board);
+    let mut frames: HashSet<&str> = infos.iter().map(|s| s.uuid.as_str()).collect();
+    frames.extend(views(board).filter_map(|(g, _)| g.members.first().map(String::as_str)));
+    let names: HashSet<String> = infos.iter().map(|s| name_uuid(&s.uuid)).collect();
+    let records: HashSet<&str> = board.generated.iter().filter(|g| [DRAWING, SHEET, VIEW].contains(&g.kind.as_str())).map(|g| g.uuid.as_str()).collect();
+
+    let mut added: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut changed: BTreeSet<String> = BTreeSet::new();
+    for entry in compare(&rebuilt, &canvas).entries {
+        // Nets and components only repeat what their items say; what the canvas lacks is not lost.
+        if matches!(entry.section, Section::Net | Section::Component) || entry.change == Change::Removed {
+            continue;
+        }
+        let derived = entry.uuid_b.as_deref().is_some_and(|id| match entry.kind {
+            "graphic" => frames.contains(id),
+            "text" => names.contains(id),
+            "generated" => records.contains(id),
+            _ => false,
+        });
+        if derived {
+            continue;
+        }
+        match entry.change {
+            Change::Added => *added.entry(entry.kind).or_default() += 1,
+            _ => _ = changed.insert(entry.kind.replace('_', " ")),
+        }
+    }
+
+    // What the comparison leaves out.
+    let lines = board.guides.lines.len();
+    if lines > 0 {
+        added.insert("guide line", lines);
+    }
+    if board.texts.iter().any(|t| infos.iter().any(|s| t.uuid == name_uuid(&s.uuid) && t.text != s.name)) {
+        changed.insert("sheet name text (use drawing.rename_sheet)".to_owned());
+    }
+    if board.texts.iter().any(|t| board.mechanical_owner.contains(&t.uuid)) {
+        changed.insert("mechanical owner".to_owned());
+    }
+
+    let mut held: Vec<String> = added.iter().map(|(kind, n)| format!("{n} {}(s)", kind.replace('_', " "))).collect();
+    held.extend(changed.iter().map(|what| format!("changes to {what}")));
     if held.is_empty() { Ok(()) } else { fail(format!("a drawing cannot hold {}: remove or undo them", held.join(", "))) }
 }
 
@@ -491,10 +533,6 @@ pub fn from_board(board: &Board) -> Result<Drawing, DocError> {
     };
     let extras = |g: &Generated| param(g, "extra").filter_map(|e| e.arg(0).cloned()).collect::<Vec<_>>();
     let infos = sheets(board);
-    let mut frames: HashSet<&str> = infos.iter().map(|s| s.uuid.as_str()).collect();
-    frames.extend(views(board).filter_map(|(g, _)| g.members.first().map(String::as_str)));
-    check_holds(board, &frames)?;
-
     let mut out: Vec<DrawingSheet> = Vec::with_capacity(infos.len());
     for info in &infos {
         out.push(DrawingSheet {
@@ -512,6 +550,9 @@ pub fn from_board(board: &Board) -> Result<Drawing, DocError> {
         let mut view = file::parse_view(g.params.first().ok_or_else(|| DocError("a view has no settings".to_owned()))?)?;
         view.uuid = g.members[0].clone();
         view.at = at - infos[i].origin;
+        if board.locks.contains(&view.uuid) {
+            out[i].locked.insert(view.uuid.clone());
+        }
         out[i].views.push(view);
     }
 
@@ -529,6 +570,9 @@ pub fn from_board(board: &Board) -> Result<Drawing, DocError> {
     for mut a in annotations {
         let i = index(stands_at(&a))?;
         shift(&mut a, Point::new(-infos[i].origin.x, -infos[i].origin.y));
+        if let Some(id) = a.uuid().filter(|id| board.locks.contains(*id)) {
+            out[i].locked.insert(id.to_owned());
+        }
         out[i].annotations.push(a);
     }
 
@@ -548,14 +592,19 @@ pub fn from_board(board: &Board) -> Result<Drawing, DocError> {
         if let Some(source) = source {
             t.source = source;
         }
+        if board.locks.contains(&t.uuid) {
+            out[i].locked.insert(t.uuid.clone());
+        }
         out[i].tables.push(t);
     }
 
-    Ok(Drawing {
+    let drawing = Drawing {
         board_revision: param(top, "board_revision").next().and_then(|p| p.arg(0)).and_then(Sexpr::as_str).map(str::to_owned),
         sheets: out.into_iter().map(Arc::new).collect(),
         extra: extras(top),
-    })
+    };
+    check_holds(board, &drawing)?;
+    Ok(drawing)
 }
 
 /// The board a drawing's views show: the one beside it with its name, or the only one there.
