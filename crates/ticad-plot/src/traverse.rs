@@ -57,7 +57,7 @@ pub fn plot<A: PlotAppearance + ?Sized>(snapshot: &Snapshot, appearance: &A, opt
     let bbox = board.bbox();
     let count = layers.len();
     for (index, (id, mut elements)) in layers.into_iter().zip(pages).enumerate() {
-        let mut page = Page { index, count, bbox, sheet: board.sheet.clone() };
+        let mut page = Page { index, count, bbox, sheet: board.sheet.clone(), background: None };
         let name = board.layers.iter().find(|d| d.id == id).map_or_else(|| id.name(), |d| d.name());
         let mut layer = PlotLayer { id, name, color: appearance.color_of(id) };
         for hook in &options.hooks {

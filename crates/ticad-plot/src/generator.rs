@@ -3,6 +3,7 @@
 use crate::filter::PlotFilter;
 use crate::options::{BoardAppearance, PlotAppearance, PlotFiles, PlotOptions};
 use crate::plotter::Plotter;
+use crate::style::PlotStyle;
 use crate::traverse::{plot, plot_layers};
 use std::sync::Arc;
 use ticad_fab::compose::parse_layer;
@@ -100,7 +101,8 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 /// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
 /// (see [`crate::svg::SvgFormat`]), for DXF `units`, `mode`, `polygons` and `layer_map` (see
 /// [`crate::dxf::DxfFormat`]), for PostScript `page` (see [`crate::ps::PsFormat`]) and for HPGL
-/// `page`, `pen` and `pen_diameter` (see [`crate::hpgl::HpglFormat`]).
+/// `page`, `pen` and `pen_diameter` (see [`crate::hpgl::HpglFormat`]), and `colour`,
+/// `background`, `dnp` and `variant` (see [`PlotStyle::from_settings`]).
 pub struct PlotGenerator {
     formats: Formats,
 }
@@ -143,6 +145,10 @@ impl Generator for PlotGenerator {
             .field("layer_map", SettingKind::TextList, "DXF layers as Board.Layer=NAME[:COLOUR index]")
             .field("pen", SettingKind::Int, "HPGL pen number, 1 to 255 (default: 1)")
             .field("pen_diameter", SettingKind::Float, "HPGL pen diameter in mm (default: 0.3)")
+            .field("colour", SettingKind::Text, "Layer colours: theme (default), stack or black_and_white")
+            .field("background", SettingKind::Text, "Page colour as #RRGGBB (default: none; DXF and HPGL have none)")
+            .field("dnp", SettingKind::Text, "Not-fitted parts on F.Fab and B.Fab: shown (default), hidden, sketched or crossed_out")
+            .field("variant", SettingKind::Text, "Assembly variant name (defaults to the board's active variant)")
     }
 
     fn generate(&self, snapshot: &Snapshot, settings: &Settings, sink: &mut OutputSink) -> Result<(), String> {
@@ -153,7 +159,10 @@ impl Generator for PlotGenerator {
             .transpose()?;
         let files = if settings.get_bool("multi_page") == Some(true) { PlotFiles::MultiPage } else { PlotFiles::PerLayer };
         let mut options = PlotOptions { layers, files, ..PlotOptions::default() };
+        let style = PlotStyle::from_settings(settings)?;
+        style.check(&snapshot.board)?;
         options.hooks.push(Arc::new(PlotFilter::from_settings(settings)?));
+        options.hooks.push(Arc::new(style));
         let documents = plot_files(snapshot, &BoardAppearance, &options, format, settings)?;
         if options.files == PlotFiles::PerLayer {
             // One document for each layer, in their order.

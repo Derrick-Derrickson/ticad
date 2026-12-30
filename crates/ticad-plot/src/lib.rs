@@ -14,6 +14,7 @@ pub mod pdf;
 pub mod plotter;
 pub mod ps;
 pub mod record;
+pub mod style;
 pub mod svg;
 pub mod transform;
 pub mod traverse;

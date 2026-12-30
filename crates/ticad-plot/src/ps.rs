@@ -4,7 +4,7 @@
 //! The content of a page is in millimetres with y down, written from the board's nanometres, so
 //! the bytes depend only on the plot (ARCH_CORE_009). The board's stroke font is not a PostScript
 //! font: texts are the strokes and outlines the canvas draws. PostScript has no transparency, so a
-//! see-through layer colour is mixed with the white of the paper.
+//! see-through layer colour is mixed with the background, or the white of the paper.
 
 use crate::generator::{FormatPlotter, PlotFormat};
 use crate::pdf::{page_window, PdfPage};
@@ -64,6 +64,8 @@ struct PageData {
     label: String,
     /// The part of the board shown.
     window: Rect,
+    /// The colour the page is filled with.
+    background: Option<[u8; 3]>,
     content: String,
 }
 
@@ -157,14 +159,26 @@ impl PsPlotter {
 impl Plotter for PsPlotter {
     fn begin_page(&mut self, page: &Page) {
         let window = page_window(page, self.page);
-        self.pages.push(PageData { label: String::new(), window, content: String::new() });
+        self.pages.push(PageData { label: String::new(), window, background: page.background, content: String::new() });
+        if let Some(background) = page.background {
+            let [r, g, b] = background.map(|c| f64::from(c) / 255.0);
+            let _ = writeln!(self.out(), "{r:.4} {g:.4} {b:.4} setrgbcolor");
+            let (min, max) = (window.min, window.max);
+            self.to('m', min);
+            self.to('l', Point::new(max.x, min.y));
+            self.to('l', max);
+            self.to('l', Point::new(min.x, max.y));
+            self.out().push_str("h\nf\n");
+        }
     }
 
     fn begin_layer(&mut self, layer: &PlotLayer) {
         let [r, g, b, a] = layer.color;
-        let [r, g, b] = [r, g, b].map(|c| 1.0 - f64::from(u8::MAX - c) * f64::from(a) / (255.0 * 255.0));
         let label = escape(&layer.name);
         let page = self.pages.last_mut().expect("a page is begun before its layer");
+        let [pr, pg, pb] = page.background.unwrap_or([u8::MAX; 3]);
+        let mix = |c: u8, under: u8| f64::from(under) / 255.0 - (f64::from(under) - f64::from(c)) * f64::from(a) / (255.0 * 255.0);
+        let [r, g, b] = [mix(r, pr), mix(g, pg), mix(b, pb)];
         page.label = label;
         let _ = writeln!(page.content, "{r:.4} {g:.4} {b:.4} setrgbcolor");
     }
