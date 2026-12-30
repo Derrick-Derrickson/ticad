@@ -1,7 +1,7 @@
 //! Board export commands: `export.altium` (T4.220, REQ_LIB_190, ARCH_IO_008), `export.pcad`
 //! (T4.018, REQ_LIB_174), `export.dsn` (T4.017, REQ_RTE_151), `export.idf` (T4.025,
-//! REQ_LIB_141, ARCH_MCAD_001) and `export.ipc2581` (T4.037, REQ_OUT_034, REQ_OUT_035,
-//! ARCH_OUT_004).
+//! REQ_LIB_141, ARCH_MCAD_001), `export.ipc2581` (T4.037, REQ_OUT_034, REQ_OUT_035,
+//! ARCH_OUT_004) and `export.odb` (T4.038, REQ_OUT_033, ARCH_OUT_004).
 
 use crate::commands::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -121,6 +121,26 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         Box::new(|e: &mut Engine, p| reply(ipc2581(e, p))),
     )?;
 
+    let mut s = CommandSpec::new("export.odb", "Export ODB++");
+    s.description = "Export the open board as an ODB++ job: a directory, .tgz or .zip.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "odb", "odb++", "fabrication", "assembly"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text)
+            .doc("Destination .tgz or .zip file, or the job directory."),
+        ParamSpec::optional_keep("format", ParamType::Text)
+            .doc("tgz, zip or dir; by default the file name decides."),
+        ParamSpec::optional_keep("variant", ParamType::Text)
+            .doc("Assembly variant; the active variant by default."),
+    ];
+    s.example = Some("export.odb board.tgz".into());
+
+    reg.register(s, Box::new(|e: &mut Engine, p| reply(odb(e, p))))?;
+
     Ok(())
 }
 
@@ -142,6 +162,35 @@ fn ipc2581(e: &mut Engine, p: &Params) -> Result<String, EngineError> {
     let name = path.file_stem().map_or_else(|| "board".into(), |n| n.to_string_lossy().into_owned());
     let snapshot = Snapshot::new(e.snapshot()?.board.clone(), name);
     ticad_fab::ipc2581::export_file(&snapshot, &settings, path).map_err(EngineError)?;
+    Ok(exported(e, path))
+}
+
+fn odb(e: &mut Engine, p: &Params) -> Result<String, EngineError> {
+    let file = p.str("file").unwrap_or_default().trim();
+    if file.is_empty() {
+        return Err(EngineError("export file path must not be empty".into()));
+    }
+    let path = Path::new(file);
+    let mut settings = Settings::new();
+    for key in ["format", "variant"] {
+        if let Some(v) = p.str(key).filter(|v| !v.is_empty()) {
+            settings.set(key, toml::Value::String(v.into()));
+        }
+    }
+    // The job is named after the file without its archive suffix.
+    let mut name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    for suffix in [".tgz", ".tar.gz", ".zip"] {
+        if name.to_ascii_lowercase().ends_with(suffix) {
+            name.truncate(name.len() - suffix.len());
+        }
+    }
+    let snapshot = Snapshot::new(e.snapshot()?.board.clone(), name);
+    ticad_fab::odb::export_path(&snapshot, &settings, path).map_err(EngineError)?;
+    Ok(exported(e, path))
+}
+
+/// Returns the reply of an export, with a warning about zone fills that are out of date.
+fn exported(e: &mut Engine, path: &Path) -> String {
     let mut reply = format!("exported {}", path.display());
     // As for `fab.export`, unknown staleness gives no warning and does not stop the export.
     let stale = e.stale_zones().map_or(0, |zones| zones.len());
@@ -150,5 +199,5 @@ fn ipc2581(e: &mut Engine, p: &Params) -> Result<String, EngineError> {
             "\nwarning: {stale} zone fill(s) out of date; run zone.fill_stale and export again"
         ));
     }
-    Ok(reply)
+    reply
 }
