@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use ticad_fab::framework::{Settings, Snapshot};
+use ticad_fab::framework::{run_outputs, OutputDef, Registry, Settings, Snapshot};
 use ticad_model::annot::{HAlign, TextItem};
 use ticad_model::{LayerId, Nm, Point, Rect};
 use ticad_plot::transform::{PlotMirror, PlotScale, PlotTransform, FIT_MARGIN, HAIRLINE};
@@ -98,31 +98,50 @@ fn bounds(points: &[Point]) -> (Point, Point) {
     (r.min, r.max)
 }
 
-/// `got` must be `plain` with every coordinate put through `at` and every stroke width through
-/// `width`, one primitive for one primitive. Texts are compared by the strokes they draw.
-fn expect(plain: &[&Primitive], got: &[&Primitive], at: impl Fn(Point) -> Point, width: impl Fn(Nm) -> Nm, tolerance: Nm) {
+/// Whether `p` is a filled shape of [`BOARD`] rather than a stroke: a dot (the via and the round
+/// pad), the oval pad (the only 1 mm line) or a filled polygon.
+fn solid(p: &Primitive) -> bool {
+    match p {
+        Primitive::Line { a, b, width } => a == b || *width == 1_000_000,
+        Primitive::Polygon { filled, .. } => *filled,
+        _ => false,
+    }
+}
+
+/// `got` must be `plain` with every coordinate put through `at`, the widths of strokes through
+/// `width` and those of filled shapes through `size`, one primitive for one primitive. Texts are
+/// compared by the strokes they draw.
+fn expect(
+    plain: &[&Primitive],
+    got: &[&Primitive],
+    at: impl Fn(Point) -> Point,
+    width: impl Fn(Nm) -> Nm,
+    size: impl Fn(Nm) -> Nm,
+    tolerance: Nm,
+) {
     assert_eq!(got.len(), plain.len());
     for (p, g) in plain.iter().zip(got) {
         let what = format!("{p:?} -> {g:?}");
         let near = |a: Point, b: Point| close(a, at(b), tolerance, &what);
+        let wide = |w: Nm| if solid(p) { size(w) } else { width(w) };
         match (p, g) {
             (Primitive::Line { a, b, width: w }, Primitive::Line { a: ga, b: gb, width: gw }) => {
                 near(*ga, *a);
                 near(*gb, *b);
-                assert_eq!(*gw, width(*w), "{what}");
+                assert_eq!(*gw, wide(*w), "{what}");
             }
             (Primitive::Arc { start, mid, end, width: w }, Primitive::Arc { start: gs, mid: gm, end: ge, width: gw }) => {
                 near(*gs, *start);
                 near(*gm, *mid);
                 near(*ge, *end);
-                assert_eq!(*gw, width(*w), "{what}");
+                assert_eq!(*gw, wide(*w), "{what}");
             }
             (Primitive::Polygon { rings, filled, width: w }, Primitive::Polygon { rings: gr, filled: gf, width: gw }) => {
                 assert_eq!(gf, filled);
                 assert_eq!(gr.iter().map(Vec::len).collect::<Vec<_>>(), rings.iter().map(Vec::len).collect::<Vec<_>>());
                 gr.iter().flatten().zip(rings.iter().flatten()).for_each(|(g, p)| near(*g, *p));
                 // A fill with no outline has no stroke.
-                assert_eq!(*gw, if *filled && *w == 0 { 0 } else { width(*w) }, "{what}");
+                assert_eq!(*gw, if *filled && *w == 0 { 0 } else { wide(*w) }, "{what}");
             }
             (Primitive::Text(t), Primitive::Text(g)) => {
                 assert_eq!(g.text, t.text);
@@ -134,6 +153,68 @@ fn expect(plain: &[&Primitive], got: &[&Primitive], at: impl Fn(Point) -> Point,
             _ => panic!("another kind of primitive: {what}"),
         }
     }
+}
+
+/// Width and height of the pad or via drawn centred on `centre`.
+fn extent(calls: &[Call], centre: Point) -> (Nm, Nm) {
+    let found: Vec<(Nm, Nm)> = drawn(calls)
+        .into_iter()
+        .filter_map(|p| {
+            let (min, max) = match p {
+                Primitive::Line { a, b, width } => {
+                    let (min, max) = bounds(&[*a, *b]);
+                    let half = Point::new(width / 2, width / 2);
+                    (min - half, max + half)
+                }
+                Primitive::Polygon { rings, width, .. } => {
+                    let (min, max) = bounds(&rings.concat());
+                    let half = Point::new(width / 2, width / 2);
+                    (min - half, max + half)
+                }
+                _ => return None,
+            };
+            let middle = Point::new((min.x + max.x) / 2, (min.y + max.y) / 2);
+            ((middle.x - centre.x).abs() <= 3 && (middle.y - centre.y).abs() <= 3).then(|| (max.x - min.x, max.y - min.y))
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "one shape at {centre:?}: {found:?}");
+    found[0]
+}
+
+/// The rect, round and oval pads and the via must measure their own size times `x` and `y`, so
+/// that the oval pad, as large as the rect pad, stays so.
+fn expect_lands(calls: &[Call], at: impl Fn(Point) -> Point, x: f64, y: f64) {
+    let lands = [("rect", 30, 40, 2.0, 1.0), ("round", 33, 40, 1.5, 1.5), ("oval", 36, 40, 2.0, 1.0), ("via", 30, 30, 0.8, 0.8)];
+    for (name, px, py, w, h) in lands {
+        let got = extent(calls, at(Point::new(px * 1_000_000, py * 1_000_000)));
+        let want = ((w * x * 1e6).round() as Nm, (h * y * 1e6).round() as Nm);
+        assert!((got.0 - want.0).abs() <= 3 && (got.1 - want.1).abs() <= 3, "{name} pad: {got:?} is not {want:?}");
+    }
+}
+
+/// `got` must be the filled image of the round-ended stroke `a`-`b` of `width`, its points mapped
+/// by `at`, which scales by `x` and `y`.
+fn expect_outline(got: &Primitive, (a, b, width): (Point, Point, Nm), at: impl Fn(Point) -> Point, (x, y): (f64, f64)) {
+    let Primitive::Polygon { rings, filled: true, width: 0 } = got else { panic!("not a fill: {got:?}") };
+    let [ring] = &rings[..] else { panic!("one ring: {got:?}") };
+    let radius = width as f64 / 2.0;
+    let origin = at(a);
+    // Back to the board, relative to `a`, and then how far off the stroke's edge.
+    let (bx, by) = ((b.x - a.x) as f64, (b.y - a.y) as f64);
+    let off = |px: f64, py: f64| {
+        let (u, v) = ((px - origin.x as f64) / x, (py - origin.y as f64) / y);
+        let along = if a == b { 0.0 } else { ((u * bx + v * by) / (bx * bx + by * by)).clamp(0.0, 1.0) };
+        (u - along * bx).hypot(v - along * by) - radius
+    };
+    for (&p, &q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        assert!(off(p.x as f64, p.y as f64).abs() <= 3.0, "{p:?}");
+        assert!(off((p.x + q.x) as f64 / 2.0, (p.y + q.y) as f64 / 2.0).abs() <= 1_200.0, "{p:?} {q:?}");
+    }
+    let half = Point::new(width / 2, width / 2);
+    let (lo, hi) = bounds(&[a, b]);
+    let (min, max) = bounds(ring);
+    close(min, at(lo - half), 3, "outline");
+    close(max, at(hi + half), 3, "outline");
 }
 
 fn scaled(to: Point, p: Point, x: f64, y: f64) -> Point {
@@ -164,7 +245,8 @@ fn req_out_054_plot_scale_one_to_one_fit_and_custom() {
     for factor in [2.0, 0.5] {
         let custom = record(&snapshot, Some(transform(PlotScale::Custom(factor), PlotMirror::Off, (1.0, 1.0), 0)));
         let width = |w: Nm| (w as f64 * factor).round() as Nm;
-        expect(&drawn(&plain), &drawn(&custom), |p| scaled(CENTRE, p, factor, factor), width, 3);
+        expect(&drawn(&plain), &drawn(&custom), |p| scaled(CENTRE, p, factor, factor), width, width, 3);
+        expect_lands(&custom, |p| scaled(CENTRE, p, factor, factor), factor, factor);
         assert_eq!(page_box(&custom).width(), width(bw));
         assert_eq!(page_box(&custom).height(), width(bh));
     }
@@ -176,7 +258,7 @@ fn req_out_054_plot_scale_one_to_one_fit_and_custom() {
     assert!(factor > 1.0);
     let middle = Point::new(w / 2, h / 2);
     let width = |v: Nm| (v as f64 * factor).round() as Nm;
-    expect(&drawn(&plain), &drawn(&fit), |p| scaled(middle, p, factor, factor), width, 20);
+    expect(&drawn(&plain), &drawn(&fit), |p| scaled(middle, p, factor, factor), width, width, 20);
     let page = page_box(&fit);
     assert!(page.min.x >= FIT_MARGIN - 1 && page.max.x <= w - FIT_MARGIN + 1);
     assert!((page.min.y - FIT_MARGIN).abs() <= 1 && (page.max.y - (h - FIT_MARGIN)).abs() <= 1, "{page:?}");
@@ -199,7 +281,7 @@ fn req_out_055_plot_mirror() {
     // Mirrored: the whole drawing, text with it.
     let mirrored = transform(PlotScale::OneToOne, PlotMirror::Mirrored, (1.0, 1.0), 0);
     let calls = record(&snapshot, Some(mirrored));
-    expect(&drawn(&plain), &drawn(&calls), flip, |w| w, 2);
+    expect(&drawn(&plain), &drawn(&calls), flip, |w| w, |w| w, 2);
     assert_eq!(page_box(&calls), page_box(&plain));
 
     // Readable text: the same geometry, and every text reads forwards where its mirror image was.
@@ -221,7 +303,7 @@ fn req_out_055_plot_mirror() {
                 close(got_min, Point::new(flip(max).x, min.y), 300_000, &t.text);
                 close(got_max, Point::new(flip(min).x, max.y), 300_000, &t.text);
             }
-            _ => expect(&[p], &[g], flip, |w| w, 2),
+            _ => expect(&[p], &[g], flip, |w| w, |w| w, 2),
         }
     }
     assert_eq!(texts, 4);
@@ -260,9 +342,18 @@ fn req_out_056_plot_xy_scale_correction() {
     let plain = record(&snapshot, None);
     let straight: Vec<&Primitive> = drawn(&plain).into_iter().filter(|p| !matches!(p, Primitive::Arc { .. })).collect();
 
-    // Equal corrections keep arcs as arcs; widths are of the pen and are not corrected.
-    let calls = record(&snapshot, Some(transform(PlotScale::OneToOne, PlotMirror::Off, (1.002, 1.002), 0)));
-    expect(&drawn(&plain), &drawn(&calls), |p| scaled(CENTRE, p, 1.002, 1.002), |w| w, 3);
+    // The made sizes, before any correction.
+    expect_lands(&plain, |p| p, 1.0, 1.0);
+
+    // Equal corrections keep arcs as arcs and discs as discs; filled shapes are corrected, the
+    // pen of a stroke is not.
+    for factor in [1.002, 1.01, 2.0] {
+        let calls = record(&snapshot, Some(transform(PlotScale::OneToOne, PlotMirror::Off, (factor, factor), 0)));
+        let at = |p: Point| scaled(CENTRE, p, factor, factor);
+        let size = |w: Nm| (w as f64 * factor).round() as Nm;
+        expect(&drawn(&plain), &drawn(&calls), at, |w| w, size, 3);
+        expect_lands(&calls, at, factor, factor);
+    }
 
     // Each axis on its own, and on top of the plot scale.
     for (scale, x, y) in [(1.0, 1.01, 0.98), (1.0, 1.0, 1.005), (2.0, 0.999, 1.0)] {
@@ -304,12 +395,33 @@ fn req_out_056_plot_xy_scale_correction() {
                 assert!(off((w[0].x + w[1].x) as f64 / 2.0, (w[0].y + w[1].y) as f64 / 2.0) <= 1_200.0);
             }
         }
+        // Every pad shape and the via alike, round or not.
+        expect_lands(&calls, at, x, y);
         // The arc passes its middle point's side, and the circle goes all the way round.
         let (min, max) = bounds(&circle);
         close(min, at(p(47.0, 37.0)), 2_000, "circle");
         close(max, at(p(53.0, 43.0)), 2_000, "circle");
         close(bounds(&arc).1, at(p(43.0, 31.0)), 2_000, "arc");
-        expect(&straight, &rest, at, width, 3);
+        // The rest one for one, but for the discs and the oval, now filled outlines, and the
+        // stroked fill, whose outline is filled side by side.
+        let mut got = rest.into_iter();
+        let mut next = || got.next().expect("a primitive");
+        for p in &straight {
+            match p {
+                Primitive::Line { a, b, width } if solid(p) => expect_outline(next(), (*a, *b, *width), at, (x, y)),
+                Primitive::Polygon { rings, filled: true, width: w } if *w > 0 => {
+                    let fill = Primitive::Polygon { rings: rings.clone(), filled: true, width: 0 };
+                    expect(&[&fill], &[next()], at, width, width, 3);
+                    for ring in rings {
+                        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                            expect_outline(next(), (a, b, *w), at, (x, y));
+                        }
+                    }
+                }
+                _ => expect(&[p], &[next()], at, width, width, 3),
+            }
+        }
+        assert!(got.next().is_none());
     }
 }
 
@@ -320,25 +432,29 @@ fn req_out_057_plot_line_width_adjustment() {
     let plain = record(&snapshot, None);
     let adjusted = |adjust: Nm| record(&snapshot, Some(transform(PlotScale::OneToOne, PlotMirror::Off, (1.0, 1.0), adjust)));
 
-    // Wider and narrower: every stroke and dot by the amount, centrelines where they were.
+    // Wider and narrower: every stroke by the amount, centrelines where they were. The via, the
+    // round, oval and rect pads and the filled rectangle all keep their size.
     for adjust in [50_000, -50_000] {
         let calls = adjusted(adjust);
-        expect(&drawn(&plain), &drawn(&calls), |p| p, |w| w + adjust, 2);
+        expect(&drawn(&plain), &drawn(&calls), |p| p, |w| w + adjust, |w| w, 2);
+        expect_lands(&calls, |p| p, 1.0, 1.0);
         assert_eq!(page_box(&calls), page_box(&plain));
     }
 
-    // Narrowed past nothing: a hairline, not a missing or negative stroke.
+    // Narrowed past nothing: a hairline, not a missing or negative stroke, and whole pads still.
     let calls = adjusted(-5_000_000);
-    expect(&drawn(&plain), &drawn(&calls), |p| p, |_| HAIRLINE, 2);
+    expect(&drawn(&plain), &drawn(&calls), |p| p, |_| HAIRLINE, |w| w, 2);
+    expect_lands(&calls, |p| p, 1.0, 1.0);
 
     // Wider than a stroke-font text can draw (a quarter of its size): the text's strokes are lines.
     let adjust = 500_000;
     let calls = adjusted(adjust);
     assert!(drawn(&calls).iter().all(|p| !matches!(p, Primitive::Text(_))));
+    expect_lands(&calls, |p| p, 1.0, 1.0);
     let mut got = drawn(&calls).into_iter();
     for p in drawn(&plain) {
         let Primitive::Text(t) = p else {
-            expect(&[p], &[got.next().unwrap()], |p| p, |w| w + adjust, 2);
+            expect(&[p], &[got.next().unwrap()], |p| p, |w| w + adjust, |w| w, 2);
             continue;
         };
         let layout = t.layout(Point::ZERO, 0.0);
@@ -355,5 +471,51 @@ fn req_out_057_plot_line_width_adjustment() {
 
     // The adjustment is added after the plot scale, not scaled with it.
     let calls = record(&snapshot, Some(transform(PlotScale::Custom(2.0), PlotMirror::Off, (1.0, 1.0), 50_000)));
-    expect(&drawn(&plain), &drawn(&calls), |p| scaled(CENTRE, p, 2.0, 2.0), |w| 2 * w + 50_000, 3);
+    expect(&drawn(&plain), &drawn(&calls), |p| scaled(CENTRE, p, 2.0, 2.0), |w| 2 * w + 50_000, |w| 2 * w, 3);
+}
+
+#[test]
+fn plot_output_definition_selects_scale_mirror_corrections_and_width() {
+    let snapshot = snapshot("settings");
+    let mut registry = Registry::new();
+    ticad_plot::register(&mut registry).unwrap();
+    let run = |values: &[(&str, toml::Value)]| {
+        let mut settings = Settings::new();
+        settings.set("format", "svg".into());
+        settings.set("layers", toml::Value::Array(vec!["F.Cu".into()]));
+        values.iter().for_each(|(k, v)| settings.set(*k, v.clone()));
+        let defs = [OutputDef { generator: "plot".into(), settings, name: None }];
+        run_outputs(&snapshot, &registry, &defs, None).map(|files| files.into_iter().flat_map(|f| f.bytes).collect::<Vec<u8>>())
+    };
+    let hooked = |transform: PlotTransform| {
+        let formats = Formats::builtin();
+        let files = plot_files(&snapshot, &BoardAppearance, &options(Some(transform)), formats.get("svg").unwrap(), &Settings::new());
+        files.unwrap().into_iter().flat_map(|f| f.bytes).collect::<Vec<u8>>()
+    };
+
+    let plain = run(&[]).unwrap();
+    assert!(plain == hooked(PlotTransform::default()));
+    let all = [
+        ("scale", 2.into()),
+        ("mirror", "readable_text".into()),
+        ("x_correction", 1.01.into()),
+        ("y_correction", 0.99.into()),
+        ("width_adjust", 0.05.into()),
+    ];
+    let chosen = transform(PlotScale::Custom(2.0), PlotMirror::ReadableText, (1.01, 0.99), 50_000);
+    assert!(run(&all).unwrap() == hooked(chosen));
+    let fit = run(&[("scale", "fit".into()), ("mirror", "mirrored".into())]).unwrap();
+    assert!(fit == hooked(transform(PlotScale::Fit, PlotMirror::Mirrored, (1.0, 1.0), 0)));
+    assert!(run(&[("scale", "1:1".into()), ("mirror", "off".into())]).unwrap() == plain);
+
+    for (key, bad) in [
+        ("scale", toml::Value::from("huge")),
+        ("scale", 0.into()),
+        ("mirror", "up".into()),
+        ("x_correction", (-1.0).into()),
+        ("y_correction", f64::NAN.into()),
+        ("width_adjust", 1e9.into()),
+    ] {
+        assert!(run(&[(key, bad.clone())]).is_err(), "{key} = {bad}");
+    }
 }

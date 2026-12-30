@@ -3,16 +3,25 @@
 //! elements.
 //!
 //! Positions are mapped in integer nanometres with factors in parts per billion, before a format
-//! rounds anything. The pen stays round: stroke widths and dots follow the plot scale only. The
-//! corrections move every point and size each text along and across its direction (the glyphs of
-//! an outline font keep their proportions, so only their height is exact).
+//! rounds anything.
+//!
+//! Shapes and strokes differ. Everything a pad or a via draws, every dot (a filled disc) and
+//! every filled polygon with its outline is a shape: the plot scale and the corrections size it,
+//! so that it is the corrected image of itself (a round or oval one becomes a filled polygon
+//! when X and Y differ), and the width adjustment leaves it alone, whatever its form. Tracks,
+//! lines, arcs, unfilled outlines and texts are strokes: their round pen follows the plot scale
+//! only, and the width adjustment is added to it. The corrections move every point of a stroke
+//! and size each text along and across its direction (the glyphs of an outline font keep their
+//! proportions, so only their height is exact).
 
 use crate::options::PlotHook;
 use crate::plotter::{Element, Page, PlotLayer, Primitive};
-use std::f64::consts::{FRAC_PI_4, TAU};
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+use ticad_fab::framework::Settings;
 use ticad_model::annot::{HAlign, TextItem, VAlign};
 use ticad_model::font::{outline_for, FontDb, TextOutline};
 use ticad_model::{Board, Nm, Point, Rect};
+use ticad_render::ObjectClass;
 
 /// Margin left on every side of a board fitted to the page.
 pub const FIT_MARGIN: Nm = 10_000_000;
@@ -22,6 +31,8 @@ pub const HAIRLINE: Nm = 10_000;
 pub const MIN_FACTOR: f64 = 0.001;
 /// The largest scale or correction factor.
 pub const MAX_FACTOR: f64 = 1000.0;
+/// The largest width adjustment of an output definition, either way, in millimetres.
+const MAX_ADJUST_MM: f64 = 100.0;
 
 /// A factor of one, in parts per billion.
 const ONE: i64 = 1_000_000_000;
@@ -103,21 +114,80 @@ impl Map {
         Point::new(if self.mirrored { self.to.x - x } else { self.to.x + x }, self.to.y + y)
     }
 
-    /// A width or size: by the plot scale.
+    /// A pen width: by the plot scale.
     fn length(&self, v: Nm) -> Nm {
         times(v, i128::from(self.scale), i128::from(ONE))
     }
+
+    /// Whether X and Y are sized alike, so that round stays round.
+    fn even(&self) -> bool {
+        self.x == self.y
+    }
+
+    /// A width of a shape, when [`Map::even`]: by the plot scale and the correction.
+    fn size(&self, v: Nm) -> Nm {
+        times(v, self.x, UNIT)
+    }
+
+    /// The larger of the X and Y factors.
+    fn factor(&self) -> f64 {
+        self.x.max(self.y) as f64 / UNIT as f64
+    }
+
+    fn ring(&self, ring: &[Point]) -> Vec<Point> {
+        ring.iter().map(|&p| self.point(p)).collect()
+    }
+
+    /// The image of the round-ended stroke from `a` to `b`, filled.
+    fn capsule(&self, a: Point, b: Point, width: Nm) -> Primitive {
+        let ring = self.ring(&capsule(a, b, width, self.factor()));
+        Primitive::Polygon { rings: vec![ring], filled: true, width: 0 }
+    }
+}
+
+/// Whether `class` is a pad or a via: everything it draws is part of its shape.
+fn is_land(class: ObjectClass) -> bool {
+    matches!(class, ObjectClass::Via | ObjectClass::PadFront | ObjectClass::PadBack | ObjectClass::PadThru)
 }
 
 impl PlotTransform {
     /// `correction` is the X and Y factors applied on top of the scale; `width_adjust` is added to
-    /// every stroke width after scaling and may be negative.
+    /// every stroke width after scaling and may be negative. Pads, vias and filled shapes keep
+    /// their size.
     pub fn new(scale: PlotScale, mirror: PlotMirror, correction: (f64, f64), width_adjust: Nm) -> Result<PlotTransform, String> {
         if let PlotScale::Custom(factor) = scale {
             ppb(factor, "scale")?;
         }
         let correction = (ppb(correction.0, "X scale correction")?, ppb(correction.1, "Y scale correction")?);
         Ok(PlotTransform { scale, mirror, correction, width_adjust })
+    }
+
+    /// The options from the settings of an output definition: `scale` (`1:1`, `fit` or a
+    /// factor), `mirror` (`off`, `mirrored` or `readable_text`), `x_correction` and
+    /// `y_correction` (factors) and `width_adjust` (millimetres). Those left out change nothing.
+    pub fn from_settings(settings: &Settings) -> Result<PlotTransform, String> {
+        let scale = match settings.get("scale") {
+            None => PlotScale::OneToOne,
+            Some(value) => match (value.as_str(), settings.get_float("scale")) {
+                (Some("1:1"), _) => PlotScale::OneToOne,
+                (Some("fit"), _) => PlotScale::Fit,
+                (_, Some(factor)) => PlotScale::Custom(factor),
+                _ => return Err(format!("plot scale {value} is not \"1:1\", \"fit\" or a factor")),
+            },
+        };
+        let mirror = match settings.get_str("mirror") {
+            None | Some("off") => PlotMirror::Off,
+            Some("mirrored") => PlotMirror::Mirrored,
+            Some("readable_text") => PlotMirror::ReadableText,
+            Some(other) => return Err(format!("plot mirror `{other}` is not off, mirrored or readable_text")),
+        };
+        let correction = |key: &str| settings.get_float(key).unwrap_or(1.0);
+        let adjust = settings.get_float("width_adjust").unwrap_or(0.0);
+        if !(-MAX_ADJUST_MM..=MAX_ADJUST_MM).contains(&adjust) {
+            return Err(format!("plot width adjustment {adjust} mm is not between -{MAX_ADJUST_MM} and {MAX_ADJUST_MM}"));
+        }
+        let adjust = (adjust * 1e6).round() as Nm;
+        PlotTransform::new(scale, mirror, (correction("x_correction"), correction("y_correction")), adjust)
     }
 
     fn map(&self, page: &Page) -> Map {
@@ -164,29 +234,52 @@ impl PlotTransform {
         }
     }
 
-    fn shape(&self, map: &Map, shape: Primitive, push: &mut impl FnMut(Primitive)) {
+    fn shape(&self, map: &Map, class: ObjectClass, shape: Primitive, push: &mut impl FnMut(Primitive)) {
+        let land = is_land(class);
         match shape {
+            // A pad, a via or a dot.
+            Primitive::Line { a, b, width } if land || a == b => {
+                if map.even() || width == 0 {
+                    push(Primitive::Line { a: map.point(a), b: map.point(b), width: map.size(width) });
+                } else {
+                    push(map.capsule(a, b, width));
+                }
+            }
             Primitive::Line { a, b, width } => {
-                // A dot of no size stays nothing, whatever is added.
-                let width = if a == b && width == 0 { 0 } else { self.stroke(map, width) };
-                push(Primitive::Line { a: map.point(a), b: map.point(b), width });
+                push(Primitive::Line { a: map.point(a), b: map.point(b), width: self.stroke(map, width) });
             }
             Primitive::Arc { start, mid, end, width } => {
-                let width = self.stroke(map, width);
-                if map.x == map.y {
+                if map.even() {
+                    let width = if land { map.size(width) } else { self.stroke(map, width) };
                     push(Primitive::Arc { start: map.point(start), mid: map.point(mid), end: map.point(end), width });
                 } else {
                     // Unequal corrections make it part of an ellipse, which three points cannot say.
-                    let factor = map.x.max(map.y) as f64 / UNIT as f64;
-                    for w in chords(start, mid, end, factor).windows(2) {
-                        push(Primitive::Line { a: map.point(w[0]), b: map.point(w[1]), width });
+                    for w in chords(start, mid, end, map.factor()).windows(2) {
+                        push(if land && width > 0 {
+                            map.capsule(w[0], w[1], width)
+                        } else {
+                            Primitive::Line { a: map.point(w[0]), b: map.point(w[1]), width: self.stroke(map, width) }
+                        });
                     }
                 }
             }
             Primitive::Polygon { rings, filled, width } => {
-                let width = if filled && width == 0 { 0 } else { self.stroke(map, width) };
-                let rings = rings.iter().map(|r| r.iter().map(|&p| map.point(p)).collect()).collect();
-                push(Primitive::Polygon { rings, filled, width });
+                let mapped = rings.iter().map(|r| map.ring(r)).collect();
+                if !(filled || land) {
+                    push(Primitive::Polygon { rings: mapped, filled, width: self.stroke(map, width) });
+                } else if map.even() || width == 0 {
+                    push(Primitive::Polygon { rings: mapped, filled, width: map.size(width) });
+                } else {
+                    // No round pen draws a corrected outline: fill each side's image.
+                    if filled {
+                        push(Primitive::Polygon { rings: mapped, filled, width: 0 });
+                    }
+                    for ring in &rings {
+                        for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                            push(map.capsule(a, b, width));
+                        }
+                    }
+                }
             }
             Primitive::Text(text) => self.text(map, &text, push),
         }
@@ -298,7 +391,7 @@ impl PlotHook for PlotTransform {
         let map = self.map(page);
         let mut out = Vec::with_capacity(elements.len());
         for Element { class, footprint, shape } in elements.drain(..) {
-            self.shape(&map, shape, &mut |shape| out.push(Element { class, footprint, shape }));
+            self.shape(&map, class, shape, &mut |shape| out.push(Element { class, footprint, shape }));
         }
         *elements = out;
         // Formats size their page from the board extents.
@@ -341,9 +434,7 @@ fn chords(start: Point, mid: Point, end: Point, factor: f64) -> Vec<Point> {
     };
     let radius = centre.0.hypot(centre.1);
     let from = (-centre.1).atan2(-centre.0);
-    let flat = 1.0 - CHORD_ERROR / (radius * factor);
-    let step = if flat > 0.0 { (2.0 * flat.acos()).min(FRAC_PI_4) } else { FRAC_PI_4 };
-    let n = (sweep.abs() / step).ceil().clamp(1.0, 4096.0) as u32;
+    let n = (sweep.abs() / step(radius, factor)).ceil().clamp(1.0, 4096.0) as u32;
     let mut points = vec![start];
     points.extend((1..n).map(|i| {
         let (sin, cos) = (from + sweep * f64::from(i) / f64::from(n)).sin_cos();
@@ -352,4 +443,38 @@ fn chords(start: Point, mid: Point, end: Point, factor: f64) -> Vec<Point> {
     }));
     points.push(end);
     points
+}
+
+/// The widest angle a chord of a circle of `radius` may span and stay within [`CHORD_ERROR`] of
+/// it after scaling by `factor`.
+fn step(radius: f64, factor: f64) -> f64 {
+    let flat = 1.0 - CHORD_ERROR / (radius * factor);
+    if flat > 0.0 {
+        (2.0 * flat.acos()).min(FRAC_PI_4)
+    } else {
+        FRAC_PI_4
+    }
+}
+
+/// The outline of the round-ended stroke from `a` to `b` (a disc when they are one point), with
+/// chords as [`step`] allows.
+fn capsule(a: Point, b: Point, width: Nm, factor: f64) -> Vec<Point> {
+    let radius = width as f64 / 2.0;
+    // An even number of chords to each end, so that a disc reaches its full size both ways.
+    let n = 2 * (PI / step(radius, factor) / 2.0).ceil().clamp(2.0, 2048.0) as u32;
+    let d = b - a;
+    let direction = (d.y as f64).atan2(d.x as f64);
+    let mut ring = Vec::with_capacity(2 * n as usize + 2);
+    for (centre, from) in [(b, direction - FRAC_PI_2), (a, direction + FRAC_PI_2)] {
+        ring.extend((0..=n).map(|i| {
+            let (sin, cos) = (from + PI * f64::from(i) / f64::from(n)).sin_cos();
+            centre + Point::new((radius * cos).round() as Nm, (radius * sin).round() as Nm)
+        }));
+    }
+    // The two ends of a disc meet.
+    ring.dedup();
+    if ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    ring
 }
