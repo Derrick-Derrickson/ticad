@@ -2,6 +2,7 @@
 
 pub mod fields;
 pub mod item_table;
+pub mod project_files;
 pub mod property_form;
 pub mod table_sync;
 

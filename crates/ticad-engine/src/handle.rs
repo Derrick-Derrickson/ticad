@@ -49,6 +49,9 @@ pub struct BatchCommand {
 /// A read-only question for the commit thread, answered with a boxed result.
 type Query = Box<dyn FnOnce(&Engine) -> Box<dyn Any + Send> + Send>;
 
+/// A change for the commit thread that is not a registry command, answered with a boxed result.
+type Update = Box<dyn FnOnce(&mut Engine) -> Box<dyn Any + Send> + Send>;
+
 enum Msg {
     Run(Command),
     /// Run a batch of commands inside one commit scope; abort on any error.
@@ -60,6 +63,8 @@ enum Msg {
     },
     /// Read-only: the engine is borrowed, never mutated.
     Query(Query, Sender<Box<dyn Any + Send>>),
+    /// Change the engine and publish what changed.
+    Update(Update, Sender<Box<dyn Any + Send>>),
     /// Render an offscreen image on the commit thread without dispatching a command.
     RenderView(ticad_render::ViewRequest, Sender<Option<ticad_render::Image>>),
     /// Answered with None when no board is open.
@@ -146,6 +151,8 @@ struct Published {
     active_pair_route: ArcSwapOption<ticad_route::PairRoute>,
     /// Revision of the published `active_pair_route` (`0` when `None`).
     active_pair_route_rev: AtomicU64,
+    /// The engine's auto-routing run cell (`Engine.route_run`), written through by the engine.
+    route_run: crate::route_job::RunCell,
 }
 
 impl EngineHandle {
@@ -167,6 +174,7 @@ impl EngineHandle {
             active_route_rev: AtomicU64::new(engine.route.as_ref().map_or(0, |r| r.rev())),
             active_pair_route: ArcSwapOption::new(engine.pair_route.clone().map(Arc::new)),
             active_pair_route_rev: AtomicU64::new(engine.pair_route.as_ref().map_or(0, |r| r.rev())),
+            route_run: engine.route_run.clone(),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -207,6 +215,11 @@ impl EngineHandle {
     /// Active differential pair route (`Engine.pair_route`), lock-free.
     pub fn active_pair_route(&self) -> Option<Arc<ticad_route::PairRoute>> {
         self.published.active_pair_route.load_full()
+    }
+
+    /// The auto-routing run that is going or waits for keep or discard, lock-free.
+    pub fn route_run(&self) -> Option<Arc<crate::route_job::RouteRun>> {
+        self.published.route_run.load_full()
     }
 
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
@@ -251,6 +264,18 @@ impl EngineHandle {
         let (reply, rx) = mpsc::channel();
         let q: Query = Box::new(move |e: &Engine| Box::new(f(e)) as Box<dyn Any + Send>);
         self.tx.send(Msg::Query(q, reply)).ok()?;
+        let out = rx.recv().ok()?;
+        out.downcast::<T>().ok().map(|b| *b)
+    }
+
+    /// Run `f` on the commit thread, after the commands queued before it, and return its result.
+    /// Unlike `query`, `f` may change the board, and what it changes is published as a command's
+    /// changes are. For a change that is not a command, such as landing an API commit group. None
+    /// when the commit thread has stopped or `f` panicked.
+    pub fn update<T: Send + 'static>(&self, f: impl FnOnce(&mut Engine) -> T + Send + 'static) -> Option<T> {
+        let (reply, rx) = mpsc::channel();
+        let u: Update = Box::new(move |e: &mut Engine| Box::new(f(e)) as Box<dyn Any + Send>);
+        self.tx.send(Msg::Update(u, reply)).ok()?;
         let out = rx.recv().ok()?;
         out.downcast::<T>().ok().map(|b| *b)
     }
@@ -665,6 +690,16 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 // caller sees None.
                 if let Ok(out) = catch_unwind(AssertUnwindSafe(|| q(&engine))) {
                     let _ = reply.send(out);
+                }
+            }
+            Msg::Update(u, reply) => {
+                let out = catch_unwind(AssertUnwindSafe(|| u(&mut engine)));
+                pump(&mut engine, &published, &mut subs);
+                if let Ok(out) = out {
+                    let _ = reply.send(out);
+                }
+                if let Some(w) = &wake {
+                    w();
                 }
             }
             Msg::RenderView(req, reply) => {

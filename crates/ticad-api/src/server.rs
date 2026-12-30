@@ -82,13 +82,15 @@ fn json_session(server: &Server, stream: &TcpStream, mut input: BufReader<&TcpSt
     let mut output = stream;
     let mut accepted = false;
     let mut line = Vec::new();
+    // The connection's commit group. However the connection ends, dropping it aborts it.
+    let mut group = None;
     while let Some(fits) = read_line(&mut input, &mut line)? {
         let reply = if !fits {
             json::error(&serde_json::Value::Null, format!("a request is no longer than {MAX_REQUEST_BYTES} bytes"))
         } else if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         } else if accepted {
-            json::answer(&server.handle, &line)
+            json::answer(&server.handle, &mut group, &line)
         } else {
             match json::hello(&line, &server.token) {
                 Hello::Accepted(greeting) => {
