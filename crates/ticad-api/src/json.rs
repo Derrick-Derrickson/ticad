@@ -1,7 +1,7 @@
 //! The JSON encoding: request lines in, reply lines out.
 
 use crate::commit::{self, Group};
-use crate::{API_VERSION, TICAD_VERSION};
+use crate::{view, API_VERSION, TICAD_VERSION};
 use serde_json::{json, Map, Value as Json};
 use ticad_engine::handle::EngineHandle;
 
@@ -76,6 +76,11 @@ pub fn answer(handle: &EngineHandle, group: &mut Option<Group>, line: &[u8]) -> 
     }
     if commit::REQUESTS.contains(&command) {
         return commit::answer(handle, group, &id, command, params);
+    }
+    // View state is not part of the board, so not of a commit group: a group's copy of the board
+    // has no editor to show it.
+    if view::REQUESTS.contains(&command) {
+        return view::answer(handle, &id, command, params);
     }
     match group {
         Some(g) => g.run(&id, command, params),

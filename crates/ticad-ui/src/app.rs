@@ -209,6 +209,8 @@ pub struct ShellState {
     open_reuse_mapping_requested: Option<crate::dialogs::reuse_mapping::ReuseRequest>,
     /// Footprint UUIDs the mapping dialog marks on the canvas.
     pub reuse_highlight: Vec<String>,
+    /// The registry's highlight as last taken up by [`Self::sync_highlight`].
+    pub(crate) highlight: ticad_edit::Highlight,
     pub(crate) unsaved_cached: bool,
     pub(crate) canvas_layer_id: Option<egui::LayerId>,
     pub(crate) last_canvas_rect: Option<egui::Rect>,
@@ -572,6 +574,7 @@ impl ShellState {
             open_update_footprints_requested: false,
             open_reuse_mapping_requested: None,
             reuse_highlight: Vec::new(),
+            highlight: Default::default(),
             unsaved_cached: false,
             canvas_layer_id: None,
             last_canvas_rect: None,
@@ -790,6 +793,24 @@ impl ShellState {
             return true;
         }
         false
+    }
+
+    /// Take up what `highlight.*` or an API client changed: its nets are those the canvas
+    /// highlights, and the canvas outlines its objects.
+    fn sync_highlight(&mut self) -> bool {
+        let registry = self.handle.dispatcher();
+        let next = registry.and_then(|d| d.as_any().downcast_ref::<Registry>().map(|r| r.highlight().get()));
+        let (Some(next), Some(snap)) = (next, &self.snapshot) else {
+            return false;
+        };
+        if next == self.highlight {
+            return false;
+        }
+        if next.nets() != self.highlight.nets() {
+            self.editor.set_highlighted_nets(next.nets().iter().filter_map(|n| snap.board.net(n)));
+        }
+        self.highlight = next;
+        true
     }
 
     pub(crate) fn sync_antialiasing(&mut self) -> bool {
@@ -2118,6 +2139,9 @@ impl ShellState {
             changed = true;
         }
         if self.sync_appearance() {
+            changed = true;
+        }
+        if self.sync_highlight() {
             changed = true;
         }
         if self.sync_label_settings() {
