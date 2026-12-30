@@ -1,8 +1,8 @@
 //! Plot formats, and the `plot` output generator (ARCH_OUT_001).
 
+use crate::filter::PlotFilter;
 use crate::options::{BoardAppearance, PlotAppearance, PlotFiles, PlotOptions};
 use crate::plotter::Plotter;
-use crate::transform::PlotTransform;
 use crate::traverse::{plot, plot_layers};
 use std::sync::Arc;
 use ticad_fab::compose::parse_layer;
@@ -94,7 +94,9 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 
 /// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, `scale`,
 /// `mirror`, `x_correction`, `y_correction` and `width_adjust` (see
-/// [`PlotTransform::from_settings`]), for PDF
+/// [`crate::transform::PlotTransform::from_settings`]), `drill_marks`, `references`, `values`,
+/// `footprint_text`, `pad_numbers`, `sheet_frame` and `sketch_pads` (see
+/// [`PlotFilter::from_settings`]), for PDF
 /// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
 /// (see [`crate::svg::SvgFormat`]), for DXF `units`, `mode`, `polygons` and `layer_map` (see
 /// [`crate::dxf::DxfFormat`]), for PostScript `page` (see [`crate::ps::PsFormat`]) and for HPGL
@@ -124,6 +126,13 @@ impl Generator for PlotGenerator {
             .field("x_correction", SettingKind::Float, "X scale correction factor (default: 1)")
             .field("y_correction", SettingKind::Float, "Y scale correction factor (default: 1)")
             .field("width_adjust", SettingKind::Float, "mm added to stroke widths; pads, vias and fills keep their size")
+            .field("drill_marks", SettingKind::Text, "Holes: none (default), small or actual size")
+            .field("references", SettingKind::Bool, "Footprint reference designators (default: true)")
+            .field("values", SettingKind::Bool, "Footprint values (default: true)")
+            .field("footprint_text", SettingKind::Bool, "Other footprint texts (default: true)")
+            .field("pad_numbers", SettingKind::Bool, "Pad numbers (default: false)")
+            .field("sheet_frame", SettingKind::Bool, "Drawing sheet border and title block (default: false)")
+            .field("sketch_pads", SettingKind::Bool, "Pads as outlines on F.Fab and B.Fab (default: false)")
             .field("page", SettingKind::Text, "PDF, SVG, PostScript or HPGL page size: auto (default), sheet or board")
             .field("created", SettingKind::Text, "PDF creation date (default: none)")
             .field("precision", SettingKind::Int, "SVG decimals of a millimetre, 1 to 6 (default: 4)")
@@ -144,7 +153,7 @@ impl Generator for PlotGenerator {
             .transpose()?;
         let files = if settings.get_bool("multi_page") == Some(true) { PlotFiles::MultiPage } else { PlotFiles::PerLayer };
         let mut options = PlotOptions { layers, files, ..PlotOptions::default() };
-        options.hooks.push(Arc::new(PlotTransform::from_settings(settings)?));
+        options.hooks.push(Arc::new(PlotFilter::from_settings(settings)?));
         let documents = plot_files(snapshot, &BoardAppearance, &options, format, settings)?;
         if options.files == PlotFiles::PerLayer {
             // One document for each layer, in their order.
