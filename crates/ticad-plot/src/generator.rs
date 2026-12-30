@@ -133,7 +133,8 @@ impl Generator for PlotGenerator {
         let layers = settings
             .get_str_list("layers")
             .map(|names| names.into_iter().map(parse_layer).collect::<Result<Vec<_>, _>>())
-            .transpose()?;
+            .transpose()
+            .map_err(|e| format!("setting `layers`: {e}"))?;
         let files = if settings.get_bool("multi_page") == Some(true) { PlotFiles::MultiPage } else { PlotFiles::PerLayer };
         let options = PlotOptions { layers, files, ..PlotOptions::default() };
         let documents = plot_files(snapshot, &BoardAppearance, &options, format, settings)?;
