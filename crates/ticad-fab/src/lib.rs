@@ -22,6 +22,7 @@ pub mod gerber;
 pub mod gerber_read;
 pub mod ipc2581;
 pub mod jobfile_read;
+pub mod odb;
 pub mod origin;
 pub mod outputs;
 pub mod placement;
