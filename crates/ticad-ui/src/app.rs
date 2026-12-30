@@ -5634,6 +5634,8 @@ pub struct HeadlessShell {
     scale_factor: f32,
     pending_events: Vec<egui::Event>,
     last_copied_text: Option<String>,
+    /// Time of the latest frame drawn, `None` before the first.
+    frame_time: Option<Duration>,
 }
 
 impl HeadlessShell {
@@ -5810,6 +5812,7 @@ impl HeadlessShell {
             scale_factor: 1.0,
             pending_events: Vec::new(),
             last_copied_text: None,
+            frame_time: None,
         })
     }
 
@@ -5977,21 +5980,30 @@ impl HeadlessShell {
         self.shell.state.async_render_pending()
     }
 
+    /// Time of the latest frame drawn (zero before the first).
+    pub fn frame_time(&self) -> Duration {
+        self.frame_time.unwrap_or_default()
+    }
+
     /// Render initial frames until layout and canvas texture settle, then enter idle state.
     pub fn render_initial(&mut self) {
-        for i in 0..4 {
+        // Carry on from the latest frame: egui runs its animations backwards if time does,
+        // which can leave a window collapsed or placed for the wrong size.
+        let tick = Duration::from_millis(16);
+        let mut time = self.frame_time.map_or(Duration::ZERO, |t| t + tick);
+        for _ in 0..4 {
             self.redraw.mark_change();
-            self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
+            self.draw_frame(Vec::new(), time);
+            time += tick;
         }
         // Wait for any initial async panel fetch (e.g. HistoryPanel) so screenshots taken
         // immediately after `render_initial()` are deterministic even on slow runners.
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut frame = 4u64;
         while self.is_panel_fetch_pending() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
             self.redraw.mark_change();
-            self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
-            frame += 1;
+            self.draw_frame(Vec::new(), time);
+            time += tick;
         }
         // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
         let _ = self.redraw.take_should_draw();
@@ -6126,6 +6138,7 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
+        self.frame_time = Some(time);
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
         let ppp = self.scale_factor;
