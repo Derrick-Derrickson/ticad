@@ -166,7 +166,16 @@ fn lib_import_command_writes_the_library_and_returns_the_log() {
     // by nickname: the footprint is there already, unless overwriting
     let again = run(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "Vendor"), ("format", "eagle")]));
     assert!(again.is_error && again.text.contains("already has"), "{}", again.text);
-    ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "Vendor")]).with("overwrite", Value::Bool(true)));
+    let over = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "Vendor")]).with("overwrite", Value::Bool(true)));
+    assert!(!over.contains("note:"), "{over}");
+
+    // the same directory again has its row already; another of that name gets none, and says so
+    let same = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "${KIPRJMOD}/Vendor")]).with("overwrite", Value::Bool(true)));
+    assert!(!same.contains("note:"), "{same}");
+    let other = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "${KIPRJMOD}/other/Vendor")]));
+    assert!(other.contains("note: the nickname `Vendor` already names another library"), "{other}");
+    assert!(root.join("other/Vendor.pretty/CHIP.kicad_mod").is_file());
+    assert_eq!(std::fs::read_to_string(root.join("fp-lib-table")).unwrap(), table, "no row is added or changed");
     assert_eq!(e.s().unwrap().history().len(), 0, "library files are not the board");
 }
 

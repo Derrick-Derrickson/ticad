@@ -385,27 +385,39 @@ fn register_from_board(reg: &mut Registry) -> Result<(), String> {
     reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(from_board(e, p, &selection))))
 }
 
-/// The directory `lib.import` writes into and, for a directory the library tables do not have,
-/// the project table row to add once it is written. Nothing is made here.
-#[allow(clippy::type_complexity)]
-fn import_target(e: &Engine, text: &str) -> R<(PathBuf, Option<(PathBuf, TableEntry)>)> {
+/// Where `lib.import` writes and what the library tables need once it is written.
+struct ImportTarget {
+    dir: PathBuf,
+    /// For a directory the library tables do not have, the project table row to add.
+    add: Option<(PathBuf, TableEntry)>,
+    /// What to tell the user when the directory gets no row because its nickname is taken.
+    note: Option<String>,
+}
+
+/// The target of `lib.import`. Nothing is made here.
+fn import_target(e: &Engine, text: &str) -> R<ImportTarget> {
     if !is_path(text) {
         let (_, found) = row(e, text).map_err(|m| format!("{m}; or give a directory, such as ${{KIPRJMOD}}/parts.pretty, to make a new library"))?;
         if !found.entry.format.eq_ignore_ascii_case("kicad") {
             return Err(format!("library `{text}` is not a native library: give one to import into"));
         }
-        return Ok((found.dir, None));
+        return Ok(ImportTarget { dir: found.dir, add: None, note: None });
     }
     let board = e.board_path();
     let (resolver, _) = Resolver::for_board(board.as_deref());
     let (dir, path) = destination(e, &resolver, text)?;
     let nickname = stem(&dir);
-    if resolver.entry(&nickname).is_some() {
-        return Ok((dir, None));
+    if let Some((_, entry)) = resolver.entry(&nickname) {
+        let real = |d: &Path| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+        let same = resolver.expand(&entry.path).is_ok_and(|d| real(&ops::library_path(&d)) == real(&dir));
+        let note = (!same).then(|| {
+            format!("the nickname `{nickname}` already names another library ({}), so this directory has no table row: add it under another nickname with lib.table_add", entry.path)
+        });
+        return Ok(ImportTarget { dir, add: None, note });
     }
     // Without a board there is no project table; the library is still written.
     let add = TableScope::Project.file(board.as_deref()).ok().map(|file| (file, TableEntry::new(nickname, path)));
-    Ok((dir, add))
+    Ok(ImportTarget { dir, add, note: None })
 }
 
 fn import(e: &Engine, p: &Params) -> R<String> {
@@ -426,7 +438,7 @@ fn import(e: &Engine, p: &Params) -> R<String> {
     if target.is_empty() {
         return Err("give a library nickname or directory".to_owned());
     }
-    let (dir, add) = import_target(e, target)?;
+    let ImportTarget { dir, add, note } = import_target(e, target)?;
     let options = MigrateOptions { format, overwrite: flag(p, "overwrite") };
     let (from, into) = (source.clone(), dir.clone());
     let handle = e.jobs().spawn(JobClass::Background, "lib.import", move |ctx| migrate_with(&from, &into, &options, &ctx.tasks()).map_err(text_of));
@@ -436,6 +448,9 @@ fn import(e: &Engine, p: &Params) -> R<String> {
         with_table(&file, |t| t.add(entry), || Ok(()))?;
     }
     let mut out = format!("imported {} footprint(s) from {} ({}) into {}", done.imported.len(), source.display(), done.format.as_str(), dir.display());
+    if let Some(note) = note.filter(|_| !done.imported.is_empty()) {
+        out.push_str(&format!("\nnote: {note}"));
+    }
     if done.log.is_empty() {
         out.push_str(&format!("\nnothing was lost; the empty loss log is {}", done.log_file.display()));
     } else {
