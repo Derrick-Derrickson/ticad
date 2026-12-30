@@ -16,6 +16,7 @@ ticad-agent = { path = "../../crates/ticad-agent" }
 ticad-model = { path = "../../crates/ticad-model" }
 ticad-ui = { path = "../../crates/ticad-ui" }
 ticad-platform = { path = "../../crates/ticad-platform" }
+ticad-project = { path = "../../crates/ticad-project" }
 ticad-conn = { path = "../../crates/ticad-conn" }
 ticad-fab = { path = "../../crates/ticad-fab" }
 ticad-geom = { path = "../../crates/ticad-geom" }
@@ -29,7 +30,6 @@ rayon = "1"
 [dev-dependencies]
 ticad-core = { path = "../../crates/ticad-core" }
 ticad-interop = { path = "../../crates/ticad-interop" }
-ticad-project = { path = "../../crates/ticad-project" }
 ticad-sexpr = { path = "../../crates/ticad-sexpr" }
 ticad-testkit = { path = "../../crates/ticad-testkit" }
 ticad-ui = { path = "../../crates/ticad-ui", features = ["testkit"] }
