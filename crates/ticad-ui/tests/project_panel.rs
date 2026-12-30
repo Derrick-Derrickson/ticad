@@ -347,6 +347,36 @@ fn project_panel_activation_follows_variables_and_full_paths() {
     assert!(kit.shell().state.status.transient.is_some());
 }
 
+// Infrastructure test, no requirement (T5.023: the keyboard focus stays on its file).
+#[test]
+fn project_panel_focus_follows_its_file_when_rows_move() {
+    let tmp = TempDir::new("project-panel-focus");
+    fixture(&tmp.0);
+    // A table that names a library twice still has one row for it.
+    let local = "(lib (name \"Local\") (type \"KiCad\") (uri \"${KIPRJMOD}/local.pretty\"))";
+    write(&tmp.0, "fp-lib-table", &format!("(fp_lib_table {local} {local})\n"));
+    let mut kit = open(&tmp.0.join("demo.kicad_pcb"));
+    assert_eq!(in_panel(&kit, LOCAL).len(), 1);
+
+    let focused = |kit: &UiTestKit| kit.focused_node().and_then(|n| n.name);
+    let pos = centre(&kit, "demo.kicad_dru");
+    kit.click_pos(pos);
+    assert_eq!(focused(&kit).as_deref(), Some("demo.kicad_dru"));
+
+    // A row that appears above, and then goes again.
+    write(&tmp.0, "aaa.kicad_pcb", BOARD);
+    wait_for(&mut kit, "aaa.kicad_pcb");
+    assert_eq!(focused(&kit).as_deref(), Some("demo.kicad_dru"));
+    std::fs::remove_file(tmp.0.join("aaa.kicad_pcb")).expect("remove");
+    wait(&mut kit, "the row to go", |kit| in_panel(kit, "aaa.kicad_pcb").is_empty());
+    assert_eq!(focused(&kit).as_deref(), Some("demo.kicad_dru"));
+    write(&tmp.0, "bbb.kicad_pcb", BOARD);
+    wait_for(&mut kit, "bbb.kicad_pcb");
+
+    press(&mut kit, egui::Key::Enter);
+    assert!(kit.shell().board_setup.is_open());
+}
+
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git").current_dir(dir).args(args).output().expect("run git");
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));

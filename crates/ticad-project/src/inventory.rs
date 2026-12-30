@@ -21,7 +21,7 @@ const OUTPUT_DIRS: [&str; 10] =
     ["assembly", "fab", "fabrication", "gerber", "gerbers", "manufacturing", "output", "outputs", "plots", "production"];
 
 /// The group a file is listed under, in display order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum FileGroup {
     Boards,
     Rules,

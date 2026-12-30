@@ -46,7 +46,7 @@ struct Item {
 }
 
 /// What a row stands for; it stays the same when the tree is filled again.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum RowKey {
     Group(FileGroup),
     File { path: String, name: Option<String> },
@@ -241,6 +241,11 @@ impl ProjectPanel {
         let mut listed = HashSet::new();
         let mut libraries: HashMap<&str, usize> = HashMap::new();
         for e in &inventory.entries {
+            // A table may name a library twice; a row is in the tree once.
+            let twice = |i: &Item| i.group == e.group() && i.path == e.path && i.name == e.name;
+            if self.items.last().is_some_and(twice) {
+                continue;
+            }
             if e.group() == FileGroup::Libraries {
                 libraries.insert(e.path.as_str(), self.items.len());
             }
@@ -297,6 +302,15 @@ impl ProjectPanel {
                 }
             }
         }
+        if self.focus.is_some() {
+            self.focus = self.selected_row();
+        }
+    }
+
+    /// Where the selected row is now.
+    fn selected_row(&self) -> Option<usize> {
+        let key = self.selected.as_ref()?;
+        self.rows.iter().position(|&row| self.key(row) == *key)
     }
 
     fn key(&self, row: RowKind) -> RowKey {
@@ -557,7 +571,10 @@ impl ProjectPanel {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             self.drawn = range.clone();
             for at in range {
-                ui.push_id(at, |ui| {
+                // By what the row stands for, not where it is, so that the keyboard focus stays
+                // on a file when rows appear or go above it.
+                let id = ui.scope_id().with(self.key(self.rows[at]));
+                ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| {
                     ui.horizontal(|ui| {
                         ui.set_height(height);
                         let (toggle, response) = self.row(ui, state, at, height);
