@@ -104,6 +104,9 @@ pub struct InventoryEntry {
     /// Relative to the project folder, with `/` separators. A library table entry outside the
     /// project that is written with a path variable keeps its written form.
     pub path: String,
+    /// Where `path` points, for an entry that keeps its written form and whose variables are
+    /// all defined.
+    pub location: Option<PathBuf>,
     pub kind: FileKind,
     /// The library table nickname, for a library a project table names.
     pub name: Option<String>,
@@ -300,7 +303,7 @@ fn scan(project: &Project) -> (Inventory, Vec<WatchTarget>) {
     let vars = PathVars::new(&root, crate::vars_from_table(project.config()), user);
 
     let mut entries: Vec<InventoryEntry> = Vec::new();
-    let entry = |path: String, kind, name, missing| InventoryEntry { path, kind, name, open: false, modified: false, missing };
+    let entry = |path: String, kind, name, missing| InventoryEntry { path, location: None, kind, name, open: false, modified: false, missing };
     let mut listed: HashSet<PathBuf> = HashSet::new();
     let mut config: BTreeSet<PathBuf> = [project.config_path().file_name(), Some("fp-lib-table".as_ref()), Some("sym-lib-table".as_ref())]
         .into_iter()
@@ -320,11 +323,14 @@ fn scan(project: &Project) -> (Inventory, Vec<WatchTarget>) {
                 continue;
             };
             let by_variable = uri.contains("${") && !uri.starts_with("${KIPRJMOD}");
-            let path = if by_variable && !resolved.starts_with(&root) { uri.to_owned() } else { relative(&resolved, &root) };
+            let written = by_variable && !resolved.starts_with(&root);
+            let path = if written { uri.to_owned() } else { relative(&resolved, &root) };
             if let Some(dir) = resolved.ancestors().skip(1).find(|a| a.is_dir()) {
                 expected.insert(dir.to_owned());
             }
-            entries.push(entry(path, kind, Some(name.to_owned()), !resolved.exists()));
+            let mut e = entry(path, kind, Some(name.to_owned()), !resolved.exists());
+            e.location = written.then(|| resolved.clone());
+            entries.push(e);
             listed.insert(resolved);
         }
     }

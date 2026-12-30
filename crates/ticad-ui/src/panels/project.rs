@@ -30,6 +30,8 @@ struct Item {
     group: FileGroup,
     /// Relative to the project folder, as the inventory writes it.
     path: String,
+    /// Where `path` points, if it keeps a path variable.
+    location: Option<PathBuf>,
     /// The library table nickname.
     name: Option<String>,
     /// `None` for a file only Git knows of.
@@ -246,6 +248,7 @@ impl ProjectPanel {
             self.items.push(Item {
                 group: e.group(),
                 path: e.path.clone(),
+                location: e.location.clone(),
                 name: e.name.clone(),
                 kind: Some(e.kind),
                 missing: e.missing,
@@ -266,6 +269,7 @@ impl ProjectPanel {
         self.items.extend(extra.into_iter().map(|path| Item {
             group: group_of(path),
             path: path.to_owned(),
+            location: None,
             name: None,
             kind: None,
             missing: false,
@@ -356,13 +360,16 @@ impl ProjectPanel {
             ));
             return;
         }
-        let file = absolute(&dir.join(path));
+        let file = match (row, &item.location) {
+            (RowKind::Item(_), Some(location)) => location.clone(),
+            _ => absolute(&dir.join(path)),
+        };
         match item.group {
             FileGroup::Boards => self.open_board(&file, path, state),
             FileGroup::Rules => {
-                // The rules shown are the open board's, which share its name.
-                let board = self.board.as_deref().and_then(Path::file_stem);
-                if Path::new(path).file_stem() == board {
+                // The rules shown are the open board's: the file beside it that shares its name.
+                let shown = self.board.as_deref().map(|b| absolute(b).with_extension("kicad_dru"));
+                if shown.as_deref() == Some(&file) {
                     state.send_command("board.setup", Params::new().text("page", "design_rules"));
                 } else {
                     state.status.set_transient(tr!(

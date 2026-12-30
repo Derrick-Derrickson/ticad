@@ -1211,7 +1211,11 @@ impl LibrariesPanel {
         self.no_filters = false;
         self.library = nickname.map(str::to_owned);
         if let Some(nickname) = nickname {
-            self.browse_toggled.insert(Node::Library(nickname.to_owned()));
+            let node = Node::Library(nickname.to_owned());
+            // Open in both: a library node is closed by default when browsing, and open by
+            // default in a narrowed tree, which keeps what was closed while the query is the same.
+            self.search_toggled.remove(&node);
+            self.browse_toggled.insert(node);
         }
         self.stale = true;
     }

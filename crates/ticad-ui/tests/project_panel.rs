@@ -255,6 +255,22 @@ fn project_panel_activates_each_kind() {
     assert!(kit.shell().workspace.is_panel_visible(LIBRARIES));
     let libraries = kit.shell().workspace.panel::<LibrariesPanel>(LIBRARIES);
     assert_eq!(libraries.and_then(LibrariesPanel::narrowed_to), Some("Local"));
+
+    // A library closed in the browser is open again when it is activated again.
+    let library = "Library Local";
+    let rows = |kit: &UiTestKit| {
+        let panel = kit.shell().workspace.panel::<LibrariesPanel>(LIBRARIES);
+        panel.map_or(0, LibrariesPanel::row_count)
+    };
+    wait(&mut kit, "the library's row", |kit| {
+        !kit.find_all_by_name(library).is_empty() && !kit.shell().workspace.panel::<LibrariesPanel>(LIBRARIES).is_some_and(LibrariesPanel::is_pending_fetch)
+    });
+    let open_rows = rows(&kit);
+    let pos = kit.find_by_name(library).and_then(|n| n.bounds).expect("library row").center();
+    kit.click_pos(pos);
+    wait(&mut kit, "the library to close", |kit| rows(kit) < open_rows);
+    double_click(&mut kit, LOCAL);
+    wait(&mut kit, "the library to open", |kit| rows(kit) == open_rows);
     assert!(kit.shell_mut().workspace.hide_panel(LIBRARIES));
     kit.settle();
     assert_eq!(opened.borrow().len(), 2);
@@ -293,6 +309,42 @@ fn project_panel_activates_each_kind() {
     wait(&mut kit, "first board", |kit| active(kit).as_deref() == Some("demo.kicad_pcb"));
     assert_eq!(kit.shell().documents.len(), 2);
     assert_eq!(opened.borrow().len(), 2);
+}
+
+// Infrastructure test, no requirement (T5.023: activating what is not the file it looks like).
+#[test]
+fn project_panel_activation_follows_variables_and_full_paths() {
+    let tmp = TempDir::new("project-panel-paths");
+    let (project, stock) = (tmp.0.join("hw"), tmp.0.join("stock"));
+    write(&project, "demo.kicad_pcb", BOARD);
+    write(&project, "old/demo.kicad_dru", "(version 1)\n");
+    write(&stock, "amp.kicad_sym", "(kicad_symbol_lib (version 20231120))\n");
+    let stock_path = stock.display().to_string().replace('\\', "/");
+    write(&project, "ticad.toml", &format!("[paths]\nTICAD_TEST_LIBS = \"{stock_path}\"\n"));
+    let uri = "${TICAD_TEST_LIBS}/amp.kicad_sym";
+    let table = format!("(sym_lib_table (lib (name \"Amp\") (type \"KiCad\") (uri \"{uri}\")))\n");
+    write(&project, "sym-lib-table", &table);
+
+    let mut kit = open(&project.join("demo.kicad_pcb"));
+    let opened: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
+    let record = opened.clone();
+    kit.shell_mut()
+        .workspace
+        .panel_mut::<ProjectPanel>(PANEL_ID)
+        .expect("project panel")
+        .set_opener(Box::new(move |path| {
+            record.borrow_mut().push(path.to_path_buf());
+            Ok(())
+        }));
+
+    // A library written with a variable: the file the variable points to.
+    double_click(&mut kit, &format!("Amp ({uri})"));
+    assert_eq!(*opened.borrow(), [stock.join("amp.kicad_sym")]);
+
+    // Rules that only share the board's name belong to another board.
+    double_click(&mut kit, "old/demo.kicad_dru");
+    assert!(!kit.shell().board_setup.is_open());
+    assert!(kit.shell().state.status.transient.is_some());
 }
 
 fn git(dir: &Path, args: &[&str]) {
