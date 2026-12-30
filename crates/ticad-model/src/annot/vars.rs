@@ -59,6 +59,15 @@ pub fn resolve_text(board: &Board, item: &TextItem, footprint: Option<&Footprint
     expand(&mut ctx, &item.text, 0)
 }
 
+/// The value of the variable `name` for text that belongs to no item, such as an output path
+/// template; None if it, or a variable its value uses, is not defined.
+pub fn variable_value(board: &Board, name: &str) -> Option<String> {
+    let mut ctx = Ctx { board, fp: None, layer: LayerId::F_CU, budget: MAX_EXPANSIONS };
+    let mut unresolved = Vec::new();
+    let value = expand_with(&mut ctx, &format!("${{{name}}}"), 0, Some(&mut unresolved));
+    unresolved.is_empty().then_some(value)
+}
+
 /// Returns the unresolved variable or field reference names in `item` (without `${...}`),
 /// in expansion order, using the same resolver as [`resolve_text`].
 pub fn unresolved_vars(board: &Board, item: &TextItem, footprint: Option<&Footprint>) -> Vec<String> {

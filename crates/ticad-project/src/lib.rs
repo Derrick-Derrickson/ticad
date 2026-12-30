@@ -6,6 +6,7 @@ pub mod history;
 mod inventory;
 mod job;
 mod job_run;
+mod job_template;
 pub mod journal;
 pub mod materials;
 mod pathvars;
@@ -28,6 +29,7 @@ pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind,
 pub use job_run::{
     GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepResult, StepRunner, StepState, read_lock, run_job,
 };
+pub use job_template::{JobDate, JobTemplates, OutputItem, OutputTemplates, PathTemplateError, TemplateCtx};
 pub use journal::{
     AutosaveHistoryPolicy, JOURNAL_MAGIC, Journal, JournalError, JournalFile, JournalFs,
     JournalHeader, RealJournalFs, RecordPayload, board_hash,
