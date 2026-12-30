@@ -430,6 +430,10 @@ impl UiTestKit {
     /// Render the initial frames until layout settles and capture the initial AccessKit tree.
     pub fn render_initial(&mut self) {
         self.headless.render_initial();
+        // Its frames advance the clock too; later steps must not go back before them.
+        self.time_ms = self
+            .time_ms
+            .max(self.headless.frame_time().as_millis() as u64);
         self.sync_accesskit();
         // Ensure at least one frame runs with AccessKit enabled and populates the tree.
         if self.tree.root.is_none() {

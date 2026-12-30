@@ -34,6 +34,10 @@ The script skips `ticad-testkit` and `#[cfg(test)]` code. Add each new crate to
 A second run keeps a review mark if the file, kind, ID, and text of the string are unchanged. The
 script prints the count of dropped marks.
 
+The review marks are `ok` (reviewed, no change), `fixed` (reworded in the review), `not user text`
+(a word that a parser compares with, a file-format template, or a debug log), and `finding ID`
+(a row of `docs/release/findings.csv`).
+
 ## Strings that bypass `tr!`
 
 The script prints each of these strings with the location. In `ticad-ui`, it flags literals in

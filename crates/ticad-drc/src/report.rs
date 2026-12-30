@@ -9,7 +9,7 @@ use ticad_model::{fmt_mm, Board, LayerId, Nm, Point};
 
 use crate::check::Registry;
 use crate::config::DrcConfig;
-use crate::violation::{describe, fmt_mm_readout, Severity, Violation, ViolationState};
+use crate::violation::{describe, fmt_mm_readout, fmt_non_length, Severity, Violation, ViolationState};
 use crate::waiver::{parse_waivers, WaiverStatus};
 
 /// Output format for [`report`].
@@ -153,11 +153,7 @@ fn fmt_pos(p: Point) -> String {
 }
 
 fn fmt_metric(kind: &str, v: Nm) -> String {
-    if kind == "starved_thermal" {
-        format!("{v} spokes")
-    } else {
-        fmt_mm_readout(v)
-    }
+    fmt_non_length(kind, v).unwrap_or_else(|| fmt_mm_readout(v))
 }
 
 #[derive(Serialize)]
@@ -551,7 +547,10 @@ fn render_text(results: &DrcResults<'_>, data: &JsonReport) -> String {
                 (Some(r), Some(a)) if x.kind == "starved_thermal" => {
                     format!(" needs {r} spokes, has {a}")
                 }
-                (Some(r), Some(a)) => format!(" need {} have {}", fmt_mm(r), fmt_mm(a)),
+                (Some(r), Some(a)) => {
+                    let text = |v| fmt_non_length(&x.kind, v).unwrap_or_else(|| fmt_mm(v));
+                    format!(" need {} have {}", text(r), text(a))
+                }
                 _ => String::new(),
             };
             let _ = writeln!(

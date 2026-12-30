@@ -4569,6 +4569,7 @@ dependencies = [
 name = "ticad-lib"
 version = "0.3.0"
 dependencies = [
+ "flate2",
  "rayon",
  "serde",
  "serde_json",
