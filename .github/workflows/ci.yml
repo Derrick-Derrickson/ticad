@@ -58,11 +58,11 @@ jobs:
         with:
           key: shard-${{ matrix.shard }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: System packages (lavapipe, KiCad 10 for demo boards + kicad-cli oracle, CPython headers for ticad-script's python feature)
+      - name: System packages (lavapipe, KiCad 10 for demo boards + kicad-cli oracle, CPython headers for ticad-script's python feature, xmllint for the IPC-2581 schema test)
         run: |
           sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos python3-dev locales
+          sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers libvulkan1 kicad kicad-demos python3-dev locales libxml2-utils
           sudo locale-gen de_DE.UTF-8
           sudo update-locale
           kicad-cli version
