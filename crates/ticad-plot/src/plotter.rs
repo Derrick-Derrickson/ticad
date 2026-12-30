@@ -60,6 +60,9 @@ pub struct Element {
 pub trait Plotter {
     fn begin_page(&mut self, page: &Page);
     fn begin_layer(&mut self, layer: &PlotLayer);
+    /// The role of the object the following drawing calls come from, for a format that draws
+    /// tracks, pads and zones by their own options.
+    fn object(&mut self, _class: ObjectClass) {}
     /// See [`Primitive::Line`].
     fn line(&mut self, a: Point, b: Point, width: Nm);
     /// See [`Primitive::Arc`].
