@@ -13,6 +13,8 @@
 //! units = "mm"
 //! ```
 //!
+//! A step with `enabled = false` is kept in the job but not run.
+//!
 //! The document itself is the store, so comments, layout and keys ticad does not know survive a
 //! rewrite, and changing one parameter changes one line. The generators live above this crate, so
 //! the caller describes their settings through [`JobSchemas`].
@@ -161,7 +163,7 @@ fn toml_literal(text: &str) -> Option<toml::Value> {
     if t.len() == 1 { t.remove("v") } else { None }
 }
 
-fn check_value(rules: &[ParamRule], generator: &str, key: &str, value: &toml::Value) -> Result<(), JobError> {
+pub(crate) fn check_value(rules: &[ParamRule], generator: &str, key: &str, value: &toml::Value) -> Result<(), JobError> {
     let fail = |m| Err(JobError::Param(m));
     if key == "variant" {
         return fail("give the variant as the step's variant, not as a parameter".into());
@@ -263,6 +265,9 @@ fn check_shape(t: &Table) -> Result<(), String> {
     }
     if t.get("params").is_some_and(|p| p.as_table_like().is_none()) {
         return Err("`params` must be a table".into());
+    }
+    if t.get("enabled").is_some_and(|v| v.as_bool().is_none()) {
+        return Err("`enabled` must be true or false".into());
     }
     Ok(())
 }
@@ -479,6 +484,48 @@ impl Job {
             tables.insert(j, t);
             self.set_tables(tables);
         }
+        Ok(())
+    }
+
+    /// Whether step `n`, counted from 1, is run.
+    pub fn enabled(&self, n: usize) -> bool {
+        n.checked_sub(1).and_then(|i| self.tables().nth(i)).and_then(|t| t.get("enabled")).and_then(Item::as_bool).unwrap_or(true)
+    }
+
+    pub fn set_enabled(&mut self, n: usize, enabled: bool) -> Result<(), JobError> {
+        let t = self.table_mut(n)?;
+        if !enabled {
+            put(t, "enabled", false.into());
+        } else if t.remove("enabled").is_none() {
+            return Ok(());
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// The text `key` of step `step`, or with `None` of the job itself.
+    pub(crate) fn text_at(&self, step: Option<usize>, key: &str) -> Option<String> {
+        let item = match step {
+            Some(n) => n.checked_sub(1).and_then(|i| self.tables().nth(i))?.get(key),
+            None => self.doc.get(key),
+        };
+        item.and_then(Item::as_str).map(str::to_owned)
+    }
+
+    pub(crate) fn set_text_at(&mut self, step: Option<usize>, key: &str, value: &str) -> Result<(), JobError> {
+        let table = match step {
+            Some(n) => self.table_mut(n)?,
+            None => self.doc.as_table_mut(),
+        };
+        put(table, key, value.into());
+        self.changed();
+        Ok(())
+    }
+
+    /// Give the job another name: its file is `<name>.ticad_job`.
+    pub(crate) fn rename(&mut self, name: &str) -> Result<(), JobError> {
+        check_name(name)?;
+        name.clone_into(&mut self.name);
         Ok(())
     }
 
