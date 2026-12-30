@@ -1202,6 +1202,25 @@ impl LibrariesPanel {
         self.stale = true;
     }
 
+    /// Narrow the tree to the footprint library `nickname`, or to none, with that library open and
+    /// no search or filter hiding its parts (the Project panel's way into a library).
+    pub fn show_library(&mut self, nickname: Option<&str>) {
+        self.search.clear();
+        self.pads.clear();
+        self.filters.clear();
+        self.no_filters = false;
+        self.library = nickname.map(str::to_owned);
+        if let Some(nickname) = nickname {
+            self.browse_toggled.insert(Node::Library(nickname.to_owned()));
+        }
+        self.stale = true;
+    }
+
+    /// The library the tree is narrowed to.
+    pub fn narrowed_to(&self) -> Option<&str> {
+        self.library.as_deref()
+    }
+
     /// The number of rows of the tree, visible or not.
     pub fn row_count(&self) -> usize {
         self.layout.rows
