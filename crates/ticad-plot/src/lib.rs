@@ -6,6 +6,7 @@
 //! `plot.layers` command then offer it.
 
 pub mod dxf;
+pub mod filter;
 mod generator;
 pub mod hpgl;
 pub mod options;
