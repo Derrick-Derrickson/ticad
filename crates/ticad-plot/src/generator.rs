@@ -100,7 +100,8 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 /// [`crate::transform::PlotTransform::from_settings`]), `drill_marks`, `references`, `values`,
 /// `footprint_text`, `pad_numbers`, `sheet_frame` and `sketch_pads` (see
 /// [`PlotFilter::from_settings`]), for PDF
-/// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
+/// `page`, `created`, `modified`, `title`, `author`, `subject`, `keywords`, `creator`, `popups` and
+/// `popup_fields` (see [`crate::pdf::PdfFormat`] and [`crate::pdf_extras`]), for SVG `page`, `precision` and `text`
 /// (see [`crate::svg::SvgFormat`]), for DXF `units`, `mode`, `polygons` and `layer_map` (see
 /// [`crate::dxf::DxfFormat`]), for PostScript `page` (see [`crate::ps::PsFormat`]) and for HPGL
 /// `page`, `pen` and `pen_diameter` (see [`crate::hpgl::HpglFormat`]), `colour`, `background`,
@@ -147,6 +148,14 @@ impl Generator for PlotGenerator {
             .field("sketch_pads", SettingKind::Bool, "Pads as outlines on F.Fab and B.Fab (default: false)")
             .field("page", SettingKind::Text, "PDF, SVG, PostScript or HPGL page size: auto (default), sheet or board")
             .field("created", SettingKind::Text, "PDF creation date (default: none)")
+            .field("modified", SettingKind::Text, "PDF modification date (default: the creation date)")
+            .field("title", SettingKind::Text, "PDF title (default: the board's title, else its name)")
+            .field("author", SettingKind::Text, "PDF author (default: project variable AUTHOR, else the company)")
+            .field("subject", SettingKind::Text, "PDF subject (default: project variable SUBJECT)")
+            .field("keywords", SettingKind::Text, "PDF keywords (default: project variable KEYWORDS)")
+            .field("creator", SettingKind::Text, "PDF creator (default: ticad)")
+            .field("popups", SettingKind::Bool, "PDF component property pop-ups (default: false)")
+            .field("popup_fields", SettingKind::TextList, "Footprint fields PDF pop-ups list besides reference, value and footprint")
             .field("precision", SettingKind::Int, "SVG decimals of a millimetre, 1 to 6 (default: 4)")
             .field("text", SettingKind::Text, "SVG text: elements (default) or strokes")
             .field("units", SettingKind::Text, "DXF unit: mm (default) or inch")
