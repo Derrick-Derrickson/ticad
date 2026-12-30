@@ -607,3 +607,5 @@ view3d.fit
 job.import
 # ODB++ job export (T4.038).
 export.odb
+# Padstack update from library (T3.148).
+padstack.update

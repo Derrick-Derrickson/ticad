@@ -2016,3 +2016,22 @@ view3d-left = Left
 view3d-right = Right
 view3d-isometric = Isometric
 view3d-fit = Fit
+
+## Project panel (T5.023)
+panel-project-title = Project
+project-panel-no-board = Open a board to see its project.
+project-panel-loading = Reading the project…
+project-panel-open = Open
+project-panel-boards = Boards
+project-panel-rules = Rules
+project-panel-libraries = Libraries
+project-panel-outputs = Outputs
+project-panel-other = Other
+project-panel-library = { $name } ({ $path })
+project-panel-unsaved = Unsaved
+project-panel-missing = Missing
+project-panel-file-missing = { $file } is missing, so it cannot be opened. Restore the file, then try again.
+project-panel-rules-other-board = { $file } belongs to another board. Open that board to see its rules.
+project-panel-library-unlisted = { $file } is not in the project's library table, so all libraries are shown.
+project-panel-open-failed = Could not open { $file }: { $error }
+project-panel-compare-unavailable = Comparing boards is not available yet.

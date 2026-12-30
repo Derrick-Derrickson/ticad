@@ -4698,6 +4698,7 @@ dependencies = [
  "ticad-fab",
  "ticad-geom",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
  "toml",
 ]

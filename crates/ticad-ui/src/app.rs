@@ -129,6 +129,8 @@ pub struct ShellState {
     pub(crate) net_report_handle: Option<ticad_edit::net_rows::NetReportHandle>,
     pub(crate) violation_nav_handle: Option<ticad_edit::violation_view::ViolationNavHandle>,
     pub(crate) pending_open_rule: Option<String>,
+    /// A footprint library the Libraries panel is to be shown at, `None` inside for all of them.
+    pub(crate) pending_open_library: Option<Option<String>>,
     pub(crate) pending_violations_filter: Option<ticad_edit::violation_view::SeverityFilter>,
     pub(crate) panel_context_menu_handled: bool,
     /// A context menu is open, so the canvas draws no hover card over it.
@@ -507,6 +509,7 @@ impl ShellState {
             net_report_handle,
             violation_nav_handle,
             pending_open_rule: None,
+            pending_open_library: None,
             pending_violations_filter: None,
             panel_context_menu_handled: false,
             context_menu_open: false,
@@ -2625,6 +2628,7 @@ impl Shell {
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
         crate::panels::padstack_editor::PadstackEditorPanel::register(&mut shell);
+        crate::panels::project::ProjectPanel::register(&mut shell);
         crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
@@ -2787,6 +2791,21 @@ impl Shell {
             let snap = self.state.snapshot.clone();
             self.board_setup
                 .open_rule(&rule, snap.as_ref().map(|s| &*s.board));
+        }
+        if let Some(library) = self.state.pending_open_library.take()
+            && self.workspace.show_panel(crate::panels::library::PANEL_ID)
+            && let Some(panel) = self
+                .workspace
+                .panel_mut::<crate::panels::library::LibrariesPanel>(crate::panels::library::PANEL_ID)
+        {
+            panel.show_library(library.as_deref());
+        }
+        if self.workspace.is_panel_visible(crate::panels::project::PANEL_ID)
+            && let Some(panel) = self
+                .workspace
+                .panel_mut::<crate::panels::project::ProjectPanel>(crate::panels::project::PANEL_ID)
+        {
+            panel.set_documents(self.documents.slots());
         }
         if let Some(filter) = self.state.pending_violations_filter.take()
             && let Some(panel) = self

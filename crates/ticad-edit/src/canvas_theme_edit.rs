@@ -114,7 +114,7 @@ pub struct ThemeStore {
 impl ThemeStore {
     /// Default user themes directory (`<config_dir>/ticad/themes`).
     pub fn default_themes_dir() -> Option<PathBuf> {
-        ticad_platform::config_dir().map(|d| d.join("ticad").join("themes"))
+        ticad_plot::theme::user_themes_dir()
     }
 
     /// Create an in-memory theme store (used in tests and deterministic registries).

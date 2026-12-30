@@ -18,6 +18,8 @@ pub struct Page {
     pub bbox: Rect,
     /// The board's drawing sheet.
     pub sheet: Sheet,
+    /// RGB the whole page is filled with before anything is drawn, if any.
+    pub background: Option<[u8; 3]>,
 }
 
 /// The layer a page draws.
