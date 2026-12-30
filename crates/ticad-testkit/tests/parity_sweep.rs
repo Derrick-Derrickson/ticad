@@ -65,6 +65,7 @@ const CASES: &[Case] = &[
     Case { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     Case { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
     Case { id: "export.idf", pre: &[], line: Some("export.idf {DIR}/board.emn") },
+    Case { id: "export.ipc2581", pre: &[], line: Some("export.ipc2581 {DIR}/board.xml") },
     Case { id: "import.idf", pre: &["export.idf {DIR}/board.emn", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("import.idf {DIR}/board.emn") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
@@ -98,6 +99,7 @@ const CASES: &[Case] = &[
     Case { id: "lib.generate", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.generate stub pins=2 to=Mine") },
     // A named library: `all` would take in the user's global table.
     Case { id: "lib.upgrade", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.upgrade Mine") },
+    Case { id: "lib.import_package", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.import_package {REPO}/crates/ticad-lib/tests/data/package.zip to=Mine") },
     Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
     Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },

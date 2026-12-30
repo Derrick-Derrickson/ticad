@@ -48,6 +48,7 @@ not change.
 ```sh
 cargo build --release
 sudo apt install kicad kicad-demos      # KiCad 10: demo boards for the corpus and kicad-cli as the oracle
+sudo apt install libxml2-utils          # xmllint, for the IPC-2581 schema test
 scripts/make-corpus.sh                  # demo boards -> corpus/boards
 find corpus/boards -type d -exec chmod a-w {} +   # as CI does: tests must not write into the corpus
 ```

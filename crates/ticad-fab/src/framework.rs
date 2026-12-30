@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use ticad_geom::par::{par_items, NoCtx};
-use ticad_model::Board;
+use ticad_model::{Board, LayerId};
 
 /// Immutable board snapshot passed to output generators (ARCH_OUT_001).
 ///
@@ -221,6 +221,8 @@ pub struct OutputFile {
 #[derive(Debug, Default)]
 pub struct OutputSink {
     files: Vec<OutputFile>,
+    /// The board layer of each file that shows one.
+    layers: BTreeMap<String, LayerId>,
 }
 
 impl OutputSink {
@@ -241,9 +243,20 @@ impl OutputSink {
         self.push_bytes(name, text.into().into_bytes());
     }
 
+    /// Note that the file `name` shows the board layer `layer`, for output name templates.
+    pub fn set_layer(&mut self, name: impl Into<String>, layer: LayerId) {
+        self.layers.insert(name.into(), layer);
+    }
+
+    /// The board layer the file `name` shows, if it shows one.
+    pub fn layer(&self, name: &str) -> Option<LayerId> {
+        self.layers.get(name).copied()
+    }
+
     /// Append all files from another sink.
     pub fn extend(&mut self, other: OutputSink) {
         self.files.extend(other.files);
+        self.layers.extend(other.layers);
     }
 
     pub fn files(&self) -> &[OutputFile] {
@@ -328,6 +341,7 @@ impl Registry {
         r.register(crate::placement::PlacementGenerator).expect("unique built-in id");
         r.register(crate::fixture::FixtureDrillGenerator).expect("unique built-in id");
         r.register(crate::stencil::StencilGenerator).expect("unique built-in id");
+        r.register(crate::ipc2581::Ipc2581Generator).expect("unique built-in id");
         for kind in crate::report::ReportKind::ALL {
             r.register(crate::report::ReportGenerator(kind)).expect("unique built-in id");
         }
