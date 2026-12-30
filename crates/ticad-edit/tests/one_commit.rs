@@ -222,7 +222,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
         }
         "job.new" => Params::new().text("job", "release"),
-        "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" => {
+        "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" | "job.run" => {
             let r = e.invoke("job.new", Params::new().text("job", "release"));
             assert!(!r.is_error, "setup job.new: {}", r.text);
             let gerber = Params::new().text("job", "release").text("generator", "gerber");
@@ -235,6 +235,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             match id {
                 "job.move_step" => step.with("to", EValue::Int(1)),
                 "job.set" => step.text("key", "name").text("value", "copper"),
+                "job.run" => Params::new().text("job", "release"),
                 _ => step,
             }
         }
@@ -288,6 +289,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.generate" => Params::new().text("id", "stub").text("to", "Mine"),
                 // A named library: `all` would take in the user's global table.
                 "lib.upgrade" => lib,
+                "lib.import_package" => Params::new().text("file", concat!(env!("CARGO_MANIFEST_DIR"), "/../ticad-lib/tests/data/package.zip")).text("to", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }
@@ -662,6 +664,14 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 assert!(!r.is_error, "setup layer.add_user: {}", r.text);
             }
             Params::new().text("a", "PairTop").text("b", "PairBottom")
+        }
+        // A run whose routes wait on a branch, for keep or discard to settle.
+        "route.auto_keep" | "route.auto_discard" => {
+            let r = e.invoke("route.unroute", Params::new().text("scope", "board"));
+            assert!(!r.is_error, "setup route.unroute: {}", r.text);
+            let r = e.invoke("route.auto", Params::new().text("scope", "all").text("seconds", "5").text("hold", "true"));
+            assert!(!r.is_error && r.text.contains("route.auto_keep"), "setup route.auto: {}", r.text);
+            Params::new()
         }
         "route.layer_pair" => Params::new().text("name", "sig").text("a", "F.Cu").text("b", "B.Cu"),
         "route.use_pair" => {

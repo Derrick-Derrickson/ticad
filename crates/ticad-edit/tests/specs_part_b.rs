@@ -181,6 +181,8 @@ struct FixtureCase {
 
 const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "board.open", pre: &[], line: Some("board.open {BOARD}") },
+    FixtureCase { id: "route.auto_discard", pre: &["route.unroute board", "route.auto scope=connection:{P0}-{P1} hold=true"], line: None },
+    FixtureCase { id: "route.auto_keep", pre: &["route.unroute board", "route.auto scope=connection:{P0}-{P1} hold=true"], line: None },
     FixtureCase { id: "import.board", pre: &[], line: Some("import.board {DIR}/board.tiny") },
     FixtureCase { id: "import.stack", pre: &[], line: Some("import.stack {DIR}/stack.xml") },
     FixtureCase { id: "board.save", pre: &[], line: Some("board.save {DIR}/copy.kicad_pcb") },
@@ -202,6 +204,7 @@ const FIXTURE_CASES: &[FixtureCase] = &[
     FixtureCase { id: "export.pcad", pre: &[], line: Some("export.pcad {DIR}/board.pcb") },
     FixtureCase { id: "export.dsn", pre: &[], line: Some("export.dsn {DIR}/board.dsn") },
     FixtureCase { id: "export.idf", pre: &[], line: Some("export.idf {DIR}/board.emn") },
+    FixtureCase { id: "export.ipc2581", pre: &[], line: Some("export.ipc2581 {DIR}/board.xml") },
     FixtureCase { id: "import.idf", pre: &["export.idf {DIR}/board.emn", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("import.idf {DIR}/board.emn") },
     FixtureCase { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     FixtureCase { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },

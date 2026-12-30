@@ -158,12 +158,12 @@ pub fn remove_waiver_by_target(waivers: &mut Vec<Waiver>, target: &str) -> Resul
         waivers
             .iter()
             .position(|w| waiver_key_string(w) == target)
-            .ok_or_else(|| format!("no waiver matching '{target}'"))?
+            .ok_or_else(|| format!("no waiver matching '{target}'; check.waivers lists them"))?
     } else if let Ok(i) = target.strip_prefix('#').unwrap_or(target).parse::<usize>() {
         if i < waivers.len() {
             i
         } else {
-            return Err(format!("no waiver matching '{target}'"));
+            return Err(format!("no waiver matching '{target}'; check.waivers lists them"));
         }
     } else {
         return Err(format!("invalid waiver identifier '{target}'"));

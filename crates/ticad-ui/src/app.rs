@@ -174,6 +174,13 @@ pub struct ShellState {
     pub(crate) stale_zones_msg_id: Option<u64>,
     pub(crate) stale_zones_count: usize,
     pub(crate) stale_zones_dismissed: bool,
+    /// The branch of the auto-routing run on screen, drawn in place of the board (`route_run`).
+    pub(crate) route_branch: Option<Arc<ticad_model::Board>>,
+    /// Counts the cached scenes that replaced one of another board at the same revision, so the
+    /// canvas redraws for them.
+    scene_serial: u64,
+    /// The text of the auto-routing message bar while it is up.
+    pub(crate) route_bar: Option<String>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Set by the scene and overlay workers when a result is ready, so [`Self::poll_changes`]
     /// reports a change and the next frame shows it (UIG-108: nothing deferred indefinitely).
@@ -541,6 +548,9 @@ impl ShellState {
             stale_zones_msg_id: None,
             stale_zones_count: 0,
             stale_zones_dismissed: false,
+            route_branch: None,
+            route_bar: None,
+            scene_serial: 0,
             wake,
             async_ready,
             async_wake,
@@ -2085,6 +2095,9 @@ impl ShellState {
             changed = true;
         }
         self.sync_tool_routes();
+        if crate::route_run::sync_route_run(self) {
+            changed = true;
+        }
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
@@ -2278,20 +2291,27 @@ impl ShellState {
     pub(crate) fn async_render_pending(&self) -> bool {
         let scene_pending = match (&self.snapshot, &self.scene_cache, &self.scene_worker) {
             (Some(snap), Some((rev, board, _)), Some(worker)) => {
-                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, &snap.board))
+                let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
+                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, shown))
             }
             _ => false,
         };
         scene_pending || self.overlays.is_pending()
     }
 
-    pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
+    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<DrawScene> {
         let snap = self.snapshot.as_ref()?;
+        // An auto-routing run shows its branch in place of the board (UIG-023).
+        let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
-            && Arc::ptr_eq(board, &snap.board)
+            && Arc::ptr_eq(board, shown)
         {
-            return Some((scene.clone(), *rev));
+            return Some(DrawScene {
+                scene: scene.clone(),
+                key: scene_key(*rev, self.scene_serial),
+                is_board: Arc::ptr_eq(board, &snap.board),
+            });
         }
 
         if let Some(worker) = &mut self.scene_worker
@@ -2299,9 +2319,16 @@ impl ShellState {
         {
             // The worker built and uploaded the scene; the UI thread only swaps it in
             // (ARCH_REND_002).
+            if self.scene_cache.as_ref().is_some_and(|(r, b, _)| *r == built_rev && !Arc::ptr_eq(b, &built_board)) {
+                self.scene_serial += 1;
+            }
             self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
-            if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
-                return Some((uploaded, built_rev));
+            if built_rev == snap.rev && Arc::ptr_eq(&built_board, shown) {
+                return Some(DrawScene {
+                    scene: uploaded,
+                    key: scene_key(built_rev, self.scene_serial),
+                    is_board: Arc::ptr_eq(&built_board, &snap.board),
+                });
             }
         }
 
@@ -2311,24 +2338,43 @@ impl ShellState {
             let prev = prev_scene.clone();
             let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
-            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone(), gpu);
-            return Some((prev, prev_rev));
+            worker.request(snap.rev, shown.clone(), self.async_wake.clone(), gpu);
+            return Some(DrawScene { scene: prev, key: scene_key(prev_rev, self.scene_serial), is_board: false });
         }
 
         // The very first frame of a document builds and uploads its scene synchronously; both
         // are board-sized, so the visit counter records them.
         crate::latency::record_ui_item_visit(
-            snap.board.tracks.len()
-                + snap.board.vias.len()
-                + snap.board.footprints.len()
-                + snap.board.zones.len()
-                + snap.board.graphics.len(),
+            shown.tracks.len()
+                + shown.vias.len()
+                + shown.footprints.len()
+                + shown.zones.len()
+                + shown.graphics.len(),
         );
-        let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
+        let built = Scene::build(shown, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
-        self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
-        Some((uploaded, snap.rev))
+        self.scene_cache = Some((snap.rev, shown.clone(), uploaded.clone()));
+        Some(DrawScene {
+            scene: uploaded,
+            key: scene_key(snap.rev, self.scene_serial),
+            is_board: Arc::ptr_eq(shown, &snap.board),
+        })
     }
+}
+
+/// The scene to draw now ([`ShellState::scene_for_draw`]).
+pub(crate) struct DrawScene {
+    pub(crate) scene: Arc<GpuScene>,
+    /// The canvas renderer's cache key ([`scene_key`]). It is not a board revision.
+    pub(crate) key: u64,
+    /// The scene is the snapshot's own board at the snapshot's revision, not the previous
+    /// revision's or an auto-routing run's branch.
+    pub(crate) is_board: bool,
+}
+
+/// What the canvas keys its drawn layers on: the revision, and which board of that revision.
+fn scene_key(rev: u64, serial: u64) -> u64 {
+    rev.wrapping_add(serial << 40)
 }
 
 type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>, Gpu);
@@ -3707,6 +3753,7 @@ impl Shell {
                     for ev in &events {
                         crate::recovery::handle_message_event(&mut self.state, ev);
                         crate::notifications::handle_message_event(&mut self.state, ev);
+                        crate::route_run::handle_message_event(&mut self.state, ev);
                     }
                     self.state.handle_message_events(events);
                 }
@@ -4712,11 +4759,11 @@ impl Core {
         }
 
         let t_scene = Instant::now();
-        let scene_with_rev = shell.state.scene_for_draw_with_rev(&self.gpu);
+        let drawn = shell.state.scene_for_draw(&self.gpu);
         let scene_ns = t_scene.elapsed().as_nanos() as u64;
         let t_canvas = Instant::now();
-        let (scene_ref, scene_rev) = match scene_with_rev.as_ref() {
-            Some((s, rev)) => (Some(&**s), Some(*rev)),
+        let (scene_ref, scene_key) = match drawn.as_ref() {
+            Some(d) => (Some(&*d.scene), Some(d.key)),
             None => (None, None),
         };
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
@@ -4730,7 +4777,7 @@ impl Core {
             view_ref,
             comp_ref,
             app_rev,
-            scene_rev,
+            scene_key,
             want_canvas,
             view_changed,
         );
@@ -4745,9 +4792,9 @@ impl Core {
                 .find(|s| s.id == draw.doc_id)
                 && let Some(slot_state) = slot.state.as_mut()
             {
-                let extra_scene_with_rev = slot_state.scene_for_draw_with_rev(&self.gpu);
-                let (extra_scene_ref, extra_scene_rev) = match extra_scene_with_rev.as_ref() {
-                    Some((s, rev)) => (Some(&**s), Some(*rev)),
+                let extra = slot_state.scene_for_draw(&self.gpu);
+                let (extra_scene_ref, extra_scene_key) = match extra.as_ref() {
+                    Some(d) => (Some(&*d.scene), Some(d.key)),
                     None => (None, None),
                 };
                 let (ev, ec, er) = match draw.view_for_draw.as_ref() {
@@ -4762,7 +4809,7 @@ impl Core {
                     ev,
                     ec,
                     er,
-                    extra_scene_rev,
+                    extra_scene_key,
                     draw.want_canvas,
                     draw.view_changed,
                 ) {
@@ -5634,6 +5681,8 @@ pub struct HeadlessShell {
     scale_factor: f32,
     pending_events: Vec<egui::Event>,
     last_copied_text: Option<String>,
+    /// Time of the latest frame drawn, `None` before the first.
+    frame_time: Option<Duration>,
 }
 
 impl HeadlessShell {
@@ -5810,6 +5859,7 @@ impl HeadlessShell {
             scale_factor: 1.0,
             pending_events: Vec::new(),
             last_copied_text: None,
+            frame_time: None,
         })
     }
 
@@ -5977,21 +6027,30 @@ impl HeadlessShell {
         self.shell.state.async_render_pending()
     }
 
+    /// Time of the latest frame drawn (zero before the first).
+    pub fn frame_time(&self) -> Duration {
+        self.frame_time.unwrap_or_default()
+    }
+
     /// Render initial frames until layout and canvas texture settle, then enter idle state.
     pub fn render_initial(&mut self) {
-        for i in 0..4 {
+        // Carry on from the latest frame: egui runs its animations backwards if time does,
+        // which can leave a window collapsed or placed for the wrong size.
+        let tick = Duration::from_millis(16);
+        let mut time = self.frame_time.map_or(Duration::ZERO, |t| t + tick);
+        for _ in 0..4 {
             self.redraw.mark_change();
-            self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
+            self.draw_frame(Vec::new(), time);
+            time += tick;
         }
         // Wait for any initial async panel fetch (e.g. HistoryPanel) so screenshots taken
         // immediately after `render_initial()` are deterministic even on slow runners.
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut frame = 4u64;
         while self.is_panel_fetch_pending() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
             self.redraw.mark_change();
-            self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
-            frame += 1;
+            self.draw_frame(Vec::new(), time);
+            time += tick;
         }
         // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
         let _ = self.redraw.take_should_draw();
@@ -6126,6 +6185,7 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
+        self.frame_time = Some(time);
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
         let ppp = self.scale_factor;

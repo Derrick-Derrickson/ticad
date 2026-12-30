@@ -63,6 +63,27 @@ notif-zones-stale = { $count ->
 # Action button on stale zone fills message bar to refill out-of-date zones
 notif-action-refill = Refill
 
+# Status bar title of the auto-routing job
+status-job-autoroute = Auto-routing
+
+# Message bar above the canvas while auto-routing runs
+notif-autoroute-running = Auto-routing: { $done } of { $total } connections, { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Message bar above the canvas when a cancelled auto-routing run waits for a decision
+notif-autoroute-stopped = Auto-routing stopped with { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Action button that stops auto-routing and adds its tracks to the board
+notif-action-route-stop-keep = Stop and keep
+
+# Action button that stops auto-routing and drops its tracks
+notif-action-route-stop-discard = Stop and discard
+
+# Action button that adds the auto-routed tracks to the board
+notif-action-route-keep = Keep routes
+
+# Action button that drops the auto-routed tracks
+notif-action-route-discard = Discard routes
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = Watching { $file }
 
@@ -1964,3 +1985,23 @@ padstack-editor-col-offset = Hole offset
 padstack-editor-col-anti-pad = Anti-pad
 padstack-editor-col-thermal = Thermal
 padstack-editor-no-layers = No copper layers.
+project-files-no-board = Open a board to list its project files.
+project-files-loading = Reading project files…
+project-files-empty = The project folder has no files.
+project-files-no-repository = This project is not in a Git repository.
+project-files-init = Initialise Git Repository
+project-files-stage = Stage
+project-files-unstage = Unstage
+project-files-compare = Compare With Last Commit
+project-files-unmodified = Unmodified
+project-files-modified = Modified
+project-files-staged = Staged
+project-files-untracked = Untracked
+project-files-ignored = Ignored
+project-files-conflicted = Conflicted
+project-files-tip-unmodified = The same as in the last commit.
+project-files-tip-modified = Has changes that are not staged.
+project-files-tip-staged = Changes are staged for the next commit.
+project-files-tip-untracked = New, and not yet known to Git.
+project-files-tip-ignored = Left out by a Git ignore rule.
+project-files-tip-conflicted = A merge left conflicting changes.

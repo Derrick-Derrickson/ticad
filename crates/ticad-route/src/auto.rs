@@ -2,6 +2,7 @@
 //! vias). The found path is replayed through the exact rule checker ([`Route::to`]/[`Route::via`]),
 //! so nothing is committed that the strict checker would reject.
 
+use crate::finish::{Cancel, STOPPED};
 use crate::{Outcome, Route};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -28,6 +29,8 @@ pub struct AutoOptions {
     pub orthogonal: bool,
     /// Confine the search window, and every track and via, to this channel (REQ_RTE_055).
     pub corridor: Option<Corridor>,
+    /// Give the search up when requested.
+    pub cancel: Cancel,
 }
 
 /// A channel a search is confined to: the area within half of `width` of the polyline `points`.
@@ -88,7 +91,7 @@ impl Corridor {
 
 impl Default for AutoOptions {
     fn default() -> Self {
-        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None, orthogonal: false, corridor: None }
+        AutoOptions { pitch: 50_000, margin: 6_000_000, allow_vias: true, via_cost: 3_000_000.0, bend_cost: 300_000.0, max_cells: 4_000_000, layers: None, orthogonal: false, corridor: None, cancel: Cancel::default() }
     }
 }
 
@@ -378,6 +381,9 @@ pub(crate) fn reached(b: &Board, idx: &CopperIndex, route: &Route, target: Point
 /// The A* search of [`plan_dispatch`]. When it finds no path in a corridor it sets `stopped`.
 #[allow(clippy::too_many_arguments)]
 fn search(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_layers: LayerSet, o: &AutoOptions, rip: Option<&RipUp>, dispatch: Option<&Dispatch>, stopped: &mut Option<Point>) -> Result<Vec<Step>, String> {
+    if o.cancel.requested() {
+        return Err(STOPPED.into());
+    }
     let start = route.head;
     // Endpoints outside the board can never be reached legally: fail fast.
     let bodies = crate::board_bodies(b);
@@ -417,6 +423,9 @@ fn search(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_lay
     let skip = rip.map(|r| r.rippable);
     let blocked = rasterise(b, idx, route, rect, rect, pitch, &layers, route.width / 2, zo, skip, false, dispatch);
     let via_block = if o.allow_vias { rasterise(b, idx, route, rect, rect, pitch, &all_layers, route.via_size / 2, zo, skip, true, dispatch) } else { vec![] };
+    if o.cancel.requested() {
+        return Err(STOPPED.into());
+    }
     // Rip-up: cells blocked only by rippable items cost extra instead of being walls.
     let (soft, via_soft): (Vec<Vec<bool>>, Vec<bool>) = match rip {
         Some(_) => {
@@ -540,7 +549,13 @@ fn search(b: &Board, idx: &CopperIndex, route: &Route, target: Point, target_lay
     best[s0] = 0.0;
     heap.push((Reverse((heur(sx, sy) * WEIGHT) as u64), s0 as u32));
     let mut goal = None;
+    let mut pops = 0u32;
     while let Some((_, cur)) = heap.pop() {
+        // About a millisecond of search between looks at the request to stop.
+        pops = pops.wrapping_add(1);
+        if pops.is_multiple_of(4096) && o.cancel.requested() {
+            return Err(STOPPED.into());
+        }
         let cur = cur as usize;
         if closed[cur] {
             continue;
@@ -693,7 +708,11 @@ pub fn autoroute_dispatch(b: &Board, idx: &CopperIndex, route: &mut Route, targe
             let k = route.pending_len() - mark;
             route.undo(k);
             route.settings.return_via = return_via;
-            return Err(format!("planned path rejected by the exact checker at {s:?}: {} (try a finer pitch)", blocker.what));
+            let step = match s {
+                Step::To(p) => format!("at {p}"),
+                Step::Via(l) => format!("at the via to {l}"),
+            };
+            return Err(format!("planned path rejected by the exact checker {step}: {} (try a finer pitch)", blocker.what));
         }
     }
     route.settings.return_via = return_via;

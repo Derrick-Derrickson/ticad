@@ -96,6 +96,7 @@ fn should_skip_live_execution(id: &str) -> bool {
             | "export.pcad"
             | "export.dsn"
             | "export.idf"
+            | "export.ipc2581"
             | "checkpoint.restore"
             | "history.jump"
     )
