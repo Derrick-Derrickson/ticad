@@ -69,7 +69,7 @@ impl Importer for AltiumImporter {
         let doc = read_pcbdoc_bytes(&bytes)
             .map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
         let label = path.display().to_string();
-        build_board(&doc, options, Some(&label))
+        build_board(&doc, options, Some(&label)).map_err(|e| ImportError(format!("{label}: {e}")))
     }
 
     fn layers(&self, path: &Path) -> Result<Vec<LayerPreview>, ImportError> {

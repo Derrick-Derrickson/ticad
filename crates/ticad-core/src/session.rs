@@ -1549,7 +1549,7 @@ impl Session {
         if self.log.is_some() && self.path.is_some() {
             return Err(SessionError("not saved: this is a private copy of the board, and its changes are not committed".into()));
         }
-        let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
+        let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("board not saved: no path".into()))?;
         let snap = self.snapshot();
         let save_board = if snap.rev == self.rev { snap.stage_board().map(|b| &**b).unwrap_or(&self.board) } else { &self.board };
         let refused = crate::save::unwritable(&self.orig_board, save_board);
@@ -1557,8 +1557,25 @@ impl Session {
             return Err(SessionError(format!("not saved, the board has changes this save cannot write:\n{}", refused.join("\n"))));
         }
         let s = self.to_kicad_string();
-        write_atomic_file(&p, s.as_bytes()).map_err(|e| SessionError(format!("write {}: {e}", p.display())))?;
+        write_atomic_file(&p, s.as_bytes()).map_err(|e| SessionError(format!("board not saved: {}: {e}", p.display())))?;
         let own = Some(&p) == self.path.as_ref();
+        // From here the board file is written, so a failure must not say that the board was not
+        // saved.
+        self.save_project_settings(&p, own).map_err(|e| {
+            let what = if self.board.custom_rules != self.saved_rules { "project settings and rules were" } else { "project settings were" };
+            SessionError(format!("board file {} was saved, but its {what} not: {e}", p.display()))
+        })?;
+        self.save_rule_file(&p, own)
+            .map_err(|e| SessionError(format!("board file {} was saved, but its rules were not: {e}", p.display())))?;
+        if own {
+            self.saved_rev = self.rev;
+        }
+        Ok(p)
+    }
+
+    /// Write the project file (`.kicad_pro`) beside the board file `p`, or copy it there. `own`
+    /// is whether `p` is the session's own board file.
+    fn save_project_settings(&mut self, p: &Path, own: bool) -> Result<(), SessionError> {
         // The netclasses are written to the project file when they changed since it was last
         // written; otherwise the project file is copied alongside if saving elsewhere.
         // The object-pair table (REQ_RUL_031) is written to the project file with the netclasses.
@@ -1690,6 +1707,11 @@ impl Session {
         } else if let Some(sp) = sp.filter(|sp| *sp != dp && sp.exists() && !dp.exists()) {
             let _ = std::fs::copy(sp, dp);
         }
+        Ok(())
+    }
+
+    /// Write the rule file beside the board file `p`, or copy it there.
+    fn save_rule_file(&mut self, p: &Path, own: bool) -> Result<(), SessionError> {
         // The rule file (`.kicad_dru`) is written when the rule text changed since it was last
         // written; otherwise it is copied alongside when saving elsewhere, as the project is.
         let rules_now = self.board.custom_rules.clone();
@@ -1702,10 +1724,7 @@ impl Session {
         } else if let Some(sd) = sd.filter(|sd| *sd != dd && sd.exists() && !dd.exists()) {
             let _ = std::fs::copy(sd, dd);
         }
-        if own {
-            self.saved_rev = self.rev;
-        }
-        Ok(p)
+        Ok(())
     }
 }
 

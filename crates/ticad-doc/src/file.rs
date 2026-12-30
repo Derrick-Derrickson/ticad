@@ -62,7 +62,7 @@ pub fn save(project: &Project, name: &str, drawing: &Drawing) -> Result<(), DocE
     if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
         return Ok(());
     }
-    write_atomic(&path, &text).map_err(|e| DocError(e.to_string()))
+    write_atomic(&path, &text).map_err(|e| DocError(format!("drawing not saved: {e}")))
 }
 
 fn node(name: &str, args: Vec<Sexpr>) -> Sexpr {
@@ -197,7 +197,7 @@ fn table_node(t: &Table) -> Sexpr {
 }
 
 fn bad(what: &str) -> DocError {
-    DocError(format!("bad or missing {what}"))
+    DocError(format!("missing or invalid `{what}`"))
 }
 fn get<'a>(e: &'a Sexpr, name: &str) -> Result<&'a str, DocError> {
     e.child_str(name).ok_or_else(|| bad(name))
@@ -254,6 +254,13 @@ fn check_numbers(e: &Sexpr) -> Result<(), DocError> {
     }
 }
 
+/// `err` with the line and kind of the entry at `path` (indices of arguments, see
+/// [`ticad_sexpr::line_of_arg`]).
+pub(crate) fn at_entry(text: &str, path: &[usize], entry: &Sexpr, err: &str) -> String {
+    let line = ticad_sexpr::line_of_arg(text, path).map(|n| format!("line {n}: ")).unwrap_or_default();
+    format!("{line}{} entry: {err}", entry.head().unwrap_or("?"))
+}
+
 /// Reads the text of a drawing file.
 pub fn parse(text: &str) -> Result<Drawing, DocError> {
     let root = ticad_sexpr::parse(text).map_err(|e| DocError(e.to_string()))?;
@@ -267,7 +274,7 @@ pub fn parse(text: &str) -> Result<Drawing, DocError> {
     check_numbers(&root)?;
     let mut d = Drawing::default();
     let mut seen = HashSet::new();
-    for e in root.args() {
+    for (i, e) in root.args().iter().enumerate() {
         match e.head() {
             Some("version") => {
                 once(&mut seen, e)?;
@@ -278,7 +285,11 @@ pub fn parse(text: &str) -> Result<Drawing, DocError> {
                 let r = get(&root, "board_revision")?.to_owned();
                 d.board_revision = Some(whole(e, r, |r| string("board_revision", r))?);
             }
-            Some("sheet") => d.sheets.push(Arc::new(parse_sheet(e)?)),
+            Some("sheet") => d.sheets.push(Arc::new(parse_sheet(e).map_err(|(j, err)| {
+                let entry = j.and_then(|j| e.args().get(j)).unwrap_or(e);
+                let path: Vec<usize> = [Some(i), j].into_iter().flatten().collect();
+                DocError(at_entry(text, &path, entry, &err.0))
+            })?)),
             _ => d.extra.push(e.clone()),
         }
     }
@@ -286,37 +297,47 @@ pub fn parse(text: &str) -> Result<Drawing, DocError> {
     Ok(d)
 }
 
-fn parse_sheet(e: &Sexpr) -> Result<DrawingSheet, DocError> {
-    let mut s = DrawingSheet {
+/// The sheet, or the error and the index of the argument of `e` that it is about.
+fn parse_sheet(e: &Sexpr) -> Result<DrawingSheet, (Option<usize>, DocError)> {
+    let mut s = sheet_head(e).map_err(|err| (None, err))?;
+    let mut seen = HashSet::new();
+    for (j, c) in e.args().iter().enumerate() {
+        parse_sheet_entry(c, &mut s, &mut seen).map_err(|err| (Some(j), err))?;
+    }
+    Ok(s)
+}
+
+fn sheet_head(e: &Sexpr) -> Result<DrawingSheet, DocError> {
+    Ok(DrawingSheet {
         uuid: get(e, "uuid")?.to_owned(),
         name: get(e, "name")?.to_owned(),
         paper: Paper::parse(get(e, "paper")?).map_err(DocError)?,
         ..Default::default()
-    };
-    let mut seen = HashSet::new();
-    for c in e.args() {
-        match c.head() {
-            Some("uuid") => {
-                once(&mut seen, c)?;
-                whole(c, (), |()| string("uuid", &s.uuid))?;
-            }
-            Some("name") => {
-                once(&mut seen, c)?;
-                whole(c, (), |()| string("name", &s.name))?;
-            }
-            Some("paper") => {
-                once(&mut seen, c)?;
-                whole(c, (), |()| string("paper", &s.paper.format()))?;
-            }
-            Some("view") => s.views.push(whole(c, parse_view(c)?, view_node)?),
-            Some("text" | "dimension" | "leader" | "barcode" | "ref_point") => {
-                s.annotations.push(whole(c, parse_annotation(c)?, annotation_node)?);
-            }
-            Some("drawing_table") => s.tables.push(whole(c, parse_table(c)?, table_node)?),
-            _ => s.extra.push(c.clone()),
+    })
+}
+
+fn parse_sheet_entry<'a>(c: &'a Sexpr, s: &mut DrawingSheet, seen: &mut HashSet<&'a str>) -> Result<(), DocError> {
+    match c.head() {
+        Some("uuid") => {
+            once(seen, c)?;
+            whole(c, (), |()| string("uuid", &s.uuid))?;
         }
+        Some("name") => {
+            once(seen, c)?;
+            whole(c, (), |()| string("name", &s.name))?;
+        }
+        Some("paper") => {
+            once(seen, c)?;
+            whole(c, (), |()| string("paper", &s.paper.format()))?;
+        }
+        Some("view") => s.views.push(whole(c, parse_view(c)?, view_node)?),
+        Some("text" | "dimension" | "leader" | "barcode" | "ref_point") => {
+            s.annotations.push(whole(c, parse_annotation(c)?, annotation_node)?);
+        }
+        Some("drawing_table") => s.tables.push(whole(c, parse_table(c)?, table_node)?),
+        _ => s.extra.push(c.clone()),
     }
-    Ok(s)
+    Ok(())
 }
 
 fn parse_view(e: &Sexpr) -> Result<ViewRef, DocError> {

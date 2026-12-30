@@ -82,7 +82,7 @@ impl PlotFormat for PdfFormat {
             "auto" => PdfPage::Auto,
             "sheet" => PdfPage::Sheet,
             "board" => PdfPage::Board,
-            other => return Err(format!("unknown PDF page size `{other}` (available: auto, sheet, board)")),
+            other => return Err(format!("setting `page`: unknown PDF page size `{other}` (available: auto, sheet, board)")),
         };
         let created = settings.get_str("created").map(str::to_owned);
         Ok(Box::new(PdfPlotter::new(PdfOptions { page, created })))

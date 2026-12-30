@@ -875,7 +875,7 @@ impl Parser {
                         // A single quadrant arc with equal end points is of zero length.
                         Some(c) if self.multi_quadrant || to != from => arc = Some(c),
                         Some(_) => {}
-                        None => self.report(line, "no arc center fits; drawn as a line"),
+                        None => self.report(line, "no arc centre fits; drawn as a line"),
                     }
                 }
                 if self.region.is_some() {

@@ -33,7 +33,7 @@ impl PlacementFormat {
             "" | "csv" => Ok(Self::Csv),
             "fixed" | "ascii" | "text" => Ok(Self::Fixed),
             other => Err(format!(
-                "unknown placement format `{other}` (expected csv or fixed)"
+                "setting `format`: unknown placement format `{other}` (expected csv or fixed)"
             )),
         }
     }
@@ -65,7 +65,7 @@ impl PlacementSide {
             "top" | "front" | "f_cu" => Ok(Self::Top),
             "bottom" | "back" | "b_cu" => Ok(Self::Bottom),
             other => Err(format!(
-                "unknown placement side `{other}` (expected both, separate, top, or bottom)"
+                "setting `side`: unknown placement side `{other}` (expected both, separate, top, or bottom)"
             )),
         }
     }
@@ -86,7 +86,7 @@ impl PlacementUnits {
             "" | "mm" | "millimetre" | "millimetres" | "millimeter" | "millimeters" => Ok(Self::Mm),
             "in" | "inch" | "inches" => Ok(Self::Inch),
             other => Err(format!(
-                "unknown placement unit `{other}` (expected mm or in)"
+                "setting `units`: unknown placement unit `{other}` (expected mm or in)"
             )),
         }
     }
@@ -134,7 +134,7 @@ impl PlacementColumn {
             "fitted" => Ok(Self::Fitted),
             "type" => Ok(Self::Type),
             other => Err(format!(
-                "unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, fitted, or type)"
+                "setting `columns`: unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, fitted, or type)"
             )),
         }
     }

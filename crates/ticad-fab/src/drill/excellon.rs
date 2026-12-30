@@ -163,7 +163,7 @@ impl ExcellonSettings {
             out.units = match u.to_ascii_lowercase().as_str() {
                 "mm" | "millimetre" | "millimeter" | "metric" => ExcellonUnits::Mm,
                 "inch" | "in" | "imperial" => ExcellonUnits::Inch,
-                _ => return Err(format!("unknown Excellon units `{u}` (expected mm or inch)")),
+                _ => return Err(format!("setting `units`: unknown Excellon units `{u}` (expected mm or inch)")),
             };
         }
 
@@ -512,7 +512,7 @@ pub(crate) fn fmt_coord(
                 ExcellonUnits::Inch => "inch",
             };
             return Err(format!(
-                "coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label})",
+                "coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); set `coordinate_format` with more integer digits",
                 fmt.integer_digits, fmt.decimal_digits, fmt.integer_digits
             ));
         }

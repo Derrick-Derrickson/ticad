@@ -169,7 +169,7 @@ pub fn read_file(path: &Path) -> Result<(Ipc2581, ImportReport), ImportError> {
         return Err(ImportError(format!("{}: not a file of at most {MAX_BYTES} bytes", path.display())));
     }
     let bytes = std::fs::read(path).map_err(fail)?;
-    let (doc, report) = read(&bytes)?;
+    let (doc, report) = read(&bytes).map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
     Ok((doc, report.with_source(path.display().to_string())))
 }
 

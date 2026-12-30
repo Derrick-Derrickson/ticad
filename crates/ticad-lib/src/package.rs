@@ -92,7 +92,7 @@ impl LayoutTable {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(table),
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(LibError::Io(e).in_file(path)),
         };
         let mut user = LayoutTable::parse(&text).map_err(|e| bad(format!("{}: {e}", path.display())))?;
         user.layouts.append(&mut table.layouts);
@@ -194,9 +194,10 @@ fn safe_name(raw: &str) -> Result<Option<String>, LibError> {
 
 impl Archive {
     fn open(path: &Path) -> Result<Archive, LibError> {
-        let file = std::fs::File::open(path)?;
+        let read = |e| LibError::Io(e).in_file(path);
+        let file = std::fs::File::open(path).map_err(read)?;
         let mut bytes = Vec::new();
-        file.take(MAX_ARCHIVE_BYTES + 1).read_to_end(&mut bytes)?;
+        file.take(MAX_ARCHIVE_BYTES + 1).read_to_end(&mut bytes).map_err(read)?;
         if bytes.len() as u64 > MAX_ARCHIVE_BYTES {
             return Err(bad(format!("the archive is too large (over {} MiB)", MAX_ARCHIVE_BYTES >> 20)));
         }
