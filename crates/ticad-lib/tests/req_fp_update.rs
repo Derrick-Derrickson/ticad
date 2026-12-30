@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ticad_core::session::Session;
+use ticad_core::ops::BoardPart;
 use ticad_core::Op;
 use ticad_lib::compare::{compare, Tolerance};
 use ticad_lib::library::FootprintLibs;
@@ -506,4 +507,28 @@ fn update_stacked_pads_sharing_a_uuid_apply_save_and_undo() {
     assert_eq!(bench.session.to_kicad_string(), original, "one undo step restores everything");
     assert!(bench.session.redo());
     check(&bench.session, &bench.footprint("J1"));
+}
+
+#[test]
+fn model_paths_follow_an_update_and_can_be_remapped_after_it() {
+    let mut bench = Bench::new(&[part(1, "R1", (50.0, 60.0))]);
+    let original = bench.session.to_kicad_string();
+    let uuid = footprint_uuid(1);
+    bench.apply(&Scope::All, &options(RESET_ALL, true));
+    assert_eq!(bench.session.board.model_paths[&uuid], ["new.step"]);
+
+    // Remapped after the update, also back to the path the file was loaded with.
+    for path in ["moved.step", "old.step"] {
+        let mut paths = bench.session.board.model_paths.clone();
+        paths.insert(uuid.clone(), vec![path.to_owned()]);
+        bench.session.apply(vec![Op::SetBoardPart(BoardPart::ModelPaths(paths))]).unwrap();
+        let (_, text) = bench.reloaded("R1");
+        assert!(text.contains(path) && !text.contains("new.step"), "{path}: {text}");
+    }
+
+    for _ in 0..3 {
+        assert!(bench.session.undo());
+    }
+    assert_eq!(bench.session.board.model_paths[&uuid], ["old.step"]);
+    assert_eq!(bench.session.to_kicad_string(), original);
 }

@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update", "footprint.change"];
+const MUST_CHANGE: &[&str] = &["route.auto_keep", "edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update", "footprint.change", "model.remap_paths"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -49,7 +49,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("board.save_template", "writes a template directory"),
     ("samples.open", "copies a shipped sample to a folder and opens it: it is not an edit of a board"),
     ("fab.", "writes fabrication output files"),
-    ("job.", "writes an output job file beside the board: the file is not part of the board or its history"),
+    ("job.", "writes an output job file or a job's outputs: the files are not part of the board or its history"),
     ("rules.export", "writes a rule file"),
     ("lib.table_add", "edits a library table file beside the board: the table is not part of the board or its history"),
     ("lib.table_edit", "edits a library table file beside the board: the table is not part of the board or its history"),
@@ -70,6 +70,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("lib.footprint_cut", "edits library files and tables: they are not part of the board or its history"),
     ("lib.footprint_paste", "edits library files and tables: they are not part of the board or its history"),
     ("lib.from_board", "writes library files and tables from the board: they are not part of the board or its history"),
+    ("lib.upgrade", "rewrites library files in the current format: they are not part of the board or its history"),
     ("lib.generate", "writes a generated footprint into a library: it is not part of the board or its history"),
     ("padstack.new", "edits padstack library files: they are not part of the board or its history"),
     ("padstack.save", "edits padstack library files: they are not part of the board or its history"),
@@ -235,6 +236,8 @@ const CASES: &[Case] = &[
     Case { id: "route.fillet", setup: &["object.add track \"Start=10mm 10mm End=15mm 10mm Width=0.25mm Layer=F.Cu Net={N0}\"", "object.add track \"Start=15mm 10mm End=15mm 15mm Width=0.25mm Layer=F.Cu Net={N0}\"", "select.all_on_layer F.Cu"], line: "route.fillet 1mm", setup_may_refuse: false },
     Case { id: "route.optimise", setup: &[], line: "route.optimise effort=medium {NP}", setup_may_refuse: false },
     Case { id: "route.auto", setup: &["route.unroute board"], line: "route.auto scope=net:{NP}", setup_may_refuse: false },
+    Case { id: "route.auto_discard", setup: &["route.unroute board", "route.auto scope=all seconds=5 rip=false hold=true"], line: "route.auto_discard", setup_may_refuse: false },
+    Case { id: "route.auto_keep", setup: &["route.unroute board", "route.auto scope=all seconds=5 rip=false hold=true"], line: "route.auto_keep", setup_may_refuse: false },
     Case { id: "route.selected", setup: &["route.unroute board"], line: "route.selected {P0} {P1}", setup_may_refuse: false },
     Case { id: "route.sketch", setup: &["route.unroute board"], line: "route.sketch \"74.705,95.915 76.405,95.915\" VR201.1-VR201.2", setup_may_refuse: false },
     Case { id: "route.teardrops_add", setup: &[], line: "route.teardrops_add board", setup_may_refuse: false },
@@ -258,6 +261,8 @@ const CASES: &[Case] = &[
     Case { id: "clearance.clear_pair", setup: &["clearance.set_pair via track 0.3mm"], line: "clearance.clear_pair via track", setup_may_refuse: false },
     Case { id: "matched.delete", setup: &[NET_GROUP_BUS, MATCHED_BUS], line: "matched.delete wf_bus", setup_may_refuse: false },
     Case { id: "matched.set", setup: &[NET_GROUP_BUS], line: MATCHED_BUS, setup_may_refuse: false },
+    // The registry example matches no path on the test boards; this rule rewrites every one.
+    Case { id: "model.remap_paths", setup: &[], line: "model.remap_paths rules=\"pattern:^=sweep/\"", setup_may_refuse: false },
     Case { id: "netlist.apply", setup: &["netlist.plan {NETLIST}"], line: "netlist.apply", setup_may_refuse: false },
     Case { id: "swap.gates", setup: &["netlist.import {DIR}/swap.net"], line: "swap.gates {SWAP_REF} A B", setup_may_refuse: false },
     Case { id: "swap.optimise", setup: &["netlist.import {DIR}/swap_opt.net"], line: "swap.optimise all", setup_may_refuse: false },

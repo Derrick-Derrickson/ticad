@@ -8,6 +8,7 @@ license.workspace = true
 ticad-dsl = { path = "../ticad-dsl" }
 ticad-edit = { path = "../ticad-edit" }
 ticad-engine = { path = "../ticad-engine" }
+ticad-model = { path = "../ticad-model" }
 base64 = "0.22"
 getrandom = "0.3"
 serde_json = "1"

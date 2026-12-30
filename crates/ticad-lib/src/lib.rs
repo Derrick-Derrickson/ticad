@@ -1,5 +1,6 @@
 //! Footprint, padstack, and design-block libraries and resolution.
 
+pub mod assoc;
 pub mod blocks;
 pub mod check;
 pub mod compare;
@@ -10,6 +11,7 @@ pub mod identity;
 pub mod index;
 pub mod library;
 pub mod managed;
+pub mod model_paths;
 pub mod ops;
 pub mod padstack_expr;
 pub mod padstack_lib;
@@ -21,6 +23,7 @@ pub mod search;
 pub mod swap;
 pub mod table;
 pub mod update;
+pub mod upgrade;
 pub mod watch;
 
 pub use blocks::{BlockInfo, BlockLibrary, DesignBlock};

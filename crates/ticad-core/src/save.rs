@@ -411,9 +411,22 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                 _ => out.push(it.clone()),
             },
             Some("footprint") => match (cur_fps.get(uuid), orig_fps.get(uuid)) {
-                (Some(f), Some(_)) if replaced.contains_key(uuid) => out.push(replaced_node(b, &nf, f, &replaced[uuid])),
-                (Some(f), Some(o)) if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) => out.push(it.clone()),
-                (Some(f), Some(o)) => out.push(patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)),
+                (Some(f), Some(o)) => {
+                    let mut n = if replaced.contains_key(uuid) {
+                        replaced_node(b, &nf, f, &replaced[uuid])
+                    } else if f == o && !f.pads.iter().any(|p| drills_stale(&orig_board.stack, &b.stack, &p.padstack)) {
+                        it.clone()
+                    } else {
+                        patch_footprint_node(it, b, &nf, f, o, &orig_board.stack)
+                    };
+                    let models = b.model_paths.get(uuid);
+                    if models != orig_board.model_paths.get(uuid)
+                        && let Some(paths) = models
+                    {
+                        ticad_model::footprint::write_model_paths(&mut n, paths);
+                    }
+                    out.push(n);
+                }
                 (None, Some(_)) => {} // removed
                 _ => out.push(it.clone()),
             },
@@ -1654,6 +1667,10 @@ fn replaced_footprints(b: &Board) -> HashMap<&str, (Sexpr, Footprint)> {
 /// with the pads' nets in the file's own format.
 fn replaced_node(b: &Board, nf: &NetFmtHandle, f: &Footprint, (node, base): &(Sexpr, Footprint)) -> Sexpr {
     let mut n = if f == base { node.clone() } else { patch_footprint_node(node, b, nf, f, base, &b.stack) };
+    // The board's model paths are newer than the node's when they were remapped after it was made.
+    if let Some(paths) = b.model_paths.get(&f.uuid) {
+        ticad_model::footprint::write_model_paths(&mut n, paths);
+    }
     let Some(children) = n.as_list_mut() else { return n };
     for (pad, p) in children.iter_mut().filter(|c| c.is("pad")).zip(&f.pads) {
         let net = if p.net.is_none() { vec![] } else { vec![nf.0.pad_node(b.net_name(p.net))] };

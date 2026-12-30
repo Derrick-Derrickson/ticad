@@ -162,6 +162,7 @@ pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&F
     let mut cache: HashMap<&str, Result<(Sexpr, Footprint), SkipReason>> = HashMap::new();
     let mut replaced = board.footprint_nodes.clone();
     let mut lib_texts = board.lib_texts.clone();
+    let mut model_paths = board.model_paths.clone();
     for f in board.footprints.iter().filter(|f| holds(f)) {
         let mut skip = |why| out.skipped.push((f.reference.clone(), why));
         if is_locked(board, &f.uuid) {
@@ -218,6 +219,12 @@ pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&F
         if lib_texts.contains_key(&f.uuid) {
             lib_texts.insert(f.uuid.clone(), library_poses(lib_fp, f, &pairs));
         }
+        let paths = ticad_model::footprint::model_paths_of(&node);
+        if paths.is_empty() {
+            model_paths.remove(&f.uuid);
+        } else {
+            model_paths.insert(f.uuid.clone(), paths);
+        }
         replaced.insert(f.uuid.clone(), ticad_sexpr::to_kicad_string(&node, FormatMode::Normal));
         out.changed.push(Changed {
             uuid: f.uuid.clone(),
@@ -232,6 +239,9 @@ pub(crate) fn replace(session: &Session, libs: &FootprintLibs, holds: &dyn Fn(&F
         out.ops.push(Op::SetBoardPart(BoardPart::FootprintNodes(replaced)));
         if lib_texts != board.lib_texts {
             out.ops.push(Op::SetBoardPart(BoardPart::LibTexts(lib_texts)));
+        }
+        if model_paths != board.model_paths {
+            out.ops.push(Op::SetBoardPart(BoardPart::ModelPaths(model_paths)));
         }
     }
     out
