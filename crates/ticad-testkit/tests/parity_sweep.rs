@@ -77,6 +77,7 @@ const CASES: &[Case] = &[
     Case { id: "job.move_step", pre: &["job.new release", "job.add_step release gerber", "job.add_step release excellon"], line: None },
     Case { id: "job.set", pre: &["job.new release", "job.add_step release excellon"], line: None },
     Case { id: "job.run", pre: &["job.new release", "job.add_step release excellon"], line: None },
+    Case { id: "job.import", pre: &[], line: Some("job.import {DIR}/other/release.ticad_job") },
     Case { id: "panel.array", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.array sweep.ticad_panel pic_programmer.kicad_pcb 1 2 spacing_x=2") },
     Case { id: "panel.add_instance", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.add_instance sweep.ticad_panel pic_programmer.kicad_pcb x=300 rotation=90 mirror=true") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
@@ -493,6 +494,8 @@ const LIBRARY_TO92: &str = r#"(footprint "TO-92" (version 20241229) (generator "
 /// board's own objects: the UUIDs of three footprints, and two pads on one net with that net.
 fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("board.net"), NETLIST).expect("write netlist");
+    std::fs::create_dir_all(dir.join("other")).expect("other project directory");
+    std::fs::write(dir.join("other/release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n").expect("write another project's job");
     std::fs::write(dir.join("swap.net"), SWAP_NETLIST).expect("write swap netlist");
     std::fs::write(dir.join("board.tiny"), TINY_BOARD).expect("write tiny board");
     std::fs::write(dir.join("stack.xml"), IPC_STACK).expect("write IPC-2581 stack");

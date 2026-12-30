@@ -597,6 +597,8 @@ route.auto_discard
 lib.import_package
 # IPC-2581 writer (T4.037).
 export.ipc2581
+# Output job import (T4.064).
+job.import
 # ODB++ job export (T4.038).
 export.odb
 # IPC-D-356A test netlist (T4.039).
