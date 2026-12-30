@@ -63,6 +63,27 @@ notif-zones-stale = { $count ->
 # Action button on stale zone fills message bar to refill out-of-date zones
 notif-action-refill = [Řēfīŀŀ ··]
 
+# Status bar title of the auto-routing job
+status-job-autoroute = [Åŭŧø-řøŭŧīñğ ····]
+
+# Message bar above the canvas while auto-routing runs
+notif-autoroute-running = [Åŭŧø-řøŭŧīñğ: { $done } øf { $total } ċøññēċŧīøñş, { $unrouted } ŭñřøŭŧēđ. Ŧħē ċåñvåş şħøŵş ŧħē řøŭŧēş; ŧħē ƀøåřđ īş ŭñċħåñğēđ. ·································]
+
+# Message bar above the canvas when a cancelled auto-routing run waits for a decision
+notif-autoroute-stopped = [Åŭŧø-řøŭŧīñğ şŧøppēđ ŵīŧħ { $unrouted } ŭñřøŭŧēđ. Ŧħē ċåñvåş şħøŵş ŧħē řøŭŧēş; ŧħē ƀøåřđ īş ŭñċħåñğēđ. ·······························]
+
+# Action button that stops auto-routing and adds its tracks to the board
+notif-action-route-stop-keep = [Şŧøp åñđ ķēēp ·····]
+
+# Action button that stops auto-routing and drops its tracks
+notif-action-route-stop-discard = [Şŧøp åñđ đīşċåřđ ·····]
+
+# Action button that adds the auto-routed tracks to the board
+notif-action-route-keep = [Ķēēp řøŭŧēş ····]
+
+# Action button that drops the auto-routed tracks
+notif-action-route-discard = [Đīşċåřđ řøŭŧēş ·····]
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = [Ŵåŧċħīñğ { $file } ·····]
 
@@ -1966,6 +1987,26 @@ padstack-editor-col-offset = [Ĥøŀē øƒƒşēŧ ···]
 padstack-editor-col-anti-pad = [Åñŧī-þåđ ···]
 padstack-editor-col-thermal = [Ŧħēřmåŀ ···]
 padstack-editor-no-layers = [Ñø ċøþþēř ŀåŷēřş. ·····]
+project-files-no-board = [Öþéñ å ƀøåřđ ŧø ŀīşŧ īŧş þřøjéçŧ ƒīŀéş. ···········]
+project-files-loading = [Řéåđīñğ þřøjéçŧ ƒīŀéş… ······]
+project-files-empty = [Ŧħé þřøjéçŧ ƒøŀđéř ħåş ñø ƒīŀéş. ·········]
+project-files-no-repository = [Ŧħīş þřøjéçŧ īş ñøŧ īñ å Ĝīŧ řéþøşīŧøřŷ. ············]
+project-files-init = [Îñīŧīåŀīşé Ĝīŧ Řéþøşīŧøřŷ ·······]
+project-files-stage = [Šŧåğé ···]
+project-files-unstage = [Ûñşŧåğé ···]
+project-files-compare = [Çømþåřé Ŵīŧħ Ļåşŧ Çømmīŧ ·······]
+project-files-unmodified = [Ûñmøđīƒīéđ ···]
+project-files-modified = [Møđīƒīéđ ···]
+project-files-staged = [Šŧåğéđ ···]
+project-files-untracked = [Ûñŧřåçkéđ ···]
+project-files-ignored = [Îğñøřéđ ···]
+project-files-conflicted = [Çøñƒŀīçŧéđ ···]
+project-files-tip-unmodified = [Ŧħé şåmé åş īñ ŧħé ŀåşŧ çømmīŧ. ·········]
+project-files-tip-modified = [Ĥåş çħåñğéş ŧħåŧ åřé ñøŧ şŧåğéđ. ·········]
+project-files-tip-staged = [Çħåñğéş åřé şŧåğéđ ƒøř ŧħé ñéxŧ çømmīŧ. ···········]
+project-files-tip-untracked = [Ñéŵ, åñđ ñøŧ ŷéŧ kñøŵñ ŧø Ĝīŧ. ·········]
+project-files-tip-ignored = [Ļéƒŧ øūŧ ƀŷ å Ĝīŧ īğñøřé řūŀé. ·········]
+project-files-tip-conflicted = [Å méřğé ŀéƒŧ çøñƒŀīçŧīñğ çħåñğéş. ·········]
 
 # Drawing editor (T4.049)
 panel-sheets-title = [Şĥēēŧş ··]

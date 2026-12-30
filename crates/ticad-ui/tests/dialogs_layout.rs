@@ -352,6 +352,29 @@ fn dialog_buttons_not_clipped() {
     set_locale("en");
 }
 
+// Infrastructure test, no requirement (the kit's frame clock never runs backwards: egui would
+// run the dialog's animations in reverse and leave it placed for a title-bar-only height).
+#[test]
+fn render_initial_after_idle_steps_keeps_dialog_whole() {
+    let _guard = LOCALE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    set_locale("en");
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [800, 540]);
+    kit.settle();
+    kit.shell_mut().preferences.open();
+    kit.render_initial();
+    kit.settle();
+
+    // A slow runner steps many idle ticks while a worker builds the scene, so the kit's clock
+    // is far ahead of zero when the next frames are drawn.
+    kit.step_frames(500);
+    kit.feed_event(egui::Event::PointerMoved(egui::pos2(0.0, 0.0)));
+    kit.render_initial();
+    kit.settle();
+
+    let dock_rect = kit.regions().dock_area.expect("dock_area rect recorded");
+    check_dialog_buttons_not_clipped(&mut kit, DialogKind::Preferences, dock_rect);
+}
+
 // Infrastructure test, no requirement (T2.589: counts use Fluent plural forms instead of '(s)').
 #[test]
 fn counts_use_plural_forms() {

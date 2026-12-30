@@ -490,6 +490,8 @@ fn commands_query_make_no_commit() {
     let dsn_out_str = dsn_out_path.to_string_lossy().into_owned();
     let idf_out_path = std::env::temp_dir().join(format!("ticad_cq_idf_{}.emn", std::process::id()));
     let idf_out_str = idf_out_path.to_string_lossy().into_owned();
+    let ipc_out_path = std::env::temp_dir().join(format!("ticad_cq_ipc2581_{}.xml", std::process::id()));
+    let ipc_out_str = ipc_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
     let analysis_path = std::env::temp_dir().join(format!("ticad_cq_analysis_{}.csv", std::process::id()));
@@ -821,6 +823,7 @@ fn commands_query_make_no_commit() {
         ("export.pcad", Params::new().text("file", &pcad_out_str)),
         ("export.dsn", Params::new().text("file", &dsn_out_str)),
         ("export.idf", Params::new().text("file", &idf_out_str)),
+        ("export.ipc2581", Params::new().text("file", &ipc_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
@@ -943,6 +946,7 @@ fn commands_query_make_no_commit() {
     let _ = std::fs::remove_file(&altium_out_path);
     let _ = std::fs::remove_file(&pcad_out_path);
     let _ = std::fs::remove_file(&dsn_out_path);
+    let _ = std::fs::remove_file(&ipc_out_path);
     let _ = std::fs::remove_file(&net_report_path);
     let _ = std::fs::remove_file(&analysis_path);
 }

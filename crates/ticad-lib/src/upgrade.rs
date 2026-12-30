@@ -295,7 +295,7 @@ fn read(text: &str) -> Result<Footprint, String> {
 
 /// The current form of a footprint file and the footprint it must read as, or `None` when the
 /// file is current (or newer) already. `name` is the item's name, which the file gets.
-fn upgraded_text(name: &str, source: &str) -> Result<Option<(String, Footprint)>, String> {
+pub(crate) fn upgraded_text(name: &str, source: &str) -> Result<Option<(String, Footprint)>, String> {
     let mut tree = ticad_sexpr::parse(source).map_err(|e| e.to_string())?;
     let module = tree.is("module");
     if !module && !tree.is("footprint") {

@@ -472,7 +472,7 @@ fn compute_tangent_arc(a: Point, corner: Point, b: Point, radius: Nm) -> Result<
     let desired_d = (radius as f64) * tan_half;
     if desired_d > len_in + 0.5 || desired_d > len_out + 0.5 {
         return Err(format!(
-            "radius {}mm does not fit segment lengths",
+            "radius {} mm does not fit the segment lengths: use a smaller radius",
             radius as f64 / 1_000_000.0
         ));
     }
