@@ -1579,6 +1579,10 @@ fn light_theme_panels_use_light_fill() {
                 ) {
                     continue;
                 }
+                // The Project panel's Open button is disabled while no file is selected.
+                if entry.id == "project" && trimmed == "Open" {
+                    continue;
+                }
                 let phys_text_rect = egui::Rect::from_min_max(
                     text_rect.min * 2.0,
                     text_rect.max * 2.0,
@@ -2156,6 +2160,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
                     | "ui language qps"
             ) || t.starts_with("board open requested ")
         }
+        // The fixture board's files, listed by their names in the Project panel.
+        "project" => matches!(t, "board.kicad_pcb" | "board.kicad_pro"),
         // Fixture Query Builder DSL operator & expression.
         "query_builder" => matches!(t, "==" | "Type == 'Track'"),
         // Shortcuts dialog keybindings and command IDs.

@@ -76,6 +76,7 @@ preferences.session,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.shortcuts,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.updates,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.view,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
+project,Panel,crates/ticad-ui/src/panels/project.rs,T5.067
 properties,Panel,crates/ticad-ui/src/panels/properties.rs,T5.060
 query_builder,Panel,crates/ticad-ui/src/panels/query_builder.rs,T5.062
 recovery_bar,MessageBar,crates/ticad-ui/src/recovery.rs,T5.058
