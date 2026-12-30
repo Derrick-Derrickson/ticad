@@ -403,6 +403,19 @@ impl Vcs for VcsRepo {
         Ok(commits)
     }
 
+    fn is_ignored(&self, path: &Path) -> VcsResult<bool> {
+        let file = self.relative(path)?;
+        let tracked = self.repo.index().map_err(git)?.get_path(Path::new(&file), 0).is_some();
+        Ok(!tracked && self.repo.is_path_ignored(&file).map_err(git)?)
+    }
+
+    fn state_files(&self) -> Vec<PathBuf> {
+        // A linked worktree has its own index and HEAD, and shares the rest.
+        let (own, common) = (self.repo.path(), self.repo.commondir());
+        let shared = ["config", "info/exclude", "packed-refs", "refs"].map(|f| common.join(f));
+        [own.join("index"), own.join("HEAD")].into_iter().chain(shared).collect()
+    }
+
     fn read_blob(&self, revision: &str, path: &Path) -> VcsResult<Vec<u8>> {
         let file = self.relative(path)?;
         let commit = self.repo.revparse_single(revision).and_then(|o| o.peel_to_commit()).map_err(git)?;

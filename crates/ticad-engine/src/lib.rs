@@ -77,6 +77,7 @@ pub mod duplicate;
 pub mod eco;
 pub mod explode;
 mod fab_refill;
+pub use fab_refill::refill_for_output;
 pub mod find_text;
 pub mod flip;
 pub mod free_via;
@@ -97,6 +98,7 @@ pub mod place_region;
 pub mod report;
 pub mod reuse;
 pub mod room_move;
+pub mod route_job;
 mod route_pair;
 pub mod setup;
 pub mod shape_boolean;
@@ -289,6 +291,10 @@ pub struct Engine {
     last_saved_hash: Option<[u8; 32]>,
     /// Whether the background online DRC stage runs in the pipeline (default `true`).
     online_drc: bool,
+    /// The auto-routing run that is going or waits for keep or discard (`route_job`).
+    route_run: route_job::RunCell,
+    /// The result of the run in `route_run` once it has stopped and waits.
+    route_held: Option<Box<ticad_route::finish::Finished>>,
 }
 
 /// A fork that is not built yet (see [`Engine::fork_seed`]).
@@ -465,7 +471,7 @@ pub fn resolve_layer(b: &Board, s: &str) -> R<LayerId> {
 
 impl Engine {
     pub fn new() -> Engine {
-        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true }
+        Engine { session: None, pipeline: None, jobs: None, gpu: None, scene: None, route: None, pair_route: None, tokens: TokenModel::default(), route_image: RouteImage::default(), route_settings: ticad_route::RouteSettings::default(), auto_layers: None, config_path: None, last_view: None, broadphase: None, pool: None, variants: Vec::new(), drc_baseline: None, last_import_report: None, initial_rule_severities: Default::default(), initial_custom_rule_severities: Default::default(), drc_shared: Arc::new(pipeline::drc::DrcShared::default()), dispatch: None, defer_ok: false, invoke_depth: 0, deferred: None, group_scope: Vec::new(), pending_eco: None, pending_eco_gen: 0, eco_clock: Arc::new(eco::record::now_ms), waiver_clock: Arc::new(eco::record::now_ms), user_author: String::new(), eco_undo_meta: std::collections::HashMap::new(), journal: None, journal_fs: Arc::new(ticad_project::RealJournalFs), autosave_policy: ticad_project::AutosaveHistoryPolicy::new(true, 300_000), recovery_status: None, undo_depth: usize::MAX, drc_task_wrap: None, zone_task_wrap: None, zone_stage_hook: Default::default(), conn_stage_hook: None, last_saved_hash: None, online_drc: true, route_run: Default::default(), route_held: None }
     }
 
     /// Enable or disable the background online DRC pipeline stage (enabled by default).
@@ -1351,6 +1357,8 @@ impl Engine {
                 .collect();
             self.initial_custom_rule_severities = parse_custom_rule_severities(&b.custom_rules);
         }
+        // A run routes the board that was open.
+        self.abandon_route_run();
         // The group stack holds UUIDs of the board that was open; they mean nothing here.
         self.group_scope.clear();
         self.clear_pending_eco();
@@ -2672,56 +2680,26 @@ impl Engine {
         let seq = ticad_core::uuid_sequence();
         let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
         let f = install_carrying_uuids(&jobs, || route_job_uuids(seq, rev, || ticad_route::finish::finish(&b, &o)));
-        self.finish_apply(f, t.elapsed())
+        Ok(self.finish_apply(f, t.elapsed())?.text)
     }
 
-    /// `route.finish` as a command reply. The routing runs off the commit thread on a copy of the
-    /// board, and its result is applied on the commit thread when it finishes. If the board moved
-    /// on meanwhile nothing is applied: the routes were made for another board.
+    /// `route.finish` as a command reply. The routing is a job on a branch (`route_job`), and its
+    /// result is applied on the commit thread when it finishes. If the board moved on meanwhile
+    /// nothing is applied: the routes were made for another board.
     pub fn finish_reply(&mut self, secs: f64, rip: bool) -> Reply {
         let o = finish_options(secs, rip, self.auto_layers.clone());
-        self.finish_job("route.finish", o, |e, f, took| e.finish_apply(f, took))
+        self.finish_job("route.finish", o, false, |e, f, took| e.finish_apply(f, took))
     }
 
     /// Autoroute only the connections of `scope` (`route.auto scope=` and `route.selected`), as
-    /// one undoable change. Rip-up stays inside the scope unless `rip_outside`.
-    pub fn route_scope_reply(&mut self, command: &'static str, scope: ticad_route::RouteScope, secs: f64, rip: bool, rip_outside: bool) -> Reply {
+    /// one undoable change. Rip-up stays inside the scope unless `rip_outside`. With `hold` the
+    /// routes wait on a branch for `route.auto_keep` or `route.auto_discard`.
+    pub fn route_scope_reply(&mut self, command: &'static str, scope: ticad_route::RouteScope, secs: f64, rip: bool, rip_outside: bool, hold: bool) -> Reply {
         if let Some(Err(why)) = self.s().ok().map(|s| scope.check(&s.board)) {
             return Reply::error(format!("{command}: {why}"));
         }
         let o = ticad_route::finish::FinishOptions { scope, rip_outside, ..finish_options(secs, rip, self.auto_layers.clone()) };
-        self.finish_job(command, o, move |e, f, took| e.scope_apply(command, f, took))
-    }
-
-    /// Run the finishing router off the commit thread and `report` its result on it.
-    fn finish_job(
-        &mut self,
-        command: &'static str,
-        o: ticad_route::finish::FinishOptions,
-        report: impl FnOnce(&mut Engine, ticad_route::finish::Finished, std::time::Duration) -> R<String> + Send + 'static,
-    ) -> Reply {
-        if self.has_active_route() {
-            return Reply::error("a route is active: commit (.) or abort (x) it first");
-        }
-        let (board, rev) = match self.s() {
-            Ok(s) => (s.board.clone(), s.rev()),
-            Err(e) => return Reply::error(e.0),
-        };
-        let caller = ticad_core::uuid_sequence();
-        self.run_or_defer(
-            move || {
-                let t = std::time::Instant::now();
-                let f = route_job_uuids(caller, rev, || ticad_route::finish::finish(&board, &o));
-                (f, t.elapsed())
-            },
-            move |e, (f, took)| {
-                let same_board = e.s().is_ok_and(|s| s.rev() == rev);
-                if !same_board || e.has_active_route() {
-                    return Reply::error(format!("the board changed while {command} ran, so nothing was changed: run {command} again"));
-                }
-                text_reply(report(e, f, took))
-            },
-        )
+        self.finish_job(command, o, hold, move |e, f, took| e.scope_apply(command, f, took).map(Reply::text))
     }
 
     /// `route.bundle_route` as a command reply: the members of the bundle are routed through its
@@ -2813,8 +2791,9 @@ impl Engine {
         )
     }
 
-    /// Apply the connections `finish` routed, as one undoable change, and report them.
-    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<String> {
+    /// Apply the connections `finish` routed, as one undoable change, and report them. The reply's
+    /// text is the frozen v0.2.0 report; the progress of the run goes with it as notes.
+    fn finish_apply(&mut self, f: ticad_route::finish::Finished, took: std::time::Duration) -> R<Reply> {
         self.apply_finished(&f)?;
         let mut o = format!(
             "FINISH in {:.1?}: unrouted {} -> {} ({} routed directly, {} by ripping up and re-routing others; {} tracks and {} vias removed, {} and {} added; zones refilled). Run drc to check.\n",
@@ -2828,8 +2807,15 @@ impl Engine {
             f.added_tracks.len(),
             f.added_vias.len()
         );
+        if f.cancelled {
+            o.push_str("Stopped on request: what was routed is kept.\n");
+        }
         push_finish_log(&mut o, &f.log);
-        Ok(o)
+        let mut reply = Reply::text(o);
+        for (done, total, unrouted) in &f.progress {
+            add_note(&mut reply, format!("  progress: {done}/{total} connections, {unrouted} unrouted"));
+        }
+        Ok(reply)
     }
 
     /// Apply a scoped run and report the routed, failed and ripped counts.
@@ -2846,6 +2832,9 @@ impl Engine {
             f.before,
             f.after
         );
+        if f.cancelled {
+            o.push_str("Stopped on request: what was routed is kept.\n");
+        }
         push_finish_log(&mut o, &f.log);
         Ok(o)
     }
@@ -3410,6 +3399,17 @@ impl Engine {
             .collect())
     }
 
+    /// What outputs are generated from: a snapshot at the current revision, with zone staleness
+    /// published, and the base name of the output files. See [`refill_for_output`].
+    pub fn output_source(&self) -> R<(Arc<ticad_core::Snapshot>, String)> {
+        let s = self.s()?;
+        if let Some(pipe) = s.pipeline() {
+            let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
+        }
+        let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
+        Ok((s.snapshot(), name))
+    }
+
     /// What a fabrication export reads: a snapshot at the current revision (with zone staleness
     /// published), the output definitions, the count of user-defined outputs, and the config file
     /// path it came from.
@@ -3419,12 +3419,8 @@ impl Engine {
         refill: bool,
         extra_generators: Vec<Arc<dyn ticad_fab::framework::Generator>>,
     ) -> R<(fab_refill::FabJobInput, usize, Option<std::path::PathBuf>)> {
+        let (core_snap, name) = self.output_source()?;
         let s = self.s()?;
-        if let Some(pipe) = s.pipeline() {
-            let _ = pipe.wait_stage(ticad_zone::job::KEY, std::time::Duration::from_secs(10));
-        }
-        let core_snap = s.snapshot();
-        let name = s.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "board".into());
         let path = match &self.config_path {
             Some(p) => Some(p.clone()),
             None => s.path.as_deref().and_then(ticad_fab::outputs::project_config_path),
