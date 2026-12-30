@@ -5,6 +5,7 @@
 //! before encoding so identical operations always produce identical bytes.
 
 use crate::ops::{BoardPart, FlipAxis, GroupSlot, ItemRef, Op};
+use ticad_model::model_pose::ModelPose;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
@@ -915,6 +916,7 @@ impl Codec for BoardPart {
             }
             BoardPart::FootprintNodes(n) => { enc.u8(22); n.encode(enc); }
             BoardPart::ModelPaths(m) => { enc.u8(23); m.encode(enc); }
+            BoardPart::ModelPoses(m) => { enc.u8(24); m.encode(enc); }
         }
     }
     fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
@@ -947,8 +949,27 @@ impl Codec for BoardPart {
             21 => Ok(BoardPart::MechanicalOwner(Vec::<String>::decode(dec)?.into_iter().collect())),
             22 => Ok(BoardPart::FootprintNodes(BTreeMap::<String, String>::decode(dec)?)),
             23 => Ok(BoardPart::ModelPaths(BTreeMap::<String, Vec<String>>::decode(dec)?)),
+            24 => Ok(BoardPart::ModelPoses(BTreeMap::<String, Vec<ModelPose>>::decode(dec)?)),
             v => Err(err(format!("invalid BoardPart tag {v}"))),
         }
+    }
+}
+
+impl Codec for ModelPose {
+    fn encode(&self, enc: &mut Encoder) {
+        self.offset.iter().for_each(|v| v.encode(enc));
+        self.rotation.iter().chain(&self.scale).for_each(|v| v.encode(enc));
+        self.opacity.encode(enc);
+        self.visible.encode(enc);
+    }
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, CodecError> {
+        Ok(ModelPose {
+            offset: [i64::decode(dec)?, i64::decode(dec)?, i64::decode(dec)?],
+            rotation: [f64::decode(dec)?, f64::decode(dec)?, f64::decode(dec)?],
+            scale: [f64::decode(dec)?, f64::decode(dec)?, f64::decode(dec)?],
+            opacity: f64::decode(dec)?,
+            visible: bool::decode(dec)?,
+        })
     }
 }
 
@@ -3755,6 +3776,7 @@ mod tests {
             Op::SetBoardPart(BoardPart::MechanicalOwner(["u1".to_string()].into())),
             Op::SetBoardPart(BoardPart::FootprintNodes([("u1".to_string(), "(footprint)".to_string())].into())),
             Op::SetBoardPart(BoardPart::ModelPaths([("u1".to_string(), vec!["a.step".to_string()])].into())),
+            Op::SetBoardPart(BoardPart::ModelPoses([("u1".to_string(), vec![ModelPose { offset: [1, -2, 3], opacity: 0.5, visible: false, ..Default::default() }])].into())),
         ];
 
         let encoded1 = encode_ops(&ops).unwrap();
