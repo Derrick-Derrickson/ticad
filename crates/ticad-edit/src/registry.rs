@@ -103,16 +103,18 @@ struct Entry {
 /// or editor state, or (`edit.repeat`, `macro.play`, `script.run`) run edits that are refused one by one.
 /// They stay enabled on a read-only board. `board.new` and `import.board` are not here.
 const NOT_EDITS: &[&str] = &[
-    "block.save", "board.open", "project.open_file", "board.save", "board.save_template", "check.clear_markers", "check.drc",
+    "block.save", "board.open", "footprint.open", "project.open_file", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
     "history.list", "job.run", "macro.play", "panel.add_instance", "panel.array", "panel.new", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
     "rules.export", "script.run", "tool.back", "zone.list",
 ];
 
-/// `Err` with the reason when the board is read-only and the command would edit it. This only
-/// reports: the session's commit layer is what refuses the edit.
+/// `Err` with the reason when the command does not apply to the open document, or the board is
+/// read-only and the command would edit it. For a read-only board this only reports: the
+/// session's commit layer is what refuses the edit.
 pub(crate) fn read_only_block(spec: &CommandSpec, engine: &Engine) -> Result<(), String> {
+    crate::document_kind::block(&spec.id, engine)?;
     let Some(s) = engine.session.as_ref().filter(|s| s.read_only()) else { return Ok(()) };
     let allowed = match spec.id.as_str() {
         "edit.undo" => s.undo_allowed(),

@@ -39,6 +39,7 @@ const DRAW_LIMIT: usize = 200;
 const NOT_SWEPT: &[(&str, &str)] = &[
     ("block.save", "writes a design block into a library: it is not part of the board or its history"),
     ("board.open", "opens a board: it is not an edit of one"),
+    ("footprint.open", "opens a footprint: it is not an edit of a board"),
     ("project.open_recent", "opens a board: it is not an edit of one"),
     ("board.new", "replaces the open board with a new file"),
     ("project.new", "replaces the open board with that of a new project folder"),

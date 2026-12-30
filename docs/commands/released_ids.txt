@@ -593,6 +593,8 @@ model.remap_paths
 # Auto-route keep and discard (T3.071).
 route.auto_keep
 route.auto_discard
+# Footprint document (T3.093).
+footprint.open
 # Vendor library package import (T3.160).
 lib.import_package
 # IPC-2581 writer (T4.037).

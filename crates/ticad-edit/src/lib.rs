@@ -12,6 +12,7 @@ pub mod commands;
 pub mod console_echo;
 pub mod context;
 pub mod coord;
+pub mod document_kind;
 pub mod documents;
 pub mod emphasis;
 pub mod filter_display;
@@ -94,6 +95,7 @@ pub mod violation_view;
 pub mod vis_presets;
 pub mod workspace;
 
+pub use document_kind::DocumentKind;
 pub use documents::{DocumentsHandle, OpenBoardEntry, ViewArrangeRequest};
 pub use console_echo::{ConsoleEchoEntry, ConsoleEchoHandle, ConsoleEchoRecord};
 pub use language::{parse_language, LanguageHandle, SUPPORTED_LANGUAGES};

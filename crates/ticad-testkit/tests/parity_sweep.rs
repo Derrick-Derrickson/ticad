@@ -80,6 +80,7 @@ const CASES: &[Case] = &[
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },
     Case { id: "lib.table_remove", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_remove Mine") },
     Case { id: "footprint.update", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.update library_id footprints:TO-92") },
+    Case { id: "footprint.open", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.open footprints:TO-92") },
     Case { id: "footprint.change", pre: &["lib.table_add footprints {DIR}/footprints.pretty"], line: Some("footprint.change U1 footprints:TO-92") },
     Case { id: "lib.pin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.pin Mine") },
     Case { id: "lib.unpin", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty", "lib.pin Mine"], line: Some("lib.unpin Mine") },

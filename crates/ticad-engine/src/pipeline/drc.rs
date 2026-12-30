@@ -124,6 +124,31 @@ pub(crate) struct DrcOut {
     pub(crate) parity_notice: Option<String>,
 }
 
+impl DrcOut {
+    /// The check of a footprint document: the footprint checker alone, which reports the defects
+    /// the board checks would and those only a footprint has.
+    pub(crate) fn of_footprint(snap: &Snapshot, region: Option<Rect>) -> DrcOut {
+        let boxes = HashMap::new();
+        let mut all: Vec<Found> = ticad_lib::fpdoc::check_document(&snap.board)
+            .into_iter()
+            .filter(|v| region.is_none_or(|r| r.contains(v.pos)))
+            .map(|v| Found::new(&snap.board, &boxes, v))
+            .collect();
+        all.sort_by_cached_key(|f| (f.key(), f.pos.x, f.pos.y));
+        DrcOut {
+            rev: snap.rev,
+            epoch: 0,
+            mode: ticad_drc::DrcMode::Batch,
+            local: Vec::new(),
+            net_scoped: Vec::new(),
+            markers: Arc::new(crate::markers::MarkerStore::new()),
+            all,
+            library: None,
+            parity_notice: None,
+        }
+    }
+}
+
 #[cfg(test)]
 impl DrcOut {
     pub(crate) fn for_test(rev: u64, all: Vec<Found>) -> Self {

@@ -633,9 +633,54 @@ impl Engine {
         self.open_with_recovery(path, false)
     }
 
+    /// Open a footprint document (ARCH_LIB_002): a board holding one footprint, which saves to
+    /// its footprint file. It has no journal, project or online DRC.
+    pub fn open_footprint_document(&mut self, doc: ticad_lib::FootprintDoc) -> R<String> {
+        let clean = !self.session.as_ref().is_some_and(Session::unsaved);
+        if let Some(jw) = self.journal.take()
+            && clean
+        {
+            let _ = jw.clean_close();
+        }
+        self.recovery_status = None;
+        self.last_saved_hash = None;
+        let mut s = Session::from_board(doc.board);
+        let name = doc.path.display().to_string();
+        s.path = Some(doc.path);
+        s.set_depth(self.undo_depth);
+        self.install(s)?;
+        Ok(format!("footprint document {name}\n{}", self.info()?))
+    }
+
+    /// Whether the open document is a footprint document.
+    pub fn is_footprint_document(&self) -> bool {
+        self.session.as_ref().and_then(|s| s.path.as_deref()).is_some_and(ticad_lib::fpdoc::is_footprint_file)
+    }
+
+    /// Save a footprint document: to its own file, or to the footprint file `path`, which it
+    /// then belongs to. Another path gets a copy of the document's board.
+    fn save_footprint(&mut self, path: Option<&Path>) -> R<String> {
+        let current = self.board_path().ok_or_else(|| EngineError("no path".into()))?;
+        let target = path.map_or_else(|| current.clone(), Path::to_path_buf);
+        if ticad_lib::fpdoc::is_footprint_file(&target) {
+            ticad_lib::fpdoc::save_document(self.board()?, &current, &target).map_err(EngineError)?;
+            let s = self.s_mut()?;
+            s.path = Some(target.clone());
+            s.mark_saved();
+        } else {
+            let text = self.s()?.to_kicad_string();
+            std::fs::write(&target, text).map_err(|e| EngineError(format!("write {}: {e}", target.display())))?;
+        }
+        Ok(format!("saved {}", target.display()))
+    }
+
     /// Open a board, optionally replaying any recovery journal beside it (`recover = false` for
     /// `--no-recover`).
     pub fn open_with_recovery(&mut self, path: &Path, recover: bool) -> R<String> {
+        if ticad_lib::fpdoc::is_footprint_file(path) {
+            let doc = ticad_lib::FootprintDoc::open_file(path).map_err(|e| EngineError(format!("{}: {e}", path.display())))?;
+            return self.open_footprint_document(doc);
+        }
         // Reloading the same path discards in-memory edits, and switching away from a clean
         // board has nothing unsaved to recover: clean-close the old writer in both cases so no
         // empty journal stays beside the old board (or blocks a fresh journal on reload).
@@ -944,6 +989,12 @@ impl Engine {
     /// succeeds and a `WARNING:` line is appended to the returned status message rather than
     /// failing the save.
     pub fn save(&mut self, path: Option<&Path>) -> R<String> {
+        if self.is_footprint_document() {
+            return self.save_footprint(path);
+        }
+        if let Some(p) = path.filter(|p| ticad_lib::fpdoc::is_footprint_file(p)) {
+            return err(format!("{}: only a footprint document saves as a footprint file", p.display()));
+        }
         let old_path = self.board_path();
         if let Some(pipe) = self.s()?.pipeline()
             && self.board()?.auto_refill
@@ -1017,6 +1068,10 @@ impl Engine {
         let Some(path) = s.path.as_deref() else {
             return Ok(None);
         };
+        // A footprint library holds footprints only: no history store beside them.
+        if ticad_lib::fpdoc::is_footprint_file(path) {
+            return Ok(None);
+        }
         let unsaved = s.unsaved();
         if !self.autosave_policy.should_record(now_ms, unsaved) {
             return Ok(None);
@@ -1054,11 +1109,16 @@ impl Engine {
         let path = self
             .board_path()
             .ok_or_else(|| EngineError("no board file path (save the board first)".into()))?;
-        let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
-        let (board, _tree, _notes) = install_carrying_uuids(&jobs, || {
-            ticad_model::read::load_with_notes(&path)
-        })
-        .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?;
+        let board = if ticad_lib::fpdoc::is_footprint_file(&path) {
+            ticad_lib::FootprintDoc::open_file(&path)
+                .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?
+                .board
+        } else {
+            let jobs = self.jobs.get_or_insert_with(shared_jobs).clone();
+            install_carrying_uuids(&jobs, || ticad_model::read::load_with_notes(&path))
+                .map_err(|e| EngineError(format!("read {}: {e}", path.display())))?
+                .0
+        };
         self.apply_whole_board_replacement("Revert to saved", board, true)?;
         self.last_saved_hash = std::fs::read(&path).ok().map(|b| ticad_project::board_hash(&b));
         Ok(format!("reverted to {}", path.display()))
@@ -1331,7 +1391,8 @@ impl Engine {
             self.drc_shared.clone(),
             self.zone_stage_hook.clone(),
             self.conn_stage_hook.clone(),
-            self.online_drc,
+            // A footprint document is checked by the footprint checker, on request.
+            self.online_drc && !s.path.as_deref().is_some_and(ticad_lib::fpdoc::is_footprint_file),
         );
         let p = Arc::new(ticad_core::pipeline::Pipeline::new(jobs, s.latest(), stages).map_err(|e| EngineError(e.0))?);
         // A read-only engine stays read-only: opening another board does not clear the flag.
@@ -4072,7 +4133,13 @@ impl Engine {
             region,
             ..Default::default()
         };
-        let mut v = ticad_drc::run(&snap.board, ix, &opts);
+        let mut v = if self.is_footprint_document() {
+            let mut v = ticad_lib::fpdoc::check_document(&snap.board);
+            v.retain(|v| region.is_none_or(|r| r.contains(v.pos)));
+            v
+        } else {
+            ticad_drc::run(&snap.board, ix, &opts)
+        };
         // Sort deterministically by key string then position, matching `drc_report`.
         v.sort_by_key(|x| (x.key().to_string(), x.pos.x, x.pos.y));
         let bbox = pipeline::drc::bbox_map(ix);
@@ -4166,7 +4233,7 @@ impl Engine {
     pub fn write_drc_report(&mut self, path: &Path, format: ticad_drc::ReportFormat) -> R<String> {
         let snap = self.route_snapshot()?;
         let t = std::time::Instant::now();
-        let (out, note) = if self.jobs.is_some() {
+        let (out, note) = if self.jobs.is_some() || self.is_footprint_document() {
             self.check_snapshot(&snap, None, true)?
         } else {
             let check = pipeline::drc::Check {
@@ -4529,6 +4596,9 @@ impl Engine {
     /// published for `snap` when that is current; otherwise it re-checks the areas changed since
     /// the last cached result. A check of the whole board becomes the new cache.
     fn check_begin(&mut self, snap: &Arc<ticad_core::Snapshot>, region: Option<Rect>, incremental: bool) -> R<CheckStart> {
+        if self.is_footprint_document() {
+            return Ok(CheckStart::Ready(Arc::new(pipeline::drc::DrcOut::of_footprint(snap, region)), String::new()));
+        }
         // TICAD_DRC = cpu | gpu | both | auto (default: GPU for large boards).
         let mode = std::env::var("TICAD_DRC").unwrap_or_else(|_| "auto".into());
         let incremental = incremental && region.is_none() && mode != "both" && mode != "gpu";
