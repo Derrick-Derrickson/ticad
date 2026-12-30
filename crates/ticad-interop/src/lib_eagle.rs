@@ -999,7 +999,7 @@ impl EagleLibrary {
             return Ok(c.lbr.clone());
         }
         let bytes = std::fs::read(&self.path)?;
-        let lbr = Arc::new(parse_lbr(&decode_text(&bytes))?);
+        let lbr = Arc::new(parse_lbr(&decode_text(&bytes)).map_err(|e| e.in_file(&self.path))?);
         *cache = Some(Cached { modified, len: meta.len(), lbr: lbr.clone() });
         Ok(lbr)
     }

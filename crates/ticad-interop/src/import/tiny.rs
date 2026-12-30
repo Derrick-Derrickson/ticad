@@ -36,7 +36,7 @@ impl Importer for TinyImporter {
         let text = std::fs::read_to_string(path)
             .map_err(|e| ImportError(format!("{}: {e}", path.display())))?;
         let file_label = path.display().to_string();
-        import_tiny_str(&text, Some(&file_label), options)
+        import_tiny_str(&text, Some(&file_label), options).map_err(|e| ImportError(format!("{file_label}: {e}")))
     }
 
     fn layers(&self, path: &Path) -> Result<Vec<LayerPreview>, ImportError> {

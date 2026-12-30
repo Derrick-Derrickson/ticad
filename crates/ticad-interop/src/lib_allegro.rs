@@ -618,7 +618,7 @@ impl AllegroLibrary {
                 }
                 // A directory holds other files too: only the one named by the library is
                 // required to be an export.
-                Err(e) if single => return Err(e),
+                Err(e) if single => return Err(e.in_file(f)),
                 Err(_) => {}
             }
         }

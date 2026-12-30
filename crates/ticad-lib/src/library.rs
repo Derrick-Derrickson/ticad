@@ -16,6 +16,18 @@ pub enum LibError {
     InvalidId(String),
 }
 
+impl LibError {
+    /// A parse error with the file it came from. Other errors, and messages that name the file
+    /// already, are unchanged.
+    pub fn in_file(self, path: &std::path::Path) -> Self {
+        let file = path.display().to_string();
+        match self {
+            LibError::Parse(msg) if !msg.contains(&file) => LibError::Parse(format!("{file}: {msg}")),
+            other => other,
+        }
+    }
+}
+
 impl fmt::Display for LibError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

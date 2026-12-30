@@ -643,7 +643,7 @@ impl AltiumLibrary {
             return Ok(c.index.clone());
         }
         let bytes = read_limited(&self.path)?;
-        let index = Arc::new(build_index(&bytes)?);
+        let index = Arc::new(build_index(&bytes).map_err(|e| e.in_file(&self.path))?);
         *cache = Some(Cached { modified, len: meta.len(), index: index.clone() });
         Ok(index)
     }

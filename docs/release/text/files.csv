@@ -1,0 +1,2231 @@
+kind,id,file,line,text,bypasses_tr,review
+error,,crates/ticad-3d/src/models.rs,155,"{}: not a STEP, STPZ, IGES, VRML or X3D file name",,ok
+message,,crates/ticad-3d/src/models.rs,161,cannot read model {}: {why},,ok
+error,,crates/ticad-3d/src/models.rs,165,the file is too large,,ok
+error,,crates/ticad-3d/src/models.rs,220,{path}: embedded models are not read yet,,ok
+error,,crates/ticad-3d/src/models.rs,229,no file {},,ok
+error,,crates/ticad-3d/src/occt.rs,112,path {} is not UTF-8,,ok
+error,,crates/ticad-3d/src/occt.rs,122,temporary file: {e},,ok
+message,,crates/ticad-3d/src/scene.rs,154,the 3D scene was not built: {},,ok
+message,,crates/ticad-3d/src/scene.rs,163,an internal fault stopped the work,,fixed
+message,,crates/ticad-3d/src/scene.rs,167,the worker has no result to give,,ok
+error,,crates/ticad-3d/src/scene.rs,176,the scene was already given,,ok
+error,SolidError::Unsupported,crates/ticad-3d/src/solid.rs,82,built without solid-model support (enable the `occt` Cargo feature of ticad-3d),,ok
+error,SolidError::Read,crates/ticad-3d/src/solid.rs,85,cannot read model {}: {reason},,ok
+error,SolidError::UnknownFormat,crates/ticad-3d/src/solid.rs,89,"{}: not a STEP (.step, .stp, .stpz) or IGES (.iges, .igs) file name",,ok
+error,SolidError::Invalid,crates/ticad-3d/src/solid.rs,92,invalid solid-model request: {why},,ok
+error,SolidError::Kernel,crates/ticad-3d/src/solid.rs,93,solid-model kernel: {why},,ok
+error,,crates/ticad-3d/src/solid.rs,139,larger than {limit} bytes,,ok
+error,,crates/ticad-3d/src/solid.rs,189,meshing tolerance {tolerance} mm is below {MIN_TOLERANCE} mm or not a number,,ok
+message,,crates/ticad-3d/src/solid.rs,270,extrusion height must be positive and finite,,ok
+message,,crates/ticad-3d/src/solid.rs,278,each ring needs at least three finite points,,ok
+error,,crates/ticad-3d/src/vrml.rs,52,line {line}: {},,ok
+error,,crates/ticad-3d/src/vrml.rs,126,too many nodes,,ok
+error,,crates/ticad-3d/src/vrml.rs,145,USE of undefined name '{}',,ok
+error,,crates/ticad-3d/src/vrml.rs,160,{field} needs {N} values,,ok
+error,,crates/ticad-3d/src/vrml.rs,175,invalid number '{}',,ok
+error,,crates/ticad-3d/src/vrml.rs,186,not a VRML 2.0 file (missing '#VRML V2.0' header),,ok
+error,,crates/ticad-3d/src/vrml.rs,194,model file is too large,,ok
+error,,crates/ticad-3d/src/vrml.rs,263,unterminated string,,ok
+error,,crates/ticad-3d/src/vrml.rs,294,unexpected end of file,,ok
+error,,crates/ticad-3d/src/vrml.rs,295,expected a name,,ok
+error,,crates/ticad-3d/src/vrml.rs,308,expected a node,,ok
+error,,crates/ticad-3d/src/vrml.rs,324,nodes are nested too deeply,,ok
+error,,crates/ticad-3d/src/vrml.rs,332,PROTO is not supported,,ok
+error,,crates/ticad-3d/src/vrml.rs,337,expected '{{' after '{}',,ok
+error,,crates/ticad-3d/src/vrml.rs,345,unexpected end of file,,ok
+error,,crates/ticad-3d/src/vrml.rs,346,expected a field name or '}',,ok
+error,,crates/ticad-3d/src/vrml.rs,376,unexpected end of file,,ok
+error,,crates/ticad-3d/src/vrml.rs,377,unexpected bracket in list,,ok
+error,,crates/ticad-3d/src/vrml.rs,404,unexpected end of file,,ok
+error,,crates/ticad-3d/src/vrml.rs,405,field has no value: '{}',,ok
+error,,crates/ticad-3d/src/vrml.rs,497,scale must be a positive number,,ok
+error,,crates/ticad-3d/src/vrml.rs,509,model is too complex,,ok
+error,,crates/ticad-3d/src/vrml.rs,518,nodes are nested too deeply,,ok
+error,,crates/ticad-3d/src/vrml.rs,574,point count is not a multiple of 3,,ok
+error,,crates/ticad-3d/src/vrml.rs,585,index {v} is outside the {count} points,,ok
+error,,crates/ticad-3d/src/vrml.rs,590,model has too many triangles,,ok
+error,,crates/ticad-3d/src/vrml.rs,643,coordinate is out of range,,ok
+error,,crates/ticad-3d/src/vrml.rs,668,concave face has too many vertices,,ok
+error,,crates/ticad-3d/src/x3d.rs,26,malformed XML: {e},,ok
+error,,crates/ticad-3d/src/x3d.rs,31,nodes are nested too deeply,,ok
+error,,crates/ticad-3d/src/x3d.rs,39,malformed XML: {e},,ok
+error,,crates/ticad-3d/src/x3d.rs,60,unexpected end of file,,ok
+error,,crates/ticad-3d/src/x3d.rs,63,no <X3D> element,,ok
+error,,crates/ticad-3d/src/x3d.rs,95,the root element must be a single <X3D>,,ok
+error,,crates/ticad-3d/src/x3d.rs,101,malformed attribute: {e},,ok
+error,,crates/ticad-3d/src/x3d.rs,104,malformed attribute: {e},,ok
+error,,crates/ticad-doc/src/drawing.rs,248,the drawing holds a value its file cannot store,,ok
+error,,crates/ticad-doc/src/drawing.rs,258,missing or repeated uuid {id:?},,ok
+error,,crates/ticad-doc/src/drawing.rs,267,a view's scale must not be zero,,ok
+error,,crates/ticad-doc/src/drawing.rs,270,a view's region must not be empty,,ok
+error,,crates/ticad-doc/src/drawing.rs,281,a table needs one cell for every row and column,,ok
+error,,crates/ticad-doc/src/file.rs,45,{name:?} is not a drawing name,,ok
+error,,crates/ticad-doc/src/file.rs,65,drawing not saved: {e},,fixed
+error,,crates/ticad-doc/src/file.rs,200,missing or invalid `{what}`,,fixed
+error,,crates/ticad-doc/src/file.rs,210,point,,not user text
+error,,crates/ticad-doc/src/file.rs,210,point,,not user text
+error,,crates/ticad-doc/src/file.rs,216,layer,,not user text
+error,,crates/ticad-doc/src/file.rs,219,angle,,not user text
+error,,crates/ticad-doc/src/file.rs,236,a {} entry holds something this version cannot keep,,ok
+error,,crates/ticad-doc/src/file.rs,243,repeated {name},,ok
+error,,crates/ticad-doc/src/file.rs,251,number {a} is out of range,,ok
+error,,crates/ticad-doc/src/file.rs,268,not a ticad drawing,,ok
+error,,crates/ticad-doc/src/file.rs,272,drawing format version {version} is not supported,,ok
+reply,,crates/ticad-doc/src/file.rs,312,uuid,,not user text
+reply,,crates/ticad-doc/src/file.rs,313,name,,not user text
+reply,,crates/ticad-doc/src/file.rs,314,paper,,not user text
+error,,crates/ticad-doc/src/file.rs,348,scale,,not user text
+error,,crates/ticad-doc/src/file.rs,349,scale,,not user text
+reply,,crates/ticad-doc/src/file.rs,351,uuid,,not user text
+reply,,crates/ticad-doc/src/file.rs,352,at,,not user text
+error,,crates/ticad-doc/src/file.rs,354,layers,,not user text
+reply,,crates/ticad-doc/src/file.rs,354,layers,,not user text
+reply,,crates/ticad-doc/src/file.rs,355,appearance,,not user text
+error,,crates/ticad-doc/src/file.rs,361,text,,not user text
+error,,crates/ticad-doc/src/file.rs,362,text,,not user text
+error,,crates/ticad-doc/src/file.rs,365,angle,,not user text
+error,,crates/ticad-doc/src/file.rs,371,anchor,,not user text
+reply,,crates/ticad-doc/src/file.rs,376,text,,not user text
+reply,,crates/ticad-doc/src/file.rs,377,dimension,,not user text
+reply,,crates/ticad-doc/src/file.rs,378,leader,,not user text
+reply,,crates/ticad-doc/src/file.rs,379,uuid,,not user text
+reply,,crates/ticad-doc/src/file.rs,380,target,,not user text
+error,,crates/ticad-doc/src/file.rs,381,callout,,not user text
+reply,,crates/ticad-doc/src/file.rs,381,callout,,not user text
+reply,,crates/ticad-doc/src/file.rs,382,last,,not user text
+reply,,crates/ticad-doc/src/file.rs,384,barcode,,not user text
+reply,,crates/ticad-doc/src/file.rs,385,uuid,,not user text
+error,,crates/ticad-doc/src/file.rs,386,kind,,not user text
+reply,,crates/ticad-doc/src/file.rs,386,kind,,not user text
+reply,,crates/ticad-doc/src/file.rs,387,content,,not user text
+reply,,crates/ticad-doc/src/file.rs,388,at,,not user text
+reply,,crates/ticad-doc/src/file.rs,390,layer,,not user text
+reply,,crates/ticad-doc/src/file.rs,391,module,,not user text
+reply,,crates/ticad-doc/src/file.rs,392,height,,not user text
+reply,,crates/ticad-doc/src/file.rs,393,quiet,,not user text
+error,,crates/ticad-doc/src/file.rs,394,ecc,,not user text
+reply,,crates/ticad-doc/src/file.rs,394,ecc,,not user text
+reply,,crates/ticad-doc/src/file.rs,395,inverted,,not user text
+reply,,crates/ticad-doc/src/file.rs,395,yes,,not user text
+reply,,crates/ticad-doc/src/file.rs,398,name,,not user text
+reply,,crates/ticad-doc/src/file.rs,399,at,,not user text
+reply,,crates/ticad-doc/src/file.rs,400,color,,not user text
+error,,crates/ticad-doc/src/file.rs,406,unit,,not user text
+error,,crates/ticad-doc/src/file.rs,411,style,,not user text
+error,,crates/ticad-doc/src/file.rs,412,last,,not user text
+reply,,crates/ticad-doc/src/file.rs,414,uuid,,not user text
+error,,crates/ticad-doc/src/file.rs,415,kind,,not user text
+reply,,crates/ticad-doc/src/file.rs,416,layer,,not user text
+reply,,crates/ticad-doc/src/file.rs,417,a,,not user text
+reply,,crates/ticad-doc/src/file.rs,418,b,,not user text
+reply,,crates/ticad-doc/src/file.rs,419,c,,not user text
+reply,,crates/ticad-doc/src/file.rs,420,reflex,,not user text
+reply,,crates/ticad-doc/src/file.rs,420,yes,,not user text
+reply,,crates/ticad-doc/src/file.rs,421,height,,not user text
+reply,,crates/ticad-doc/src/file.rs,425,unit,,not user text
+error,,crates/ticad-doc/src/file.rs,426,precision,,not user text
+reply,,crates/ticad-doc/src/file.rs,426,precision,,not user text
+reply,,crates/ticad-doc/src/file.rs,427,prefix,,not user text
+reply,,crates/ticad-doc/src/file.rs,428,suffix,,not user text
+error,,crates/ticad-doc/src/file.rs,429,tolerance,,not user text
+reply,,crates/ticad-doc/src/file.rs,429,tolerance,,not user text
+error,,crates/ticad-doc/src/file.rs,431,arrow,,not user text
+reply,,crates/ticad-doc/src/file.rs,431,arrow,,not user text
+error,,crates/ticad-doc/src/file.rs,435,orientation,,not user text
+reply,,crates/ticad-doc/src/file.rs,435,orientation,,not user text
+error,,crates/ticad-doc/src/file.rs,442,table,,not user text
+error,,crates/ticad-doc/src/file.rs,443,source,,not user text
+error,,crates/ticad-doc/src/panel.rs,62,the rotation is not a number,,ok
+error,,crates/ticad-doc/src/panel.rs,65,the offset is out of range,,ok
+error,,crates/ticad-doc/src/panel.rs,122,{board} does not have the copper layers of the panel's other boards,,ok
+error,,crates/ticad-doc/src/panel.rs,130,instance id {} is zero or repeated,,ok
+error,,crates/ticad-doc/src/panel.rs,133,a panel holds at most {MAX_INSTANCES} instances,,ok
+error,,crates/ticad-doc/src/panel.rs,144,no instance id is left,,ok
+error,,crates/ticad-doc/src/panel.rs,160,"an array needs 1 to {MAX_INSTANCES} copies in the panel, not {count} more",,ok
+error,,crates/ticad-doc/src/panel.rs,164,the spacing is negative or out of range,,ok
+error,,crates/ticad-doc/src/panel.rs,167,the position is out of range,,ok
+error,,crates/ticad-doc/src/panel.rs,171,{board} is empty,,ok
+error,,crates/ticad-doc/src/panel.rs,189,no instance {id},,ok
+message,,crates/ticad-doc/src/panel.rs,536,footprint barcode,,ok
+message,,crates/ticad-doc/src/panel.rs,654,wire bond,,ok
+message,,crates/ticad-doc/src/panel.rs,748,leader text,,ok
+error,,crates/ticad-doc/src/panel_file.rs,52,missing or invalid `{what}`,,fixed
+error,,crates/ticad-doc/src/panel_file.rs,59,not a ticad panel,,ok
+error,,crates/ticad-doc/src/panel_file.rs,61,version,,not user text
+error,,crates/ticad-doc/src/panel_file.rs,63,panel format version {version} is not supported,,ok
+error,,crates/ticad-doc/src/panel_file.rs,78,offset,,not user text
+error,,crates/ticad-doc/src/panel_file.rs,80,id,,not user text
+error,,crates/ticad-doc/src/panel_file.rs,84,rotation,,not user text
+error,,crates/ticad-doc/src/panel_file.rs,88,mirror,,not user text
+error,,crates/ticad-doc/src/panel_file.rs,93,instance {} holds something this version cannot keep,,ok
+error,,crates/ticad-doc/src/panel_file.rs,110,{}: the panel's board paths are relative to another directory,,ok
+error,,crates/ticad-doc/src/panel_file.rs,116,panel not saved: {e},,fixed
+message,,crates/ticad-fab/src/assembly_html.rs,38,Output HTML file name template,,ok
+message,,crates/ticad-fab/src/assembly_html.rs,39,"List of [header, template] BOM column pairs",,ok
+message,,crates/ticad-fab/src/assembly_html.rs,40,Templates whose values group BOM rows,,ok
+message,,crates/ticad-fab/src/assembly_html.rs,41,Footprint attributes to omit from BOM,,ok
+message,,crates/ticad-fab/src/assembly_html.rs,42,BOM row sort template,,ok
+message,,crates/ticad-fab/src/assembly_html.rs,43,Separator inside {refs},,ok
+message,,crates/ticad-fab/src/assembly_html.rs,44,Document heading,,ok
+message,,crates/ticad-fab/src/assembly_html.rs,61,{} Assembly Guide,,ok
+message,,crates/ticad-fab/src/assembly_html.rs,322,"<!DOCTYPE html>
+<html lang=""en"">
+<head>
+<meta charset=""utf-8"">
+",,not user text
+message,,crates/ticad-fab/src/assembly_html.rs,341,"      <table class=""bom-table"">
+        <thead>
+          <tr>
+",,not user text
+message,,crates/ticad-fab/src/assembly_html.rs,374,"    <div class=""board-card"">
+      <h2>Front (Top)</h2>
+",,not user text
+message,,crates/ticad-fab/src/assembly_html.rs,377,"    <div class=""board-card"">
+      <h2>Back (Bottom, mirrored)</h2>
+",,not user text
+message,,crates/ticad-fab/src/assembly_html.rs,520,pad pad-bg,,not user text
+message,,crates/ticad-fab/src/assembly_html.rs,800,"* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #0f172a;
+  background: #f8fafc;
+}
+.topbar {
+  padding: 0.75rem 1.25rem;
+  border-bottom: 1px solid #cbd5e1;
+  background: #ffffff;
+}
+.topbar h1 { margin: 0 0 0.25rem 0; font-size: 1.25rem; }
+.status { margin: 0; font-size: 0.9rem; color: #334155; }
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(420px, 1.4fr);
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+}
+@media (max-width: 900px) {
+  .workspace { grid-template-columns: 1fr; }
+}
+.bom-panel, .board-card {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 0.75rem;
+}
+.bom-panel h2, .board-card h2 {
+  margin: 0 0 0.5rem 0;
+  font-size: 1rem;
+}
+.boards-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.table-wrap {
+  max-height: 78vh;
+  overflow: auto;
+}
+.bom-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+.bom-table th, .bom-table td {
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid #e2e8f0;
+}
+.bom-table th {
+  position: sticky;
+  top: 0;
+  background: #f1f5f9;
+}
+.bom-row {
+  cursor: pointer;
+}
+.bom-row:hover {
+  background: #f1f5f9;
+}
+.bom-row:focus-visible {
+  outline: 2px solid #1d4ed8;
+  outline-offset: -2px;
+}
+.bom-row.is-highlighted {
+  background: #fef3c7;
+  font-weight: 700;
+  border-left: 6px solid #b45309;
+  outline: 2px solid #0f172a;
+  outline-offset: -2px;
+}
+.bom-row.is-highlighted td:first-child::before {
+  content: ""\25B6  "";
+}
+.board-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+.outline-seg {
+  fill: none;
+  stroke: #0f172a;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.silk {
+  fill: none;
+  stroke: #64748b;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pad {
+  fill: #94a3b8;
+  stroke: #475569;
+  stroke-width: 0.05;
+}
+.pad-bg {
+  fill: #cbd5e1;
+  stroke: #94a3b8;
+  opacity: 0.65;
+}
+.pad-drill {
+  fill: #f8fafc;
+  stroke: #334155;
+  stroke-width: 0.04;
+}
+.comp {
+  cursor: pointer;
+}
+.comp:focus-visible {
+  outline: none;
+}
+.comp:focus-visible .comp-halo {
+  display: block;
+  stroke: #1d4ed8;
+  stroke-dasharray: 0.4 0.3;
+}
+.comp-outline {
+  fill: none;
+  stroke: #334155;
+  stroke-width: 0.14;
+}
+.comp-dnp .comp-outline {
+  stroke-dasharray: 0.35 0.25;
+}
+.comp-halo {
+  display: none;
+  fill: none;
+  stroke: #b45309;
+  stroke-width: 0.32;
+  stroke-dasharray: 0.6 0.3;
+}
+.comp-ref {
+  font-size: 1.1px;
+  font-family: monospace;
+  fill: #1e293b;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+.comp.is-highlighted .comp-halo {
+  display: block;
+}
+.comp.is-highlighted .comp-outline {
+  stroke: #b45309;
+  stroke-width: 0.32;
+}
+.comp.is-highlighted .pad {
+  fill: #f59e0b;
+  stroke: #78350f;
+}
+.comp.is-highlighted .comp-ref {
+  font-weight: 700;
+  fill: #0f172a;
+}
+",,not user text
+message,,crates/ticad-fab/src/bom.rs,43,"Coordinate origin: absolute (default), user, placement, or aux",,ok
+error,,crates/ticad-fab/src/bom.rs,146,"{}: {k}}} is a placement placeholder; a BOM row has no position (in ""{t}"")",,ok
+error,,crates/ticad-fab/src/bom.rs,170,"{}: quote = ""never"" with {{refs}} joined by the column separator ""{sep}"" would split rows; set refs_separator or quote",,ok
+error,,crates/ticad-fab/src/bom.rs,240,"{}: column ""{h}"" differs within one row ({}); add it to group_by",,ok
+error,,crates/ticad-fab/src/bom.rs,304,{}: header: {e},,ok
+error,,crates/ticad-fab/src/bom.rs,312,row,,not user text
+error,,crates/ticad-fab/src/bom_formats.rs,38,{}: header: {e},,ok
+error,,crates/ticad-fab/src/bom_formats.rs,46,{}: row {}: {e},,ok
+error,,crates/ticad-fab/src/bom_formats.rs,228,zip entry name too long: {name},,ok
+error,,crates/ticad-fab/src/bom_formats.rs,230,zip entry too large: {name},,ok
+error,,crates/ticad-fab/src/bom_formats.rs,232,zip archive exceeds 4 GiB limit,,ok
+error,,crates/ticad-fab/src/bom_formats.rs,259,zip archive exceeds 4 GiB limit,,ok
+error,,crates/ticad-fab/src/bom_formats.rs,262,name too long,,ok
+error,,crates/ticad-fab/src/bom_formats.rs,284,central directory too large,,ok
+error,,crates/ticad-fab/src/bom_formats.rs,285,too many zip entries,,ok
+message,,crates/ticad-fab/src/bom_formats.rs,314,Bill of Materials,,ok
+message,,crates/ticad-fab/src/bom_formats.rs,320,"<!DOCTYPE html>
+<html lang=""en"">
+<head>
+<meta charset=""utf-8"">
+<meta name=""viewport"" content=""width=device-width, initial-scale=1"">
+<title>{escaped_title}</title>
+<style>
+:root {{ color-scheme: light dark; font-family: system-ui, -apple-system, sans-serif; }}
+body {{ margin: 1.5rem; line-height: 1.4; }}
+h1 {{ font-size: 1.25rem; margin: 0 0 1rem; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 0.9rem; }}
+th, td {{ border: 1px solid #8884; padding: 0.4rem 0.6rem; text-align: left; }}
+thead th {{ cursor: pointer; user-select: none; background: #8882; white-space: nowrap; }}
+thead th:focus-visible {{ outline: 2px solid currentColor; outline-offset: -2px; }}
+tbody tr:nth-child(even) {{ background: #8881; }}
+</style>
+</head>
+<body>
+<h1>{escaped_title}</h1>
+<table id=""bom-table"">
+<thead>
+<tr>",,not user text
+message,,crates/ticad-fab/src/bom_formats.rs,355,"</tbody>
+</table>
+<script>
+(function () {
+var table = document.getElementById('bom-table');
+if (!table) return;
+var headers = table.querySelectorAll('thead th');
+var tbody = table.querySelector('tbody');
+function sortBy(colIndex, dir) {
+var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr'));
+rows.sort(function (a, b) {
+var av = (a.children[colIndex] && a.children[colIndex].textContent) || '';
+var bv = (b.children[colIndex] && b.children[colIndex].textContent) || '';
+var an = Number(av);
+var bn = Number(bv);
+var cmp;
+if (av.trim() !== '' && bv.trim() !== '' && isFinite(an) && isFinite(bn)) {
+cmp = an - bn;
+} else {
+cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
+}
+return dir === 'ascending' ? cmp : -cmp;
+});
+rows.forEach(function (r) { tbody.appendChild(r); });
+}
+headers.forEach(function (th, idx) {
+function toggle() {
+var cur = th.getAttribute('aria-sort');
+var next = cur === 'ascending' ? 'descending' : 'ascending';
+headers.forEach(function (h) { h.setAttribute('aria-sort', 'none'); });
+th.setAttribute('aria-sort', next);
+sortBy(idx, next);
+}
+th.addEventListener('click', toggle);
+th.addEventListener('keydown', function (ev) {
+if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); toggle(); }
+});
+});
+})();
+</script>
+</body>
+</html>
+",,not user text
+error,,crates/ticad-fab/src/compose.rs,79,cannot specify both `files` and `layers`,,ok
+error,,crates/ticad-fab/src/compose.rs,121,unknown layer `{name}`,,ok
+error,,crates/ticad-fab/src/compose.rs,127,setting `{field}` expects an array of layer names,,ok
+error,,crates/ticad-fab/src/compose.rs,132,setting `{field}` expects string layer names,,ok
+error,,crates/ticad-fab/src/compose.rs,145,"setting `files` array entries must be tables `{ name, layers }`",,ok
+error,,crates/ticad-fab/src/compose.rs,152,setting `files` entry requires a string `name`,,ok
+error,,crates/ticad-fab/src/compose.rs,155,setting `files` entry `name` must not be empty,,ok
+error,,crates/ticad-fab/src/compose.rs,158,duplicate stem `{stem}` in setting `files`,,ok
+error,,crates/ticad-fab/src/compose.rs,161,setting `files` entry `{stem}` requires `layers`,,ok
+error,,crates/ticad-fab/src/compose.rs,166,setting `files` entry `{stem}` must have at least one layer,,ok
+error,,crates/ticad-fab/src/compose.rs,180,setting `files` key must not be empty,,ok
+error,,crates/ticad-fab/src/compose.rs,185,setting `files` entry `{stem}` must have at least one layer,,ok
+error,,crates/ticad-fab/src/compose.rs,196,"setting `files` expects an array of `{ name, layers }` or a table of `stem = [layers]`",,ok
+error,,crates/ticad-fab/src/drill/excellon.rs,56,unknown slot_mode `{s}` (expected g85 or route),,ok
+error,,crates/ticad-fab/src/drill/excellon.rs,89,invalid coordinate_format `{s}`: expected `<int>.<dec>`,,ok
+error,,crates/ticad-fab/src/drill/excellon.rs,92,invalid integer digit count in coordinate_format `{s}`,,ok
+error,,crates/ticad-fab/src/drill/excellon.rs,95,invalid decimal digit count in coordinate_format `{s}`,,ok
+error,,crates/ticad-fab/src/drill/excellon.rs,98,coordinate_format `{s}` digit counts must each be between 1 and 6,,ok
+error,,crates/ticad-fab/src/drill/excellon.rs,166,setting `units`: unknown Excellon units `{u}` (expected mm or inch),,fixed
+error,,crates/ticad-fab/src/drill/excellon.rs,178,"unknown zero_suppression `{z}` (expected decimal, leading, trailing, or none)",,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,206,Emit only PTH (true) or NPTH (false); omit for both,,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,210,Merge plated and non-plated holes into one drill file,,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,215,Plating allowance in mm added to finished size for plated holes,,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,217,"Coordinate origin: absolute (default), user, drill, or aux",,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,218,Coordinate units: mm (default) or inch,,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,222,"Zero suppression: decimal (default), leading, trailing, or none",,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,227,"Coordinate digit format (e.g. 3.3 for mm, 2.4 for inch)",,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,232,Slot output mode: g85 (default) or route,,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,234,Optional output label,,ok
+message,,crates/ticad-fab/src/drill/excellon.rs,326,"M48
+; DRILL file {ticad} 
+",,not user text
+message,,crates/ticad-fab/src/drill/excellon.rs,419,must-not-cut layer={layer},,not user text
+error,,crates/ticad-fab/src/drill/excellon.rs,515,coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); set `coordinate_format` with more integer digits,,finding FIL-02
+error,,crates/ticad-fab/src/drill/gerber_drill.rs,80,setting `units`: unknown Gerber units `{u}` (expected mm or inch),,fixed
+error,,crates/ticad-fab/src/drill/gerber_drill.rs,87,invalid coordinate_format `{cf}`: expected `<int>.<dec>`,,ok
+error,,crates/ticad-fab/src/drill/gerber_drill.rs,91,invalid integer digit count in coordinate_format `{cf}`,,ok
+error,,crates/ticad-fab/src/drill/gerber_drill.rs,94,invalid decimal digit count in coordinate_format `{cf}`,,ok
+error,,crates/ticad-fab/src/drill/gerber_drill.rs,97,coordinate_format `{cf}` digit counts must each be between 1 and 6,,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,132,Emit only PTH (true) or NPTH (false); omit for both,,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,137,Merge plated and non-plated through-holes into one file,,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,142,Plating allowance in mm added to finished size for plated holes,,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,147,"Coordinate origin: absolute (default), user, drill, or aux",,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,152,Coordinate units: mm (default) or inch,,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,157,"Coordinate digit format (e.g. 4.6 for mm, 2.6 for inch)",,ok
+message,,crates/ticad-fab/src/drill/gerber_drill.rs,159,Optional output label,,ok
+message,,crates/ticad-fab/src/drill/map.rs,600,Tool Size,,ok
+message,,crates/ticad-fab/src/drill/map.rs,636,DRILL LEGEND,,ok
+message,,crates/ticad-fab/src/drill/map.rs,745,"Legend length units: mm (default), mil, or in",,ok
+message,,crates/ticad-fab/src/drill/map.rs,750,Plating allowance in mm added to finished size for plated holes,,ok
+message,,crates/ticad-fab/src/drill/map.rs,752,Optional output label,,ok
+error,,crates/ticad-fab/src/drill/report.rs,37,"setting `format`: unknown drill report format `{other}` (expected text, csv, or both)",,fixed
+error,,crates/ticad-fab/src/drill/report.rs,60,"setting `units`: unknown drill report unit `{other}` (expected mm, mil, or in)",,fixed
+message,,crates/ticad-fab/src/drill/report.rs,112,{face} stop {layer} (depth {}),,ok
+message,,crates/ticad-fab/src/drill/report.rs,116,{face} depth {} (stub {}),,ok
+message,,crates/ticad-fab/src/drill/report.rs,155,Rect slot,,ok
+message,,crates/ticad-fab/src/drill/report.rs,184,Finished Size,,ok
+message,,crates/ticad-fab/src/drill/report.rs,185,Tool Size,,ok
+message,,crates/ticad-fab/src/drill/report.rs,223,Drill Report: {board_name},,ok
+message,,crates/ticad-fab/src/drill/report.rs,226,Tools: {}  Total holes: {},,ok
+message,,crates/ticad-fab/src/drill/report.rs,307,"Output format: text, csv, or both (default)",,ok
+message,,crates/ticad-fab/src/drill/report.rs,312,"Length units: mm (default), mil, or in",,ok
+message,,crates/ticad-fab/src/drill/report.rs,317,Plating allowance in mm added to finished size for plated holes,,ok
+message,,crates/ticad-fab/src/drill/report.rs,319,Optional output label,,ok
+error,,crates/ticad-fab/src/drill/route.rs,63,"setting `compensation`: unknown tool compensation `{other}` (expected none, outside, or inside)",,fixed
+message,,crates/ticad-fab/src/drill/route.rs,70,none (path on outline),,ok
+message,,crates/ticad-fab/src/drill/route.rs,71,"outside (offset outside outline, inside cut-outs by tool radius)",,ok
+message,,crates/ticad-fab/src/drill/route.rs,72,"inside (offset inside outline, outside cut-outs by tool radius)",,ok
+error,,crates/ticad-fab/src/drill/route.rs,116,"setting `tool_diameter` must be above 0 mm, not {mm}",,fixed
+error,,crates/ticad-fab/src/drill/route.rs,140,setting `units`: unknown units `{u}` (expected mm or inch),,fixed
+error,,crates/ticad-fab/src/drill/route.rs,152,"unknown zero_suppression `{z}` (expected decimal, leading, trailing, or none)",,ok
+message,,crates/ticad-fab/src/drill/route.rs,179,Routing bit diameter in mm (default 2.0),,ok
+message,,crates/ticad-fab/src/drill/route.rs,184,"Tool compensation side: none (default, path on outline), outside, or inside",,ok
+message,,crates/ticad-fab/src/drill/route.rs,189,"Coordinate origin: absolute (default), user, drill, or aux",,ok
+message,,crates/ticad-fab/src/drill/route.rs,191,Coordinate units: mm (default) or inch,,ok
+message,,crates/ticad-fab/src/drill/route.rs,195,"Zero suppression: decimal (default), leading, trailing, or none",,ok
+message,,crates/ticad-fab/src/drill/route.rs,200,"Coordinate digit format (e.g. 3.3 for mm, 2.4 for inch)",,ok
+message,,crates/ticad-fab/src/drill/route.rs,202,Optional output label,,ok
+error,,crates/ticad-fab/src/drill/route.rs,495,setting `tool_diameter` must be above 0 mm,,fixed
+message,,crates/ticad-fab/src/drill/route.rs,552,"M48
+; ROUTE file {ticad}
+; #@! TF.FileFunction,Profile,NP
+",,not user text
+message,,crates/ticad-fab/src/drill/route.rs,555,; Tool compensation: {},,not user text
+error,,crates/ticad-fab/src/drill/route.rs,589,tool radius {} nm exceeds circle cut-out radius {} nm,,finding FIL-02
+message,,crates/ticad-fab/src/excellon_read.rs,150,too many holes; the rest are left out,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,187,too many file attributes,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,206,unknown command,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,226,unknown unit option,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,245,zero suppression is not declared; leading zeros assumed omitted,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,279,unknown command,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,305,tool defined before the units; inches assumed,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,312,too many tools,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,315,cannot read a tool definition,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,333,format 1 is not supported; read as format 2,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,344,route without a tool; left out,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,371,tool T{n} is not defined,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,375,cannot read a tool number,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,391,the zero offset G93 is not applied,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,395,unsupported code G{value},,ok
+message,,crates/ticad-fab/src/excellon_read.rs,401,cannot read a coordinate; command left out,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,416,unsupported command,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,440,route move with the tool up; no hole or slot is read,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,462,hole without a tool; left out,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,480,cannot read a slot; left out,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,488,slot without a tool; left out,,ok
+message,,crates/ticad-fab/src/excellon_read.rs,562,the file does not end with M30,,ok
+error,,crates/ticad-fab/src/fixture.rs,43,invalid probe `{entry}`: expected `<pad size>:<drill diameter>` in mm,,ok
+error,,crates/ticad-fab/src/fixture.rs,48,the probe table `probes` is empty,,ok
+error,,crates/ticad-fab/src/fixture.rs,52,the probe table `probes` lists a pad size twice,,ok
+error,,crates/ticad-fab/src/fixture.rs,87,"no probe for the {} mm test point of {owner} at ({}, {}) mm",,ok
+error,,crates/ticad-fab/src/fixture.rs,122,tooling hole `{reference}`: no footprint with a non-plated hole,,ok
+message,,crates/ticad-fab/src/fixture.rs,146,Probe table: `<smallest pad size>:<drill diameter>` in mm per entry,,ok
+message,,crates/ticad-fab/src/fixture.rs,151,References of the footprints whose non-plated holes are tooling holes,,ok
+message,,crates/ticad-fab/src/fixture.rs,156,Mirror the bottom file in X about the origin (default true),,ok
+message,,crates/ticad-fab/src/fixture.rs,158,"Coordinate origin: absolute (default), user, drill, or aux",,ok
+message,,crates/ticad-fab/src/fixture.rs,159,Coordinate units: mm (default) or inch,,ok
+message,,crates/ticad-fab/src/fixture.rs,163,"Zero suppression: decimal (default), leading, trailing, or none",,ok
+message,,crates/ticad-fab/src/fixture.rs,168,"Coordinate digit format (e.g. 3.3 for mm, 2.4 for inch)",,ok
+message,,crates/ticad-fab/src/fixture.rs,173,Slotted tooling holes: g85 (default) or routed,,ok
+message,,crates/ticad-fab/src/fixture.rs,175,Optional output label,,ok
+message,,crates/ticad-fab/src/fixture.rs,272,"X negated about the output origin, as seen from the bottom of the board",,ok
+message,,crates/ticad-fab/src/fixture.rs,274,"none, coordinates are seen from the top of the board",,ok
+message,,crates/ticad-fab/src/fixture.rs,277,"M48
+; Test fixture drill file: {side} side
+; Mirror: {convention}
+; Tooling hole tools: {tooling_tools}
+",,not user text
+message,,crates/ticad-fab/src/framework.rs,52,array of strings,,ok
+error,,crates/ticad-fab/src/framework.rs,132,unknown setting `{k}`,,ok
+error,,crates/ticad-fab/src/framework.rs,136,setting `{k}` expects {},,ok
+error,,crates/ticad-fab/src/framework.rs,143,missing required setting `{}`,,ok
+error,,crates/ticad-fab/src/framework.rs,348,duplicate generator id `{id}`,,ok
+message,,crates/ticad-fab/src/framework.rs,412,a TOML table,,ok
+error,,crates/ticad-fab/src/framework.rs,488,`generator` must be a string,,ok
+error,,crates/ticad-fab/src/framework.rs,498,`kind` must be a string,,ok
+error,,crates/ticad-fab/src/framework.rs,509,unknown output kind `{other}`,,ok
+error,,crates/ticad-fab/src/framework.rs,523,unknown generator `{gen_id}`,,ok
+error,,crates/ticad-fab/src/framework.rs,541,unknown setting `{key}` for generator `{gen_id}`,,ok
+error,,crates/ticad-fab/src/framework.rs,549,setting `{key}` expects {},,ok
+error,,crates/ticad-fab/src/framework.rs,565,missing required setting `{}` for generator `{gen_id}`,,ok
+error,,crates/ticad-fab/src/framework.rs,646,{gen_id}: {e}; change the file name setting of this output,,fixed
+error,,crates/ticad-fab/src/framework.rs,650,{gen_id}: duplicate fabrication file name {}; give one of the outputs another file name,,fixed
+error,,crates/ticad-fab/src/framework.rs,681,unknown generator `{}`,,ok
+error,,crates/ticad-fab/src/framework.rs,707,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,717,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,732,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,767,output filename cannot be empty,,ok
+error,,crates/ticad-fab/src/framework.rs,771,output filename `{name}` cannot end with a path separator,,ok
+error,,crates/ticad-fab/src/framework.rs,776,output filename `{name}` cannot be an absolute path,,ok
+error,,crates/ticad-fab/src/framework.rs,782,output filename `{name}` cannot contain a drive prefix,,ok
+error,,crates/ticad-fab/src/framework.rs,788,output filename `{name}` cannot be an absolute path,,ok
+error,,crates/ticad-fab/src/framework.rs,795,output filename `{name}` cannot be an absolute path,,ok
+error,,crates/ticad-fab/src/framework.rs,800,output filename `{name}` cannot contain parent directory traversal (`..`),,ok
+error,,crates/ticad-fab/src/framework.rs,808,output filename `{name}` cannot contain parent directory traversal (`..`),,ok
+error,,crates/ticad-fab/src/framework.rs,838,fabrication export was cancelled,,ok
+error,,crates/ticad-fab/src/framework.rs,949,duplicate fabrication file name {},,ok
+error,,crates/ticad-fab/src/gerber/format.rs,31,invalid Gerber integer_digits `{integer_digits}` (expected 1..=6),,ok
+error,,crates/ticad-fab/src/gerber/format.rs,36,invalid Gerber decimal_digits `{decimal_digits}` (expected 1..=6),,ok
+error,,crates/ticad-fab/src/gerber/format.rs,100,coordinate {val_nm} nm overflows {}.{} {unit_label} format (max < 10^{} {unit_label}); use more integer digits in the coordinate format,,finding FIL-02
+reply,,crates/ticad-fab/src/gerber/format.rs,111,X{x}Y{y},,not user text
+error,,crates/ticad-fab/src/gerber/naming.rs,53,gerber naming produced duplicate filename `{name}`,,ok
+error,,crates/ticad-fab/src/gerber/naming.rs,92,gerber naming pattern cannot be empty,,ok
+reply,,crates/ticad-fab/src/gerber/naming.rs,102,gbr,,not user text
+error,,crates/ticad-fab/src/gerber/settings.rs,108,setting `add_to_all` expects an array of layer names,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,112,setting `add_to_all` expects string layer names,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,138,setting `units`: unknown Gerber units `{u}` (expected mm or inch),,fixed
+error,,crates/ticad-fab/src/gerber/settings.rs,143,invalid Gerber integer_digits `{i}` (expected 1..=6),,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,147,invalid Gerber decimal_digits `{d}` (expected 1..=6),,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,194,setting `{field}.{k}` expects a boolean,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,201,setting `{field}` expects a boolean or a table of `layer = bool`,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,211,setting `pattern` cannot be used with naming `standard`,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,217,setting `pattern` cannot be used with naming `protel`,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,223,naming `pattern` requires setting `pattern`,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,227,cannot specify both an inline naming pattern and `pattern`,,ok
+error,,crates/ticad-fab/src/gerber/settings.rs,232,"setting `naming`: unknown gerber naming `{naming}` (expected standard, protel, or pattern)",,fixed
+message,,crates/ticad-fab/src/gerber/settings.rs,240,Optional list of layer file stems to emit,,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,244,"Optional per-file layer composition (list of {name, layers} or map of stem -> layers)",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,249,Optional list of layers added to every output file,,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,254,"Include documentation layers (F.Fab, B.Fab, F.CrtYd, B.CrtYd, Dwgs.User)",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,259,"File naming convention: standard (default), protel, or pattern",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,264,"Custom filename pattern with {board}, {layer}, and {ext} placeholders",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,266,Optional output label,,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,270,Write Gerber X2 file and aperture attributes (false writes plain RS-274X with comments),,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,275,"Write net, pin, and component object attributes on copper layers",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,277,Coordinate units: mm (default) or inch,,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,281,"Integer digits in Gerber coordinate format (1..=6, default 4)",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,286,"Decimal digits in Gerber coordinate format (1..=6, default 6)",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,291,"Use aperture macros for rounded, rotated, and custom pads (default true)",,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,296,Subtract solder mask openings from legend (silkscreen) layers (default false),,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,301,Include vias on plotted layers: boolean or per-layer { layer = bool } map (default true),,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,306,Include non-plated through-holes on plotted layers: boolean or per-layer { layer = bool } map (default true),,ok
+message,,crates/ticad-fab/src/gerber/settings.rs,311,Override via tenting on solder mask layers (default follows board and via settings),,ok
+message,,crates/ticad-fab/src/gerber/writer.rs,777,G04 ticad fab {key}={}*,,not user text
+message,,crates/ticad-fab/src/gerber/writer.rs,802,G04 ticad region {} kind={},,not user text
+message,,crates/ticad-fab/src/gerber/x3.rs,38,"Coordinate origin: absolute (default), user, placement, or aux",,ok
+message,,crates/ticad-fab/src/gerber/x3.rs,43,Component field name mapped to .CMfr (default: Manufacturer or Mfr),,ok
+message,,crates/ticad-fab/src/gerber/x3.rs,48,Component field name mapped to .CMPN (default: MPN or PartNumber),,ok
+message,,crates/ticad-fab/src/gerber/x3.rs,50,Optional output label,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,56,further problems are not reported,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,436,aperture macros are too large; the rest is left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,437,cannot read an aperture macro primitive,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,722,too many attribute changes; the rest are dropped,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,748,"attribute without a name, or too long",,ok
+message,,crates/ticad-fab/src/gerber_read.rs,758,too many file attributes,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,773,too many attributes in force,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,781,too many objects; the rest are left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,878,no arc centre fits; drawn as a line,,fixed
+message,,crates/ticad-fab/src/gerber_read.rs,906,draw with an aperture that cannot draw; left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,909,draw without an aperture; left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,915,flash inside a region; left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,919,flash without an aperture; left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,944,cannot read a command,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,966,unknown code G{value},,ok
+message,,crates/ticad-fab/src/gerber_read.rs,973,aperture D{c} is not defined,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,977,unknown code D{value},,ok
+message,,crates/ticad-fab/src/gerber_read.rs,982,unknown code M{value},,ok
+message,,crates/ticad-fab/src/gerber_read.rs,987,cannot read a coordinate; command left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,998,unknown command,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1009,coordinates without D01 (deprecated); read as D01,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1013,coordinates without an operation; left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1064,unknown unit,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1070,unknown polarity,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1079,cannot read an aperture transformation,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1090,deprecated command {code} is not applied,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1093,unknown extended command,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1109,X and Y formats differ; the X format is used,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1119,cannot read the coordinate format,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1125,cannot read an aperture definition,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1130,aperture code must be 10 or more,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1193,aperture macro is not defined,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1201,cannot read the aperture parameters,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1229,cannot read a step and repeat,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1251,step and repeat makes too many objects; not repeated,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1281,end of a block aperture that was not opened,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1298,cannot open a block aperture,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1317,the file ends inside a region,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1324,the file ends inside a block aperture,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1330,the file does not end with M02,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1333,no coordinate format or unit; 4.6 and millimetres are assumed,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1408,command without `*`; left out,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1428,the file ends inside a `%` block,,ok
+message,,crates/ticad-fab/src/gerber_read.rs,1430,the file ends inside a command,,ok
+error,,crates/ticad-fab/src/jobfile_read.rs,58,job file: `{key}` has too many entries,,ok
+error,,crates/ticad-fab/src/jobfile_read.rs,59,job file: `{key}` is not a list,,ok
+error,,crates/ticad-fab/src/jobfile_read.rs,84,job file: larger than 16 MiB,,ok
+error,,crates/ticad-fab/src/jobfile_read.rs,86,job file: {e},,ok
+error,,crates/ticad-fab/src/jobfile_read.rs,88,job file: not a JSON object,,ok
+error,,crates/ticad-fab/src/jobfile_read.rs,92,job file: a file entry has no `Path`,,ok
+reply,,crates/ticad-fab/src/jobfile_read.rs,120,LayerNumber,,not user text
+reply,,crates/ticad-fab/src/jobfile_read.rs,123,BoardThickness,,not user text
+reply,,crates/ticad-fab/src/jobfile_read.rs,125,Finish,,not user text
+error,,crates/ticad-fab/src/origin.rs,50,"setting `origin`: unknown origin '{other}' (expected absolute, user, aux, placement, or drill)",,fixed
+error,,crates/ticad-fab/src/outputs.rs,182,"unclosed {{ in ""{t}""",,ok
+error,,crates/ticad-fab/src/outputs.rs,193,"unknown placeholder {{{key}}} in ""{t}""",,ok
+error,,crates/ticad-fab/src/outputs.rs,195,"{{{inner}}}: {why} (in ""{t}"")",,ok
+message,,crates/ticad-fab/src/outputs.rs,197,"needs a field name, e.g. {field:mpn}",,ok
+message,,crates/ticad-fab/src/outputs.rs,200,a number takes a precision like :.4,,ok
+message,,crates/ticad-fab/src/outputs.rs,202,"takes TOP|BOTTOM, e.g. {side:Top|Bottom}",,ok
+message,,crates/ticad-fab/src/outputs.rs,203,"takes YES|NO, e.g. {fitted:Yes|No}",,ok
+message,,crates/ticad-fab/src/outputs.rs,204,"takes COMP|FID or COMP|GLOBAL|LOCAL, e.g. {type:Component|Fiducial}",,ok
+message,,crates/ticad-fab/src/outputs.rs,206,takes no argument,,ok
+error,,crates/ticad-fab/src/outputs.rs,316,"{s:?} contains the separator, a quote or a line break, and quote = ""never""",,ok
+error,,crates/ticad-fab/src/outputs.rs,396,{}: header: {e},,ok
+message,,crates/ticad-fab/src/outputs.rs,443,Output file name template,,ok
+message,,crates/ticad-fab/src/outputs.rs,444,"List of [header, template] column pairs",,ok
+message,,crates/ticad-fab/src/outputs.rs,445,Templates whose values group rows,,ok
+message,,crates/ticad-fab/src/outputs.rs,446,Footprint attributes to omit,,ok
+message,,crates/ticad-fab/src/outputs.rs,447,Footprint attributes or types to include,,ok
+message,,crates/ticad-fab/src/outputs.rs,448,Row sort template,,ok
+message,,crates/ticad-fab/src/outputs.rs,449,Column separator,,ok
+message,,crates/ticad-fab/src/outputs.rs,450,Quoting mode: always | needed | never,,ok
+message,,crates/ticad-fab/src/outputs.rs,451,Separator inside {refs},,ok
+message,,crates/ticad-fab/src/outputs.rs,452,Optional output label,,ok
+error,,crates/ticad-fab/src/placement.rs,36,setting `format`: unknown placement format `{other}` (expected csv or fixed),,fixed
+error,,crates/ticad-fab/src/placement.rs,68,"setting `side`: unknown placement side `{other}` (expected both, separate, top, or bottom)",,fixed
+error,,crates/ticad-fab/src/placement.rs,89,setting `units`: unknown placement unit `{other}` (expected mm or in),,fixed
+error,,crates/ticad-fab/src/placement.rs,137,"setting `columns`: unknown placement column `{other}` (expected ref, val, package, x, y, rot, side, fitted, or type)",,fixed
+error,,crates/ticad-fab/src/placement.rs,228,setting `columns` must not be empty,,ok
+message,,crates/ticad-fab/src/placement.rs,264,"Coordinate origin: absolute (default), user, placement, or aux",,ok
+message,,crates/ticad-fab/src/placement.rs,269,Output format: csv (default) or fixed (fixed-column text),,ok
+message,,crates/ticad-fab/src/placement.rs,274,"Board side(s): both (default), separate, top, or bottom",,ok
+message,,crates/ticad-fab/src/placement.rs,279,Coordinate units: mm (default) or in,,ok
+message,,crates/ticad-fab/src/placement.rs,284,"Ordered list of columns: ref, val, package, x, y, rot, side, fitted",,ok
+message,,crates/ticad-fab/src/placement.rs,286,Optional output label,,ok
+message,,crates/ticad-fab/src/placement.rs,332,"Coordinate origin: absolute (default), user, placement, or aux",,ok
+error,,crates/ticad-fab/src/placement_options.rs,29,setting `rotation_direction`: unknown rotation direction `{other}` (expected ccw or cw),,fixed
+error,,crates/ticad-fab/src/placement_options.rs,54,setting `bottom_rotation`: unknown bottom rotation reference `{other}` (expected from_top or from_bottom),,fixed
+message,,crates/ticad-fab/src/placement_options.rs,121,"Rotation direction: ccw (default, counter-clockwise positive) or cw (clockwise positive)",,ok
+message,,crates/ticad-fab/src/placement_options.rs,126,Bottom-side rotation reference: from_top (default) or from_bottom,,ok
+message,,crates/ticad-fab/src/placement_options.rs,131,User table mapping footprint lib_id or package name to rotation offset in degrees,,ok
+message,,crates/ticad-fab/src/placement_options.rs,136,Negate X coordinate for bottom-side components (default: false),,ok
+message,,crates/ticad-fab/src/placement_options.rs,141,Exclude through-hole components (default: false),,ok
+message,,crates/ticad-fab/src/placement_options.rs,146,Exclude components with no pads (default: false),,ok
+message,,crates/ticad-fab/src/placement_options.rs,151,Include only surface-mount components (default: false),,ok
+error,,crates/ticad-fab/src/placement_options.rs,217,setting `{key}` must be a boolean,,ok
+error,,crates/ticad-fab/src/placement_options.rs,227,setting `rotation_offsets` must be a table of footprint -> degrees,,ok
+error,,crates/ticad-fab/src/placement_options.rs,235,setting `rotation_offsets.{k}` must be a number,,ok
+error,,crates/ticad-fab/src/placement_options.rs,237,setting `rotation_offsets.{k}` must be finite,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,311,[[exporter]] #{} is missing `id`,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,316,exporter `{id}` is missing `program`,,ok
+message,,crates/ticad-fab/src/plugin_export.rs,360,Output file name,,ok
+message,,crates/ticad-fab/src/plugin_export.rs,364,"Coordinate origin (absolute, user, aux, placement, or drill)",,ok
+error,,crates/ticad-fab/src/plugin_export.rs,444,exporter `{}` was cancelled,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,448,cannot write the board data for the exporter: {e},,fixed
+error,,crates/ticad-fab/src/plugin_export.rs,474,cannot start the exporter: {e},,fixed
+error,,crates/ticad-fab/src/plugin_export.rs,490,exporter `{}` timed out,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,495,exporter `{}` stopped with an internal fault,,fixed
+error,,crates/ticad-fab/src/plugin_export.rs,518,failed to start exporter `{id}` ({}): {e},,ok
+error,,crates/ticad-fab/src/plugin_export.rs,559,exporter `{id}` was cancelled,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,565,exporter `{id}` timed out after {} ms,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,574,failed waiting for exporter `{id}`: {e},,ok
+error,,crates/ticad-fab/src/plugin_export.rs,593,exporter `{id}` exited with {status},,ok
+error,,crates/ticad-fab/src/plugin_export.rs,595,exporter `{id}` exited with {status}: {detail},,ok
+error,,crates/ticad-fab/src/plugin_export.rs,702,exporter `{}` was cancelled,,ok
+error,,crates/ticad-fab/src/plugin_export.rs,706,cannot write the board data for the exporter: {e},,fixed
+error,,crates/ticad-fab/src/presets.rs,32,unknown preset scope `{other}` (expected `project` or `user`),,ok
+error,,crates/ticad-fab/src/presets.rs,119,preset name cannot be empty,,ok
+error,,crates/ticad-fab/src/presets.rs,128,invalid preset name `{trimmed}`: use a plain name without path separators or leading dots,,ok
+reply,,crates/ticad-fab/src/presets.rs,137,{valid}.toml,,not user text
+error,RasterError::BadGrid,crates/ticad-fab/src/raster_stage.rs,77,"the raster grid is empty, has an odd pitch or is too large",,ok
+error,RasterError::BadShape,crates/ticad-fab/src/raster_stage.rs,78,shape {k} is malformed or too far from the grid origin,,ok
+error,RasterError::GridMismatch,crates/ticad-fab/src/raster_stage.rs,79,the two layers are not on the same grid,,ok
+error,,crates/ticad-fab/src/raster_stage.rs,510,layer too large for one pass,,ok
+error,,crates/ticad-fab/src/report/mod.rs,48,"unknown report `{s}` (expected statistics, info, footprints, or unrouted)",,ok
+error,,crates/ticad-fab/src/report/mod.rs,75,"setting `format`: unknown report format `{other}` (expected text, csv, or json)",,fixed
+message,,crates/ticad-fab/src/report/mod.rs,210,"counts: {} footprints, {} pads, {} nets, {} tracks, {} vias, {} zones",,ok
+message,,crates/ticad-fab/src/report/mod.rs,214,rules: clearance {} track {} via {}/{} | min: track {} edge-clearance {} hole-to-hole {},,ok
+message,,crates/ticad-fab/src/report/mod.rs,224,  netclass {}: clearance {} track {} via {}/{} patterns {},,fixed
+message,,crates/ticad-fab/src/report/mod.rs,226,unrouted connections: {unrouted},,ok
+message,,crates/ticad-fab/src/report/mod.rs,271,... {} more (raise limit or filter),,ok
+message,,crates/ticad-fab/src/report/mod.rs,275,Library ID,,ok
+message,,crates/ticad-fab/src/report/mod.rs,296,"{} unrouted connections
+",,ok
+message,,crates/ticad-fab/src/report/mod.rs,311,Length (mm),,ok
+error,,crates/ticad-fab/src/report/mod.rs,319,the {} report has no selection scope,,ok
+message,,crates/ticad-fab/src/report/mod.rs,338,"text (default), csv, or json",,ok
+message,,crates/ticad-fab/src/report/stats.rs,59,Stack thickness,,ok
+message,,crates/ticad-fab/src/report/stats.rs,60,Copper layers,,ok
+message,,crates/ticad-fab/src/report/stats.rs,81,Edge connector,,ok
+message,,crates/ticad-fab/src/report/stats.rs,82,Non-plated hole,,ok
+message,,crates/ticad-fab/src/report/stats.rs,83,Aperture only,,ok
+message,,crates/ticad-fab/src/report/stats.rs,130,"{} {}{} {} mm, {} to {}",,ok
+message,,crates/ticad-fab/src/report/stats.rs,132,back drill ,,ok
+message,,crates/ticad-fab/src/report/stats.rs,135,slot width,,ok
+message,,crates/ticad-fab/src/report/stats.rs,136,rect slot width,,ok
+message,,crates/ticad-fab/src/report/stats.rs,149,Drill table,,ok
+message,,crates/ticad-fab/src/report/stats.rs,155,Copper area,,ok
+message,,crates/ticad-fab/src/report/stats.rs,157,Copper area,,ok
+message,,crates/ticad-fab/src/report/stats.rs,162,Minimum used,,ok
+message,,crates/ticad-fab/src/report/stats.rs,162,Track width,,ok
+message,,crates/ticad-fab/src/report/stats.rs,163,Minimum used,,ok
+message,,crates/ticad-fab/src/report/stats.rs,164,Minimum used,,ok
+message,,crates/ticad-fab/src/stencil.rs,170,G04 stencil thickness {} mm*,,not user text
+message,,crates/ticad-fab/src/stencil.rs,210,"Stencil report
+",,ok
+message,,crates/ticad-fab/src/stencil.rs,213,Pad openings: {},,ok
+message,,crates/ticad-fab/src/stencil.rs,214,Pads with no opening: {},,ok
+message,,crates/ticad-fab/src/stencil.rs,218,  WARNING {} pad {}: paste expansion {} mm leaves a zero-area or negative opening,,ok
+message,,crates/ticad-fab/src/stencil.rs,224,Step-stencil zones: {},,ok
+message,,crates/ticad-fab/src/stencil.rs,232,"  {}: thickness {} mm, {} x {} mm",,ok
+message,,crates/ticad-fab/src/stencil.rs,242,  WARNING zones {} and {} overlap,,ok
+message,,crates/ticad-fab/src/stencil.rs,262,"Paste file naming: standard (default), protel, or pattern",,ok
+message,,crates/ticad-fab/src/stencil.rs,263,"Custom filename pattern with {board}, {layer}, and {ext} placeholders",,ok
+message,,crates/ticad-fab/src/stencil.rs,264,Paste coordinate units: mm (default) or inch,,ok
+message,,crates/ticad-fab/src/stencil.rs,265,Paste coordinate integer digits,,ok
+message,,crates/ticad-fab/src/stencil.rs,266,Paste coordinate decimal digits,,ok
+message,,crates/ticad-fab/src/stencil.rs,267,Write X2 attributes in the paste files,,ok
+message,,crates/ticad-fab/src/stencil.rs,268,Use aperture macros for pad shapes,,ok
+message,,crates/ticad-fab/src/stencil.rs,269,Optional output label,,ok
+error,,crates/ticad-fab/src/testdata.rs,130,"setting `quote`: unknown quote mode `{other}` (expected always, needed or never)",,fixed
+reply,,crates/ticad-fab/src/testdata.rs,132,separator,,not user text
+message,,crates/ticad-fab/src/testdata.rs,153,Pad width (mm),,ok
+message,,crates/ticad-fab/src/testdata.rs,154,Pad height (mm),,ok
+error,,crates/ticad-fab/src/testdata.rs,175,"unmatched {brace} in ""{template}""",,ok
+message,,crates/ticad-fab/src/testdata.rs,180,"unknown placeholder {{{inner}}} in ""{template}""",,ok
+message,,crates/ticad-fab/src/testdata.rs,227,Output file name; {board} is the board name,,ok
+message,,crates/ticad-fab/src/testdata.rs,228,"List of [header, template] column pairs",,ok
+message,,crates/ticad-fab/src/testdata.rs,229,Column separator,,ok
+message,,crates/ticad-fab/src/testdata.rs,230,Quoting mode: always | needed | never,,ok
+message,,crates/ticad-fab/src/testdata.rs,231,"Coordinate origin: absolute (default), user, aux, placement or drill",,ok
+error,,crates/ticad-fab/src/testdata.rs,240,"`columns` expects [header, template] pairs: {e}",,ok
+error,,crates/ticad-fab/src/testdata.rs,271,invalid probe type `{entry}`: expected `<pad size in mm>:<name>`,,ok
+error,,crates/ticad-fab/src/testdata.rs,275,`probe_types` lists a pad size twice,,ok
+message,,crates/ticad-fab/src/testdata.rs,323,no test point,,ok
+message,,crates/ticad-fab/src/testdata.rs,324,no accessible side,,ok
+message,,crates/ticad-fab/src/testdata.rs,325,not accessible on the selected side,,ok
+message,,crates/ticad-fab/src/testdata.rs,326,no probe type for the pad size,,ok
+message,,crates/ticad-fab/src/testdata.rs,351,"Output file name; {board} is the board name, {method} the test method",,ok
+message,,crates/ticad-fab/src/testdata.rs,352,Test method: ict (default) or flying_probe,,ok
+message,,crates/ticad-fab/src/testdata.rs,353,One probe per net (ict default) or per point (flying_probe default),,ok
+message,,crates/ticad-fab/src/testdata.rs,354,"Sides to probe: both (default), top or bottom",,ok
+message,,crates/ticad-fab/src/testdata.rs,355,Probe type table: `<smallest pad size in mm>:<name>` per entry,,ok
+message,,crates/ticad-fab/src/testdata.rs,356,Column separator,,ok
+message,,crates/ticad-fab/src/testdata.rs,357,Quoting mode: always | needed | never,,ok
+message,,crates/ticad-fab/src/testdata.rs,358,"Coordinate origin: absolute (default), user, aux, placement or drill",,ok
+error,,crates/ticad-fab/src/testdata.rs,366,setting `method`: unknown test method `{other}` (expected ict or flying_probe),,fixed
+error,,crates/ticad-fab/src/testdata.rs,371,setting `per`: unknown value `{other}` (expected net or point),,fixed
+error,,crates/ticad-fab/src/testdata.rs,377,"setting `side`: unknown side `{other}` (expected both, top or bottom)",,fixed
+message,,crates/ticad-fab/src/testdata.rs,410,Pad size (mm),,ok
+message,,crates/ticad-fab/src/testdata.rs,410,Probe type,,ok
+error,,crates/ticad-fab/src/variant.rs,32,invalid `not_fitted` value `{other}`: expected `omit` or `flag`,,ok
+message,,crates/ticad-fab/src/variant.rs,44,Assembly variant name (defaults to the board's active variant),,ok
+message,,crates/ticad-fab/src/variant.rs,49,How not-fitted components are handled: omit or flag,,ok
+error,,crates/ticad-fab/src/variant.rs,92,setting `variant`: the board has no variant `{name}`,,fixed
+error,CfbError::TooShort,crates/ticad-interop/src/cfb.rs,34,CFB file is shorter than 512-byte header,,ok
+error,CfbError::InvalidMagic,crates/ticad-interop/src/cfb.rs,35,invalid CFB magic signature,,ok
+error,CfbError::InvalidByteOrder,crates/ticad-interop/src/cfb.rs,36,invalid CFB byte order: 0x{v:04x},,ok
+error,CfbError::UnsupportedVersion,crates/ticad-interop/src/cfb.rs,37,unsupported CFB major version: {v},,ok
+error,CfbError::InvalidSectorShift,crates/ticad-interop/src/cfb.rs,39,invalid CFB sector shift {shift} for version {major},,ok
+error,CfbError::InvalidMiniSectorShift,crates/ticad-interop/src/cfb.rs,41,invalid CFB mini-sector shift: {s},,ok
+error,CfbError::OutOfBoundsSector,crates/ticad-interop/src/cfb.rs,42,CFB sector index out of bounds: {s},,ok
+error,CfbError::CycleInChain,crates/ticad-interop/src/cfb.rs,43,cycle detected in CFB sector chain or directory,,ok
+error,CfbError::InvalidDirectoryEntry,crates/ticad-interop/src/cfb.rs,44,invalid CFB directory entry,,ok
+error,CfbError::StreamNotFound,crates/ticad-interop/src/cfb.rs,45,CFB stream not found: {p},,ok
+error,CfbError::StreamSizeExceedsFile,crates/ticad-interop/src/cfb.rs,47,CFB stream size {size} exceeds file length {file_len},,ok
+message,,crates/ticad-interop/src/export/altium/identity.rs,79,has no Altium schematic link (added in ticad or replaced from a library); Altium's Update PCB will propose removing it unless the schematic gets a part for it,,ok
+message,,crates/ticad-interop/src/export/altium/identity.rs,97,"has the same Altium identity as {} (a copy); written as a new component without a schematic link, so Altium's Update PCB will propose removing it unless the schematic gets a part for it",,ok
+message,,crates/ticad-interop/src/export/altium/identity.rs,185,3D bodies without their footprint's imported pose cannot be placed; not written,,ok
+message,,crates/ticad-interop/src/export/altium/identity.rs,204,"3D model of a footprint flipped in ticad: its outline is mirrored, but the model's orientation may need fixing in Altium",,ok
+message,,crates/ticad-interop/src/export/altium/identity.rs,225,"3D bodies with an embedded STEP model: an ASCII PcbDoc cannot carry model data, so Altium shows these bodies without their model until it is placed again (e.g. by Tools » Update From PCB Libraries)",,ok
+message,,crates/ticad-interop/src/export/altium/plane.rs,56,"power layer {} has tracks or copper graphics, which would be voids on an Altium internal plane; written as a Mid layer",,ok
+message,,crates/ticad-interop/src/export/altium/plane.rs,159,"keep-out on an internal plane written as a plane void: it cuts the plane but no longer keeps tracks, vias or pads out",,ok
+message,,crates/ticad-interop/src/export/altium/plane.rs,164,plane void interior holes omitted,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,314,Split Plane,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,479,HOLE{hi}VERTEXCOUNT,,not user text
+message,,crates/ticad-interop/src/export/altium/pour.rs,509,unmapped layer {},,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,563,zone has fewer than 3 outline vertices,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,572,keep-in rule area is not supported in Altium export,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,579,height rule area exported without room-scoped Height constraint,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,585,rule area has no active keep-out flags,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,592,polygon cut-out interior holes omitted,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,604,selective keep-out flags exported as general Altium KEEPOUT region,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,610,keep-out region interior holes omitted,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,627,unmapped keep-out layer {},,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,654,unmapped copper region layer {},,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,661,copper region interior holes omitted,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,671,copper zone outline interior holes omitted on Polygon,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,679,copper zone has no mapped copper layers,,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,689,unmapped copper zone layer {},,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,753,"pour on {lname} cut back {:.4} mm^2 to clear keep-outs and texts, as Altium does",,ok
+message,,crates/ticad-interop/src/export/altium/pour.rs,768,Layer Stack Region 1,,ok
+message,,crates/ticad-interop/src/export/altium/records.rs,287,Internal Plane {n},,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,372,Top Layer,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,373,Bottom Layer,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,374,Top Overlay,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,375,Bottom Overlay,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,376,Top Solder,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,377,Bottom Solder,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,378,Top Paste,,not user text
+message,,crates/ticad-interop/src/export/altium/records.rs,379,Bottom Paste,,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,182,unmapped rule layer {},,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,189,({scope}) And ({layer_clause}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,196,All,,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,197,boolean false literal in rule scope,,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,206,({l} And {r}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,211,({l} Or {r}),,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,218,unsupported scope operator '{other}',,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,221,InNamedPolygon({}),,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,222,unsupported scope call '{t}.{name}',,ok
+error,,crates/ticad-interop/src/export/altium/rules.rs,224,unsupported scope expression: only comparisons of object properties and inArea() can be exported,,fixed
+error,,crates/ticad-interop/src/export/altium/rules.rs,231,unsupported equality operand in rule scope,,ok
+error,,crates/ticad-interop/src/export/altium/rules.rs,234,scope references unexpected target '{prop_t}',,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,237,InNet({}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,238,InNetClass({}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,239,InComponentClass({}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,240,InComponent({}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,242,HasFootprint({}),,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,243,altium:,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,246,IsVia,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,247,IsPad,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,248,IsTrack,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,249,InPoly,,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,250,unsupported object type '{other}' in rule scope,,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,254,OnTopLayer,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,256,OnBottomLayer,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,262,OnLayer({}),,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,265,unsupported scope property '{other}',,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,285,All,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,285,All,,not user text
+reply,,crates/ticad-interop/src/export/altium/rules.rs,312,All,,not user text
+error,,crates/ticad-interop/src/export/altium/rules.rs,315,complex two-object Clearance scope cannot be split into Altium Scope1/Scope2,,ok
+error,,crates/ticad-interop/src/export/altium/rules.rs,319,rule scope references secondary target 'B',,ok
+reply,,crates/ticad-interop/src/export/altium/rules.rs,322,All,,not user text
+message,,crates/ticad-interop/src/export/altium/rules.rs,563,Through Hole,,not user text
+message,,crates/ticad-interop/src/export/altium/rules.rs,620,"the rule's gap changed, so its Altium per-object clearances are left out",,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,649,Clearance rule has no value,,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,659,HoleClearance rule has no value,,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,681,SolderMaskExpansion has no value,,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,692,SolderPasteAbsMargin has no value,,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,729,rule kind '{}' is not supported in Altium export,,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,864,Through Hole,,not user text
+message,,crates/ticad-interop/src/export/altium/rules.rs,889,split plane's own clearance and pad connection settings are not written: Altium planes follow the board's PlaneClearance and PlaneConnect rules,,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,924,ThtThermal pad connection exported as Relief (Altium PolygonConnect applies to all pads),,ok
+message,,crates/ticad-interop/src/export/altium/rules.rs,972,Through Hole,,not user text
+message,,crates/ticad-interop/src/export/altium/rules.rs,990,ThtThermal default pad connection exported as Relief,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,34,Altium Designer ASCII PcbDoc,,ok
+reply,,crates/ticad-interop/src/export/altium/writer.rs,48,{name}.PcbDoc,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,411,tuning pattern exported as a union of its tracks: an ASCII PcbDoc cannot carry its length-tuning settings,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,553,barcodes are not supported in Altium ASCII export,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,578,footprint zones/polygons are not written by this exporter,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,644,collinear arc exported as straight track,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,689,leaders are not written by this exporter,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,695,tables are not written by this exporter,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,701,barcodes are not written by this exporter,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,712,unmapped layer {},,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,785,"unmapped via start layer {}, defaulted to TOP",,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,798,"unmapped via end layer {}, defaulted to BOTTOM",,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,836,unmapped layer {},,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,896,unmapped layer {},,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,974,unmapped layer {},,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,1137,PLANE{n}NETNAME,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1307,Solder Resist,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1378,Solder Resist,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1418,Master layer stack,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1423,Board Layer Stack,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1497,LAYER{num}NAME,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1498,LAYER{num}PREV,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1499,LAYER{num}NEXT,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1500,LAYER{num}MECHENABLED,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1501,LAYER{num}COPTHICK,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1509,LAYER{num}DIELTYPE,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1510,LAYER{num}DIELCONST,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1511,LAYER{num}DIELHEIGHT,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1512,LAYER{num}DIELMATERIAL,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1529,LAYER{num}NAME,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1530,LAYER{num}MECHENABLED,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1573,LAYER{}NAME,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1574,LAYER{}MECHENABLED,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,1677,arc in Edge.Cuts cutout linearized into polygon vertices,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,1728,collinear Edge.Cuts arc exported as straight segment,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,1850,Edge.Cuts graphic is not part of a closed outline or cutout,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,1976,"pad on unmapped layer {}, written on TOP",,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2009,custom/chamfered/trapezoid pad shape approximated as RECTANGLE,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2295,collinear arc exported as straight track,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2375,filled polygon has fewer than 3 vertices,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2503,only linear and radius dimensions are written to Altium,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2508,dimension layer has no Altium layer,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2537,radius dimension is not on an arc; Altium needs a referenced arc,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2568,zero-length dimension,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2593,dimension points are not on track ends; Altium needs a referenced track,,ok
+message,,crates/ticad-interop/src/export/altium/writer.rs,2681,REFERENCE{i}PRIM,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,2682,REFERENCE{i}OBJECTID,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,2683,REFERENCE{i}OBJECTSTRING,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,2684,REFERENCE{i}POINTX,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,2685,REFERENCE{i}POINTY,,not user text
+message,,crates/ticad-interop/src/export/altium/writer.rs,2686,REFERENCE{i}ANCHOR,,not user text
+message,,crates/ticad-interop/src/export/dsn.rs,41,SPECCTRA DSN,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,347,custom pad shape written as its convex hull,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,480,board outline,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,481,no closed Edge.Cuts outline: the bounding box of the board is the boundary,,ok
+error,,crates/ticad-interop/src/export/dsn.rs,526,the board has no copper layer,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,554,duplicate or empty reference written as `{reference}`,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,641,spans a layer that is not copper,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,757,{copper_art} copper graphic(s) and text(s),,ok
+message,,crates/ticad-interop/src/export/dsn.rs,758,not written: the router does not see this copper,,ok
+message,,crates/ticad-interop/src/export/dsn.rs,764,"DSN strings cannot hold quotes, backslashes or line breaks: replaced",,ok
+message,,crates/ticad-interop/src/export/mod.rs,93,"Exported {} object(s) as {}
+",,ok
+message,,crates/ticad-interop/src/export/mod.rs,103,"Notes: {dropped} dropped, {approx} approximated
+",,ok
+message,,crates/ticad-interop/src/export/mod.rs,109,"  ... and {} more
+",,ok
+error,,crates/ticad-interop/src/export/mod.rs,145,the {} export wrote no file,,ok
+error,,crates/ticad-interop/src/export/mod.rs,327,unknown board export format '{fmt}',,ok
+message,,crates/ticad-interop/src/export/pcad.rs,36,P-CAD ASCII PCB,,ok
+reply,,crates/ticad-interop/src/export/pcad.rs,50,{name}.pcb,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,63,Top Mask,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,64,Bot Mask,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,65,Top Silk,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,66,Bot Silk,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,67,Top Paste,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,68,Bot Paste,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,69,Top Assy,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,70,Bot Assy,,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,351,collinear arc written as a line,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,362,filled circle written as its outline,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,395,"line breaks, quotes or characters outside Latin-1 were replaced",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,400,"outline font, italic, knockout or text box written as plain stroke text",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,477,"rounded, chamfered, trapezoid or custom pad shape written with a standard P-CAD shape",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,493,slot written as a round hole of the slot width,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,496,hole offset from the pad centre is not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,568,aperture-only pad (paste or mask opening without copper),,ok
+message,,crates/ticad-interop/src/export/pcad.rs,588,repeated or empty pad numbers made unique,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,618,zone without an outline,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,624,"keep-in, height and placement areas have no P-CAD object",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,627,keep-out written without its list of kept-out object types,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,656,"pour written as its outline; fill, clearance, thermals and priority are not: repour in P-CAD",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,667,dimensions are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,670,leaders are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,673,tables are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,676,barcodes are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,683,wire bonds,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,683,wire bonds are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,684,board regions,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,684,board regions are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,685,bend lines,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,685,bend lines are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,686,only the base design is written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,689,component fields,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,690,user fields of components are not written as attributes,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,694,do-not-populate components,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,695,the do-not-populate mark is not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,701,locked objects ({locked}),,ok
+message,,crates/ticad-interop/src/export/pcad.rs,701,locks are not written,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,705,design rules,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,707,"design rules, net classes, stack data and mask, paste and via protection settings are not written",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,798,renamed to {written},,ok
+message,,crates/ticad-interop/src/export/pcad.rs,815,"empty, repeated or unwritable reference designator changed",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,848,footprint texts ({footprint_texts}),,ok
+message,,crates/ticad-interop/src/export/pcad.rs,849,written as free board text: they do not move with their component,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,860,collinear arc written as a line,,ok
+message,,crates/ticad-interop/src/export/pcad.rs,889,"zone of {} written on the board, not in its pattern",,ok
+message,,crates/ticad-interop/src/export/pcad.rs,913,"ACCEL_ASCII ""board.pcb""
+
+(asciiHeader
+  (asciiVersion 3 0)
+  (timeStamp 2000 1 1 0 0 0)
+  (program ""ticad"" ""1"")
+  (fileUnits mm)
+)
+
+(library ""Library_1""
+",,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,945,")
+
+(netlist ""Netlist_1""
+",,not user text
+message,,crates/ticad-interop/src/export/pcad.rs,960,")
+
+(pcbDesign ""board""
+  (pcbDesignHeader (workspaceSize {} {}))
+",,not user text
+message,,crates/ticad-interop/src/idf.rs,343,"the outline is not closed at ({:.3}, {:.3}) mm",,ok
+message,,crates/ticad-interop/src/idf.rs,409,"invalid board outline at ({:.3}, {:.3}) mm",,ok
+message,,crates/ticad-interop/src/idf.rs,417,the board has no outline on Edge.Cuts,,ok
+message,,crates/ticad-interop/src/idf.rs,531,an outline loop in the file has a full circle among other points,,ok
+message,,crates/ticad-interop/src/idf.rs,541,an outline loop in the file is not closed,,ok
+message,,crates/ticad-interop/src/idf.rs,588,keep-out {label}: holes in its outline are not written,,ok
+message,,crates/ticad-interop/src/idf.rs,591,area {label}: keep-ins and minimum heights have no IDF keep-out,,ok
+message,,crates/ticad-interop/src/idf.rs,668,{} outline(s) outside the board body or inside a cut-out are not written,,ok
+message,,crates/ticad-interop/src/idf.rs,729,"no component height, written as 0: {}",,ok
+message,,crates/ticad-interop/src/idf.rs,749,".HEADER
+BOARD_FILE 3.0 ""ticad"" {DATE} 1
+""{}"" {}
+.END_HEADER",,not user text
+message,,crates/ticad-interop/src/idf.rs,750,".BOARD_OUTLINE ECAD
+{}",,not user text
+message,,crates/ticad-interop/src/idf.rs,764,".ROUTE_KEEPOUT ECAD
+{layers}",,not user text
+message,,crates/ticad-interop/src/idf.rs,768,".VIA_KEEPOUT ECAD
+",,not user text
+message,,crates/ticad-interop/src/idf.rs,772,".PLACE_KEEPOUT ECAD
+{side} {}",,not user text
+message,,crates/ticad-interop/src/idf.rs,787,".HEADER
+LIBRARY_FILE 3.0 ""ticad"" {DATE} 1
+.END_HEADER",,not user text
+reply,,crates/ticad-interop/src/idf.rs,801,board,,not user text
+message,,crates/ticad-interop/src/idf.rs,849,{file}:{}: empty section name,,ok
+message,,crates/ticad-interop/src/idf.rs,860,{file}:{}: a record outside any section,,ok
+message,,crates/ticad-interop/src/idf.rs,864,{file}: .{} has no end,,ok
+error,,crates/ticad-interop/src/idf.rs,878,{}:{}: too few fields,,ok
+error,,crates/ticad-interop/src/idf.rs,886,{}:{}: '{w}' is not a number,,ok
+message,,crates/ticad-interop/src/idf.rs,892,{}:{}: a length is more than 100 m,,ok
+error,,crates/ticad-interop/src/idf.rs,900,{}:{}: unsupported units '{w}',,ok
+message,,crates/ticad-interop/src/idf.rs,913,{}:{}: an arc angle is more than 360 degrees,,ok
+error,,crates/ticad-interop/src/idf.rs,927,emn:{}: .{} is too short,,fixed
+message,,crates/ticad-interop/src/idf.rs,930,emn: the file does not start with .HEADER,,ok
+message,,crates/ticad-interop/src/idf.rs,936,emn: not an IDF 3.0 board file,,ok
+message,,crates/ticad-interop/src/idf.rs,979,emn:{line}: a placement has only one of its two records,,fixed
+message,,crates/ticad-interop/src/idf.rs,984,emn:{}: unknown board side '{other}',,ok
+message,,crates/ticad-interop/src/idf.rs,1002,emn: not an IDF file,,ok
+message,,crates/ticad-interop/src/idf.rs,1121,the file has no board outline: the outline is unchanged,,ok
+message,,crates/ticad-interop/src/idf.rs,1154,the cut-out of {} differs from the file: the outline is unchanged,,ok
+message,,crates/ticad-interop/src/idf.rs,1169,the board outline is not closed: the file's outline replaces it,,ok
+message,,crates/ticad-interop/src/idf.rs,1172,the outline includes footprint graphics and differs from the file: the outline is unchanged,,ok
+error,,crates/ticad-interop/src/import/allegro/extract.rs,80,"""{value}"" is not a number",,ok
+reply,,crates/ticad-interop/src/import/allegro/extract.rs,396,WIDTH,,not user text
+reply,,crates/ticad-interop/src/import/allegro/extract.rs,397,HGHT,,not user text
+reply,,crates/ticad-interop/src/import/allegro/extract.rs,398,XOFF,,not user text
+reply,,crates/ticad-interop/src/import/allegro/extract.rs,398,YOFF,,not user text
+error,,crates/ticad-interop/src/import/allegro/extract.rs,574,line does not end with '!' (truncated file?),,ok
+error,,crates/ticad-interop/src/import/allegro/extract.rs,579,too many columns in a view,,ok
+error,,crates/ticad-interop/src/import/allegro/extract.rs,589,unknown unit,,ok
+error,,crates/ticad-interop/src/import/allegro/extract.rs,594,data row before any column header,,ok
+error,,crates/ticad-interop/src/import/allegro/extract.rs,601,row has more fields than its column header,,ok
+error,,crates/ticad-interop/src/import/allegro/extract.rs,613,"not an extract record (expected A!, J! or S!)",,ok
+message,,crates/ticad-interop/src/import/allegro/extract.rs,618,"no view of a board: export the board, layer, net, padstack, geometry and symbol views",,ok
+message,,crates/ticad-interop/src/import/allegro/reader.rs,38,"export the board from Allegro as an ASCII extract (the extracta tool, with the board, layer, net, padstack, geometry and symbol views) and import that file instead",,ok
+error,AllegroError::NotAllegro,crates/ticad-interop/src/import/allegro/reader.rs,45,not an Allegro board: expected a binary .brd or an ASCII extract,,ok
+error,AllegroError::UnsupportedVersion,crates/ticad-interop/src/import/allegro/reader.rs,48,unsupported Allegro binary board version {magic:#010x},,ok
+error,AllegroError::UnsupportedVersion,crates/ticad-interop/src/import/allegro/reader.rs,55,": versions before 16.0 are not supported. Open the board in Allegro 16.0 or later and save it, or {EXPORT_HINT}",,ok
+error,AllegroError::Truncated,crates/ticad-interop/src/import/allegro/reader.rs,63,Allegro board is truncated at offset {offset:#x},,ok
+error,AllegroError::Corrupt,crates/ticad-interop/src/import/allegro/reader.rs,66,Allegro board is corrupt at offset {offset:#x}: {what},,ok
+error,AllegroError::Extract,crates/ticad-interop/src/import/allegro/reader.rs,69,Allegro extract line {line}: {what},,ok
+error,AllegroError::TooLarge,crates/ticad-interop/src/import/allegro/reader.rs,73,"Allegro board is too large: {bytes} bytes, and at most {MAX_FILE_BYTES} (1 GiB) are read",,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,347,unknown board unit {u},,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,362,units divisor is zero,,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,559,unknown field type {sub:#04x} of size {size},,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,775,block 0x21 of size {size},,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,816,block 0x27 ends before it starts,,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,1059,unknown block type {kind:#04x},,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,1136,table of {used} records in {capacity} slots,,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,1189,unknown table type {code:#04x},,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,1218,header overlaps the string table,,ok
+error,,crates/ticad-interop/src/import/allegro/reader.rs,1280,object lists loop or share their members too often,,ok
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1774,BOARD GEOMETRY,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1775,COMPONENT VALUE,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1776,DEVICE TYPE,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1777,DRAWING FORMAT,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1778,DRC ERROR,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1782,PACKAGE GEOMETRY,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1783,PACKAGE KEEPIN,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1784,PACKAGE KEEPOUT,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1786,REF DES,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1787,ROUTE KEEPIN,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1788,ROUTE KEEPOUT,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1790,USER PART NUMBER,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1791,VIA CLASS,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1792,VIA KEEPOUT,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1793,ANTI ETCH,,not user text
+message,,crates/ticad-interop/src/import/allegro/reader.rs,1795,CONSTRAINT REGION,,not user text
+error,,crates/ticad-interop/src/import/altium/ascii.rs,92,missing coordinate key: {key},,ok
+message,,crates/ticad-interop/src/import/altium/ascii.rs,118,ROUNDED RECTANGLE,,not user text
+error,,crates/ticad-interop/src/import/altium/ascii.rs,128,invalid MAINCONTOURVERTEXCOUNT: {count_str},,ok
+error,,crates/ticad-interop/src/import/altium/ascii.rs,139,MAINCONTOURVERTEXCOUNT > 0 but neither VX0 nor MVX0 is present,,ok
+message,,crates/ticad-interop/src/import/altium/ascii.rs,161,HOLE{h}VERTEXCOUNT,,not user text
+error,,crates/ticad-interop/src/import/altium/binary.rs,310,Pads6,,not user text
+error,,crates/ticad-interop/src/import/altium/binary.rs,442,Texts6,,not user text
+error,,crates/ticad-interop/src/import/altium/binary.rs,639,ComponentBodies6,,not user text
+message,,crates/ticad-interop/src/import/altium/binary.rs,861,Advanced Placer Options6,,not user text
+message,,crates/ticad-interop/src/import/altium/binary.rs,862,Design Rule Checker Options6,,not user text
+message,,crates/ticad-interop/src/import/altium/binary.rs,863,Pin Swap Options6,,not user text
+error,,crates/ticad-interop/src/import/altium/binary.rs,954,Pads6,,not user text
+error,,crates/ticad-interop/src/import/altium/binary.rs,974,Texts6,,not user text
+message,,crates/ticad-interop/src/import/altium/build.rs,49,Altium Designer PcbDoc,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,251,differential pair not kept: {e},,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,336,component class has no member on the board; ticad stores component classes on footprints only,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,354,layer '{}' dropped by layer mapping,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,424,{others} open via(s) have another solder mask expansion than the board's most common ({setting}); ticad keeps one for all vias,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,579,3D body without a component is not kept,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,613,"3D body kept for Altium export; its embedded model is not imported, so an ASCII export refers to a model the file does not carry",,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,642,unknown Altium record type '{}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,707,LAYER{}NAME,,not user text
+message,,crates/ticad-interop/src/import/altium/build.rs,914,PLANE{n}NETNAME,,not user text
+message,,crates/ticad-interop/src/import/altium/build.rs,923,"internal plane imported as power copper layer {}: each split plane is a zone of its net, and the split lines and voids drawn on the plane are copper keep-outs; the zones come in unfilled, so fill zones to pour the plane",,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,948,layer dropped by layer mapping,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1350,board outline arc with zero radius written as a straight segment,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1432,unsupported Altium class kind '{kind}' for '{name}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1686,rounded-rectangle pad corner radius approximated as 0.25,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1697,non-round pad hole shape '{ht}' approximated as round,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1707,pad slot hole width (HOLEWIDTH) ignored,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1719,per-layer pad hole offset (PADXOFFSET/PADYOFFSET) ignored,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1866,unmapped layer '{}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,1967,keep-out record has no restrictions; imported as keeping out everything,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2031,keep-out track or arc with no width covers no area,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2107,unmapped layer '{}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2251,unmapped layer '{}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2433,unmapped layer '{layer_str}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2460,polygon has fewer than 3 outline vertices,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2537,polygon hatch style '{hatch}' approximated as solid fill,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2714,region interior holes (HOLECOUNT>0) ignored,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2754,unmapped layer '{}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2894,polygon cut-out on non-copper layer '{}' has no ticad equivalent,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2960,unmapped layer '{}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,2972,text on internal plane {} is copper text in ticad; Altium cuts it out of the plane,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3061,unmapped layer '{layer_str}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3102,linear dimension at {angle} degrees imported as aligned,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3195,dimension kind without linear endpoints,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3544,InPolygon scope: ticad cannot tell poured polygons from the board's static copper zones,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3604,disabled rule (ENABLED=FALSE),,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3635,untranslatable rule scope '{bad_scope}',,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3669,per-object clearances (OBJECTCLEARANCES) are kept for Altium export only; ticad checks the rule's gap,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3701,missing GAP value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3742,missing width limits,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3911,missing EXPANSION value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3948,missing EXPANSION value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3962,scoped HoleToHoleClearance rule is not supported,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,3977,missing GAP value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4008,scoped MinimumSolderMaskSliver rule is not supported,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4023,missing MINSOLDERMASKWIDTH value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4037,scoped SilkToSilkClearance rule is not supported,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4052,missing GAP value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4066,scoped BoardOutlineClearance rule is not supported,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4081,missing GAP value,,ok
+message,,crates/ticad-interop/src/import/altium/build.rs,4094,unsupported Altium rule kind '{kind}',,ok
+error,,crates/ticad-interop/src/import/altium/records.rs,48,empty coordinate: {s},,ok
+error,,crates/ticad-interop/src/import/altium/records.rs,65,invalid coordinate: {s},,ok
+error,,crates/ticad-interop/src/import/altium/records.rs,73,coordinate overflow: {s},,ok
+error,,crates/ticad-interop/src/import/altium/records.rs,82,coordinate overflow: {s},,ok
+error,,crates/ticad-interop/src/import/altium/records.rs,89,coordinate overflow: {s},,ok
+error,AltiumError::Cfb,crates/ticad-interop/src/import/altium/records.rs,256,CFB container error: {e},,ok
+error,AltiumError::TruncatedStream,crates/ticad-interop/src/import/altium/records.rs,258,truncated Altium stream '{stream}' at offset {offset},,ok
+error,AltiumError::InvalidRecordType,crates/ticad-interop/src/import/altium/records.rs,261,unexpected record type 0x{found:02x} in stream '{stream}',,ok
+error,AltiumError::InvalidField,crates/ticad-interop/src/import/altium/records.rs,263,invalid Altium field: {msg},,ok
+error,AltiumError::RecordCountMismatch,crates/ticad-interop/src/import/altium/records.rs,270,stream '{stream}' header count {header} != decoded {decoded},,ok
+message,,crates/ticad-interop/src/import/eagle.rs,45,setting for no thermal relief not translated: the zone's connection applies,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,49,{f} font drawn in the stroke font,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,61,Eagle XML board,,ok
+error,,crates/ticad-interop/src/import/eagle.rs,72,file is too large for an Eagle board,,ok
+error,,crates/ticad-interop/src/import/eagle.rs,87,not an Eagle file: root element is <{}>,,ok
+error,,crates/ticad-interop/src/import/eagle.rs,89,Eagle file has no <drawing>,,ok
+error,,crates/ticad-interop/src/import/eagle.rs,92,"Eagle file has no <board>: a library or schematic, not a .brd",,ok
+error,,crates/ticad-interop/src/import/eagle.rs,128,"line {}: <{}> {k}=""{v}"" is out of range",,ok
+error,,crates/ticad-interop/src/import/eagle.rs,144,line {}: <{}> has no {key},,ok
+error,,crates/ticad-interop/src/import/eagle.rs,149,"line {}: <{}> {key}=""{v}"" is not a number",,ok
+error,,crates/ticad-interop/src/import/eagle.rs,160,"line {}: <{}> curve=""{c}"" is out of range",,ok
+message,,crates/ticad-interop/src/import/eagle.rs,403,{} has no board layer,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,555,margin that scales with the pad size: the lower limit is used on every pad,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,582,class clearance,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,582,clearances between pairs of classes: the largest is used for the class,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,585,clearance to class {other} used for all of the class's nets,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,586,class clearance,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,618,some design rule distances between objects are larger than the class clearance and do not apply to its nets,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,619,class clearance,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,666,element <{}> is not read,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,675,"package ""{package}"" of library ""{library}"" is not in the board file",,ok
+error,,crates/ticad-interop/src/import/eagle.rs,680,line {}: more than {MAX_PLACED_ITEMS} package items on the board,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,695,element <{}> of a placed part is not read,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,712,attribute {key} has no value: no field is made,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,717,attribute {key} is kept as a hidden field,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,730,a second element with this name; signals connect to the first,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,770,3D package models are not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,809,zero or negative size,,ok
+error,,crates/ticad-interop/src/import/eagle.rs,834,package {}: {e},,ok
+error,,crates/ticad-interop/src/import/eagle.rs,840,not a footprint,,ok
+error,,crates/ticad-interop/src/import/eagle.rs,855,the footprint could not be read,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,889,zero or negative size,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,926,dimension lines are not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,927,drawing frames are not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,929,element <{other}> is not read,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,945,curve that no arc fits drawn as a straight line,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,948,flat arc ends made round,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,965,line style drawn as a continuous line,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1035,{} is dropped by the layer map,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1046,only filled areas of {} become keep-outs,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1052,fewer than three vertices,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1078,fewer than three vertices,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1082,curved polygon edges flattened to line segments,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1102,{pour} pour filled solid,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1125,element <{}> is not read,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1145,copper wire of zero width,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1161,signal polygon off the copper layers,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1170,element <{other}> is not read,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1182,class {class} is not defined: the net takes the default class,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1184,signal class,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1188,signal with no pad or copper: no net is made,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1193,{} unrouted airwires: connections come from the nets,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1212,no pad {pad} on element {element},,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1216,pad {element}.{pad} is already on a signal,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1228,via with no drill,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1243,"via extent ""{extent}"" is not two layers of the board: made a through via",,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1248,{shape} via made round,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1254,solder mask opening flag not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1281,autorouter settings are not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1282,approved design rule errors are not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1298,editor settings are not translated,,ok
+message,,crates/ticad-interop/src/import/eagle.rs,1310,"no equivalent for the value ""{value}""",,ok
+reply,,crates/ticad-interop/src/import/eagle.rs,1398,x,,not user text
+reply,,crates/ticad-interop/src/import/eagle.rs,1398,y,,not user text
+error,,crates/ticad-interop/src/import/ipc2581.rs,169,{}: not a file of at most {MAX_BYTES} bytes,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,185,the root element is not <IPC-2581>,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,189,unsupported IPC-2581 revision '{revision}' (B and C are read),,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,203,referenced but not defined,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,216,not read by the IPC-2581 reader,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,216,unknown element,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,224,IPC-2581 line {line}: {msg},,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,244,bad attribute: {x},,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,249,bad attribute value: {x},,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,270,a document type declaration is not allowed,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,274,elements nested deeper than {MAX_DEPTH},,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,283,unbalanced end tag,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,288,more than {MAX_ELEMENTS} elements,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,294,more than one root element,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,299,unexpected end of file inside <{}>,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,301,no XML root element,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,310,unknown units '{units}',,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,423,no <CadHeader> with units,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,532,defined twice with different values; the last is used,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,577,more than {MAX_STACK_LAYERS} stack layers,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,581,a stack layer has a negative thickness,,ok
+reply,,crates/ticad-interop/src/import/ipc2581.rs,780,id,,not user text
+error,,crates/ticad-interop/src/import/ipc2581.rs,869,the IPC-2581 file has no layer stack-up,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,876,the IPC-2581 stack-up has {n} copper layers; 1 to 32 are supported,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,889,layer stack-up,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,889,listed from the bottom up; reversed to match the layer sides,,ok
+error,,crates/ticad-interop/src/import/ipc2581.rs,907,{} board copper names for {count} copper layers,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,914,stack layer {},,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,923,its thickness is zero or not given,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,937,copper layer {},,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,937,mapped by position to {name},,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,944,"a sublayer of {}, which is {}",,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,959,an outer layer type between two copper layers,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,966,not a layer type of the board stack,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,971,the stack already has a layer named '{name}',,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,1001,board stack layer {},,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,1001,"its thickness changed, so its thickness lock is cleared",,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,1006,board stack layer {},,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,1006,not in the file's stack-up; removed,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,1015,its layers do not fit the imported stack,,ok
+message,,crates/ticad-interop/src/import/ipc2581.rs,1015,via span {name},,ok
+error,,crates/ticad-interop/src/import/layermap.rs,126,layer name '{name}' cannot be written in a layer mapping,,ok
+error,,crates/ticad-interop/src/import/layermap.rs,145,invalid layer mapping '{item}': expected FOREIGN=NATIVE,,ok
+error,,crates/ticad-interop/src/import/layermap.rs,150,invalid layer mapping '{item}': empty layer name,,ok
+error,,crates/ticad-interop/src/import/layermap.rs,157,unknown native layer '{native}' in mapping '{item}',,ok
+error,,crates/ticad-interop/src/import/mod.rs,160,unknown board import format '{fmt}': use one of {},,fixed
+error,,crates/ticad-interop/src/import/mod.rs,164,{}: unrecognised board format; give the format to read it as,,fixed
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,37,"line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>",,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,42,"line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>",,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,51,line {line_no}: empty part entry,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,55,line {line_no}: expected '<ref> <footprint> [<value>]' in parts section,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,92,line {line_no}: unexpected content after end marker,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,99,line {line_no}: unexpected header '*PADS-PCB*' inside section,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,113,line {line_no}: unexpected 'END_PARTS' outside parts section,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,128,line {line_no}: unexpected 'END_NETS' outside nets section,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,144,line {line_no}: unexpected content outside parts or nets section,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,159,line {line_no}: expected net name after '{first}',,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,165,line {line_no}: empty net name after '{first}',,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,176,line {line_no}: pin node outside of a net definition,,ok
+error,,crates/ticad-interop/src/import/netlist/read_ascii.rs,191,line 1: missing parts or nets section in ASCII netlist,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,36,line {line_no}: expected ';' in $PACKAGES entry,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,46,line {line_no}: too many '!' fields in $PACKAGES entry,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,52,line {line_no}: empty footprint in $PACKAGES entry,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,61,line {line_no}: expected at least one component reference after ';',,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,86,line {line_no}: expected ';' in $NETS entry,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,92,line {line_no}: empty net name in $NETS entry,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,101,"line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>",,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,106,"line {line_no}: invalid pin node '{tok}', expected <ref>.<pin>",,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,153,line {line_no}: unexpected content after $END,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,160,line {line_no}: unexpected section '{line}' while continuing entry from line {pending_start_line},,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,173,line {line_no}: unknown Telesis section '{line}',,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,181,line {line_no}: unexpected content outside $PACKAGES or $NETS,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,202,"line {last_line}: unexpected end of file after continuation ','",,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,206,line 1: empty Telesis netlist,,ok
+error,,crates/ticad-interop/src/import/netlist/read_telesis.rs,210,line {last_line}: missing $END in Telesis netlist,,ok
+message,,crates/ticad-interop/src/import/pads.rs,56,PADS ASCII,,ok
+error,,crates/ticad-interop/src/import/pads.rs,69,"file is {len} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
+error,,crates/ticad-interop/src/import/pads.rs,73,line 1: not a PADS ASCII board file (!PADS-POWERPCB-...),,ok
+error,,crates/ticad-interop/src/import/pads.rs,174,line {ln}: blocks are nested more than {MAX_DEPTH} deep,,ok
+error,,crates/ticad-interop/src/import/pads.rs,314,a piece is cut off by the end of its section,,ok
+error,,crates/ticad-interop/src/import/pads.rs,315,line {line}: expected a piece (TYPE CORNERS ...),,ok
+error,,crates/ticad-interop/src/import/pads.rs,323,line {line}: the piece is cut off by the end of its section,,ok
+error,,crates/ticad-interop/src/import/pads.rs,325,line {ln}: a corner needs x and y,,ok
+message,,crates/ticad-interop/src/import/pads.rs,463,curved outline flattened to line segments,,ok
+error,,crates/ticad-interop/src/import/pads.rs,517,"line {line}: *PCB* UNITS must be 0 (mils), 1 (metric) or 2 (inches)",,ok
+error,,crates/ticad-interop/src/import/pads.rs,522,line 1: the header names no units and *PCB* has no UNITS,,ok
+error,,crates/ticad-interop/src/import/pads.rs,566,line {line}: MAXIMUMLAYER must be 1 to {MAX_COPPER},,ok
+message,,crates/ticad-interop/src/import/pads.rs,595,copper layer {n} ({name}) is not mapped to copper,,ok
+message,,crates/ticad-interop/src/import/pads.rs,664,"layer thicknesses the file does not give are assumed (35 um copper, 1.6 mm of dielectric)",,ok
+message,,crates/ticad-interop/src/import/pads.rs,709,differential pair,,ok
+message,,crates/ticad-interop/src/import/pads.rs,709,differential pair rules are not translated,,ok
+message,,crates/ticad-interop/src/import/pads.rs,735,rule set,,ok
+message,,crates/ticad-interop/src/import/pads.rs,735,"rule set for ""{}"" has no equivalent scope",,ok
+message,,crates/ticad-interop/src/import/pads.rs,741,rule type is not translated,,ok
+message,,crates/ticad-interop/src/import/pads.rs,754,name cannot be written in a rule condition,,ok
+message,,crates/ticad-interop/src/import/pads.rs,754,rule set ({label}),,ok
+error,,crates/ticad-interop/src/import/pads.rs,757,line {}: {e},,ok
+message,,crates/ticad-interop/src/import/pads.rs,823,"differs from TRACK_TO_TRACK, which is used for every object pair",,ok
+message,,crates/ticad-interop/src/import/pads.rs,825,value has no equivalent rule,,ok
+message,,crates/ticad-interop/src/import/pads.rs,867,"settings and dictionaries other than layers, net classes and rule sets are not read",,ok
+message,,crates/ticad-interop/src/import/pads.rs,876,not a via header (NAME DRILL LINES),,ok
+error,,crates/ticad-interop/src/import/pads.rs,885,line {line}: the via is cut off by the end of *VIA*,,ok
+error,,crates/ticad-interop/src/import/pads.rs,887,"line {ln}: a via layer needs level, size and shape",,ok
+message,,crates/ticad-interop/src/import/pads.rs,933,"via type ""{name}"" is not defined in *VIA*",,ok
+message,,crates/ticad-interop/src/import/pads.rs,942,"via ""{name}"" spans a layer that is not copper",,ok
+message,,crates/ticad-interop/src/import/pads.rs,946,"via type ""{name}"" has no size or drill",,ok
+message,,crates/ticad-interop/src/import/pads.rs,950,"via ""{name}"": the largest pad size is used on all layers",,ok
+message,,crates/ticad-interop/src/import/pads.rs,986,"track on layer {}, which is not copper",,ok
+error,,crates/ticad-interop/src/import/pads.rs,1032,"line {line}: ""{}"" is not a layer",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1048,record is not understood,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1068,*PARTDECAL*: {e},,ok
+error,,crates/ticad-interop/src/import/pads.rs,1116,line {}: decal {}: {e},,ok
+message,,crates/ticad-interop/src/import/pads.rs,1131,"part {}: glue flag ""{}"" is not understood",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1144,"part {reference}: decal ""{decal}"" is not in *PARTDECAL*",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1210,part labels and attributes are not read; the decal places the reference and value,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1223,pin {pin} of the netlist has no pad,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1233,line {line}: the text is cut off,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1235,line {line}: a text needs x y orientation level height width mirror hjust vjust,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1240,"text on layer {level}, which has no board layer",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1278,record is not understood,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1323,record is not understood,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1328,"line {line}: ""{}"" is not a piece count",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1348,layer {level} has no board layer,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1370,"height, test point and accordion restrictions are not kept",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1382,keep-out restricts nothing the board can hold,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1392,drawing item type {other} is not imported,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1435,record is not understood,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1439,"line {line}: ""{}"" is not a piece count",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1450,"pour on layer {}, which is not copper",,ok
+message,,crates/ticad-interop/src/import/pads.rs,1456,pour outline has fewer than three corners,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1470,poured copper is not read; refill the zones,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1490,the file has no *END* line: it is cut off,,ok
+message,,crates/ticad-interop/src/import/pads.rs,1509,"format version of ""{header}"" is not a known one; read as version 9",,ok
+error,,crates/ticad-interop/src/import/pads.rs,1512,*MISC*: {e},,ok
+error,,crates/ticad-interop/src/import/pads.rs,1514,MISC,,not user text
+error,,crates/ticad-interop/src/import/pads.rs,1515,MISC,,not user text
+error,,crates/ticad-interop/src/import/pads.rs,1519,VIA,,not user text
+message,,crates/ticad-interop/src/import/pads.rs,1523,section *{name}* is not imported,,ok
+error,,crates/ticad-interop/src/import/pads.rs,1534,PART,,not user text
+message,,crates/ticad-interop/src/import/report.rs,114,"Import report ({}, source: {}): {} object(s) imported, {} rule(s) imported, {} untranslated/approximated ({} object(s), {} rule(s)).
+",,ok
+message,,crates/ticad-interop/src/import/tiny.rs,26,Tiny Test Board,,ok
+error,,crates/ticad-interop/src/import/tiny.rs,111,empty tiny test board,,ok
+error,,crates/ticad-interop/src/import/tiny.rs,115,"expected '{MAGIC}' header, found '{}'",,ok
+error,,crates/ticad-interop/src/import/tiny.rs,181,line {line_no}: expected layer name,,ok
+message,,crates/ticad-interop/src/import/tiny.rs,187,layer explicitly dropped by layer mapping,,ok
+message,,crates/ticad-interop/src/import/tiny.rs,193,foreign layer has no native layer mapping,,ok
+error,,crates/ticad-interop/src/import/tiny.rs,199,line {line_no}: expected net name,,ok
+error,,crates/ticad-interop/src/import/tiny.rs,207,line {line_no}: expected 'track <layer> <x1> <y1> <x2> <y2> <width> [net]',,ok
+message,,crates/ticad-interop/src/import/tiny.rs,218,track on unmapped or dropped layer '{layer_name}',,ok
+error,,crates/ticad-interop/src/import/tiny.rs,257,line {line_no}: expected 'outline <x1> <y1> <x2> <y2>',,ok
+message,,crates/ticad-interop/src/import/tiny.rs,289,unsupported design rule,,ok
+message,,crates/ticad-interop/src/import/tiny.rs,299,approximated on import,,ok
+message,,crates/ticad-interop/src/import/tiny.rs,308,approximated design rule,,ok
+message,,crates/ticad-interop/src/import/tiny.rs,314,unsupported item '{}': {},,ok
+message,,crates/ticad-interop/src/import/tiny.rs,316,unsupported item '{other}',,ok
+error,,crates/ticad-interop/src/import/tiny.rs,328,line {line_no}: invalid mm value '{tok}',,ok
+reply,,crates/ticad-interop/src/lib_allegro.rs,123,MIL,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,123,MILS,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,124,INCH,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,124,INCHES,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,125,MILLIMETER,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,125,MILLIMETERS,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,125,MM,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,126,MICRON,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,126,MICRONS,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,126,UM,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,127,CENTIMETER,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,127,CENTIMETERS,,not user text
+reply,,crates/ticad-interop/src/lib_allegro.rs,127,CM,,not user text
+error,,crates/ticad-interop/src/lib_allegro.rs,128,"line {line}: unknown DRAWING_UNITS ""{other}""",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,152,line {line}: row has no {col},,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,154,"line {line}: {col} ""{v}"" is not a number",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,161,binary data in an ASCII export; export the symbol with extracta first,,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,175,line {ln}: view names {} columns (at most {MAX_COLUMNS}),,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,182,"line {ln}: not an extract record (expected A!, S! or J!)",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,185,line {ln}: data row before any A! column header,,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,193,"line {ln}: row has {} fields, its header names {}",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,203,line {ln}: row has no SYM_NAME,,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,245,not an Allegro ASCII export (no A! column header line),,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,248,the export holds no symbol (no pin or graphic rows),,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,306,class {} subclass {} has no footprint layer,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,318,end points are not numbers,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,344,centre or radius is not a number,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,359,arc points are not numbers,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,385,text position is not a number,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,393,REF DES,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,397,COMPONENT VALUE,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,401,REF DES,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,402,COMPONENT VALUE,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,418,graphic {other} has no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,426,pin {} has no pad size,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,439,pad shape {other} drawn as a rectangle of its bounding size,,ok
+message,,crates/ticad-interop/src/lib_allegro.rs,501,"{name} is a binary Allegro symbol file, which only Allegro can decode. In Allegro open the symbol and run the extracta tool (Tools > Extract) with a view of the symbol's pins and graphics to write it as ASCII, then add the exported file to the library table (format allegro)",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,549,"library format ""{format}"" is not allegro",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,593,"{} is {len} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,655,symbol {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,675,Allegro library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_allegro.rs,679,Allegro library {} cannot be written (deleting {name}),,ok
+message,,crates/ticad-interop/src/lib_altium.rs,58,compound file: {e},,ok
+error,,crates/ticad-interop/src/lib_altium.rs,127,an embedded library of the IntLib is neither a compound file nor a deflated one,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,167,"{} is {len} bytes, more than the {MAX_FILE_BYTES} read",,ok
+error,,crates/ticad-interop/src/lib_altium.rs,245,footprint data is shorter than its name block,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,249,footprint name block runs past the end of its data,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,265,record header runs past the end of the data,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,270,record 0x{rtype:02x} at offset {off} runs past the end of the data,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,338,layer {layer} drawn on {l},,ok
+message,,crates/ticad-interop/src/lib_altium.rs,343,layer {layer} has no footprint layer,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,392,"pad {} is on layer {}, which has no footprint layer",,ok
+message,,crates/ticad-interop/src/lib_altium.rs,406,"pad {}: rounded-rectangle corner radius is not read, 25% is used",,ok
+message,,crates/ticad-interop/src/lib_altium.rs,411,pad {}: shape code {other} drawn as a rectangle,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,430,pad {} is on every layer but has no hole: drawn as a top surface pad,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,445,pad {}: slot hole without a length drawn as a round hole,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,473,arc with a zero radius or an angle that is not a number,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,509,cut-out and keep-out regions have no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,515,fewer than three vertices,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,519,holes of the region are not read,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,532,rotation is not a number,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,564,record type 0x{other:02x},,ok
+message,,crates/ticad-interop/src/lib_altium.rs,567,{what} has no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_altium.rs,568,{what} is not read,,ok
+error,,crates/ticad-interop/src/lib_altium.rs,626,"library format ""{format}"" is not altium",,ok
+error,,crates/ticad-interop/src/lib_altium.rs,679,footprint {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_altium.rs,682,footprint {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_altium.rs,702,Altium library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_altium.rs,706,Altium library {} cannot be written (deleting {name}),,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,105,line {line}: bad attribute: {er},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,109,line {line}: bad attribute value: {er},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,128,line {}: {e},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,143,line {}: elements nested deeper than {MAX_DEPTH},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,159,more than one root element,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,167,unbalanced end tag,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,171,more than one root element,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,176,bad text: {e},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,182,bad CDATA: {e},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,188,bad entity: {e},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,199,unexpected end of file inside <{}>,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,201,no XML root element,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,335,"line {}: <{}> {key}=""{v}"" is not a number",,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,336,line {}: <{}> has no {key},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,350,"line {}: <{}> curve=""{c}"" is outside the range of -360 to 360 degrees",,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,358,line {}: <{}> has no layer,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,359,"line {}: <{}> layer=""{v}"" is not a layer number",,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,516,line {}: <package> has no name,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,531,not an Eagle file: root element is <{}>,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,535,"Eagle file has no <library>: a board or schematic file, not a .lbr",,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,655,{} has no footprint layer,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,679,"line style ""{style}"" drawn as a continuous line",,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,696,curved wire with coincident end points,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,752,fewer than three vertices,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,772,curved polygon edges flattened to line segments,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,819,mirror flag of the text rotation not applied,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,877,"no diameter in the file: the default restring (25% of the drill, 0.254 to 0.508 mm) is used",,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,922,dimension lines have no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,923,drawing frames have no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_eagle.rs,924,element <{other}> is not read,,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,982,"library format ""{format}"" is not eagle",,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,1013,package {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,1035,Eagle library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_eagle.rs,1039,Eagle library {} cannot be written (deleting {name}),,ok
+error,,crates/ticad-interop/src/lib_pads.rs,95,"line {line}: ""{tok}"" is not a number",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,304,"line {line}: {what} count ""{tok}"" is not a number up to {MAX_RECORDS}",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,308,"line {line}: ""{tok}"" is not an integer",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,312,"line {line}: level ""{tok}"" is out of range",,ok
+message,,crates/ticad-interop/src/lib_pads.rs,328,pad stack,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,349,line {at_line}: {what} is cut off by the end of the file,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,363,line {line}: coordinate line has fewer than two numbers,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,383,"line {line}: a piece needs a type, a corner count and a width",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,406,line {line}: a text needs x y orientation level height width mirror hjust vjust,,ok
+reply,,crates/ticad-interop/src/lib_pads.rs,425,M,,not user text
+error,,crates/ticad-interop/src/lib_pads.rs,457,"line {line}: pad stack layer needs level, size and shape",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,508,"line {line}: expected a PAD line, found ""{}""",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,515,"line {line}: pad stack claims ""{}"" layers",,ok
+message,,crates/ticad-interop/src/lib_pads.rs,530,a pad stack,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,539,"line {line}: expected a terminal line (Tx y nx ny pin), found ""{}""",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,542,line {line}: a terminal needs x y and the name position,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,595,"this is a binary PADS library; in PADS Layout use File > Export (ASCII) with the decal library selected, then use the exported .d ASCII file",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,603,line {l}: {first} is not a PCB decal library,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,605,not a PADS ASCII decal library (the first line must be *PADS-LIBRARY-PCB-DECALS-V9*),,ok
+error,,crates/ticad-interop/src/lib_pads.rs,639,line {ln}: record before the first decal header,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,643,the library holds no decal,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,783,"	{head} (at {} {}{rot}) (layer {}){hide} (effects (font (size {} {}) (thickness {})){just}))
+",,not user text
+message,,crates/ticad-interop/src/lib_pads.rs,805,"line ""{text}"" is not a decal record",,ok
+message,,crates/ticad-interop/src/lib_pads.rs,813,layer {} has no footprint layer,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,841,arcs of a filled copper shape flattened to line segments,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,895,fewer than two coordinates,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,899,piece type {other} has no counterpart in a footprint,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,911,part type,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,917,"attribute label ""{}"" is not read",,ok
+message,,crates/ticad-interop/src/lib_pads.rs,926,layer {} has no footprint layer,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,937,pin {} has no pad stack,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,952,the pad stack of pin {} has no copper layer and no hole,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,959,the bottom layer differs from the top layer: the top layer shape is used on all layers,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,968,the stack has no copper size: the pad is as large as the hole,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,980,the chamfered corner of the pad is drawn square,,ok
+message,,crates/ticad-interop/src/lib_pads.rs,999,pad shape {other} drawn as a round pad,,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1108,"library format ""{format}"" is not pads",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1128,"library file is {} bytes, more than the {MAX_FILE_BYTES} that are read",,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1142,decal {name}: {e},,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1163,PADS library {} cannot be written (saving {name}),,ok
+error,,crates/ticad-interop/src/lib_pads.rs,1167,PADS library {} cannot be written (deleting {name}),,ok
+message,,crates/ticad-lib/src/assoc.rs,16,library item,,ok
+message,,crates/ticad-lib/src/assoc.rs,16,netlist footprint,,ok
+message,,crates/ticad-lib/src/assoc.rs,16,symbol path,,ok
+message,,crates/ticad-lib/src/assoc.rs,50,not found,,ok
+message,,crates/ticad-lib/src/assoc.rs,52,no library id,,ok
+message,,crates/ticad-lib/src/assoc.rs,77,no footprint given,,ok
+message,,crates/ticad-lib/src/assoc.rs,78,not in netlist,,ok
+message,,crates/ticad-lib/src/assoc.rs,79,board only,,ok
+message,,crates/ticad-lib/src/assoc.rs,80,no netlist,,ok
+message,,crates/ticad-lib/src/assoc.rs,81,netlist unreadable,,ok
+message,,crates/ticad-lib/src/assoc.rs,101,not compared,,ok
+message,,crates/ticad-lib/src/assoc.rs,270,"{} footprints: {library} differ from their library source, {netlist} differ from the netlist, {unusable} library items not found or unreadable",,ok
+message,,crates/ticad-lib/src/assoc.rs,277,{} more footprints; raise `limit` to list them,,ok
+message,,crates/ticad-lib/src/blocks.rs,29,Partial copper in this block: net(s) ,,ok
+error,,crates/ticad-lib/src/blocks.rs,225,library table {} is not valid: {why},,ok
+error,,crates/ticad-lib/src/blocks.rs,227,it does not start with (design_block_lib_table,,ok
+error,,crates/ticad-lib/src/blocks.rs,242,design block library `{nickname}` is disabled in {},,ok
+error,,crates/ticad-lib/src/blocks.rs,245,"design block library `{nickname}` has format `{}`, which ticad does not read",,ok
+error,,crates/ticad-lib/src/blocks.rs,247,design block library `{nickname}`: {e},,ok
+error,,crates/ticad-lib/src/blocks.rs,254,"no design block library `{nickname}` in the global table, and no open board",,ok
+message,,crates/ticad-lib/src/compare.rs,98,{} is not in the library,,ok
+message,,crates/ticad-lib/src/compare.rs,99,{} is missing from the board,,ok
+message,,crates/ticad-lib/src/compare.rs,293,paste margin,,ok
+message,,crates/ticad-lib/src/compare.rs,296,paste margin ratio,,ok
+message,,crates/ticad-lib/src/compare.rs,299,mask openings,,ok
+message,,crates/ticad-lib/src/compare.rs,302,paste openings,,ok
+message,,crates/ticad-lib/src/compare.rs,318,mount type,,ok
+message,,crates/ticad-lib/src/compare.rs,328,other words,,ok
+message,,crates/ticad-lib/src/compare.rs,333,solder mask margin,,ok
+message,,crates/ticad-lib/src/compare.rs,334,zone connection,,ok
+message,,crates/ticad-lib/src/compare.rs,342,net-tie pad groups,,ok
+message,,crates/ticad-lib/src/compare.rs,345,jumper pad groups,,ok
+message,,crates/ticad-lib/src/compare.rs,349,private layers,,ok
+message,,crates/ticad-lib/src/compare.rs,403,roundrect (ratio {rratio}),,ok
+message,,crates/ticad-lib/src/compare.rs,404,roundrect (radius {} mm),,ok
+message,,crates/ticad-lib/src/compare.rs,405,trapezoid (delta {}),,ok
+message,,crates/ticad-lib/src/compare.rs,407,"chamfered rect (ratio {rratio}, chamfer {chamfer_ratio}, corners {corners})",,ok
+message,,crates/ticad-lib/src/compare.rs,460,drill offset,,ok
+message,,crates/ticad-lib/src/compare.rs,462,drill tolerance or symbol,,ok
+message,,crates/ticad-lib/src/compare.rs,466,keep all,,ok
+message,,crates/ticad-lib/src/compare.rs,467,remove unused,,ok
+message,,crates/ticad-lib/src/compare.rs,468,remove unused except ends,,ok
+message,,crates/ticad-lib/src/compare.rs,470,unused layers,,ok
+message,,crates/ticad-lib/src/compare.rs,478,{} with {} layer shapes,,fixed
+message,,crates/ticad-lib/src/compare.rs,481,pad-to-die length,,ok
+message,,crates/ticad-lib/src/compare.rs,482,pad-to-die delay,,ok
+message,,crates/ticad-lib/src/compare.rs,486,fabrication property,,ok
+message,,crates/ticad-lib/src/compare.rs,490,solder mask margin,,ok
+message,,crates/ticad-lib/src/compare.rs,492,zone connection,,ok
+message,,crates/ticad-lib/src/compare.rs,495,thermal gap,,ok
+message,,crates/ticad-lib/src/compare.rs,496,thermal spoke width,,ok
+message,,crates/ticad-lib/src/compare.rs,497,thermal spoke angle,,ok
+message,,crates/ticad-lib/src/compare.rs,589,line {} to {} mm,,ok
+message,,crates/ticad-lib/src/compare.rs,590,rectangle {} to {} mm,,ok
+message,,crates/ticad-lib/src/compare.rs,592,arc {} through {} to {} mm,,ok
+message,,crates/ticad-lib/src/compare.rs,595,circle at {} radius {} mm,,ok
+message,,crates/ticad-lib/src/compare.rs,597,polygon {} mm,,ok
+message,,crates/ticad-lib/src/compare.rs,604,"{}, width {} mm{fill}",,ok
+message,,crates/ticad-lib/src/compare.rs,650,stroke width,,ok
+message,,crates/ticad-lib/src/compare.rs,718,text on {},,ok
+message,,crates/ticad-lib/src/compare.rs,756,rule area,,ok
+message,,crates/ticad-lib/src/compare.rs,762,outline {} mm,,ok
+message,,crates/ticad-lib/src/compare.rs,767,copper pour,,ok
+message,,crates/ticad-lib/src/compare.rs,882,library item,,ok
+message,,crates/ticad-lib/src/compare.rs,882,not found,,ok
+message,,crates/ticad-lib/src/compare.rs,886,library item,,ok
+message,,crates/ticad-lib/src/compare.rs,890,{differing} of {compared} compared footprints differ from their library source,,ok
+message,,crates/ticad-lib/src/compare.rs,892,; {unusable} library items not found or unreadable,,ok
+message,,crates/ticad-lib/src/compare.rs,895,; {unlinked} footprints name no library item,,ok
+message,,crates/ticad-lib/src/compare.rs,898,"
+reference	library item	item	property	library	board
+",,ok
+message,,crates/ticad-lib/src/compare.rs,902,"
+{} more differences; raise `limit` to list them",,ok
+error,,crates/ticad-lib/src/gen/array.rs,89,the grid has no balls or pins left,,ok
+message,,crates/ticad-lib/src/gen/array.rs,97,"the mask is {} lines of {} places, separated by '/'",,ok
+error,,crates/ticad-lib/src/gen/array.rs,109,"mask: '{mark}' is not X or 1 (filled), or . - or 0 (empty)",,ok
+error,,crates/ticad-lib/src/gen/array.rs,120,"'{name}' is not a ball name: row letters without I, O, Q, S, X and Z, then the column",,ok
+error,,crates/ticad-lib/src/gen/array.rs,123,'{name}' is outside the {} row by {} column grid,,ok
+error,,crates/ticad-lib/src/gen/array.rs,176,the pads touch: pad_diameter is smaller than the pitch,,ok
+message,,crates/ticad-lib/src/gen/array.rs,229,"BGA ball grid array: full, perimeter or depopulated",,ok
+message,,crates/ticad-lib/src/gen/array.rs,230,"PGA pin grid array: full, perimeter or depopulated",,ok
+message,,crates/ticad-lib/src/gen/array.rs,237,Number of rows.,,ok
+message,,crates/ticad-lib/src/gen/array.rs,238,Number of columns (default: as rows).,,ok
+message,,crates/ticad-lib/src/gen/array.rs,239,Pitch from column to column.,,ok
+message,,crates/ticad-lib/src/gen/array.rs,240,Pitch from row to row (default: as pitch).,,ok
+message,,crates/ticad-lib/src/gen/array.rs,241,Rows of places in from each edge that are filled; 0 for all.,,ok
+message,,crates/ticad-lib/src/gen/array.rs,245,"Places left empty: names and rectangles, e.g. A1,C3:D4.",,ok
+message,,crates/ticad-lib/src/gen/array.rs,247,"A line of X and . for each row, separated by '/'.",,ok
+message,,crates/ticad-lib/src/gen/array.rs,248,Body width (default: from the grid).,,ok
+message,,crates/ticad-lib/src/gen/array.rs,249,Body height (default: from the grid).,,ok
+message,,crates/ticad-lib/src/gen/array.rs,252,Ball diameter (default: half the pitch).,,ok
+message,,crates/ticad-lib/src/gen/array.rs,253,Land diameter (default: 80 % of the ball).,,ok
+message,,crates/ticad-lib/src/gen/array.rs,254,Courtyard distance round the part.,,ok
+message,,crates/ticad-lib/src/gen/array.rs,256,Largest pin diameter.,,ok
+message,,crates/ticad-lib/src/gen/array.rs,257,Courtyard distance round the part.,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,198,"name prefix '{}' is letters, digits and '_'",,ok
+message,,crates/ticad-lib/src/gen/ipc7351.rs,203,lead span,,ok
+message,,crates/ticad-lib/src/gen/ipc7351.rs,204,top to bottom lead span,,ok
+message,,crates/ticad-lib/src/gen/ipc7351.rs,205,terminal length,,ok
+message,,crates/ticad-lib/src/gen/ipc7351.rs,206,terminal width,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,210,{name}: the smallest value is above zero and not above the largest,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,214,height is above zero,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,217,a fabrication or placement tolerance is not negative,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,230,{} pins do not fit the sides of this package,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,284,the pads of opposite sides would overlap: check the lead span and terminal length,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,287,the terminal is too small for a pad,,ok
+error,,crates/ticad-lib/src/gen/ipc7351.rs,304,the pads of neighbouring pins would overlap at a pitch of {} nm,,finding FIL-02
+error,,crates/ticad-lib/src/gen/ipc7351.rs,310,the corner pads would overlap,,ok
+message,,crates/ticad-lib/src/gen/mod.rs,74,list of text,,ok
+message,,crates/ticad-lib/src/gen/mod.rs,75,list of numbers,,ok
+message,,crates/ticad-lib/src/gen/mod.rs,76,list of points,,ok
+error,,crates/ticad-lib/src/gen/mod.rs,134,"parameter '{}' is one of {}, not '{t}'",,ok
+error,,crates/ticad-lib/src/gen/mod.rs,143,parameter '{}' expects {},,ok
+error,,crates/ticad-lib/src/gen/mod.rs,170,unknown parameter '{name}' (known: {known}),,ok
+error,,crates/ticad-lib/src/gen/mod.rs,177,missing required parameter '{}' ({}),,ok
+error,,crates/ticad-lib/src/gen/mod.rs,278,generator ID '{id}' is not one word,,ok
+error,,crates/ticad-lib/src/gen/mod.rs,281,generator '{id}' is registered already,,ok
+error,,crates/ticad-lib/src/gen/mod.rs,286,generator '{id}': parameter name '{}' is taken or not one word,,ok
+error,,crates/ticad-lib/src/gen/mod.rs,305,none,,ok
+error,,crates/ticad-lib/src/gen/mod.rs,306,unknown generator '{id}' (known: {known}),,ok
+error,,crates/ticad-lib/src/gen/mod.rs,331,footprint {name} exists already in {},,ok
+message,,crates/ticad-lib/src/gen/smd.rs,94,"Width of the exposed pad; left out, there is none.",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,95,Height of the exposed pad (default: ep_x).,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,100,Rows of paste windows (default: from the pad height).,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,101,Columns of paste windows (default: from the pad width).,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,102,Rows of thermal vias in the exposed pad; 0 for none.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,103,Columns of thermal vias in the exposed pad; 0 for none.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,104,Drill of a thermal via.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,105,Pad diameter of a thermal via.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,165,Number of pins.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,168,Pin pitch.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,170,"Lead span, toe to toe",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,171,"Body width, between the pin rows",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,172,Length of the lead on the board,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,173,Lead width,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,174,Largest height.,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,183,parameter '{name}' is missing,,ok
+reply,,crates/ticad-lib/src/gen/smd.rs,187,{name}_max,,not user text
+reply,,crates/ticad-lib/src/gen/smd.rs,187,{name}_min,,not user text
+error,,crates/ticad-lib/src/gen/smd.rs,201,"{name} is from {from} to {to}, not {v}",,ok
+error,,crates/ticad-lib/src/gen/smd.rs,206,parameter 'pins' is missing,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,236,give both via_rows and via_columns,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,240,an exposed pad needs ep_x,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,246,ep_x and ep_y of the exposed pad are above zero,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,250,"paste_coverage is above 0 and at most 100 per cent, not {coverage}",,ok
+error,,crates/ticad-lib/src/gen/smd.rs,262,the via drill is above zero and smaller than via_size,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,265,the thermal vias would overlap or reach past the exposed pad,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,389,"a SOT has 3, 5, 6 or 8 pins, or 3 or more with a tab (tab_width_min), not {pins}",,ok
+error,,crates/ticad-lib/src/gen/smd.rs,407,"the number of pins is even, not {pins}",,ok
+error,,crates/ticad-lib/src/gen/smd.rs,420,{pins} pins do not divide over four sides: give pins_top,,ok
+error,,crates/ticad-lib/src/gen/smd.rs,452,"the number of pins is even, not {pins}",,ok
+error,,crates/ticad-lib/src/gen/smd.rs,515,the exposed pad is too large: it reaches the pads or past the body,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,577,"Chip resistor, capacitor or inductor (IPC-7351)",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,578,"SOT small outline transistor, with or without a tab (IPC-7351)",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,579,SOIC small outline integrated circuit (IPC-7351),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,580,SSOP shrink small outline package (IPC-7351),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,581,TSSOP thin shrink small outline package (IPC-7351),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,582,QFP quad flat package (IPC-7351),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,583,QFN quad flat no-lead package with an optional exposed pad (IPC-7351),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,584,DFN dual flat no-lead package with an optional exposed pad (IPC-7351),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,592,What the chip is.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,593,Body length,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,594,Body and terminal width,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,595,Length of a terminal,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,596,Largest height.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,599,"Body length, along the pin rows",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,600,Width of a tab that is the last pin,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,603,"Body length, along the pin rows",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,607,Number of pins.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,608,Pins on the top side (default: a quarter).,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,609,Pin pitch.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,610,Lead span from left to right,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,611,Lead span from top to bottom (default: as span_x),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,612,Body width,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,613,Body height (default: as body_x),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,614,Length of the lead on the board,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,615,Lead width,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,616,Largest height.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,623,"Number of pins, without an exposed pad.",,ok
+message,,crates/ticad-lib/src/gen/smd.rs,626,Pins on the top side (default: a quarter).,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,628,Pin pitch.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,630,Body width,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,631,Body height (default: as body_x),,ok
+message,,crates/ticad-lib/src/gen/smd.rs,632,Length of a terminal,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,633,Terminal width,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,634,Largest height.,,ok
+message,,crates/ticad-lib/src/gen/smd.rs,637,"IPC-7351 density level A, B or C.",,ok
+error,,crates/ticad-lib/src/gen/tht.rs,68,parameter '{name}' is missing,,ok
+error,,crates/ticad-lib/src/gen/tht.rs,71,"{name} is from {from} to {to}, not {v}",,ok
+error,,crates/ticad-lib/src/gen/tht.rs,77,parameter '{name}' is missing,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,79,above zero,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,79,zero or more,,ok
+error,,crates/ticad-lib/src/gen/tht.rs,80,"{name} is {least} and at most 1 m, not {}mm",,ok
+message,,crates/ticad-lib/src/gen/tht.rs,104,"Hole over the lead diameter (IPC-2222 A 0.25, B 0.2, C 0.15 mm).",,ok
+message,,crates/ticad-lib/src/gen/tht.rs,105,Least annular ring.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,106,"Fabrication allowance of the pad (A 0.6, B 0.5, C 0.4 mm).",,ok
+error,,crates/ticad-lib/src/gen/tht.rs,131,the pads do not fit the pitch: a {}mm hole with its annular ring is too wide,,ok
+error,,crates/ticad-lib/src/gen/tht.rs,192,"the number of pins is even, not {pins}",,ok
+error,,crates/ticad-lib/src/gen/tht.rs,351,a mounting hole reaches the pins: make mount_spacing larger,,ok
+error,,crates/ticad-lib/src/gen/tht.rs,357,mounting holes need mount_drill,,ok
+error,,crates/ticad-lib/src/gen/tht.rs,371,the contact pads touch: pad_width is smaller than the pitch,,ok
+error,,crates/ticad-lib/src/gen/tht.rs,388,a mounting pad reaches the contacts: make mount_gap or mount_offset larger,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,416,DIP dual in-line through-hole package,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,417,SIP single in-line through-hole package,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,418,"Pin header, straight or angled",,ok
+message,,crates/ticad-lib/src/gen/tht.rs,419,Generic single-row or two-row through-hole connector,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,420,FPC connector with surface-mount contacts and mounting pads,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,426,Size of the body (default: {default}).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,428,Courtyard distance round the part.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,429,Largest lead diameter (the diagonal of a square lead).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,433,Number of pins.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,434,Pin pitch.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,435,Distance between the two pin rows.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,437,row spacing less 1.27 mm,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,438,half the pins times the pitch,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,442,Number of pins.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,442,Pin pitch.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,445,the pins times the pitch,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,450,Number of rows of pins.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,451,Pins in each row.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,452,Pin pitch along a row.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,453,Distance between rows (default: the pitch).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,457,"Diagonal of the pin (default 0.9 mm from 2.5 mm pitch, 0.7 from 2 mm, else 0.55).",,ok
+message,,crates/ticad-lib/src/gen/tht.rs,464,Angled body depth (default: the pitch).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,468,From the last row to the angled body (default: 0.6 pitch).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,470,Length of the angled pins past the body.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,475,"Number of rows of pins, 1 or 2.",,ok
+message,,crates/ticad-lib/src/gen/tht.rs,476,Pins in each row.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,477,Pin pitch along a row.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,478,Distance between rows (default: the pitch).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,485,from the pads,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,486,from the pins and mounting holes,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,490,"Drill of a mounting hole at each end; left out, there are none.",,ok
+message,,crates/ticad-lib/src/gen/tht.rs,492,Distance between the mounting holes.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,496,Number of contacts.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,497,Contact pitch.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,498,Contact pad width (default: 0.6 pitch).,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,499,Contact pad length.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,500,Width of a mounting pad.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,501,Height of a mounting pad.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,502,From the outer contact across to a mounting pad's centre.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,503,From the contacts down to the mounting pad centres.,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,504,to the mounting pad centres,,ok
+message,,crates/ticad-lib/src/gen/tht.rs,505,past the mounting pads,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,87,the segments are too narrow for an anchor pad,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,125,"tooth_depth is at most the segment width, not {}mm",,ok
+error,,crates/ticad-lib/src/gen/touch.rs,130,height is too small for {teeth} teeth,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,169,inner_diameter is less than the outer diameter,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,174,tooth_depth {}mm is too large for this ring,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,184,outer_diameter leaves too narrow a ring for the teeth and clearance,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,249,ring_width is at least two hatch widths,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,252,hatch_pitch is more than the hatch width,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,270,hatch_pitch is too small for a button of this size,,ok
+error,,crates/ticad-lib/src/gen/touch.rs,327,hatch_pitch is too small for a button of this size,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,387,"Capacitive touch button, round or rectangular, with an optional hatched ground ring",,ok
+message,,crates/ticad-lib/src/gen/touch.rs,388,Capacitive touch slider of interdigitated chevron segments,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,389,Capacitive touch wheel of interdigitated segments round a ring,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,394,Gap between neighbouring segments.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,395,Chevrons along each gap.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,403,Diameter of a round button.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,404,Width of a rectangular button.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,405,Height of a rectangular button.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,410,Gap between the button and the ground ring.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,411,Width of the ground ring.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,412,Width of the ring's strokes.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,413,Distance between the ring's hatch strokes.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,415,Number of segments.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,416,"Width of a segment, along the slider.",,ok
+message,,crates/ticad-lib/src/gen/touch.rs,417,Height of the slider.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,418,How far a chevron reaches along the slider.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,422,Number of segments.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,423,Outer diameter of the ring.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,424,Inner diameter of the ring.,,ok
+message,,crates/ticad-lib/src/gen/touch.rs,425,How far a chevron reaches round the ring.,,ok
+message,,crates/ticad-lib/src/harvest.rs,408,Sheet file,,ok
+message,,crates/ticad-lib/src/harvest.rs,408,Sheet name,,ok
+message,,crates/ticad-lib/src/harvest.rs,575,it is not in the board file,,ok
+message,,crates/ticad-lib/src/harvest.rs,582,its custom pad shapes were added or flipped since the board was opened,,ok
+message,,crates/ticad-lib/src/index.rs,140,not valid UTF-8 text,,ok
+message,,crates/ticad-lib/src/index.rs,251,cannot read: {e},,ok
+error,,crates/ticad-lib/src/index.rs,286,index refresh cancelled,,ok
+error,,crates/ticad-lib/src/index.rs,312,error,,ok
+error,LibError::Io,crates/ticad-lib/src/library.rs,34,library I/O error: {e},,ok
+error,LibError::Parse,crates/ticad-lib/src/library.rs,35,library parse error: {msg},,ok
+error,LibError::NotFound,crates/ticad-lib/src/library.rs,36,library item not found: {name},,ok
+error,LibError::ReadOnly,crates/ticad-lib/src/library.rs,37,library is read-only: {msg},,ok
+error,LibError::InvalidId,crates/ticad-lib/src/library.rs,38,invalid library identifier: {id},,ok
+message,,crates/ticad-lib/src/library.rs,258,undefined path variables {},,ok
+message,,crates/ticad-lib/src/library.rs,262,path variables refer to themselves {},,ok
+message,,crates/ticad-lib/src/library.rs,265,user path variables not read: {e},,ok
+error,,crates/ticad-lib/src/managed/mod.rs,191,`{name}` is checked out by {},,ok
+error,,crates/ticad-lib/src/managed/mod.rs,202,`{name}` is not checked out,,ok
+error,,crates/ticad-lib/src/managed/mod.rs,249,"`{name}` has revisions, which are permanent",,ok
+error,,crates/ticad-lib/src/managed/mod.rs,305,`{name}` has no revision to publish,,ok
+message,,crates/ticad-lib/src/model_paths.rs,47,bad rule `{}`: {why},,ok
+error,,crates/ticad-lib/src/model_paths.rs,48,write kind:OLD=NEW,,ok
+error,,crates/ticad-lib/src/model_paths.rs,49,write kind:OLD=NEW,,ok
+error,,crates/ticad-lib/src/model_paths.rs,52,OLD is empty,,ok
+error,,crates/ticad-lib/src/model_paths.rs,60,"OLD is a variable name, without ${}",,ok
+error,,crates/ticad-lib/src/model_paths.rs,64,"the kind is prefix, pattern, library or var",,ok
+error,,crates/ticad-lib/src/ops.rs,44,{} was not moved to the trash: {e},,ok
+error,,crates/ticad-lib/src/ops.rs,70,{} exists already,,ok
+error,,crates/ticad-lib/src/ops.rs,90,{} cannot be written ({e}),,ok
+error,,crates/ticad-lib/src/ops.rs,98,no library directory {},,ok
+error,,crates/ticad-lib/src/ops.rs,106,{} is not a .{LIBRARY_EXT} directory,,ok
+error,,crates/ticad-lib/src/ops.rs,115,{} holds a format ticad does not write,,ok
+message,,crates/ticad-lib/src/ops.rs,173,"{} is a link to a directory, which is not copied",,ok
+error,,crates/ticad-lib/src/ops.rs,196,{} is inside {},,ok
+reply,,crates/ticad-lib/src/ops.rs,253,{name}.kicad_mod,,not user text
+error,,crates/ticad-lib/src/ops.rs,259,{name} in {},,ok
+error,,crates/ticad-lib/src/ops.rs,266,{} is not a footprint file,,ok
+error,,crates/ticad-lib/src/ops.rs,278,a footprint without a name,,ok
+reply,,crates/ticad-lib/src/ops.rs,321,{n}.kicad_mod,,not user text
+error,,crates/ticad-lib/src/ops.rs,350,{name}: the source and the destination are the same footprint,,ok
+error,,crates/ticad-lib/src/ops.rs,425,"{name} is in the old module format, which the clipboard does not take; move or save it instead",,ok
+error,,crates/ticad-lib/src/ops.rs,454,the clipboard text: {e},,ok
+error,,crates/ticad-lib/src/ops.rs,459,the clipboard holds no footprint,,ok
+error,,crates/ticad-lib/src/ops.rs,469,footprint {name} is copied from its place on a board; copy it from a library,,ok
+error,,crates/ticad-lib/src/ops.rs,477,the clipboard holds no footprint,,ok
+error,,crates/ticad-lib/src/ops.rs,520,one name cannot be given to {} footprints,,ok
+error,,crates/ticad-lib/src/ops.rs,532,the clipboard holds {new_name} twice,,ok
+error,,crates/ticad-lib/src/ops.rs,540,footprint {new_name}: {e},,ok
+message,,crates/ticad-lib/src/package.rs,35,Manufacturer Part Number,,ok
+error,,crates/ticad-lib/src/package.rs,169,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,174,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,184,the archive has an entry with an unsafe path: {raw:?},,ok
+error,,crates/ticad-lib/src/package.rs,201,the archive is too large (over {} MiB),,ok
+error,,crates/ticad-lib/src/package.rs,207,not a ZIP archive,,ok
+error,,crates/ticad-lib/src/package.rs,211,ZIP64 archives are not read,,ok
+error,,crates/ticad-lib/src/package.rs,218,the archive's directory is damaged,,ok
+error,,crates/ticad-lib/src/package.rs,222,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,226,the archive's contents are too large,,ok
+error,,crates/ticad-lib/src/package.rs,239,the archive's directory is damaged,,ok
+error,,crates/ticad-lib/src/package.rs,249,the entry is encrypted,,ok
+error,,crates/ticad-lib/src/package.rs,251,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,253,the entry's header is damaged,,ok
+error,,crates/ticad-lib/src/package.rs,260,the archive is truncated,,ok
+error,,crates/ticad-lib/src/package.rs,267,compression method {m} is not read,,ok
+error,,crates/ticad-lib/src/package.rs,270,the entry is not of the size the archive declares,,ok
+error,,crates/ticad-lib/src/package.rs,275,the entry's checksum is wrong,,ok
+message,,crates/ticad-lib/src/package.rs,335,imported {} footprint(s) (layout {}),,ok
+message,,crates/ticad-lib/src/package.rs,337,none attached,,ok
+message,,crates/ticad-lib/src/package.rs,379,{from}: another footprint named {} is in the package; this one is left out,,ok
+error,,crates/ticad-lib/src/package.rs,387,{}: not UTF-8 text,,ok
+message,,crates/ticad-lib/src/package.rs,432,"{}: too large for metadata, not read",,ok
+message,,crates/ticad-lib/src/package.rs,552,", and {more} more",,ok
+error,,crates/ticad-lib/src/package.rs,566,no package layout finds a footprint (looked for {}); the archive holds {} file(s): {},,ok
+error,,crates/ticad-lib/src/package.rs,576,the package's footprint files hold no footprint,,ok
+error,,crates/ticad-lib/src/package.rs,590,the import would write too much (over {} bytes),,ok
+error,,crates/ticad-lib/src/package.rs,613,{}: not a 3D model file name,,ok
+message,,crates/ticad-lib/src/package.rs,634,no 3D model attached to {}: none of the package's model files ({}) is referenced by it or named like it,,ok
+error,,crates/ticad-lib/src/package.rs,645,the library has {} already,,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,247,cyclic reference: {},,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,258,"the size must be greater than zero, not {} mm",,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,261,the gap cannot be negative ({} mm),,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,272,"an expression cannot start with '+', '*' or '/'",,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,286,{} in '{text}',,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,300,drill: there is no hole,,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,305,{word} is per layer and cannot be used here,,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,312,unknown name '{word}' (use {}),,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,328,{} is not set,,ok
+error,,crates/ticad-lib/src/padstack_expr.rs,354,a via has no such dimension,,ok
+message,,crates/ticad-lib/src/padstack_expr.rs,366,"a circle needs equal sides, not {} x {} mm",,ok
+error,PadstackError::Io,crates/ticad-lib/src/padstack_lib.rs,55,padstack library {}: {e},,ok
+error,PadstackError::Parse,crates/ticad-lib/src/padstack_lib.rs,56,padstack definition is not valid: {m},,ok
+error,PadstackError::NotFound,crates/ticad-lib/src/padstack_lib.rs,57,no padstack `{n}`: see padstack.list,,ok
+error,PadstackError::Exists,crates/ticad-lib/src/padstack_lib.rs,58,padstack `{n}` exists already,,ok
+error,PadstackError::InvalidName,crates/ticad-lib/src/padstack_lib.rs,59,`{n}` is not a valid padstack name,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,239,padstack `{n}`: sizes must be greater than zero,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,242,padstack `{n}`: a custom pad shape cannot be kept in a padstack library,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,245,padstack `{n}`: the drill must be greater than zero,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,256,padstack `{n}`: an aperture pad has no padstack,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,257,padstack `{n}`: a through-hole pad needs a drill,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,258,padstack `{n}`: a surface pad has no drill,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,262,padstack `{n}`: a pad's slot is its drill width and height; `slot` is for micro vias,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,272,padstack `{n}`: a via joins two distinct layers,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,281,padstack `{n}`: a {kind} via cannot run from {} to {},,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,284,padstack `{n}`: a via pad is round,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,286,padstack `{n}`: a via needs a drill,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,288,padstack `{n}`: a via drill is round and centred; a micro via slot is set with `slot`,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,293,padstack `{n}`: the drill must be smaller than the pad,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,296,"padstack `{n}`: only a micro via hole may be a slot, not a {kind} via's",,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,299,padstack `{n}`: a slot needs a width greater than zero and a length of at least the width,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,302,padstack `{n}`: a slotted hole is drilled with its width; leave the drill out,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,312,padstack `{n}`: the slot must be inside the pad,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,332,padstack `{}`: a {} via from {} to {} is not allowed by the layer stack; allowed spans: {},,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,349,padstack `{}`: the stack has no layer {} to back-drill to,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,370,"padstack `{}` is for pads, not vias",,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,396,"padstack `{}` is for vias, not pads",,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,475,padstack `{name}`: the via's layers are not in the layer stack,,ok
+message,,crates/ticad-lib/src/padstack_lib.rs,491,padstack `{}`: a back-drill stops at a layer the stack does not have,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,581,it does not start with (padstack,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,585,unknown format version `{version}`,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,587,no name,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,588,no kind,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,732,"unknown pad type `{s}`: use smd, thru_hole, np_thru_hole or connect",,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,736,"unknown via type `{s}`: use through, blind, buried, micro, stacked_micro or staggered_micro",,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,741,"`{s}` is not a copper layer (F.Cu, In1.Cu, ..., B.Cu)",,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,755,unknown face `{s}`,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,810,cannot read {},,ok
+reply,,crates/ticad-lib/src/padstack_lib.rs,829,circle,,not user text
+reply,,crates/ticad-lib/src/padstack_lib.rs,830,rect,,not user text
+reply,,crates/ticad-lib/src/padstack_lib.rs,831,oval,,not user text
+reply,,crates/ticad-lib/src/padstack_lib.rs,832,roundrect,,not user text
+reply,,crates/ticad-lib/src/padstack_lib.rs,834,trapezoid,,not user text
+error,,crates/ticad-lib/src/padstack_lib.rs,988,no open board: the project padstack library is the one beside a board,,ok
+error,,crates/ticad-lib/src/padstack_lib.rs,989,no user configuration directory for the global padstack library,,ok
+error,,crates/ticad-lib/src/param_filter.rs,221,a filter needs a parameter name,,ok
+error,,crates/ticad-lib/src/param_filter.rs,224,`{name} {}` needs a value,,ok
+error,,crates/ticad-lib/src/param_filter.rs,228,"`{}` needs a number with an optional unit, such as 100 nF, not `{value}`",,ok
+error,,crates/ticad-lib/src/param_filter.rs,328,"`{clause}` has no operator: use =, !=, <, <=, >, >= or ~",,ok
+reply,,crates/ticad-lib/src/pretty.rs,37,{name}.kicad_mod,,not user text
+error,,crates/ticad-lib/src/pretty.rs,145,failed to serialise footprint s-expression,,ok
+error,ProviderError::Unreachable,crates/ticad-lib/src/provider/mod.rs,28,provider unreachable: {why},,ok
+error,ProviderError::Invalid,crates/ticad-lib/src/provider/mod.rs,29,invalid provider reply: {why},,ok
+error,,crates/ticad-lib/src/provider/record.rs,24,"expected {}, found {:?}",,ok
+error,,crates/ticad-lib/src/provider/record.rs,54,"a decimal number such as ""0.0125""",,ok
+error,,crates/ticad-lib/src/provider/record.rs,120,"a currency code such as ""EUR""",,ok
+error,,crates/ticad-lib/src/search.rs,73,invalid regular expression `{text}`: {e},,ok
+message,,crates/ticad-lib/src/search.rs,162,"invalid pad count `{text}`: use N, MIN-MAX, MIN- or -MAX",,ok
+error,,crates/ticad-lib/src/search.rs,176,invalid pad count `{text}`: minimum is above maximum,,ok
+error,SwapError::NoReference,crates/ticad-lib/src/swap.rs,50,name the component by its reference,,ok
+error,SwapError::NoComponent,crates/ticad-lib/src/swap.rs,51,no footprint has the reference `{r}`,,ok
+error,SwapError::Ambiguous,crates/ticad-lib/src/swap.rs,52,{n} footprints have the reference `{r}`; give them distinct references first,,ok
+error,SwapError::NoItem,crates/ticad-lib/src/swap.rs,53,name the new library footprint as `Library:Name`,,ok
+error,SwapError::Unlinked,crates/ticad-lib/src/swap.rs,55,"{r} names no library item, so no other footprint shares it",,ok
+error,TableError::Io,crates/ticad-lib/src/table.rs,44,library table {}: {e},,ok
+error,TableError::Parse,crates/ticad-lib/src/table.rs,45,library table {} is not valid: {m},,ok
+error,TableError::NoEntry,crates/ticad-lib/src/table.rs,46,no library table entry `{n}`,,ok
+error,TableError::Duplicate,crates/ticad-lib/src/table.rs,47,library table entry `{n}` exists already,,ok
+error,TableError::Disabled,crates/ticad-lib/src/table.rs,48,library `{n}` is disabled in its library table,,ok
+error,TableError::Variable,crates/ticad-lib/src/table.rs,49,library `{nickname}`: {error},,ok
+error,TableError::UnsupportedFormat,crates/ticad-lib/src/table.rs,51,"library `{nickname}` has format `{format}`, which ticad does not read",,ok
+error,TableError::InvalidNickname,crates/ticad-lib/src/table.rs,53,`{n}` is not a valid library nickname,,ok
+error,,crates/ticad-lib/src/table.rs,91,no open board: the project library table is the one beside a board,,ok
+error,,crates/ticad-lib/src/table.rs,92,no user configuration directory for the global library table,,ok
+error,,crates/ticad-lib/src/table.rs,216,it does not start with (fp_lib_table,,ok
+error,,crates/ticad-lib/src/table.rs,225,a (lib ...) row has no (name ...),,finding FIL-04
+message,,crates/ticad-lib/src/update.rs,127,names no library item,,ok
+message,,crates/ticad-lib/src/update.rs,128,library item not found,,ok
+message,,crates/ticad-lib/src/update.rs,129,library item unreadable: {why},,ok
+message,,crates/ticad-lib/src/update.rs,130,has no uuid of its own,,ok
+message,,crates/ticad-lib/src/update.rs,203,the footprint made from it cannot be read,,ok
+message,,crates/ticad-lib/src/update.rs,210,library item,,ok
+message,,crates/ticad-lib/src/update.rs,350,"{} x {} mm, {} mm",,ok
+message,,crates/ticad-lib/src/update.rs,389,component classes,,ok
+message,,crates/ticad-lib/src/update.rs,770,Sheet file,,ok
+message,,crates/ticad-lib/src/update.rs,770,Sheet name,,ok
+message,,crates/ticad-lib/src/upgrade.rs,97,dry run: ,,ok
+message,,crates/ticad-lib/src/upgrade.rs,97,would be upgraded,,ok
+message,,crates/ticad-lib/src/upgrade.rs,97,would upgrade,,ok
+message,,crates/ticad-lib/src/upgrade.rs,98,"{prefix}{} {done}, {} unchanged, {} failed, {} libraries skipped",,ok
+error,,crates/ticad-lib/src/upgrade.rs,128,unknown library `{missing}`: see lib.table_list,,ok
+error,,crates/ticad-lib/src/upgrade.rs,136,disabled in its library table,,ok
+reply,,crates/ticad-lib/src/upgrade.rs,137,legacy,,ok
+error,,crates/ticad-lib/src/upgrade.rs,138,"legacy .mod format, for which ticad has no reader",,ok
+error,,crates/ticad-lib/src/upgrade.rs,140,{format} is not a native library,,ok
+message,,crates/ticad-lib/src/upgrade.rs,152,{} is not a directory,,ok
+message,,crates/ticad-lib/src/upgrade.rs,153,{} is read-only,,ok
+message,,crates/ticad-lib/src/upgrade.rs,154,{} cannot be written ({e}),,ok
+message,,crates/ticad-lib/src/upgrade.rs,192,the same directory as library {first},,ok
+error,,crates/ticad-lib/src/upgrade.rs,223,"legacy .mod format, for which ticad has no reader",,ok
+error,,crates/ticad-lib/src/upgrade.rs,230,"the file is a symbolic link, which is not replaced",,ok
+error,,crates/ticad-lib/src/upgrade.rs,233,the file is read-only,,ok
+error,,crates/ticad-lib/src/upgrade.rs,268,the upgraded file would not read as the same footprint,,ok
+error,,crates/ticad-lib/src/upgrade.rs,302,not a footprint file,,ok
+error,,crates/ticad-lib/src/upgrade.rs,308,a footprint without a name,,ok
+message,,crates/ticad-lib/src/upgrade.rs,410,Sheet file,,ok
+message,,crates/ticad-lib/src/upgrade.rs,411,Sheet name,,ok
+message,,crates/ticad-lib/src/upgrade.rs,529,net tie,,ok
+message,,crates/ticad-lib/src/watch.rs,313,"{} was changed by another program while {} has unsaved edits: reload the file and lose your edits, or keep your version",,ok
+message,,crates/ticad-lib/src/watch.rs,331,{} changed but cannot be loaded: {}. The editor keeps the footprint it has; correct the file or save over it,,ok
+error,,crates/ticad-plot/src/generator.rs,39,duplicate plot format `{}`,,ok
+error,,crates/ticad-plot/src/generator.rs,49,none yet,,ok
+error,,crates/ticad-plot/src/generator.rs,50,setting `format`: unknown plot format `{id}` (available: {ids}),,fixed
+error,,crates/ticad-plot/src/generator.rs,66,no layer to plot: set `layers` to layers of the board,,fixed
+error,,crates/ticad-plot/src/generator.rs,83,"plot format `{}` made {} documents, not {}",,ok
+message,,crates/ticad-plot/src/generator.rs,108,Vector file format,,ok
+message,,crates/ticad-plot/src/generator.rs,109,Layers to plot (default: all),,ok
+message,,crates/ticad-plot/src/generator.rs,110,One multi-page file instead of one file per layer,,ok
+message,,crates/ticad-plot/src/generator.rs,111,"PDF or SVG page size: auto (default), sheet or board",,ok
+message,,crates/ticad-plot/src/generator.rs,112,PDF creation date (default: none),,ok
+message,,crates/ticad-plot/src/generator.rs,113,"SVG decimals of a millimetre, 1 to 6 (default: 4)",,ok
+message,,crates/ticad-plot/src/generator.rs,114,SVG text: elements (default) or strokes,,ok
+error,,crates/ticad-plot/src/pdf.rs,85,"setting `page`: unknown PDF page size `{other}` (available: auto, sheet, board)",,fixed
+message,,crates/ticad-plot/src/pdf.rs,229,"> Tj
+ET
+",,not user text
+message,,crates/ticad-plot/src/pdf.rs,370,"/OC /oc{group} BDC
+q
+{r} {g} {b} rg
+{r} {g} {b} RG
+",,not user text
+message,,crates/ticad-plot/src/pdf.rs,372,/GS{a} gs,,not user text
+message,,crates/ticad-plot/src/pdf.rs,529,left top,,not user text
+message,,crates/ticad-plot/src/pdf.rs,553,"/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /Adobe-Identity-UCS def
+/CMapType 2 def
+1 begincodespacerange
+<00> <FF>
+endcodespacerange
+",,not user text
+message,,crates/ticad-plot/src/pdf.rs,561,"{} beginbfchar
+{}
+endbfchar
+",,not user text
+message,,crates/ticad-plot/src/pdf.rs,563,"endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end
+",,not user text
+error,,crates/ticad-plot/src/svg.rs,97,setting `precision`: SVG precision {precision} is not between 1 and {MAX_PRECISION} decimals,,fixed
+error,,crates/ticad-plot/src/svg.rs,102,"setting `page`: unknown SVG page size `{other}` (available: auto, sheet, board)",,fixed
+error,,crates/ticad-plot/src/svg.rs,107,"setting `text`: unknown SVG text form `{other}` (available: elements, strokes)",,fixed
+message,,crates/ticad-plot/src/svg.rs,297,"<?xml version=""1.0"" encoding=""UTF-8""?>
+<svg xmlns=""http://www.w3.org/2000/svg"" version=""1.1"" width=""{width}mm"" height=""{height}mm"" viewBox=""{x} {y} {width} {height}"">
+",,not user text
+message,,crates/ticad-plot/src/svg.rs,402," fill=""none"" stroke-width=""{}""",,not user text
+error,HistoryError::NotFound,crates/ticad-project/src/history.rs,125,history entry '{id}' not found,,ok
+error,HistoryError::Corrupt,crates/ticad-project/src/history.rs,126,corrupt history data: {msg},,ok
+error,,crates/ticad-project/src/history.rs,502,gzip compress: {e},,ok
+error,,crates/ticad-project/src/history.rs,504,gzip finish: {e},,ok
+error,,crates/ticad-project/src/history.rs,511,gzip decompress: {e},,ok
+message,,crates/ticad-project/src/inventory.rs,71,footprint library,,ok
+message,,crates/ticad-project/src/inventory.rs,72,symbol library,,ok
+message,,crates/ticad-project/src/inventory.rs,73,3D model library,,ok
+message,,crates/ticad-project/src/inventory.rs,74,output job,,ok
+message,,crates/ticad-project/src/inventory.rs,80,library table,,ok
+error,JobError::Format,crates/ticad-project/src/job.rs,44,output job `{name}`: {m},,ok
+error,JobError::BadName,crates/ticad-project/src/job.rs,45,`{n}` cannot be used as an output job name,,ok
+error,JobError::Exists,crates/ticad-project/src/job.rs,46,{}: the output job exists already,,ok
+error,JobError::Missing,crates/ticad-project/src/job.rs,47,{}: no such output job,,ok
+error,JobError::NoStep,crates/ticad-project/src/job.rs,48,no step {n}: the job has {len} steps,,ok
+message,,crates/ticad-project/src/job.rs,105,true or false,,ok
+message,,crates/ticad-project/src/job.rs,106,a whole number,,ok
+message,,crates/ticad-project/src/job.rs,108,a list of texts,,ok
+message,,crates/ticad-project/src/job.rs,109,a TOML value,,ok
+error,,crates/ticad-project/src/job.rs,156,`{text}` is not {},,ok
+error,,crates/ticad-project/src/job.rs,167,"give the variant as the step's variant, not as a parameter",,ok
+error,,crates/ticad-project/src/job.rs,170,unknown parameter `{key}` for generator `{generator}`,,ok
+error,,crates/ticad-project/src/job.rs,171,parameter `{key}` expects {},,ok
+error,,crates/ticad-project/src/job.rs,177,unknown generator `{generator}`,,ok
+error,,crates/ticad-project/src/job.rs,187,missing required parameter `{}` for generator `{}`,,ok
+error,,crates/ticad-project/src/job.rs,254,a step needs a `generator` text,,ok
+error,,crates/ticad-project/src/job.rs,259,"`source` must be ""board"", ""panel"" or ""drawing""",,ok
+error,,crates/ticad-project/src/job.rs,262,`variant` must be a text,,ok
+error,,crates/ticad-project/src/job.rs,265,`params` must be a table,,ok
+error,,crates/ticad-project/src/job.rs,327,unsupported job file version {v},,ok
+error,,crates/ticad-project/src/job.rs,332,write each step as a [[step]] table,,ok
+error,,crates/ticad-project/src/job.rs,522,parameter `{key}` is required by generator `{generator}`,,ok
+error,,crates/ticad-project/src/job.rs,526,step {n} has no parameter `{key}`,,ok
+error,,crates/ticad-project/src/job.rs,529,step {n} has no parameter `{key}`,,ok
+error,,crates/ticad-project/src/job_run.rs,104,unsupported record version {},,ok
+error,,crates/ticad-project/src/job_run.rs,174,`{name}` cannot be used as an output file name,,ok
+error,,crates/ticad-project/src/job_run.rs,177,`{name}` is also written by step {},,ok
+error,,crates/ticad-project/src/job_run.rs,180,`{name}` is written twice,,ok
+error,,crates/ticad-project/src/job_run.rs,296,"written, but not recorded: {e}",,ok
+error,JournalError::Io,crates/ticad-project/src/journal.rs,158,journal I/O error at {}: {e},,ok
+error,JournalError::CorruptHeader,crates/ticad-project/src/journal.rs,159,corrupt journal header: {m},,ok
+error,JournalError::BoardMismatch,crates/ticad-project/src/journal.rs,162,journal at {} does not match the current board file and was kept without applying,,ok
+error,JournalError::UnrecoveredRecords,crates/ticad-project/src/journal.rs,167,unrecovered journal at {} has leftover records and was kept without appending,,ok
+error,JournalError::Replay,crates/ticad-project/src/journal.rs,170,journal replay error: {m},,ok
+error,,crates/ticad-project/src/journal.rs,224,journal already exists,,ok
+error,,crates/ticad-project/src/journal.rs,695,journal shorter than header,,ok
+error,,crates/ticad-project/src/journal.rs,698,invalid journal magic/version,,ok
+error,,crates/ticad-project/src/journal.rs,703,header checksum mismatch,,ok
+error,MaterialsError::Parse,crates/ticad-project/src/materials.rs,108,materials library: {m},,ok
+error,,crates/ticad-project/src/materials.rs,180,`material` must be an array of tables,,ok
+error,,crates/ticad-project/src/materials.rs,183,`material` entry is not a table,,ok
+error,,crates/ticad-project/src/materials.rs,184,material without a name,,ok
+error,,crates/ticad-project/src/materials.rs,186,material `{name}` is listed more than once,,ok
+error,,crates/ticad-project/src/materials.rs,190,material `{name}`: unknown kind `{kind_key}`,,ok
+error,,crates/ticad-project/src/materials.rs,194,material `{name}` has no points,,ok
+error,,crates/ticad-project/src/materials.rs,197,material `{name}`: point is not a table,,ok
+error,,crates/ticad-project/src/materials.rs,202,material `{name}`: `{k}` is not a number,,ok
+error,,crates/ticad-project/src/materials.rs,204,material `{name}`: `{k}` is not finite,,ok
+error,,crates/ticad-project/src/materials.rs,212,material `{name}`: point without frequency_hz,,ok
+error,,crates/ticad-project/src/materials.rs,214,material `{name}`: frequency_hz must be positive,,ok
+error,,crates/ticad-project/src/materials.rs,220,material `{name}`: points give different values,,ok
+error,PathVarError::Undefined,crates/ticad-project/src/pathvars.rs,28,path variable ${{{name}}} is not defined (in {path}),,ok
+error,PathVarError::Cycle,crates/ticad-project/src/pathvars.rs,29,path variable ${{{name}}} refers to itself (in {path}),,ok
+error,ProjectError::NoBoard,crates/ticad-project/src/project.rs,20,{}: no .kicad_pcb or .kicad_pro found,,ok
+error,,crates/ticad-project/src/recent.rs,115,the list is locked by another process,,ok
+reply,,crates/ticad-project/src/recent.rs,128,projects,,not user text
+error,ReviewFileError::BadId,crates/ticad-project/src/review_file.rs,105,"review record id {id:?}: use letters, digits and '-'",,ok
+reply,,crates/ticad-project/src/review_file.rs,121,{}{id}.toml,,not user text
+message,,crates/ticad-project/src/review_file.rs,159,id {:?} does not match the file name,,ok
+error,,crates/ticad-project/src/samples.rs,67,no description,,ok
+error,,crates/ticad-project/src/samples.rs,120,no sample '{name}': the samples are {},,ok
+error,,crates/ticad-project/src/samples.rs,124,{}: choose a folder outside the installed samples,,ok
+error,,crates/ticad-project/src/samples.rs,134,{} already exists,,ok
+error,,crates/ticad-project/src/template.rs,67,not a board: expected (kicad_pcb ...),,finding FIL-04
+error,,crates/ticad-project/src/template.rs,108,{}: not a .kicad_pcb board,,ok
+error,,crates/ticad-project/src/template.rs,120,{}: no .kicad_pcb template board,,ok
+error,,crates/ticad-project/src/template.rs,127,{}: several .kicad_pcb boards and none named after the folder,,ok
+error,,crates/ticad-project/src/template.rs,137,{} already exists,,ok
+error,,crates/ticad-project/src/template.rs,159,{} already exists,,ok
+error,,crates/ticad-project/src/template.rs,183,{} already exists,,ok
+error,,crates/ticad-project/src/template.rs,205,{} already exists,,ok
+error,,crates/ticad-project/src/template.rs,262,not a board: expected (kicad_pcb ...),,finding FIL-04
+error,,crates/ticad-project/src/template_catalogue.rs,104,no project template '{name}' (there are: {}),,ok
+error,,crates/ticad-project/src/template_catalogue.rs,112,project folder '{}': {why},,ok
+error,,crates/ticad-project/src/template_catalogue.rs,114,give a folder with a name,,ok
+error,,crates/ticad-project/src/template_catalogue.rs,116,cannot be resolved,,ok
+error,,crates/ticad-project/src/template_catalogue.rs,118,"is inside the bundled template directory, which is never written to",,ok
+reply,,crates/ticad-project/src/template_catalogue.rs,120,{name}.kicad_pcb,,not user text
+error,,crates/ticad-project/src/template_catalogue.rs,177,{}: description is not a string,,ok
+error,,crates/ticad-project/src/template_catalogue.rs,186,no layers section,,ok
+error,ReleaseListError::TooLarge,crates/ticad-project/src/update_feed.rs,27,the release list is larger than {MAX_RELEASE_LIST_BYTES} bytes,,ok
+error,ReleaseListError::Malformed,crates/ticad-project/src/update_feed.rs,28,the release list is malformed: {why},,ok
+message,,crates/ticad-project/src/update_feed.rs,72,a release object,,ok
+error,VcsError::NotARepository,crates/ticad-project/src/vcs.rs,73,{} is not in a Git repository (git.init creates one),,ok
+error,VcsError::AlreadyARepository,crates/ticad-project/src/vcs.rs,74,{} is already a Git repository,,ok
+error,VcsError::OutsideRepository,crates/ticad-project/src/vcs.rs,75,{} is outside the repository,,ok
+error,VcsError::NoSuchPath,crates/ticad-project/src/vcs.rs,76,no file to stage or unstage at {} (missing or ignored),,ok
+error,VcsError::NothingStaged,crates/ticad-project/src/vcs.rs,77,nothing is staged,,ok
+error,VcsError::Cancelled,crates/ticad-project/src/vcs.rs,78,cancelled,,ok
+error,VcsError::EmptyMessage,crates/ticad-project/src/vcs.rs,79,the commit message is empty,,ok
+error,VcsError::OperationInProgress,crates/ticad-project/src/vcs.rs,80,"a merge, rebase or similar is unfinished; finish it with Git first",,ok
+error,VcsError::NoIdentity,crates/ticad-project/src/vcs.rs,81,set user.name and user.email in your Git configuration,,ok
+error,VcsError::Git,crates/ticad-project/src/vcs.rs,82,git: {m},,ok
+error,,crates/ticad-project/src/vcs_git2.rs,29,a bare repository has no working tree,,ok
+error,,crates/ticad-project/src/vcs_git2.rs,109,path is not UTF-8,,ok
+message,,crates/ticad-project/src/vcs_git2.rs,218,"commit.gpgsign is set, but ticad does not sign commits: this commit is unsigned",,ok
+message,,crates/ticad-project/src/vcs_git2.rs,224,ticad does not run Git hooks,,ok
+error,,crates/ticad-project/src/vcs_git2.rs,302,cannot stage {file}: its name is not UTF-8,,ok
+error,,crates/ticad-sexpr/src/lib.rs,31,syntax error at line {},,fixed
+error,,crates/ticad-sexpr/src/lib.rs,33, in ({} ...),,fixed
+error,,crates/ticad-sexpr/src/lib.rs,133,trailing data,,ok
+error,,crates/ticad-sexpr/src/lib.rs,216,trailing data,,ok
+error,,crates/ticad-sexpr/src/lib.rs,293,unexpected end of input,,ok
+error,,crates/ticad-sexpr/src/lib.rs,305,unbalanced ')',,ok
+error,,crates/ticad-sexpr/src/lib.rs,322,unterminated string,,ok
+error,,crates/ticad-sexpr/src/lib.rs,329,unterminated escape,,ok
+error,,crates/ticad-sexpr/src/lib.rs,342,invalid utf-8 in string,,ok
+error,,crates/ticad-sexpr/src/lib.rs,351,invalid utf-8,,ok

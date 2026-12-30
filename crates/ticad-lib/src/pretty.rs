@@ -201,8 +201,9 @@ impl Library<Footprint> for PrettyLibrary {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(LibError::NotFound(name.to_owned())),
             Err(e) => return Err(LibError::Io(e)),
         };
-        let mut tree = ticad_sexpr::parse(&src).map_err(|e| LibError::Parse(e.to_string()))?;
-        let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| LibError::Parse(e.to_string()))?;
+        let parse = |e: String| LibError::Parse(e).in_file(&path);
+        let mut tree = ticad_sexpr::parse(&src).map_err(|e| parse(e.to_string()))?;
+        let (fp, _) = ticad_model::read::read_footprint_file(&src).map_err(|e| parse(e.to_string()))?;
         ticad_model::read::dedup_uuids(&mut tree);
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.insert(name.to_owned(), (tree, fp.clone()));

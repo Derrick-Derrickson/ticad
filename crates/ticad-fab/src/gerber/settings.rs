@@ -135,7 +135,7 @@ impl GerberSettings {
             out.units = match u.to_ascii_lowercase().as_str() {
                 "mm" | "millimetre" | "millimeter" | "metric" => GerberUnits::Mm,
                 "inch" | "in" | "imperial" => GerberUnits::Inch,
-                _ => return Err(format!("unknown Gerber units `{u}` (expected mm or inch)")),
+                _ => return Err(format!("setting `units`: unknown Gerber units `{u}` (expected mm or inch)")),
             };
         }
         if let Some(i) = settings.get_int("integer_digits") {
@@ -229,7 +229,7 @@ fn parse_naming(naming: &str, pattern: Option<&str>) -> Result<GerberNaming, Str
             Ok(GerberNaming::Pattern(trimmed.to_string()))
         }
         _ => Err(format!(
-            "unknown gerber naming `{naming}` (expected standard, protel, or pattern)"
+            "setting `naming`: unknown gerber naming `{naming}` (expected standard, protel, or pattern)"
         )),
     }
 }

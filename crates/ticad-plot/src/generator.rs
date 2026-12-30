@@ -47,7 +47,7 @@ impl Formats {
         self.0.iter().find(|f| f.id() == id).map(AsRef::as_ref).ok_or_else(|| {
             let ids: Vec<&str> = self.0.iter().map(|f| f.id()).collect();
             let ids = if ids.is_empty() { "none yet".to_string() } else { ids.join(", ") };
-            format!("unknown plot format `{id}` (available: {ids})")
+            format!("setting `format`: unknown plot format `{id}` (available: {ids})")
         })
     }
 }
@@ -63,7 +63,7 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 ) -> Result<Vec<OutputFile>, String> {
     let layers = plot_layers(&snapshot.board, appearance, options);
     if layers.is_empty() {
-        return Err("no layer to plot".into());
+        return Err("no layer to plot: set `layers` to layers of the board".into());
     }
     let mut plotter = format.plotter(settings)?;
     plot(snapshot, appearance, options, &mut *plotter);
