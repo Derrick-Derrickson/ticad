@@ -1,7 +1,7 @@
 //! Segment and corner drag with push-and-shove, walkaround, and free-angle modes
 //! (ARCH_ROUTE_002, REQ_RTE_078, REQ_RTE_079).
 
-use ticad_core::mech_owner::is_owned;
+use crate::locked::{is_protected, protection, Protection};
 use std::collections::HashSet;
 use ticad_core::{new_uuid, Op, Snapshot};
 use ticad_geom::{CopperIndex, ItemRef};
@@ -256,11 +256,10 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                 return Err(format!("track '{uuid}' not found"));
             };
             let t = &b.tracks[seg_idx];
-            if t.locked {
-                return Err(format!("cannot drag locked track '{uuid}'"));
-            }
-            if is_owned(b, uuid) {
-                return Err(format!("cannot drag mechanically owned track '{uuid}'"));
+            match protection(b, t) {
+                Some(Protection::Locked) => return Err(format!("cannot drag locked track '{uuid}': unlock it first")),
+                Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned track '{uuid}'")),
+                None => {}
             }
             if !matches!(t.geom, TrackGeom::Segment { .. }) {
                 return Err(format!(
@@ -277,8 +276,7 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                 let at = tracks_at_point(b, net, layer, p);
                 if at.len() != 2
                     || at.iter().any(|&i| {
-                        b.tracks[i].locked
-                            || is_owned(b, &b.tracks[i].uuid)
+                        is_protected(b, &b.tracks[i])
                             || !matches!(b.tracks[i].geom, TrackGeom::Segment { .. })
                     })
                 {
@@ -306,11 +304,10 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                 return Err(format!("via '{uuid}' not found"));
             };
             let via = &b.vias[via_idx];
-            if via.locked {
-                return Err(format!("cannot drag locked via '{uuid}'"));
-            }
-            if is_owned(b, uuid) {
-                return Err(format!("cannot drag mechanically owned via '{uuid}'"));
+            match protection(b, via) {
+                Some(Protection::Locked) => return Err(format!("cannot drag locked via '{uuid}': unlock it first")),
+                Some(Protection::Owned) => return Err(format!("cannot drag mechanically owned via '{uuid}'")),
+                None => {}
             }
             let stack = b.copper_stack();
             let span = ticad_geom::index::via_layers(&stack, via);
@@ -326,15 +323,13 @@ fn resolve_target(b: &Board, item: &DragItem) -> Result<ResolvedTarget, String> 
                 .map(|(i, _)| i)
                 .collect();
             for &i in &track_indices {
-                if b.tracks[i].locked {
+                if let Some(held) = protection(b, &b.tracks[i]) {
+                    let why = match held {
+                        Protection::Locked => "locked",
+                        Protection::Owned => "mechanically owned",
+                    };
                     return Err(format!(
-                        "cannot drag via '{uuid}': attached track '{}' is locked",
-                        b.tracks[i].uuid
-                    ));
-                }
-                if is_owned(b, &b.tracks[i].uuid) {
-                    return Err(format!(
-                        "cannot drag via '{uuid}': attached track '{}' is mechanically owned",
+                        "cannot drag via '{uuid}': attached track '{}' is {why}",
                         b.tracks[i].uuid
                     ));
                 }
@@ -381,15 +376,13 @@ fn resolve_corner(
         .filter(|&i| b.tracks[i].net == t_net && b.tracks[i].layer == t_layer)
         .collect();
     for &i in &same_nl {
-        if b.tracks[i].locked {
+        if let Some(held) = protection(b, &b.tracks[i]) {
+            let why = match held {
+                Protection::Locked => "locked",
+                Protection::Owned => "mechanically owned",
+            };
             return Err(format!(
-                "cannot drag corner: attached track '{}' is locked",
-                b.tracks[i].uuid
-            ));
-        }
-        if is_owned(b, &b.tracks[i].uuid) {
-            return Err(format!(
-                "cannot drag corner: attached track '{}' is mechanically owned",
+                "cannot drag corner: attached track '{}' is {why}",
                 b.tracks[i].uuid
             ));
         }
@@ -824,7 +817,7 @@ pub(crate) fn verify_ops_with_nets(
         let mut after = (*snapshot.board).clone();
         for op in ops_list {
             ticad_core::ops::apply(&mut after, op.clone())
-                .map_err(|e| format!("kernel operation failed: {e}"))?;
+                .map_err(|e| format!("could not apply the change to the board: {e}"))?;
         }
         let before_rn = ticad_conn::ratsnest(&snapshot.board);
         let after_rn = ticad_conn::ratsnest(&after);

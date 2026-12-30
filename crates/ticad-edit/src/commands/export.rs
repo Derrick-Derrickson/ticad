@@ -1,12 +1,15 @@
-//! Board export commands (T4.220, REQ_LIB_190, ARCH_IO_008): `export.altium`,
-//! P-CAD ASCII PCB export (T4.018, REQ_LIB_174): `export.pcad`, and SPECCTRA DSN export
-//! (T4.017, REQ_RTE_151): `export.dsn`.
+//! Board export commands: `export.altium` (T4.220, REQ_LIB_190, ARCH_IO_008), `export.pcad`
+//! (T4.018, REQ_LIB_174), `export.dsn` (T4.017, REQ_RTE_151), `export.idf` (T4.025,
+//! REQ_LIB_141, ARCH_MCAD_001) and `export.ipc2581` (T4.037, REQ_OUT_034, REQ_OUT_035,
+//! ARCH_OUT_004).
 
 use crate::commands::reply;
 use crate::params::{ParamSpec, ParamType};
 use crate::registry::{CommandSpec, Registry};
 use std::path::Path;
-use ticad_engine::Engine;
+use ticad_engine::command::Params;
+use ticad_engine::{Engine, EngineError};
+use ticad_fab::framework::{Settings, Snapshot};
 
 pub fn register(reg: &mut Registry) -> Result<(), String> {
     let mut s = CommandSpec::new("export.altium", "Export Altium ASCII PcbDoc");
@@ -71,5 +74,81 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         }),
     )?;
 
+    let mut s = CommandSpec::new("export.idf", "Export IDF 3.0");
+    s.description = "Export the open board as IDF 3.0 board (.emn) and library (.emp) files.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "idf", "emn", "emp", "mcad", "mechanical"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text)
+            .doc("Destination .emn path; the .emp is written beside it."),
+        ParamSpec::optional_keep("units", ParamType::Text).doc("mm (the default) or thou."),
+    ];
+    s.example = Some("export.idf board.emn".into());
+
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| {
+            let units = p.str("units").filter(|s| !s.is_empty()).unwrap_or("mm");
+            reply(e.export_idf(Path::new(p.str("file").unwrap_or_default().trim()), units))
+        }),
+    )?;
+
+    let mut s = CommandSpec::new("export.ipc2581", "Export IPC-2581");
+    s.description = "Export the open board as an IPC-2581 file, revision B or C.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "ipc2581", "ipc-2581", "xml", "fabrication", "assembly"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text).doc("Destination path for the .xml file."),
+        ParamSpec::optional_keep("revision", ParamType::Text).doc("C (the default) or B."),
+        ParamSpec::optional_keep("units", ParamType::Text).doc("mm (the default), inch or micron."),
+        ParamSpec::optional_keep("precision", ParamType::Int)
+            .doc("Decimal places of lengths, 0 to 9; 6 by default."),
+        ParamSpec::optional_keep("variant", ParamType::Text)
+            .doc("Assembly variant; the active variant by default."),
+    ];
+    s.example = Some("export.ipc2581 board.xml revision=C units=mm precision=6".into());
+
+    reg.register(
+        s,
+        Box::new(|e: &mut Engine, p| reply(ipc2581(e, p))),
+    )?;
+
     Ok(())
+}
+
+fn ipc2581(e: &mut Engine, p: &Params) -> Result<String, EngineError> {
+    let file = p.str("file").unwrap_or_default().trim();
+    if file.is_empty() {
+        return Err(EngineError("export file path must not be empty".into()));
+    }
+    let path = Path::new(file);
+    let mut settings = Settings::new();
+    for key in ["revision", "units", "variant"] {
+        if let Some(v) = p.str(key).filter(|v| !v.is_empty()) {
+            settings.set(key, toml::Value::String(v.into()));
+        }
+    }
+    if let Some(v) = p.int("precision") {
+        settings.set("precision", toml::Value::Integer(v));
+    }
+    let name = path.file_stem().map_or_else(|| "board".into(), |n| n.to_string_lossy().into_owned());
+    let snapshot = Snapshot::new(e.snapshot()?.board.clone(), name);
+    ticad_fab::ipc2581::export_file(&snapshot, &settings, path).map_err(EngineError)?;
+    let mut reply = format!("exported {}", path.display());
+    // As for `fab.export`, unknown staleness gives no warning and does not stop the export.
+    let stale = e.stale_zones().map_or(0, |zones| zones.len());
+    if stale > 0 {
+        reply.push_str(&format!(
+            "\nwarning: {stale} zone fill(s) out of date; run zone.fill_stale and export again"
+        ));
+    }
+    Ok(reply)
 }

@@ -1,5 +1,6 @@
 //! An editing session over one board.
 
+use crate::branch::Branch;
 use crate::changes::ChangeSet;
 use crate::netfile;
 use crate::pipeline::Pipeline;
@@ -21,9 +22,9 @@ pub const READ_ONLY_REASON: &str = "Board is open read-only";
 
 pub struct Session {
     pub board: Board,
-    /// Board as loaded (for lossless save diffing).
-    orig_board: Board,
-    tree: Sexpr,
+    /// Board as loaded (for lossless save diffing). Shared with working copies, as `tree` is.
+    orig_board: Arc<Board>,
+    tree: Arc<Sexpr>,
     pub path: Option<PathBuf>,
     hist: History,
     /// User recorded on commits made from now on.
@@ -83,7 +84,8 @@ pub struct Session {
     /// On a working copy: the log as it stood when each checkpoint was taken, so a restore can cut
     /// the log back to match. None for a checkpoint the copy inherited: no operations lead to it.
     ck_logs: BTreeMap<String, Option<Vec<Op>>>,
-    /// A working copy was restored to an inherited checkpoint, so its log no longer describes it.
+    /// A working copy was restored to an inherited checkpoint, or had its whole board replaced,
+    /// so its log no longer describes it.
     log_foreign: bool,
     /// Only review commits are accepted (see [`Session::set_read_only`]).
     read_only: bool,
@@ -175,8 +177,11 @@ fn op_bounds(b: &Board, op: &Op) -> Option<ticad_model::Rect> {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::FootprintNodes(_))
         | Op::SetBoardPart(BoardPart::MechanicalOwner(_))
         | Op::SetBoardPart(BoardPart::Bundles(_))
+        | Op::SetBoardPart(BoardPart::ModelPaths(_))
+        | Op::SetBoardPart(BoardPart::ModelPoses(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => Rect::EMPTY,
         Op::SetSetting { .. } | Op::SetNetGroups(_) | Op::SetPairs { .. } | Op::SetNetclasses { .. } | Op::SetBoardPart(_) | Op::SetRooms(_) => return None,
@@ -213,8 +218,11 @@ fn feeds_tables(op: &Op) -> bool {
         | Op::SetBoardPart(BoardPart::ZoneCutouts(_))
         | Op::SetBoardPart(BoardPart::LibTexts(_))
         | Op::SetBoardPart(BoardPart::NeverMoved(_))
+        | Op::SetBoardPart(BoardPart::FootprintNodes(_))
         | Op::SetBoardPart(BoardPart::MechanicalOwner(_))
         | Op::SetBoardPart(BoardPart::Bundles(_))
+        | Op::SetBoardPart(BoardPart::ModelPaths(_))
+        | Op::SetBoardPart(BoardPart::ModelPoses(_))
         | Op::SetBoardPart(BoardPart::RouteLayerPairs(_))
         | Op::SetBoardPart(BoardPart::Waivers(_)) => false,
         Op::AddTrack(_)
@@ -297,6 +305,28 @@ impl From<OpError> for SessionError {
     }
 }
 
+/// A working copy that is not finished yet (see [`Session::working_copy_seed`]).
+pub struct WorkingCopySeed {
+    /// The copy, but for its published snapshot, which is still the source's.
+    copy: Session,
+    /// Revision of the source when the seed was taken.
+    rev: u64,
+}
+
+impl WorkingCopySeed {
+    /// The branch of the source as it was when the seed was taken (see [`Session::branch`]).
+    pub fn branch(&self) -> Branch {
+        Branch::on(&self.copy.board, self.rev)
+    }
+
+    /// The working copy.
+    pub fn finish(self) -> Session {
+        let mut copy = self.copy;
+        copy.latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(copy.board.clone())))));
+        copy
+    }
+}
+
 /// A generator that keeps derived objects in step with a commit (ARCH_CORE_003): given the board
 /// before and after the commit's operations and what they changed, the operations that bring the
 /// objects it owns up to date. It must give none for a board that is already up to date.
@@ -326,7 +356,7 @@ impl Session {
         let saved_board_rules = Some(netfile::BoardRuleState::of(&board.rules));
         let saved_rules = board.custom_rules.clone();
         Ok(Session {
-            orig_board,
+            orig_board: Arc::new(orig_board),
             saved_netclasses,
             saved_pairs,
             saved_sizes,
@@ -341,7 +371,7 @@ impl Session {
             saved_board_rules,
             saved_rules,
             board,
-            tree,
+            tree: Arc::new(tree),
             path: Some(path.to_owned()),
             hist: History::new(),
             user: 0,
@@ -396,7 +426,7 @@ impl Session {
         let saved_board_rules = None;
         let saved_rules = orig_board.custom_rules.clone();
         Session {
-            orig_board,
+            orig_board: Arc::new(orig_board),
             saved_netclasses,
             saved_pairs,
             saved_sizes,
@@ -411,7 +441,7 @@ impl Session {
             saved_board_rules,
             saved_rules,
             board,
-            tree,
+            tree: Arc::new(tree),
             path: None,
             hist: History::new(),
             user: 0,
@@ -443,11 +473,17 @@ impl Session {
     /// so undo reaches only the commits it made. It has no path, so it cannot save over the file.
     /// Every operation it applies is kept for [`Session::take_log`].
     pub fn working_copy(&self) -> Session {
+        self.working_copy_seed().finish()
+    }
+
+    /// The first half of [`Session::working_copy`], the part that needs this session. It costs
+    /// about one clone of the board however large the board file is, so it may be taken where
+    /// others wait for this session, and the copy finished elsewhere.
+    pub fn working_copy_seed(&self) -> WorkingCopySeed {
         let board = self.board.clone();
-        let latest = Arc::new(Latest::new(Arc::new(Snapshot::new(0, Arc::new(board.clone())))));
         let mut hist = History::new();
         hist.set_depth(self.depth());
-        Session {
+        let copy = Session {
             net_mark: board.nets.len(),
             orig_board: self.orig_board.clone(),
             tree: self.tree.clone(),
@@ -463,7 +499,8 @@ impl Session {
             notes: self.notes.clone(),
             saved_rev: 0,
             subscribers: Vec::new(),
-            latest,
+            // Replaced by `WorkingCopySeed::finish`, which publishes the copy's own board.
+            latest: self.latest.clone(),
             pipeline: None,
             follow_up: self.follow_up.clone(),
             saved_netclasses: self.saved_netclasses.clone(),
@@ -487,7 +524,8 @@ impl Session {
             read_only: self.read_only,
             snapshot_moves: None,
             review_entries: BTreeSet::new(),
-        }
+        };
+        WorkingCopySeed { copy, rev: self.rev }
     }
 
     /// The operations a working copy has applied since it was made (or since the last call), in
@@ -498,8 +536,9 @@ impl Session {
     }
 
     /// Does the log of a working copy still describe its board? False after a restore of a
-    /// checkpoint that was taken before the copy was made: the board is then not the original
-    /// plus the log, and the log must not be applied to the original.
+    /// checkpoint that was taken before the copy was made, or a replacement of the whole board
+    /// (even one undone since): the board is then not known to be the original plus the log, and
+    /// the log must not be applied to the original.
     pub fn log_complete(&self) -> bool {
         !self.log_foreign
     }
@@ -511,7 +550,7 @@ impl Session {
     pub fn from_snapshot(snap: &Arc<Snapshot>, path: Option<PathBuf>) -> Session {
         let board = (*snap.board).clone();
         Session {
-            orig_board: board.clone(),
+            orig_board: Arc::new(board.clone()),
             saved_netclasses: netclass_state(&board),
             saved_pairs: board.rules.clearance_pairs.clone(),
             saved_sizes: board.sizes.clone(),
@@ -527,7 +566,7 @@ impl Session {
             saved_rules: board.custom_rules.clone(),
             net_mark: board.nets.len(),
             board,
-            tree: Sexpr::List(Vec::new()),
+            tree: Arc::new(Sexpr::List(Vec::new())),
             path,
             hist: History::new(),
             user: 0,
@@ -723,8 +762,9 @@ impl Session {
         let fresh = ticad_model::read::board_from_tree(&self.tree, Some(&path)).map_err(|e| SessionError(e.to_string()))?;
         self.board.rules = fresh.rules.clone();
         self.board.custom_rules = fresh.custom_rules.clone();
-        self.orig_board.rules = fresh.rules;
-        self.orig_board.custom_rules = fresh.custom_rules;
+        let orig = Arc::make_mut(&mut self.orig_board);
+        orig.rules = fresh.rules;
+        orig.custom_rules = fresh.custom_rules;
         self.index = None;
         self.saved_netclasses = netclass_state(&self.board);
         self.saved_pairs = self.board.rules.clearance_pairs.clone();
@@ -1181,6 +1221,7 @@ impl Session {
             return false;
         }
         self.scope.clear();
+        self.replaced_on_copy();
         self.board = b;
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -1197,6 +1238,7 @@ impl Session {
         if self.read_only {
             return false;
         }
+        self.replaced_on_copy();
         let old_board = std::mem::replace(&mut self.board, b);
         self.net_mark = self.board.nets.len();
         ticad_model::annot::dimension::refresh_all(&mut self.board);
@@ -1222,6 +1264,15 @@ impl Session {
         let c = self.whole_board_changeset(title.to_owned(), self.user);
         self.touch(c);
         true
+    }
+
+    /// A working copy's board is about to be replaced by one that no logged operation leads to.
+    /// Undo and redo of the replacement need no mark of their own: the copy's history starts
+    /// empty, so every whole-board entry in it was made by a replacement that left this one.
+    fn replaced_on_copy(&mut self) {
+        if self.log.is_some() {
+            self.log_foreign = true;
+        }
     }
 
     /// Mark the current revision as matching the saved file on disk.
@@ -1493,6 +1544,11 @@ impl Session {
     }
 
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, SessionError> {
+        // A working copy that was told its board's file (an API commit group's) holds changes that
+        // are not committed: they reach no file.
+        if self.log.is_some() && self.path.is_some() {
+            return Err(SessionError("not saved: this is a private copy of the board, and its changes are not committed".into()));
+        }
         let p = path.map(Path::to_owned).or_else(|| self.path.clone()).ok_or_else(|| SessionError("no path".into()))?;
         let snap = self.snapshot();
         let save_board = if snap.rev == self.rev { snap.stage_board().map(|b| &**b).unwrap_or(&self.board) } else { &self.board };

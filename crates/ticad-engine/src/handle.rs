@@ -10,6 +10,7 @@
 //! latest-snapshot pointer, and change subscriptions move to the new session.
 
 use crate::command::{Dispatch, Params};
+use crate::invocation::{self, Origin};
 use crate::{Engine, Finish, RecoveryStatus, Reply};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use std::any::Any;
@@ -32,6 +33,8 @@ pub struct Command {
     /// Route-step images for this command: `None` keeps the engine's setting, `Some(false)` runs
     /// it with images off (tl).
     images: Option<bool>,
+    /// The sender's front end, set again on the commit thread while the command runs.
+    origin: Option<Origin>,
 }
 
 /// One command in an atomic batch executed inside a single commit scope.
@@ -46,6 +49,9 @@ pub struct BatchCommand {
 /// A read-only question for the commit thread, answered with a boxed result.
 type Query = Box<dyn FnOnce(&Engine) -> Box<dyn Any + Send> + Send>;
 
+/// A change for the commit thread that is not a registry command, answered with a boxed result.
+type Update = Box<dyn FnOnce(&mut Engine) -> Box<dyn Any + Send> + Send>;
+
 enum Msg {
     Run(Command),
     /// Run a batch of commands inside one commit scope; abort on any error.
@@ -53,9 +59,12 @@ enum Msg {
         title: String,
         commands: Vec<BatchCommand>,
         reply: Sender<Reply>,
+        origin: Option<Origin>,
     },
     /// Read-only: the engine is borrowed, never mutated.
     Query(Query, Sender<Box<dyn Any + Send>>),
+    /// Change the engine and publish what changed.
+    Update(Update, Sender<Box<dyn Any + Send>>),
     /// Render an offscreen image on the commit thread without dispatching a command.
     RenderView(ticad_render::ViewRequest, Sender<Option<ticad_render::Image>>),
     /// Answered with None when no board is open.
@@ -142,6 +151,8 @@ struct Published {
     active_pair_route: ArcSwapOption<ticad_route::PairRoute>,
     /// Revision of the published `active_pair_route` (`0` when `None`).
     active_pair_route_rev: AtomicU64,
+    /// The engine's auto-routing run cell (`Engine.route_run`), written through by the engine.
+    route_run: crate::route_job::RunCell,
 }
 
 impl EngineHandle {
@@ -163,6 +174,7 @@ impl EngineHandle {
             active_route_rev: AtomicU64::new(engine.route.as_ref().map_or(0, |r| r.rev())),
             active_pair_route: ArcSwapOption::new(engine.pair_route.clone().map(Arc::new)),
             active_pair_route_rev: AtomicU64::new(engine.pair_route.as_ref().map_or(0, |r| r.rev())),
+            route_run: engine.route_run.clone(),
         });
         let (tx, rx) = mpsc::channel();
         let shared = published.clone();
@@ -205,6 +217,11 @@ impl EngineHandle {
         self.published.active_pair_route.load_full()
     }
 
+    /// The auto-routing run that is going or waits for keep or discard, lock-free.
+    pub fn route_run(&self) -> Option<Arc<crate::route_job::RouteRun>> {
+        self.published.route_run.load_full()
+    }
+
     /// Queue the command `id` with `params`. The reply arrives on the returned receiver, after
     /// every command sent earlier from any handle to this board. A closed receiver means the
     /// commit thread has stopped.
@@ -225,13 +242,16 @@ impl EngineHandle {
             title: title.into(),
             commands,
             reply,
+            origin: invocation::current(),
         });
         rx
     }
 
     fn send_command(&self, id: &str, params: Params, images: Option<bool>) -> Receiver<Reply> {
         let (reply, rx) = mpsc::channel();
-        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone(), images };
+        // Only `invoke_tl` turns images off, so such a command is tl unless an outer caller said otherwise.
+        let origin = invocation::current().or_else(|| (images == Some(false)).then_some(Origin::Tl));
+        let cmd = Command { id: id.to_string(), params, reply, resume: self.tx.clone(), images, origin };
         // If the thread is gone the send fails and `rx` reports closed to the caller.
         let _ = self.tx.send(Msg::Run(cmd));
         rx
@@ -244,6 +264,18 @@ impl EngineHandle {
         let (reply, rx) = mpsc::channel();
         let q: Query = Box::new(move |e: &Engine| Box::new(f(e)) as Box<dyn Any + Send>);
         self.tx.send(Msg::Query(q, reply)).ok()?;
+        let out = rx.recv().ok()?;
+        out.downcast::<T>().ok().map(|b| *b)
+    }
+
+    /// Run `f` on the commit thread, after the commands queued before it, and return its result.
+    /// Unlike `query`, `f` may change the board, and what it changes is published as a command's
+    /// changes are. For a change that is not a command, such as landing an API commit group. None
+    /// when the commit thread has stopped or `f` panicked.
+    pub fn update<T: Send + 'static>(&self, f: impl FnOnce(&mut Engine) -> T + Send + 'static) -> Option<T> {
+        let (reply, rx) = mpsc::channel();
+        let u: Update = Box::new(move |e: &mut Engine| Box::new(f(e)) as Box<dyn Any + Send>);
+        self.tx.send(Msg::Update(u, reply)).ok()?;
         let out = rx.recv().ok()?;
         out.downcast::<T>().ok().map(|b| *b)
     }
@@ -564,13 +596,14 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
     while let Ok(msg) = rx.recv() {
         match msg {
             Msg::Run(cmd) => {
-                let Command { id, params, reply, resume, images } = cmd;
+                let Command { id, params, reply, resume, images, origin } = cmd;
                 let saved_images = engine.route_image.enabled;
                 if let Some(on) = images {
                     engine.route_image.enabled = on;
                 }
                 engine.set_defer_ok(true);
-                let out = match catch_unwind(AssertUnwindSafe(|| engine.invoke(&id, params))) {
+                let run = || invocation::with_carried(origin, || engine.invoke(&id, params));
+                let out = match catch_unwind(AssertUnwindSafe(run)) {
                     Ok(r) => r,
                     Err(p) => Reply::error(format!("command '{id}' failed: {}", panic_text(&*p))),
                 };
@@ -608,6 +641,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 title,
                 commands,
                 reply,
+                origin,
             } => {
                 let mark = engine.s_mut().ok().map(|s| s.begin_scope());
                 let batch_finish = engine.dispatcher().map(|d| d.batch_guard());
@@ -615,7 +649,7 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 let mut failed = false;
                 for cmd in commands {
                     let r = match catch_unwind(AssertUnwindSafe(|| {
-                        engine.invoke(&cmd.id, cmd.params)
+                        invocation::with_carried(origin, || engine.invoke(&cmd.id, cmd.params))
                     })) {
                         Ok(r) => r,
                         Err(p) => Reply::error(format!(
@@ -656,6 +690,16 @@ fn run(mut engine: Engine, rx: Receiver<Msg>, published: Arc<Published>) {
                 // caller sees None.
                 if let Ok(out) = catch_unwind(AssertUnwindSafe(|| q(&engine))) {
                     let _ = reply.send(out);
+                }
+            }
+            Msg::Update(u, reply) => {
+                let out = catch_unwind(AssertUnwindSafe(|| u(&mut engine)));
+                pump(&mut engine, &published, &mut subs);
+                if let Ok(out) = out {
+                    let _ = reply.send(out);
+                }
+                if let Some(w) = &wake {
+                    w();
                 }
             }
             Msg::RenderView(req, reply) => {

@@ -169,3 +169,33 @@ fn lib_import_command_writes_the_library_and_returns_the_log() {
     ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "Vendor")]).with("overwrite", Value::Bool(true)));
     assert_eq!(e.s().unwrap().history().len(), 0, "library files are not the board");
 }
+
+/// `lib.upgrade` takes the libraries of the tables by nickname, from tl too.
+// req: REQ_LIB_083
+#[test]
+fn req_lib_083_command_upgrades_the_named_libraries() {
+    let (dir, mut e) = project("upgrade");
+    let r = registry();
+    ok(&mut e, "lib.create", params(&[("path", "Mine")]));
+    ok(&mut e, "lib.create", params(&[("path", "Other")]));
+    let old = "(module Old (layer F.Cu) (fp_text reference REF** (at 0 0) (layer F.SilkS)))";
+    for lib in ["Mine", "Other"] {
+        std::fs::write(dir.0.join(format!("{lib}.pretty/Old.kicad_mod")), old).unwrap();
+    }
+    let read = |lib: &str| std::fs::read_to_string(dir.0.join(format!("{lib}.pretty/Old.kicad_mod"))).unwrap();
+    let line = |e: &mut Engine, line: &str| {
+        let (id, p) = ticad_edit::tl::parse_line(&r, line).unwrap().unwrap();
+        r.invoke(e, &id, p)
+    };
+
+    let dry = line(&mut e, "lib.upgrade Mine Other dry_run=true");
+    assert!(!dry.is_error && dry.text.starts_with("dry run: 2 would be upgraded"), "{}", dry.text);
+    assert_eq!((read("Mine"), read("Other")), (old.to_owned(), old.to_owned()));
+    let one = line(&mut e, "lib.upgrade Mine");
+    assert!(!one.is_error && one.text.starts_with("1 upgraded, 0 unchanged, 0 failed"), "{}", one.text);
+    assert!(read("Mine").starts_with("(footprint \"Old\""), "{}", read("Mine"));
+    assert_eq!(read("Other"), old, "only the named library");
+    let unknown = line(&mut e, "lib.upgrade Nope");
+    assert!(unknown.is_error && unknown.text.contains("unknown library `Nope`"), "{}", unknown.text);
+    assert_eq!(e.s().unwrap().history().len(), 0, "library files are not the board");
+}

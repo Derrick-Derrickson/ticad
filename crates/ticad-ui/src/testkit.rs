@@ -379,6 +379,32 @@ impl UiTestKit {
         corpus_pcb: &Path,
         size: [u32; 2],
     ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on_board_copy(corpus_pcb, |copy| Self::new(Some(copy), size))
+    }
+
+    /// [`Self::with_corpus_board`] with a scheduler of its own, so that jobs of other tests in the
+    /// process (which the shell shows, and which disable controls) do not reach this shell.
+    pub fn with_corpus_board_private_jobs(
+        corpus_pcb: &Path,
+        size: [u32; 2],
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::on_board_copy(corpus_pcb, |copy| {
+            let adapter = Self::preferred_adapter();
+            let headless = HeadlessShell::new_with_adapter_and_jobs(
+                Some(copy.to_path_buf()),
+                size,
+                Some(adapter.as_str()),
+                std::sync::Arc::new(ticad_core::jobs::Jobs::new(2)),
+            )?;
+            Self::from_headless(headless, size)
+        })
+    }
+
+    /// Start a kit on a copy of `corpus_pcb` in a temporary directory that the kit removes.
+    fn on_board_copy(
+        corpus_pcb: &Path,
+        start: impl FnOnce(&Path) -> Result<Self, Box<dyn std::error::Error>>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
         let temp_dir = std::env::temp_dir().join(format!("ticad-ui-testkit-{}-{id}", std::process::id()));
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -390,7 +416,7 @@ impl UiTestKit {
         let copy_path = temp_dir.join(file_name);
         std::fs::copy(corpus_pcb, &copy_path)?;
 
-        let mut kit = match Self::new(Some(&copy_path), size) {
+        let mut kit = match start(&copy_path) {
             Ok(kit) => kit,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&temp_dir);
@@ -404,6 +430,10 @@ impl UiTestKit {
     /// Render the initial frames until layout settles and capture the initial AccessKit tree.
     pub fn render_initial(&mut self) {
         self.headless.render_initial();
+        // Its frames advance the clock too; later steps must not go back before them.
+        self.time_ms = self
+            .time_ms
+            .max(self.headless.frame_time().as_millis() as u64);
         self.sync_accesskit();
         // Ensure at least one frame runs with AccessKit enabled and populates the tree.
         if self.tree.root.is_none() {

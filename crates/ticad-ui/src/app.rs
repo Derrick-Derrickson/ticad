@@ -174,6 +174,13 @@ pub struct ShellState {
     pub(crate) stale_zones_msg_id: Option<u64>,
     pub(crate) stale_zones_count: usize,
     pub(crate) stale_zones_dismissed: bool,
+    /// The branch of the auto-routing run on screen, drawn in place of the board (`route_run`).
+    pub(crate) route_branch: Option<Arc<ticad_model::Board>>,
+    /// Counts the cached scenes that replaced one of another board at the same revision, so the
+    /// canvas redraws for them.
+    scene_serial: u64,
+    /// The text of the auto-routing message bar while it is up.
+    pub(crate) route_bar: Option<String>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Set by the scene and overlay workers when a result is ready, so [`Self::poll_changes`]
     /// reports a change and the next frame shows it (UIG-108: nothing deferred indefinitely).
@@ -197,6 +204,7 @@ pub struct ShellState {
     pub(crate) import_report_gen: u64,
     show_import_report: bool,
     pub(crate) open_cleanup_requested: bool,
+    pub(crate) open_update_footprints_requested: bool,
     /// A reuse command whose partial mapping waits for the mapping dialog.
     open_reuse_mapping_requested: Option<crate::dialogs::reuse_mapping::ReuseRequest>,
     /// Footprint UUIDs the mapping dialog marks on the canvas.
@@ -406,6 +414,11 @@ impl ShellState {
         }
         editor.set_sheet_visible(view_handle.as_ref().is_some_and(ViewHandle::sheet));
         editor.set_grid_visible(view_handle.as_ref().is_none_or(ViewHandle::grid));
+        editor.set_density_mode(
+            view_handle
+                .as_ref()
+                .map_or(Default::default(), ViewHandle::density_map),
+        );
         editor.attach_wake(wake.clone());
         editor.attach_jobs(handle.jobs());
         editor.set_route_settings(handle.route_settings());
@@ -430,6 +443,9 @@ impl ShellState {
                 .downcast_ref::<Registry>()
                 .map(|reg| reg.appearance())
         });
+        let analysis_handle = handle.dispatcher().and_then(|d| {
+            d.as_any().downcast_ref::<Registry>().map(Registry::analysis)
+        });
         let mut state = Self {
             handle,
             snapshot,
@@ -444,7 +460,7 @@ impl ShellState {
             bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
             overlays: {
-                let reg = crate::overlays::OverlayRegistry::with_shell_settings(
+                let mut reg = crate::overlays::OverlayRegistry::with_shell_settings(
                     label_settings.clone(),
                     cursor_settings.clone(),
                     clearance_settings.clone(),
@@ -454,6 +470,9 @@ impl ShellState {
                     cursor_readout.clone(),
                     appearance_handle.clone(),
                 );
+                if let Some(analysis) = analysis_handle {
+                    crate::overlays::analysis::register(&mut reg, analysis, cursor_readout.clone());
+                }
                 reg.set_wake(async_wake.clone());
                 reg
             },
@@ -529,6 +548,9 @@ impl ShellState {
             stale_zones_msg_id: None,
             stale_zones_count: 0,
             stale_zones_dismissed: false,
+            route_branch: None,
+            route_bar: None,
+            scene_serial: 0,
             wake,
             async_ready,
             async_wake,
@@ -547,6 +569,7 @@ impl ShellState {
             import_report_gen: 0,
             show_import_report: false,
             open_cleanup_requested: false,
+            open_update_footprints_requested: false,
             open_reuse_mapping_requested: None,
             reuse_highlight: Vec::new(),
             unsaved_cached: false,
@@ -591,6 +614,13 @@ impl ShellState {
     /// The background job scheduler used by the attached engine.
     pub fn jobs(&self) -> Arc<ticad_core::jobs::Jobs> {
         self.handle.jobs()
+    }
+
+    /// The analyses and latest results of the registry behind this shell (T3.114).
+    pub fn analysis(&self) -> Option<ticad_edit::commands::analysis::AnalysisHandle> {
+        self.handle
+            .dispatcher()
+            .and_then(|d| d.as_any().downcast_ref::<Registry>().map(Registry::analysis))
     }
 
     /// Drain status bar interaction events emitted since the last call.
@@ -970,6 +1000,7 @@ impl ShellState {
         let rulers = vh.rulers();
         let sheet = vh.sheet();
         let grid = vh.grid();
+        let density_map = vh.density_map();
         if rev != self.last_view_rev {
             self.editor.view = vh.state();
             self.last_view_rev = rev;
@@ -977,6 +1008,7 @@ impl ShellState {
             self.rulers = rulers;
             self.editor.set_sheet_visible(sheet);
             self.editor.set_grid_visible(grid);
+            self.editor.set_density_mode(density_map);
             self.status.grid_hidden = !grid;
             self.status.zoom_pct = self.snapshot.as_ref().map(|_| zoom_percent(&self.editor.view));
             if let Some(bc) = vh.take_board_cursor() {
@@ -1003,6 +1035,10 @@ impl ShellState {
             if grid != self.editor.grid_visible() {
                 self.editor.set_grid_visible(grid);
                 self.status.grid_hidden = !grid;
+                changed = true;
+            }
+            if density_map != self.editor.density_mode() {
+                self.editor.set_density_mode(density_map);
                 changed = true;
             }
             if let Some(bc) = vh.take_board_cursor() {
@@ -1588,6 +1624,17 @@ impl ShellState {
                 }
                 true
             }
+            "sketch_route" => {
+                let selection = ticad_edit::selection::SelectionHandle::from_arc(selection);
+                let tool = ticad_edit::tools::SketchRouteTool::new(selection, appearance);
+                let step = self.editor.activate_tool(Box::new(tool), &snap);
+                self.sync_tool_back_handler();
+                self.active_tool = crate::tr!("tool-sketch-route", context: "Toolbox sketch route tool name");
+                for cmd in step.commands {
+                    self.send_command(&cmd.id, cmd.params);
+                }
+                true
+            }
             "wire_bond" => {
                 let tool = ticad_edit::tools::WireBondTool::new(appearance);
                 let step = self.editor.activate_tool(Box::new(tool), &snap);
@@ -1704,6 +1751,10 @@ impl ShellState {
             self.open_cleanup_requested = true;
             return;
         }
+        if id == "footprint.update" && params.0.is_empty() && !from_cmdline {
+            self.open_update_footprints_requested = true;
+            return;
+        }
         // The menu and palette start a pair on the canvas: the route tool in pair mode.
         if id == "route.pair" && params.0.is_empty() && !from_cmdline {
             if self.activate_interactive_tool("route")
@@ -1713,6 +1764,11 @@ impl ShellState {
                 let input = ticad_edit::tool::Input::Value { name: "pair".into(), value: on };
                 let _ = self.editor.on_input(&input, &snap);
             }
+            return;
+        }
+        // The menu and palette take the sketch from the canvas, with the sketch tool.
+        if id == "route.sketch" && params.0.is_empty() && !from_cmdline {
+            let _ = self.activate_interactive_tool("sketch_route");
             return;
         }
         // The menu and palette place bonds on the canvas, with the bonding tool.
@@ -1858,6 +1914,11 @@ impl ShellState {
     /// `true` while a board is being opened, or a command sent to the engine has not been answered.
     pub(crate) fn has_pending_replies(&self) -> bool {
         self.pending_open.is_some() || !self.pending_replies.is_empty()
+    }
+
+    /// `true` while command `id`, sent to the engine, has not been answered.
+    pub(crate) fn is_command_pending(&self, id: &str) -> bool {
+        self.pending_replies.iter().any(|p| p.0 == id)
     }
 
     /// Poll for commit-thread snapshot updates, command replies, and remote updates.
@@ -2034,6 +2095,9 @@ impl ShellState {
             changed = true;
         }
         self.sync_tool_routes();
+        if crate::route_run::sync_route_run(self) {
+            changed = true;
+        }
         if crate::notifications::sync_stale_zones(self) {
             changed = true;
         }
@@ -2188,6 +2252,9 @@ impl ShellState {
             s.cursor_readout.clone(),
             appearance_handle,
         );
+        if let Some(analysis) = s.analysis() {
+            crate::overlays::analysis::register(&mut s.overlays, analysis, s.cursor_readout.clone());
+        }
         s.overlays.set_wake(s.async_wake.clone());
         let _ = crate::multi_view::sync_shared_selection(&mut s);
         s
@@ -2224,20 +2291,27 @@ impl ShellState {
     pub(crate) fn async_render_pending(&self) -> bool {
         let scene_pending = match (&self.snapshot, &self.scene_cache, &self.scene_worker) {
             (Some(snap), Some((rev, board, _)), Some(worker)) => {
-                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, &snap.board))
+                let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
+                worker.is_building() && !(*rev == snap.rev && Arc::ptr_eq(board, shown))
             }
             _ => false,
         };
         scene_pending || self.overlays.is_pending()
     }
 
-    pub(crate) fn scene_for_draw_with_rev(&mut self, gpu: &Gpu) -> Option<(Arc<GpuScene>, u64)> {
+    pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<DrawScene> {
         let snap = self.snapshot.as_ref()?;
+        // An auto-routing run shows its branch in place of the board (UIG-023).
+        let shown = self.route_branch.as_ref().unwrap_or(&snap.board);
         if let Some((rev, board, scene)) = &self.scene_cache
             && *rev == snap.rev
-            && Arc::ptr_eq(board, &snap.board)
+            && Arc::ptr_eq(board, shown)
         {
-            return Some((scene.clone(), *rev));
+            return Some(DrawScene {
+                scene: scene.clone(),
+                key: scene_key(*rev, self.scene_serial),
+                is_board: Arc::ptr_eq(board, &snap.board),
+            });
         }
 
         if let Some(worker) = &mut self.scene_worker
@@ -2245,9 +2319,16 @@ impl ShellState {
         {
             // The worker built and uploaded the scene; the UI thread only swaps it in
             // (ARCH_REND_002).
+            if self.scene_cache.as_ref().is_some_and(|(r, b, _)| *r == built_rev && !Arc::ptr_eq(b, &built_board)) {
+                self.scene_serial += 1;
+            }
             self.scene_cache = Some((built_rev, built_board.clone(), uploaded.clone()));
-            if built_rev == snap.rev && Arc::ptr_eq(&built_board, &snap.board) {
-                return Some((uploaded, built_rev));
+            if built_rev == snap.rev && Arc::ptr_eq(&built_board, shown) {
+                return Some(DrawScene {
+                    scene: uploaded,
+                    key: scene_key(built_rev, self.scene_serial),
+                    is_board: Arc::ptr_eq(&built_board, &snap.board),
+                });
             }
         }
 
@@ -2257,24 +2338,43 @@ impl ShellState {
             let prev = prev_scene.clone();
             let prev_rev = *prev_rev;
             let worker = self.scene_worker.get_or_insert_with(SceneWorker::new);
-            worker.request(snap.rev, snap.board.clone(), self.async_wake.clone(), gpu);
-            return Some((prev, prev_rev));
+            worker.request(snap.rev, shown.clone(), self.async_wake.clone(), gpu);
+            return Some(DrawScene { scene: prev, key: scene_key(prev_rev, self.scene_serial), is_board: false });
         }
 
         // The very first frame of a document builds and uploads its scene synchronously; both
         // are board-sized, so the visit counter records them.
         crate::latency::record_ui_item_visit(
-            snap.board.tracks.len()
-                + snap.board.vias.len()
-                + snap.board.footprints.len()
-                + snap.board.zones.len()
-                + snap.board.graphics.len(),
+            shown.tracks.len()
+                + shown.vias.len()
+                + shown.footprints.len()
+                + shown.zones.len()
+                + shown.graphics.len(),
         );
-        let built = Scene::build(&snap.board, ticad_model::font::FontDb::system());
+        let built = Scene::build(shown, ticad_model::font::FontDb::system());
         let uploaded = Arc::new(gpu.upload(&built));
-        self.scene_cache = Some((snap.rev, snap.board.clone(), uploaded.clone()));
-        Some((uploaded, snap.rev))
+        self.scene_cache = Some((snap.rev, shown.clone(), uploaded.clone()));
+        Some(DrawScene {
+            scene: uploaded,
+            key: scene_key(snap.rev, self.scene_serial),
+            is_board: Arc::ptr_eq(shown, &snap.board),
+        })
     }
+}
+
+/// The scene to draw now ([`ShellState::scene_for_draw`]).
+pub(crate) struct DrawScene {
+    pub(crate) scene: Arc<GpuScene>,
+    /// The canvas renderer's cache key ([`scene_key`]). It is not a board revision.
+    pub(crate) key: u64,
+    /// The scene is the snapshot's own board at the snapshot's revision, not the previous
+    /// revision's or an auto-routing run's branch.
+    pub(crate) is_board: bool,
+}
+
+/// What the canvas keys its drawn layers on: the revision, and which board of that revision.
+fn scene_key(rev: u64, serial: u64) -> u64 {
+    rev.wrapping_add(serial << 40)
 }
 
 type SceneJob = (u64, Arc<ticad_model::Board>, Arc<dyn Fn() + Send + Sync>, Gpu);
@@ -2405,6 +2505,7 @@ pub struct Shell {
     pub board_setup: crate::dialogs::board_setup::BoardSetupDialog,
     pub import_board: crate::dialogs::import_board::ImportBoardDialog,
     pub cleanup: crate::dialogs::cleanup::CleanupDialog,
+    pub update_footprints: crate::dialogs::update_footprints::UpdateFootprintsDialog,
     pub reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog,
     pub menus: crate::menus::MenuChrome,
     pub menubar_visible: bool,
@@ -2495,6 +2596,7 @@ impl Shell {
             board_setup: crate::dialogs::board_setup::BoardSetupDialog::new(),
             import_board: crate::dialogs::import_board::ImportBoardDialog::new(),
             cleanup: crate::dialogs::cleanup::CleanupDialog::new(),
+            update_footprints: Default::default(),
             reuse_mapping: crate::dialogs::reuse_mapping::ReuseMappingDialog::new(),
             menus: crate::menus::MenuChrome::new(),
             menubar_visible: true,
@@ -2503,6 +2605,7 @@ impl Shell {
             last_canvas_id: None,
         };
         shell.palette.warm(&shell.state);
+        crate::panels::analysis::AnalysisPanel::register(&mut shell);
         crate::panels::console::ConsolePanel::register(&mut shell);
         crate::panels::constraints::ConstraintsPanel::register(&mut shell);
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
@@ -2511,9 +2614,11 @@ impl Shell {
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::library::LibrariesPanel::register(&mut shell);
         crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
+        crate::panels::model_paths::ModelPathsPanel::register(&mut shell);
         crate::panels::nets::NetsPanel::register(&mut shell);
         crate::panels::object_list::ObjectListPanel::register(&mut shell);
         crate::panels::overview::OverviewPanel::register(&mut shell);
+        crate::panels::padstack_editor::PadstackEditorPanel::register(&mut shell);
         crate::panels::properties::PropertiesPanel::register(&mut shell);
         crate::panels::query_builder::QueryBuilderPanel::register(&mut shell);
         crate::panels::route_settings::RouteSettingsPanel::register(&mut shell);
@@ -3161,6 +3266,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.preferences.open();
         }
@@ -3170,6 +3276,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.shortcuts.open();
         }
@@ -3179,6 +3286,7 @@ impl Shell {
             self.shortcuts.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.toolbars.open();
         }
@@ -3188,6 +3296,7 @@ impl Shell {
             self.shortcuts.close();
             self.toolbars.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.close(&mut self.state);
             self.import_board.open(&self.state, file, format);
         }
@@ -3202,7 +3311,18 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.reuse_mapping.close(&mut self.state);
+            self.update_footprints.close();
             self.cleanup.open();
+        }
+        if std::mem::take(&mut self.state.open_update_footprints_requested) {
+            self.board_setup.close();
+            self.preferences.close();
+            self.shortcuts.close();
+            self.toolbars.close();
+            self.import_board.close();
+            self.cleanup.close();
+            self.reuse_mapping.close(&mut self.state);
+            self.update_footprints.open();
         }
         if let Some(request) = self.state.open_reuse_mapping_requested.take() {
             self.board_setup.close();
@@ -3211,6 +3331,7 @@ impl Shell {
             self.toolbars.close();
             self.import_board.close();
             self.cleanup.close();
+            self.update_footprints.close();
             self.reuse_mapping.open(&mut self.state, request);
         }
         self.frame_regions = FrameRegions::default();
@@ -3239,6 +3360,7 @@ impl Shell {
             || self.board_setup.is_open()
             || self.import_board.is_open()
             || self.cleanup.is_open()
+            || self.update_footprints.is_open()
             || self.reuse_mapping.is_open()
             || self.documents.pending_close_confirmation().is_some()
             || self.state.pick_menu.is_open();
@@ -3631,6 +3753,7 @@ impl Shell {
                     for ev in &events {
                         crate::recovery::handle_message_event(&mut self.state, ev);
                         crate::notifications::handle_message_event(&mut self.state, ev);
+                        crate::route_run::handle_message_event(&mut self.state, ev);
                     }
                     self.state.handle_message_events(events);
                 }
@@ -4602,6 +4725,7 @@ impl Core {
             shell.board_setup.draw(root.ctx(), &mut shell.state);
             shell.import_board.draw(root.ctx(), &mut shell.state);
             shell.cleanup.draw(root.ctx(), &mut shell.state);
+            shell.update_footprints.draw(root.ctx(), &mut shell.state);
             shell.reuse_mapping.draw(root.ctx(), &mut shell.state);
             if let Some(act) = shell
                 .documents
@@ -4635,11 +4759,11 @@ impl Core {
         }
 
         let t_scene = Instant::now();
-        let scene_with_rev = shell.state.scene_for_draw_with_rev(&self.gpu);
+        let drawn = shell.state.scene_for_draw(&self.gpu);
         let scene_ns = t_scene.elapsed().as_nanos() as u64;
         let t_canvas = Instant::now();
-        let (scene_ref, scene_rev) = match scene_with_rev.as_ref() {
-            Some((s, rev)) => (Some(&**s), Some(*rev)),
+        let (scene_ref, scene_key) = match drawn.as_ref() {
+            Some(d) => (Some(&*d.scene), Some(d.key)),
             None => (None, None),
         };
         let (view_ref, comp_ref, app_rev) = match view_for_draw.as_ref() {
@@ -4653,7 +4777,7 @@ impl Core {
             view_ref,
             comp_ref,
             app_rev,
-            scene_rev,
+            scene_key,
             want_canvas,
             view_changed,
         );
@@ -4668,9 +4792,9 @@ impl Core {
                 .find(|s| s.id == draw.doc_id)
                 && let Some(slot_state) = slot.state.as_mut()
             {
-                let extra_scene_with_rev = slot_state.scene_for_draw_with_rev(&self.gpu);
-                let (extra_scene_ref, extra_scene_rev) = match extra_scene_with_rev.as_ref() {
-                    Some((s, rev)) => (Some(&**s), Some(*rev)),
+                let extra = slot_state.scene_for_draw(&self.gpu);
+                let (extra_scene_ref, extra_scene_key) = match extra.as_ref() {
+                    Some(d) => (Some(&*d.scene), Some(d.key)),
                     None => (None, None),
                 };
                 let (ev, ec, er) = match draw.view_for_draw.as_ref() {
@@ -4685,7 +4809,7 @@ impl Core {
                     ev,
                     ec,
                     er,
-                    extra_scene_rev,
+                    extra_scene_key,
                     draw.want_canvas,
                     draw.view_changed,
                 ) {
@@ -5557,6 +5681,8 @@ pub struct HeadlessShell {
     scale_factor: f32,
     pending_events: Vec<egui::Event>,
     last_copied_text: Option<String>,
+    /// Time of the latest frame drawn, `None` before the first.
+    frame_time: Option<Duration>,
 }
 
 impl HeadlessShell {
@@ -5733,6 +5859,7 @@ impl HeadlessShell {
             scale_factor: 1.0,
             pending_events: Vec::new(),
             last_copied_text: None,
+            frame_time: None,
         })
     }
 
@@ -5900,21 +6027,30 @@ impl HeadlessShell {
         self.shell.state.async_render_pending()
     }
 
+    /// Time of the latest frame drawn (zero before the first).
+    pub fn frame_time(&self) -> Duration {
+        self.frame_time.unwrap_or_default()
+    }
+
     /// Render initial frames until layout and canvas texture settle, then enter idle state.
     pub fn render_initial(&mut self) {
-        for i in 0..4 {
+        // Carry on from the latest frame: egui runs its animations backwards if time does,
+        // which can leave a window collapsed or placed for the wrong size.
+        let tick = Duration::from_millis(16);
+        let mut time = self.frame_time.map_or(Duration::ZERO, |t| t + tick);
+        for _ in 0..4 {
             self.redraw.mark_change();
-            self.draw_frame(Vec::new(), Duration::from_millis(i * 16));
+            self.draw_frame(Vec::new(), time);
+            time += tick;
         }
         // Wait for any initial async panel fetch (e.g. HistoryPanel) so screenshots taken
         // immediately after `render_initial()` are deterministic even on slow runners.
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut frame = 4u64;
         while self.is_panel_fetch_pending() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
             self.redraw.mark_change();
-            self.draw_frame(Vec::new(), Duration::from_millis(frame * 16));
-            frame += 1;
+            self.draw_frame(Vec::new(), time);
+            time += tick;
         }
         // Clear any trailing egui settle flag and initial wake so idle starts cleanly.
         let _ = self.redraw.take_should_draw();
@@ -6049,6 +6185,7 @@ impl HeadlessShell {
     }
 
     fn draw_frame(&mut self, events: Vec<egui::Event>, time: Duration) {
+        self.frame_time = Some(time);
         let mut all_events = std::mem::take(&mut self.pending_events);
         all_events.extend(events);
         let ppp = self.scale_factor;
@@ -6250,6 +6387,13 @@ mod tests {
 
         let _ = app.shell.state.handle.close_clean();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn footprint_update_menu_opens_dialog_without_applying() {
+        let mut app = App::new(None);
+        app.shell.state.send_command("footprint.update", Params::new());
+        assert!(app.shell.state.open_update_footprints_requested);
     }
 
     #[test]

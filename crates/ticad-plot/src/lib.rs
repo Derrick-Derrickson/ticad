@@ -5,10 +5,13 @@
 //! is a [`PlotFormat`] added to [`Formats::builtin`]; the `plot` output generator and the
 //! `plot.layers` command then offer it.
 
+pub mod dxf;
 mod generator;
 pub mod options;
+pub mod pdf;
 pub mod plotter;
 pub mod record;
+pub mod svg;
 pub mod traverse;
 
 pub use generator::{plot_files, register, FormatPlotter, Formats, PlotFormat, PlotGenerator};

@@ -135,7 +135,7 @@ pub fn route(b: &Board, name: &str) -> Result<BundleRouted, String> {
 
 /// Report whether all copper of `r` lies inside the channel. The search keeps grid cells inside.
 /// This check also covers copper that the route session adds between cells.
-fn inside(corridor: &Corridor, r: &Route) -> bool {
+pub(crate) fn inside(corridor: &Corridor, r: &Route) -> bool {
     let tracks = r.tracks.iter().all(|t| {
         ticad_geom::index::track_prims(t).iter().all(|p| match p {
             Prim::Cap { a, b, .. } => {

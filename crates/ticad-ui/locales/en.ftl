@@ -63,6 +63,27 @@ notif-zones-stale = { $count ->
 # Action button on stale zone fills message bar to refill out-of-date zones
 notif-action-refill = Refill
 
+# Status bar title of the auto-routing job
+status-job-autoroute = Auto-routing
+
+# Message bar above the canvas while auto-routing runs
+notif-autoroute-running = Auto-routing: { $done } of { $total } connections, { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Message bar above the canvas when a cancelled auto-routing run waits for a decision
+notif-autoroute-stopped = Auto-routing stopped with { $unrouted } unrouted. The canvas shows the routes; the board is unchanged.
+
+# Action button that stops auto-routing and adds its tracks to the board
+notif-action-route-stop-keep = Stop and keep
+
+# Action button that stops auto-routing and drops its tracks
+notif-action-route-stop-discard = Stop and discard
+
+# Action button that adds the auto-routed tracks to the board
+notif-action-route-keep = Keep routes
+
+# Action button that drops the auto-routed tracks
+notif-action-route-discard = Discard routes
+
 # Permanent status bar indicator when watching the open board file (UIG-024)
 status-live-watching = Watching { $file }
 
@@ -167,6 +188,7 @@ tool-vertex = Vertex Editor
 tool-lasso = Lasso Select
 tool-measure = Measure
 tool-wire-bond = Wire Bond
+tool-sketch-route = Sketch Route
 canvas-state = { $count ->
     [one] Tool: { $tool }, 1 item selected
    *[other] Tool: { $tool }, { $count } items selected
@@ -913,6 +935,9 @@ route-settings-opt-width = Track width:
 route-settings-opt-via = Via size:
 route-settings-opt-arc-radius = Arc radius:
 route-settings-opt-neck-down = Neck-down:
+route-settings-opt-return-via = Return vias:
+route-settings-opt-return-via-distance = Return via distance:
+route-settings-opt-return-via-capacitor = Stitching capacitor:
 route-settings-disabled-reason = Not yet registered by the interactive router.
 
 ## Board view arrangement (T2.137)
@@ -1267,6 +1292,14 @@ tool-hint-bond-wrong-net = Wire bond needs net { $need }, pad is on { $found }
 tool-opt-bond-diameter = Diameter
 tool-opt-bond-material = Material
 tool-opt-bond-loop = Loop profile
+tool-hint-drag-or-click-a-path = Drag or click a path
+tool-hint-release-to-route = Release to route
+tool-hint-click-the-next-point = Click the next point
+tool-hint-sketch-at-least-two-points = Sketch at least two points
+tool-hint-select-pads-or-start-on-a-pad = Select pads or start on a pad
+tool-hint-tolerance-must-be-positive = Tolerance must be positive
+tool-opt-sketch-tolerance = Tolerance
+tool-opt-sketch-connections = Connections
 tool-hint-click-a-pad-via-track-end-or-ratsnest-line-to-start-routing = Click a pad, via, track end, or ratsnest line to start routing
 tool-hint-click-a-pad-of-a-pair-to-route-one-leg = Click a pad of a pair to route one leg
 tool-hint-drag-to-position = Drag to position
@@ -1521,6 +1554,25 @@ constraints-empty-groups = No net groups defined.
 constraints-commit-set = Set constraint
 constraints-commit-clear = Clear constraint
 constraints-batch-disconnected = Failed to apply constraint update.
+# Placement density and congestion overlay (T3.025)
+density-legend-placement = Placement density
+density-legend-congestion = Connection congestion
+density-legend-low = Low (dotted)
+density-legend-medium = Medium (dashed)
+density-legend-high = High (solid)
+
+# Model Paths panel (T4.034)
+panel-model-paths-title = Model Paths
+panel-model-paths-no-board = Open a board to view its 3D model paths.
+model-paths-loading = Checking model files…
+model-paths-empty = No footprint on this board has a 3D model.
+model-paths-col-reference = Reference
+model-paths-col-status = Status
+model-paths-col-path = Model path
+model-paths-found = Found
+model-paths-embedded = Embedded
+model-paths-missing = Missing
+model-paths-unresolved = Undefined variable
 
 # Unplaced Components panel (T3.026)
 panel-unplaced-title = Unplaced Components
@@ -1599,6 +1651,43 @@ libraries-meta-pads = Pads: { $count }
 libraries-meta-attributes = Attributes: { $value }
 libraries-meta-library = Library: { $value }
 libraries-meta-path = Path: { $value }
+
+# Update Footprints from Library dialog (T3.155)
+dialog-fpupdate-title = Update Footprints from Library
+dialog-fpupdate-scope-label = Scope:
+dialog-fpupdate-scope-all = All footprints
+dialog-fpupdate-scope-selection = Selected footprints
+dialog-fpupdate-scope-reference = By reference
+dialog-fpupdate-scope-value = By value
+dialog-fpupdate-scope-library = By library identifier
+dialog-fpupdate-match-label = Match:
+dialog-fpupdate-keep-label = Keep:
+dialog-fpupdate-keep-positions = Text positions
+dialog-fpupdate-keep-content = Text content
+dialog-fpupdate-keep-effects = Text effects and layers
+dialog-fpupdate-keep-fabrication = Fabrication attributes
+dialog-fpupdate-keep-overrides = Clearance and other local overrides
+dialog-fpupdate-keep-models = 3D models
+dialog-fpupdate-remove-label = Remove:
+dialog-fpupdate-remove-missing = Items that the library footprint does not have
+dialog-fpupdate-col-reference = Reference
+dialog-fpupdate-col-library = Library item
+dialog-fpupdate-col-item = Item
+dialog-fpupdate-col-property = Property
+dialog-fpupdate-col-current = Now
+dialog-fpupdate-col-new = After update
+dialog-fpupdate-empty = No footprint differs from its library.
+dialog-fpupdate-computing = Comparing with the library...
+dialog-fpupdate-count = { $count ->
+    [one] 1 footprint to update
+   *[other] { $count } footprints to update
+}
+dialog-fpupdate-truncated = { $count ->
+    [one] 1 more difference is not listed. The update covers every footprint counted below.
+   *[other] { $count } more differences are not listed. The update covers every footprint counted below.
+}
+dialog-fpupdate-action = Update Footprints
+dialog-fpupdate-close = Close
 
 # Clean Up Tracks and Vias dialog (T3.015)
 dialog-cleanup-title = Clean Up Routing
@@ -1751,3 +1840,168 @@ tour-violations-text = DRC results are listed here by rule. Choose a violation t
 tour-history-title = History
 # Text of the first-run tour step "History"
 tour-history-text = This panel lists your changes to the board. Go back to any of them from the list.
+
+panel-analysis-title = Analysis
+analysis-choose = Analysis
+analysis-run = Run
+analysis-show-overlay = Show Overlay
+analysis-cancel = Cancel
+analysis-param-label = { $name } ({ $unit })
+analysis-param-spaces = { $name } must not contain spaces.
+analysis-progress = Running analysis
+analysis-stale = Stale: the board changed since this ran.
+analysis-none = No analyses are available.
+analysis-empty-not-run = No results. Run the analysis to fill this table.
+analysis-empty-found-none = The analysis found nothing to report.
+analysis-legend-stale = Stale: the board changed
+analysis-legend-truncated = Showing { $shown } of { $total } items
+analysis-title-decoupling = Decoupling
+analysis-title-quality = Route quality
+analysis-decoupling-components = Components
+analysis-decoupling-components-help = Reference patterns, comma-separated, of the parts whose power pins are analysed; empty for all.
+analysis-decoupling-prefix = Capacitor prefix
+analysis-decoupling-prefix-help = Reference prefixes, comma-separated, of capacitors: a prefix followed by a number.
+analysis-decoupling-class = Capacitor class
+analysis-decoupling-class-help = Component classes, comma-separated, whose parts are capacitors too.
+analysis-decoupling-grounds = Ground nets
+analysis-decoupling-grounds-help = Patterns, comma-separated, of the ground nets; empty for names holding GND, starting VSS or equal to 0V.
+analysis-decoupling-distance = Max distance
+analysis-decoupling-distance-help = A power pin with no capacitor within this distance is listed as lacking one.
+analysis-quality-manhattan = Right angles only
+analysis-quality-manhattan-help = Measure the shortest length with right angles only, not with 45 degree runs.
+analysis-quality-detour = Detour, grade { $grade }
+analysis-quality-detour-help = Largest routed length over shortest length graded { $grade }.
+analysis-quality-via = Excess vias, grade { $grade }
+analysis-quality-via-help = Most vias beyond those needed graded { $grade }.
+analysis-quality-segment = Segments, grade { $grade }
+analysis-quality-segment-help = Largest segment count over segments needed graded { $grade }.
+analysis-quality-phase = Phase mismatch, grade { $grade }
+analysis-quality-phase-help = Largest differential pair length mismatch along the route graded { $grade }.
+
+# Padstack Editor panel (T3.149)
+panel-padstack-editor-title = Padstack Editor
+padstack-editor-library = Library:
+padstack-editor-open = Open padstack:
+padstack-editor-choose = Choose
+padstack-editor-scope-project = Project
+padstack-editor-scope-global = Global
+btn-padstack-new-pad = New Pad
+btn-padstack-new-via = New Via
+btn-padstack-save = Save
+btn-padstack-save-as = Save As
+padstack-editor-empty = No padstack open. Use New Pad, New Via or Open.
+padstack-editor-name-needed = Enter a name before saving.
+padstack-editor-name-unused = The name '{ $name }' was not used. Use Save As to save under it.
+padstack-editor-preview-layer = Preview layer:
+padstack-editor-top-view = Top view of { $layer }
+padstack-editor-cross-section = Cross-section
+padstack-editor-bad-shape = Unknown shape '{ $shape }': use circle, rect, oval or roundrect.
+padstack-editor-via-round = A via pad is round.
+padstack-editor-positive = The size must be greater than zero.
+padstack-editor-few-layers = The layer stack has too few copper layers for this via type.
+padstack-editor-corner-range = The corner ratio is from 0 to 0.5.
+padstack-editor-bad-angle = Enter an angle in degrees.
+padstack-editor-bad-number = Enter a number.
+padstack-editor-bad-machining = These measures give no counterbore or countersink.
+padstack-editor-backdrill-size = A back-drill must be wider than the hole.
+padstack-editor-section-identity = Identity
+padstack-editor-section-geometry = Geometry
+padstack-editor-section-drill = Drill
+padstack-editor-section-mask = Mask and Paste
+padstack-editor-section-post = Post-machining
+padstack-editor-section-backdrill = Back-drill
+padstack-editor-field-name = Name
+padstack-editor-field-type = Pad type
+padstack-editor-type-smd = Surface mount
+padstack-editor-type-thru = Through hole
+padstack-editor-type-npth = Unplated hole
+padstack-editor-type-connect = Edge connector
+padstack-editor-field-via-type = Via type
+padstack-editor-via-through = Through
+padstack-editor-via-blind = Blind
+padstack-editor-via-buried = Buried
+padstack-editor-via-micro = Micro
+padstack-editor-via-stacked = Stacked micro
+padstack-editor-via-staggered = Staggered micro
+padstack-editor-field-start = Start layer
+padstack-editor-field-end = End layer
+padstack-editor-field-diameter = Pad diameter
+padstack-editor-field-shape = Shape
+padstack-editor-shape-circle = Circle
+padstack-editor-shape-rect = Rectangle
+padstack-editor-shape-oval = Oval
+padstack-editor-shape-roundrect = Rounded rectangle
+padstack-editor-field-width = Pad width
+padstack-editor-field-height = Pad height
+padstack-editor-field-corner = Corner ratio
+padstack-editor-field-slot = Slot
+padstack-editor-slot-none = None
+padstack-editor-slot-oval = Oval
+padstack-editor-slot-rect = Rectangle
+padstack-editor-field-hole = Hole shape
+padstack-editor-hole-round = Round
+padstack-editor-hole-slot = Slot
+padstack-editor-field-plated = Plated
+padstack-editor-field-slot-length = Slot length
+padstack-editor-field-slot-width = Slot width
+padstack-editor-field-slot-height = Slot height
+padstack-editor-field-rotation = Slot rotation
+padstack-editor-field-drill = Hole diameter
+padstack-editor-field-offset-x = Hole offset X
+padstack-editor-field-offset-y = Hole offset Y
+padstack-editor-field-tol-plus = Plus tolerance
+padstack-editor-field-tol-minus = Minus tolerance
+padstack-editor-field-mask = Mask expansion
+padstack-editor-field-paste = Paste expansion
+padstack-editor-field-paste-ratio = Paste ratio
+padstack-editor-field-thermal-gap = Thermal gap
+padstack-editor-field-spoke = Spoke width
+padstack-editor-none = None
+padstack-editor-counterbore = Counterbore
+padstack-editor-countersink = Countersink
+padstack-editor-field-pm-top = Top machining
+padstack-editor-field-pm-bottom = Bottom machining
+padstack-editor-field-pm-top-size = Top machining diameter
+padstack-editor-field-pm-bottom-size = Bottom machining diameter
+padstack-editor-field-pm-top-depth = Top machining depth
+padstack-editor-field-pm-bottom-depth = Bottom machining depth
+padstack-editor-field-pm-top-angle = Top countersink angle
+padstack-editor-field-pm-bottom-angle = Bottom countersink angle
+padstack-editor-to-layer = To layer
+padstack-editor-to-stub = To stub length
+padstack-editor-field-bd-top = Top back-drill
+padstack-editor-field-bd-bottom = Bottom back-drill
+padstack-editor-field-bd-top-size = Top back-drill diameter
+padstack-editor-field-bd-bottom-size = Bottom back-drill diameter
+padstack-editor-field-bd-top-layer = Top stop layer
+padstack-editor-field-bd-bottom-layer = Bottom stop layer
+padstack-editor-field-bd-top-stub = Top stub length
+padstack-editor-field-bd-bottom-stub = Bottom stub length
+padstack-editor-col-layer = Layer
+padstack-editor-col-shape = Shape
+padstack-editor-col-width = Width
+padstack-editor-col-height = Height
+padstack-editor-col-offset = Hole offset
+padstack-editor-col-anti-pad = Anti-pad
+padstack-editor-col-thermal = Thermal
+padstack-editor-no-layers = No copper layers.
+project-files-no-board = Open a board to list its project files.
+project-files-loading = Reading project files…
+project-files-empty = The project folder has no files.
+project-files-no-repository = This project is not in a Git repository.
+project-files-init = Initialise Git Repository
+project-files-stage = Stage
+project-files-unstage = Unstage
+project-files-compare = Compare With Last Commit
+project-files-unmodified = Unmodified
+project-files-modified = Modified
+project-files-staged = Staged
+project-files-untracked = Untracked
+project-files-ignored = Ignored
+project-files-conflicted = Conflicted
+project-files-tip-unmodified = The same as in the last commit.
+project-files-tip-modified = Has changes that are not staged.
+project-files-tip-staged = Changes are staged for the next commit.
+project-files-tip-untracked = New, and not yet known to Git.
+project-files-tip-ignored = Left out by a Git ignore rule.
+project-files-tip-conflicted = A merge left conflicting changes.

@@ -5,7 +5,7 @@
 //! splitting/reassembly, octagonal obstacle hulls, walk-round reshaping, and region DRC
 //! verification.
 
-use ticad_core::mech_owner::is_owned;
+use crate::locked::is_protected;
 use std::collections::{HashMap, HashSet};
 use ticad_core::{new_uuid, ops, Op, Snapshot};
 use ticad_drc::{DrcOptions, Violation};
@@ -76,7 +76,7 @@ impl Line {
     fn assemble_inner(b: &Board, start: usize, segments_only: bool) -> Line {
         let t0 = &b.tracks[start];
         let (net, layer) = (t0.net, t0.layer);
-        let fixed = |i: usize| b.tracks[i].locked || is_owned(b, &b.tracks[i].uuid);
+        let fixed = |i: usize| is_protected(b, &b.tracks[i]);
         if fixed(start) {
             return Line {
                 tracks: Vec::new(),
@@ -357,7 +357,7 @@ pub fn reshape(line: &Line, pusher: &Track, req: Nm) -> Result<Vec<Point>, Resha
 pub fn verify(snapshot: &Snapshot, ops_list: &[Op], region: Rect) -> Result<Vec<Violation>, String> {
     let mut board = (*snapshot.board).clone();
     for op in ops_list {
-        ops::apply(&mut board, op.clone()).map_err(|e| format!("kernel operation failed: {e}"))?;
+        ops::apply(&mut board, op.clone()).map_err(|e| format!("could not apply the change to the board: {e}"))?;
     }
     let idx = CopperIndex::build(&board);
     let opt = DrcOptions {
