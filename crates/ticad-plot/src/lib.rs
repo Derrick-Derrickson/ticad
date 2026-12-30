@@ -6,6 +6,7 @@
 //! `plot.layers` command then offer it.
 
 pub mod dxf;
+pub mod filter;
 mod generator;
 pub mod hpgl;
 pub mod options;
@@ -14,6 +15,7 @@ pub mod plotter;
 pub mod ps;
 pub mod record;
 pub mod svg;
+pub mod transform;
 pub mod traverse;
 
 pub use generator::{plot_files, register, FormatPlotter, Formats, PlotFormat, PlotGenerator};
