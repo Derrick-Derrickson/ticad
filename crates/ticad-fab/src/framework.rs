@@ -329,6 +329,7 @@ impl Registry {
         r.register(crate::fixture::FixtureDrillGenerator).expect("unique built-in id");
         r.register(crate::stencil::StencilGenerator).expect("unique built-in id");
         r.register(crate::ipc2581::Ipc2581Generator).expect("unique built-in id");
+        r.register(crate::odb::OdbGenerator).expect("unique built-in id");
         for kind in crate::report::ReportKind::ALL {
             r.register(crate::report::ReportGenerator(kind)).expect("unique built-in id");
         }
