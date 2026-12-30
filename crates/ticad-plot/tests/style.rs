@@ -8,7 +8,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use resvg::{tiny_skia, usvg};
 
-use ticad_edit::appearance::Appearance;
+use ticad_edit::appearance::{Appearance, Color};
 use ticad_edit::canvas_theme::CanvasTheme;
 use ticad_fab::framework::{run_outputs, OutputDef, Registry, Settings, Snapshot};
 use ticad_model::{LayerId, Nm, Point, Rect};
@@ -17,7 +17,8 @@ use ticad_plot::pdf::{page_window, PdfPage};
 use ticad_plot::style::{NotFitted, PlotColours, PlotStyle, CROSS_WIDTH, SKETCH_PEN};
 use ticad_plot::transform::{PlotMirror, PlotScale, PlotTransform};
 use ticad_plot::{
-    plot, BoardAppearance, Call, Formats, PlotAppearance, PlotFiles, PlotOptions, Primitive, RecordingPlotter,
+    plot, BoardAppearance, Call, Formats, PlotAppearance, PlotFiles, PlotGenerator, PlotOptions, Primitive,
+    RecordingPlotter,
 };
 
 /// Three parts side by side, 20 mm apart, each a 6 by 4 mm body on F.Fab with a filled pin mark
@@ -134,12 +135,17 @@ fn svg<A: PlotAppearance>(snapshot: &Snapshot, appearance: &A, options: &PlotOpt
 fn output(snapshot: &Snapshot, settings: &[(&str, toml::Value)]) -> Result<String, String> {
     let mut registry = Registry::new();
     ticad_plot::register(&mut registry).unwrap();
+    output_of(&registry, snapshot, settings)
+}
+
+/// Run the `plot` generator of `registry` with `settings`.
+fn output_of(registry: &Registry, snapshot: &Snapshot, settings: &[(&str, toml::Value)]) -> Result<String, String> {
     let mut s = Settings::new();
     for (key, value) in settings {
         s.set(*key, value.clone());
     }
     let defs = [OutputDef { name: Some("p".into()), generator: "plot".into(), settings: s }];
-    run_outputs(snapshot, &registry, &defs, None)
+    run_outputs(snapshot, registry, &defs, None)
         .map(|files| files.into_iter().map(|f| String::from_utf8_lossy(&f.bytes).into_owned()).collect())
 }
 
@@ -205,6 +211,59 @@ fn req_out_061_plot_colour_theme_stack_colours_or_monochrome() {
     assert!(run("black_and_white").unwrap().contains("fill=\"#000000\""));
     assert_eq!(run("theme").unwrap(), output(&snapshot, &[format.clone(), mask.clone()]).unwrap());
     assert!(run("rainbow").unwrap_err().contains("rainbow"));
+
+    // An output definition names the theme: each gives its own layer colours.
+    let copper = ("layers", toml::Value::Array(vec!["F.Cu".into(), "B.Cu".into()]));
+    let fill = |c: Color| format!("fill=\"#{:02x}{:02x}{:02x}\"", c.r, c.g, c.b);
+    let named = |theme: &str, extra: &[(&str, toml::Value)]| {
+        let mut all = vec![format.clone(), copper.clone(), ("theme", theme.into())];
+        all.extend_from_slice(extra);
+        output(&snapshot, &all)
+    };
+    let (dark, light_theme) = (CanvasTheme::standard_dark(), CanvasTheme::standard_light());
+    for (theme, other) in [(&dark, &light_theme), (&light_theme, &dark)] {
+        for extra in [vec![], vec![("colour", "theme".into())]] {
+            let plotted = named(&theme.name, &extra).unwrap();
+            for layer in [LayerId::F_CU, LayerId::B_CU] {
+                assert!(plotted.contains(&fill(theme.layer_color(layer))), "{}: {layer:?}", theme.name);
+                assert!(!plotted.contains(&fill(other.layer_color(layer))), "{}: {layer:?}", theme.name);
+            }
+            assert!(!plotted.contains("fill=\"#000000\""), "{}", theme.name);
+        }
+        // Black and white stays so whatever the theme.
+        let mono = named(&theme.name, &[("colour", "black_and_white".into())]).unwrap();
+        assert!(mono.contains("fill=\"#000000\"") && !mono.contains(&fill(theme.layer_color(LayerId::F_CU))));
+    }
+    // Under stack colours a layer that is no material takes the theme's.
+    let outline = ("layers", toml::Value::Array(vec!["Edge.Cuts".into()]));
+    let stacked = [format.clone(), outline, ("theme", "standard-light".into()), ("colour", "stack".into())];
+    let edge = light_theme.layer_color(LayerId::EDGE_CUTS);
+    let ink = format!("#{:02x}{:02x}{:02x}\"", edge.r, edge.g, edge.b);
+    assert!(output(&snapshot, &stacked).unwrap().contains(&ink));
+    for colour in ["theme", "black_and_white"] {
+        let extra = [("colour", colour.into())];
+        assert!(named("sepia", &extra).unwrap_err().contains("sepia"), "{colour}");
+    }
+
+    // With no theme named: black, or white on a dark background, never black on black.
+    let on_black = output(&snapshot, &[format.clone(), copper.clone(), ("background", "#000000".into())]).unwrap();
+    assert!(on_black.contains("fill=\"#ffffff\""));
+    assert_eq!(on_black.matches("#000000").count(), on_black.matches("<rect").count(), "only the background is black");
+
+    // The user's own themes are named the same way.
+    let dir = std::env::temp_dir().join(format!("ticad-plot-themes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut own = CanvasTheme::standard_dark();
+    own.name = "workshop".into();
+    own.set_layer_color(LayerId::F_CU, Color::rgb(0x12, 0x34, 0x56));
+    std::fs::write(dir.join("workshop.toml"), own.to_toml_string().unwrap()).unwrap();
+    let mut registry = Registry::new();
+    registry.register(PlotGenerator::new(Formats::builtin()).with_themes_dir(dir.clone())).unwrap();
+    let plot_own = |theme: &str| output_of(&registry, &snapshot, &[format.clone(), copper.clone(), ("theme", theme.into())]);
+    let (plotted, unknown) = (plot_own("workshop"), plot_own("sepia"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(plotted.unwrap().contains(&fill(Color::rgb(0x12, 0x34, 0x56))));
+    assert!(unknown.unwrap_err().contains("sepia"));
 
     // An unnamed or unspecified stack colour falls back without failing.
     let board = Arc::make_mut(&mut snapshot.board);

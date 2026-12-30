@@ -1,9 +1,9 @@
 //! Colour modes, background and not-fitted display (REQ_OUT_061, 062 and 080, ARCH_OUT_005): a
 //! [`PlotHook`], so that every format gets them.
 //!
-//! Colours are per layer. They come from the appearance (which holds the named colour theme and
-//! the user's own layer colours), from the physical colours of the layer stack (the table is
-//! `assets/stack_colours.toml`) or are black and white. Nothing is told apart by colour alone:
+//! Colours are per layer. They come from the appearance (which holds the named colour theme and,
+//! for a view, the user's own layer colours; see [`crate::theme`]), from the physical colours of
+//! the layer stack (the table is `assets/stack_colours.toml`) or are black and white. Nothing is told apart by colour alone:
 //! every page holds one layer, and a part that is not fitted differs in shape. The background is
 //! that of the page; DXF and HPGL have none and leave it out.
 //!
@@ -12,7 +12,7 @@
 //! adds for a part go with it; the cross then lies on the part as it is plotted.
 
 use crate::filter::{area, extent, points};
-use crate::options::{BoardAppearance, PlotAppearance, PlotHook};
+use crate::options::PlotHook;
 use crate::plotter::{Element, Page, PlotLayer, Primitive};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -99,6 +99,13 @@ impl PlotStyle {
         }
     }
 
+    /// Black, or white on a background that white contrasts more with (WCAG).
+    pub(crate) fn ink(&self) -> [u8; 4] {
+        let dark = self.background.is_some_and(|b| (luminance(b) + 0.05).powi(2) < 1.05 * 0.05);
+        let v = if dark { u8::MAX } else { 0 };
+        [v, v, v, u8::MAX]
+    }
+
     fn chosen<'a>(&self, board: &'a Board) -> Option<&'a Variant> {
         match &self.variant {
             Some(name) => board.variants.iter().find(|v| v.name == *name),
@@ -122,12 +129,7 @@ impl PlotStyle {
         match self.colours {
             PlotColours::Theme => theme,
             PlotColours::Stack => stack_colour(board, layer).map_or(theme, opaque),
-            PlotColours::BlackAndWhite => {
-                // Whichever of the two contrasts more with the page (WCAG).
-                let dark = self.background.is_some_and(|b| (luminance(b) + 0.05).powi(2) < 1.05 * 0.05);
-                let [r, g, b, a] = BoardAppearance.color_of(layer);
-                if dark { [!r, !g, !b, a] } else { [r, g, b, a] }
-            }
+            PlotColours::BlackAndWhite => self.ink(),
         }
     }
 
@@ -230,7 +232,7 @@ fn stack_colour(board: &Board, layer: LayerId) -> Option<[u8; 3]> {
 }
 
 /// `#RRGGBB`.
-fn hex(s: &str) -> Option<[u8; 3]> {
+pub(crate) fn hex(s: &str) -> Option<[u8; 3]> {
     let digits = s.strip_prefix('#').filter(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
     Some([r, g, b])

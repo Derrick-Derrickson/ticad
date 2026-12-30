@@ -1,10 +1,12 @@
 //! Plot formats, and the `plot` output generator (ARCH_OUT_001).
 
 use crate::filter::PlotFilter;
-use crate::options::{BoardAppearance, PlotAppearance, PlotFiles, PlotOptions};
+use crate::options::{PlotAppearance, PlotFiles, PlotOptions};
 use crate::plotter::Plotter;
 use crate::style::PlotStyle;
+use crate::theme::{user_themes_dir, ThemeAppearance};
 use crate::traverse::{plot, plot_layers};
+use std::path::PathBuf;
 use std::sync::Arc;
 use ticad_fab::compose::parse_layer;
 use ticad_fab::framework::{Generator, OutputFile, OutputSink, Registry, Schema, SettingKind, Settings, Snapshot};
@@ -101,15 +103,23 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 /// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
 /// (see [`crate::svg::SvgFormat`]), for DXF `units`, `mode`, `polygons` and `layer_map` (see
 /// [`crate::dxf::DxfFormat`]), for PostScript `page` (see [`crate::ps::PsFormat`]) and for HPGL
-/// `page`, `pen` and `pen_diameter` (see [`crate::hpgl::HpglFormat`]), and `colour`,
-/// `background`, `dnp` and `variant` (see [`PlotStyle::from_settings`]).
+/// `page`, `pen` and `pen_diameter` (see [`crate::hpgl::HpglFormat`]), `colour`, `background`,
+/// `dnp` and `variant` (see [`PlotStyle::from_settings`]), and `theme`, the named colour theme
+/// (see [`ThemeAppearance`]). With no theme named every layer is black, white on a dark
+/// background.
 pub struct PlotGenerator {
     formats: Formats,
+    themes_dir: Option<PathBuf>,
 }
 
 impl PlotGenerator {
     pub fn new(formats: Formats) -> PlotGenerator {
-        PlotGenerator { formats }
+        PlotGenerator { formats, themes_dir: user_themes_dir() }
+    }
+
+    /// Look for user themes in `dir` and not in the user's configuration folder.
+    pub fn with_themes_dir(self, dir: PathBuf) -> PlotGenerator {
+        PlotGenerator { themes_dir: Some(dir), ..self }
     }
 }
 
@@ -145,7 +155,8 @@ impl Generator for PlotGenerator {
             .field("layer_map", SettingKind::TextList, "DXF layers as Board.Layer=NAME[:COLOUR index]")
             .field("pen", SettingKind::Int, "HPGL pen number, 1 to 255 (default: 1)")
             .field("pen_diameter", SettingKind::Float, "HPGL pen diameter in mm (default: 0.3)")
-            .field("colour", SettingKind::Text, "Layer colours: theme (default), stack or black_and_white")
+            .field("colour", SettingKind::Text, "Layer colours: theme (default, see the theme setting), stack (best with a background: a white legend does not show on white) or black_and_white")
+            .field("theme", SettingKind::Text, "Colour theme: standard-dark, standard-light, colour-blind-dark, colour-blind-light or a user theme (default: none, every layer black, or white on a dark background)")
             .field("background", SettingKind::Text, "Page colour as #RRGGBB (default: none; DXF and HPGL have none)")
             .field("dnp", SettingKind::Text, "Not-fitted parts on F.Fab and B.Fab: shown (default), hidden, sketched or crossed_out")
             .field("variant", SettingKind::Text, "Assembly variant name (defaults to the board's active variant)")
@@ -161,12 +172,16 @@ impl Generator for PlotGenerator {
         let mut options = PlotOptions { layers, files, ..PlotOptions::default() };
         let style = PlotStyle::from_settings(settings)?;
         style.check(&snapshot.board)?;
+        let appearance = match settings.get_str("theme") {
+            Some(name) => ThemeAppearance::named(name, self.themes_dir.as_deref())?,
+            None => ThemeAppearance::ink(style.ink()),
+        };
         options.hooks.push(Arc::new(PlotFilter::from_settings(settings)?));
         options.hooks.push(Arc::new(style));
-        let documents = plot_files(snapshot, &BoardAppearance, &options, format, settings)?;
+        let documents = plot_files(snapshot, &appearance, &options, format, settings)?;
         if options.files == PlotFiles::PerLayer {
             // One document for each layer, in their order.
-            for (file, layer) in documents.iter().zip(plot_layers(&snapshot.board, &BoardAppearance, &options)) {
+            for (file, layer) in documents.iter().zip(plot_layers(&snapshot.board, &appearance, &options)) {
                 sink.set_layer(file.name.clone(), layer);
             }
         }
