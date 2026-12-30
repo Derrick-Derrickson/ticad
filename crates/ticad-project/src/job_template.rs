@@ -11,14 +11,16 @@
 //! with `allow_outside_output_root = true` at the top level.
 //!
 //! `${PROJECTNAME}`, `${VARIANT}` (`base` without one), `${LAYER}` and `${DATE}` or
-//! `${DATE:format}` (`YYYY YY MM DD hh mm ss`, `YYYY-MM-DD` by default) come from the job; the
-//! date is the job context's, never the clock's. Every other name (`${REVISION}`, `${TITLE}`,
-//! project variables) is looked up by the common variable resolver, which the caller passes in
+//! `${DATE:format}` (`YYYY YY MM DD hh mm ss`, `YYYY-MM-DD` by default) come from the job, also
+//! where a project variable uses them; the date is the job context's, never the clock's, and a
+//! run takes it in UTC. Every other name (`${REVISION}`, `${TITLE}`, project variables) is looked
+//! up by the common variable resolver, which the caller passes in
 //! (`ticad_model::annot::vars::variable_value`). Names are case-insensitive. A value never adds
 //! or climbs a folder: characters that file names cannot hold are replaced by `_`.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use crate::job::Job;
 use crate::job_run::LOCK_FILE;
@@ -52,6 +54,7 @@ impl std::fmt::Display for PathTemplateError {
             Self::NoLayer(t) => write!(f, "`{t}`: ${{LAYER}} has no value, the output belongs to no layer"),
             Self::Escapes(p) => write!(f, "`{p}` leaves the output root; set {OUTSIDE_KEY} = true in the job to allow that"),
             Self::BadName(n) => write!(f, "`{n}` cannot be used as an output file name"),
+            Self::SameName { path, steps: (a, b) } if a == b => write!(f, "step {a} writes `{path}` twice"),
             Self::SameName { path, steps: (a, b) } => write!(f, "steps {a} and {b} both write `{path}`"),
             Self::Setting(m) => f.write_str(m),
         }
@@ -71,6 +74,26 @@ pub struct JobDate {
 }
 
 impl JobDate {
+    /// The UTC date and time `secs` seconds after the Unix epoch.
+    pub fn from_unix(secs: u64) -> JobDate {
+        // Howard Hinnant's civil_from_days.
+        let z = secs / 86_400 + 719_468;
+        let (era, doe) = (z / 146_097, z % 146_097);
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let rest = secs % 86_400;
+        JobDate {
+            year: u16::try_from(yoe + era * 400 + u64::from(month <= 2)).unwrap_or(u16::MAX),
+            month: month as u8,
+            day: (doy - (153 * mp + 2) / 5 + 1) as u8,
+            hour: (rest / 3600) as u8,
+            minute: (rest / 60 % 60) as u8,
+            second: (rest % 60) as u8,
+        }
+    }
+
     fn format(&self, format: &str) -> Option<String> {
         let mut out = String::new();
         let mut rest = format;
@@ -95,12 +118,64 @@ impl JobDate {
     }
 }
 
+/// The job's placeholders, for the resolver to ask at every level of nesting: `None` for a name
+/// that is not one of them, `Some(None)` for one that has no value here.
+pub type Placeholders<'a> = &'a dyn Fn(&str) -> Option<Option<String>>;
+
+/// The common variable resolver: the value of a variable, or `None` if it, or a variable its value
+/// uses, is not defined.
+pub type VarResolver<'a> = &'a dyn Fn(&str, Placeholders<'_>) -> Option<String>;
+
 /// What a run gives the placeholders.
 pub struct TemplateCtx<'a> {
     pub project: &'a str,
     pub date: JobDate,
-    /// The common variable resolver: the value of a variable, or `None` if it is not defined.
-    pub vars: &'a dyn Fn(&str) -> Option<String>,
+    /// The output folder that relative paths start at.
+    pub root: &'a Path,
+    pub vars: VarResolver<'a>,
+}
+
+/// `name` below the folder `root`, or on its own if absolute, as an absolute path without `.` and
+/// `..`. Only the text is looked at: links are not followed.
+pub(crate) fn absolute_in(root: &Path, name: &str) -> PathBuf {
+    let joined = root.join(name);
+    let joined = std::path::absolute(&joined).unwrap_or(joined);
+    let mut out = PathBuf::new();
+    for c in joined.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Equal for two names below `root` which are one file, in any letter case.
+pub(crate) fn file_key(root: &Path, name: &str) -> String {
+    absolute_in(root, name).to_string_lossy().to_lowercase()
+}
+
+/// The names of the folders and the file of `path`, with `/` between them.
+fn slashed<'a>(parts: impl Iterator<Item = Component<'a>>) -> Vec<String> {
+    parts.map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()
+}
+
+/// `file` as seen from the folder `folder`, both given relative to `root` or absolute, as
+/// [`JobTemplates::output_paths`] returns them.
+pub fn path_from(root: &Path, folder: &Path, file: &str) -> String {
+    let from = absolute_in(root, &folder.to_string_lossy());
+    let to = absolute_in(root, file);
+    let common = from.components().zip(to.components()).take_while(|(a, b)| a == b).count();
+    // Another drive: there is no way from one to the other.
+    if common == 0 {
+        return to.to_string_lossy().into_owned();
+    }
+    let mut names = vec!["..".to_owned(); from.components().count() - common];
+    names.extend(slashed(to.components().skip(common)));
+    names.join("/")
 }
 
 /// One file a step is about to write.
@@ -163,21 +238,43 @@ fn portable(name: &str) -> String {
     out
 }
 
+/// The value of a job placeholder, as [`Placeholders`] describes it.
+fn placeholder(name: &str, item: &OutputItem, ctx: &TemplateCtx) -> Option<Option<String>> {
+    let (head, format) = name.split_once(':').map_or((name, None), |(h, f)| (h, Some(f)));
+    if head.eq_ignore_ascii_case("DATE") {
+        return Some(ctx.date.format(format.unwrap_or("YYYY-MM-DD")));
+    }
+    match name.to_ascii_uppercase().as_str() {
+        "PROJECTNAME" => Some(Some(ctx.project.to_owned())),
+        "VARIANT" => Some(Some(item.variant.unwrap_or("base").to_owned())),
+        "LAYER" => Some(item.layer.map(str::to_owned)),
+        _ => None,
+    }
+}
+
 fn value(name: &str, template: &str, item: &OutputItem, ctx: &TemplateCtx) -> Result<String, PathTemplateError> {
     let syntax = |reason| PathTemplateError::Syntax { template: template.to_owned(), reason };
     if name.is_empty() {
         return Err(syntax("empty placeholder"));
     }
-    let (head, format) = name.split_once(':').map_or((name, None), |(h, f)| (h, Some(f)));
-    if head.eq_ignore_ascii_case("DATE") {
-        return ctx.date.format(format.unwrap_or("YYYY-MM-DD")).ok_or_else(|| syntax("unknown date format"));
-    }
-    match name.to_ascii_uppercase().as_str() {
-        "PROJECTNAME" => Ok(ctx.project.to_owned()),
-        "VARIANT" => Ok(item.variant.unwrap_or("base").to_owned()),
-        "LAYER" => item.layer.map(str::to_owned).ok_or_else(|| PathTemplateError::NoLayer(template.to_owned())),
-        _ => (ctx.vars)(name).ok_or_else(|| PathTemplateError::Unknown { name: name.to_owned(), template: template.to_owned() }),
-    }
+    // Set when a job placeholder, here or inside a variable, has no value: whether it is the layer.
+    let missing = Cell::new(None);
+    let job = |name: &str| {
+        let value = placeholder(name, item, ctx);
+        if value == Some(None) {
+            missing.set(Some(name.eq_ignore_ascii_case("LAYER")));
+        }
+        value
+    };
+    let found = match job(name) {
+        Some(value) => value,
+        None => (ctx.vars)(name, &job),
+    };
+    found.ok_or_else(|| match missing.get() {
+        Some(true) => PathTemplateError::NoLayer(template.to_owned()),
+        Some(false) => syntax("unknown date format"),
+        None => PathTemplateError::Unknown { name: name.to_owned(), template: template.to_owned() },
+    })
 }
 
 /// A template with its values filled in.
@@ -255,16 +352,16 @@ impl JobTemplates {
         Ok(JobTemplates { job: read_templates(&doc, "job")?, steps, allow_outside_root })
     }
 
-    /// The path of every output of a run, in the order of `items`: relative to the output root
-    /// unless the job allows leaving it. Give all files of the run at once, so that two which
-    /// resolve to one name (in any letter case) are refused and neither overwrites the other.
+    /// The path of every output in `items`, in their order: relative to the output root unless
+    /// the job allows leaving it and the file is outside. Two items which resolve to one file (in
+    /// any letter case) are refused, so that neither overwrites the other.
     pub fn output_paths(&self, items: &[OutputItem], ctx: &TemplateCtx) -> Result<Vec<PathBuf>, PathTemplateError> {
         let mut taken = BTreeMap::new();
         items
             .iter()
             .map(|item| {
                 let path = self.output_path(item, ctx)?;
-                match taken.insert(path.to_lowercase(), item.step) {
+                match taken.insert(file_key(ctx.root, &path), item.step) {
                     None => Ok(PathBuf::from(path)),
                     Some(first) => Err(PathTemplateError::SameName { path, steps: (first, item.step) }),
                 }
@@ -324,9 +421,13 @@ impl JobTemplates {
         if outside && !self.allow_outside_root {
             return Err(PathTemplateError::Escapes(path));
         }
-        if path.eq_ignore_ascii_case(LOCK_FILE) {
+        if file_key(ctx.root, &path) == file_key(ctx.root, LOCK_FILE) {
             return Err(PathTemplateError::BadName(path));
         }
-        Ok(path)
+        // A path that leaves the root and comes back names a file inside it.
+        match absolute_in(ctx.root, &path).strip_prefix(absolute_in(ctx.root, "")) {
+            Ok(inside) if outside && inside.components().next().is_some() => Ok(slashed(inside.components()).join("/")),
+            _ => Ok(path),
+        }
     }
 }

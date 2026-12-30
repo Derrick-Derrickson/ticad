@@ -29,7 +29,9 @@ pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind,
 pub use job_run::{
     GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepResult, StepRunner, StepState, read_lock, run_job,
 };
-pub use job_template::{JobDate, JobTemplates, OutputItem, OutputTemplates, PathTemplateError, TemplateCtx};
+pub use job_template::{
+    JobDate, JobTemplates, OutputItem, OutputTemplates, PathTemplateError, Placeholders, TemplateCtx, VarResolver, path_from,
+};
 pub use journal::{
     AutosaveHistoryPolicy, JOURNAL_MAGIC, Journal, JournalError, JournalFile, JournalFs,
     JournalHeader, RealJournalFs, RecordPayload, board_hash,

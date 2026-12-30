@@ -1,10 +1,12 @@
 //! Output path and name templates of jobs (T4.063).
 
-use std::path::PathBuf;
-use ticad_model::annot::vars::variable_value;
+use std::path::{Path, PathBuf};
+use ticad_model::annot::vars::{GivenVars, variable_value};
 use ticad_model::{Board, RevisionInfo};
-use ticad_project::{Job, JobDate, JobTemplates, OutputItem, PathTemplateError, TemplateCtx};
+use ticad_project::{Job, JobDate, JobTemplates, OutputItem, PathTemplateError, TemplateCtx, path_from};
 
+/// The output folder; the templates only look at its name.
+const ROOT: &str = "/job/out";
 const DATE: JobDate = JobDate { year: 2026, month: 3, day: 9, hour: 7, minute: 5, second: 2 };
 
 fn board() -> Board {
@@ -17,6 +19,8 @@ fn board() -> Board {
     b.vars.user.insert("LOT".into(), "${customer}-7".into());
     b.vars.user.insert("UP".into(), "..".into());
     b.vars.user.insert("BROKEN".into(), "${NOWHERE}".into());
+    b.vars.user.insert("SUFFIX".into(), "${LAYER}".into());
+    b.vars.user.insert("STAMP".into(), "${ProjectName}_${VARIANT}_${DATE:YYYYMMDD}".into());
     b
 }
 
@@ -26,8 +30,8 @@ fn templates(text: &str) -> JobTemplates {
 
 fn resolve(job: &str, items: &[OutputItem]) -> Result<Vec<PathBuf>, PathTemplateError> {
     let board = board();
-    let vars = |name: &str| variable_value(&board, name);
-    templates(job).output_paths(items, &TemplateCtx { project: "amp-v1.2", date: DATE, vars: &vars })
+    let vars = |name: &str, given: GivenVars<'_>| variable_value(&board, name, given);
+    templates(job).output_paths(items, &TemplateCtx { project: "amp-v1.2", date: DATE, root: Path::new(ROOT), vars: &vars })
 }
 
 fn item(step: usize, layer: Option<&'static str>, default_name: &'static str) -> OutputItem<'static> {
@@ -160,4 +164,44 @@ fn template_names_are_portable() {
     assert_eq!(one("file_name = \"a:b*c?d|e<f>g\"").unwrap(), PathBuf::from("a_b_c_d_e_f_g"));
     assert_eq!(one("file_name = \"${DATE:hh:mm}\"").unwrap(), PathBuf::from("07_05"));
     assert_eq!(one("output_path = \"con/x. \"\nfile_name = \"LPT1.gbr\"").unwrap(), PathBuf::from("_con/x__/_LPT1.gbr"));
+}
+
+// req: REQ_OUT_147
+#[test]
+fn template_job_placeholders_apply_inside_project_variables() {
+    let job = one_step("file_name = \"${STAMP}-${SUFFIX}.gbr\"");
+    let items = [item(1, Some("F.Cu"), "a"), item(1, Some("B.Cu"), "b")];
+    let want = ["amp-v1.2_base_20260309-F.Cu.gbr", "amp-v1.2_base_20260309-B.Cu.gbr"].map(PathBuf::from);
+    assert_eq!(resolve(&job, &items).unwrap(), want);
+    let got = resolve(&one_step("file_name = \"${SUFFIX}\""), &[item(1, None, "a.csv")]);
+    assert!(matches!(got, Err(PathTemplateError::NoLayer(_))), "{got:?}");
+}
+
+// req: REQ_OUT_147
+#[test]
+fn template_compares_files_and_not_path_text() {
+    let allow = "allow_outside_output_root = true\n";
+    let step = "[[step]]\ngenerator = \"x\"\n";
+    // Out of the output folder and back in is the same file.
+    let job = format!("version = 1\n{allow}{step}{step}output_path = \"../out\"\n");
+    let got = resolve(&job, &[item(1, None, "x"), item(2, None, "x")]);
+    assert!(matches!(&got, Err(PathTemplateError::SameName { steps: (1, 2), .. })), "{got:?}");
+    assert_eq!(resolve(&job, &[item(2, None, "x")]).unwrap(), [PathBuf::from("x")]);
+    for top in ["output_path = \"../out\"", "output_path = \"/job/OUT\""] {
+        let got = resolve(&one_step(&format!("{allow}{top}")), &[item(1, None, "outputs.lock")]);
+        assert!(matches!(got, Err(PathTemplateError::BadName(_))), "{top}: {got:?}");
+    }
+    // As a file in another folder sees them.
+    let root = Path::new(ROOT);
+    assert_eq!(path_from(root, Path::new(""), "a/x.gbr"), "a/x.gbr");
+    assert_eq!(path_from(root, Path::new("a"), "a/x.gbr"), "x.gbr");
+    assert_eq!(path_from(root, Path::new("a"), "b/x.gbr"), "../b/x.gbr");
+    assert_eq!(path_from(root, Path::new("../acme"), "x.gbr"), "../out/x.gbr");
+}
+
+#[test]
+fn job_date_from_unix_time_is_utc() {
+    assert_eq!(JobDate::from_unix(1_773_039_902), DATE);
+    let leap = JobDate { year: 2028, month: 2, day: 29, hour: 23, minute: 59, second: 59 };
+    assert_eq!(JobDate::from_unix(1_835_481_599), leap);
 }

@@ -285,6 +285,9 @@ impl Generator for StencilGenerator {
         let filenames = resolve_layer_filenames(&parsed.naming, name, &files)?;
         let work = work_items(b);
         for (f, file) in files.iter().zip(filenames) {
+            if let [l] = f.layers[..] {
+                sink.set_layer(file.clone(), l);
+            }
             sink.push_text(file, layers_gerber_with_settings(b, &work, &f.layers, name, None, &parsed)?);
         }
         let sides = [stencil(b, Side::Top), stencil(b, Side::Bottom)];
