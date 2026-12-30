@@ -30,7 +30,7 @@ pub struct Formats(Vec<Arc<dyn PlotFormat>>);
 impl Formats {
     /// The formats this crate has. Each format module adds its line here.
     pub fn builtin() -> Formats {
-        Formats(vec![Arc::new(crate::pdf::PdfFormat), Arc::new(crate::svg::SvgFormat)])
+        Formats(vec![Arc::new(crate::pdf::PdfFormat), Arc::new(crate::svg::SvgFormat), Arc::new(crate::dxf::DxfFormat)])
     }
 
     /// Add `format`, rejecting a second one with the same id.
@@ -86,8 +86,9 @@ pub fn plot_files<A: PlotAppearance + ?Sized>(
 }
 
 /// The `plot` output generator: settings `format`, `layers` (default: all), `multi_page`, for PDF
-/// `page` and `created` (see [`crate::pdf::PdfFormat`]) and for SVG `page`, `precision` and `text`
-/// (see [`crate::svg::SvgFormat`]).
+/// `page` and `created` (see [`crate::pdf::PdfFormat`]), for SVG `page`, `precision` and `text`
+/// (see [`crate::svg::SvgFormat`]) and for DXF `units`, `mode`, `polygons` and `layer_map` (see
+/// [`crate::dxf::DxfFormat`]).
 pub struct PlotGenerator {
     formats: Formats,
 }
@@ -112,6 +113,10 @@ impl Generator for PlotGenerator {
             .field("created", SettingKind::Text, "PDF creation date (default: none)")
             .field("precision", SettingKind::Int, "SVG decimals of a millimetre, 1 to 6 (default: 4)")
             .field("text", SettingKind::Text, "SVG text: elements (default) or strokes")
+            .field("units", SettingKind::Text, "DXF unit: mm (default) or inch")
+            .field("mode", SettingKind::Text, "DXF tracks and pads: filled (default) or outline")
+            .field("polygons", SettingKind::Text, "DXF zones: polyline (default) or hatch")
+            .field("layer_map", SettingKind::TextList, "DXF layers as Board.Layer=NAME[:COLOUR index]")
     }
 
     fn generate(&self, snapshot: &Snapshot, settings: &Settings, sink: &mut OutputSink) -> Result<(), String> {

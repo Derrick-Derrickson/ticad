@@ -5,6 +5,7 @@
 //! is a [`PlotFormat`] added to [`Formats::builtin`]; the `plot` output generator and the
 //! `plot.layers` command then offer it.
 
+pub mod dxf;
 mod generator;
 pub mod options;
 pub mod pdf;
