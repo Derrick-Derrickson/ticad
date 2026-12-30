@@ -19,6 +19,7 @@ use ticad_model::fab::FabNote;
 use ticad_model::footprint::Attrs;
 use ticad_model::group::{Generated, Group};
 use ticad_model::item::{Item, ItemKind};
+use ticad_model::model_pose;
 use ticad_model::layer::{LayerId, LayerSet};
 use ticad_model::numeric::LengthUnit;
 use ticad_model::padshape::PadShapeDef;
@@ -511,6 +512,12 @@ pub(crate) fn prop_value(b: &Board, item: &Item, name: &str) -> Result<Value, St
     if name == mech_owner::PROPERTY && mech_owner::can_be_owned(item.kind()) {
         return Ok(Value::Bool(mech_owner::is_owned(b, item.uuid())));
     }
+    // Held by the board too: one entry per 3D model of the footprint (REQ_LIB_115).
+    if item.kind() == ItemKind::Footprint
+        && let Some(text) = model_pose::text(name, &model_pose::of_footprint(b, item.uuid()))
+    {
+        return Ok(Value::Str(text));
+    }
     let v = reflected_get(item, name).map_err(|_| unknown_prop("object.get", name, item.kind()))?;
     Ok(match v {
         Value::Str(s) if is_back_drill(name) => Value::Str(back_drill_name(&s, |uid| b.stack.layer_by_uid(uid).map(|l| l.name.clone()))),
@@ -748,12 +755,17 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
             let mut item = find_item(b, &r).ok_or_else(|| format!("no {} {}", r.kind.name(), r.uuid))?;
             let mut owned = None;
             let mut replace = false;
+            let mut poses = None;
             for (name, text) in list {
                 if *name == mech_owner::PROPERTY {
                     match parse_value(e, ValueType::Bool, text).map_err(|m| format!("object.set: {name}: {m}"))? {
                         Value::Bool(v) => owned = Some(v),
                         _ => return Err(format!("object.set: {name}: expected true or false")),
                     }
+                } else if r.kind == ItemKind::Footprint && model_pose::PROPERTIES.contains(name) {
+                    // Each property builds on the ones set before it.
+                    let next = poses.get_or_insert_with(|| b.model_poses.clone());
+                    model_pose::set_of_footprint(b, next, &r.uuid, name, text).map_err(|m| format!("object.set: {m}"))?;
                 } else {
                     // A dependent padstack dimension may be given as an expression (REQ_LIB_035).
                     let change = padstack_expr::change_for(&item, name, text);
@@ -769,6 +781,11 @@ fn plan_set(e: &Engine, target: &str, list: &[(&str, String)]) -> Result<Vec<Op>
                 // After all of them, so the order of a new size and a new expression does not matter.
                 padstack_expr::resolve_item(&mut item).map_err(|er| format!("object.set: {er}"))?;
                 ops.push(Op::Replace(item));
+            }
+            if let Some(next) = poses
+                && next != b.model_poses
+            {
+                ops.push(Op::SetBoardPart(BoardPart::ModelPoses(next)));
             }
             if let Some(owned) = owned
                 && let Some(op) = mech_owner::set_owned_op(b, std::slice::from_ref(&r), owned).map_err(|x| format!("object.set: {}", x.0))?

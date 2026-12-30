@@ -242,7 +242,7 @@ pub struct Engine {
     /// Candidate routes from the last `route_variants` call.
     pub variants: Vec<Route>,
     /// Violations present when the board was opened, so `drc` can tell new ones from old.
-    drc_baseline: Option<std::collections::HashSet<ticad_drc::ViolationKey>>,
+    drc_baseline: Option<Arc<std::collections::HashSet<ticad_drc::ViolationKey>>>,
     last_import_report: Option<ticad_interop::import::ImportReport>,
     /// Severities present in the board files when opened, so `drc` only tags `[warning]` on overrides.
     initial_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
@@ -295,6 +295,33 @@ pub struct Engine {
     route_run: route_job::RunCell,
     /// The result of the run in `route_run` once it has stopped and waits.
     route_held: Option<Box<ticad_route::finish::Finished>>,
+}
+
+/// A fork that is not built yet (see [`Engine::fork_seed`]).
+pub struct ForkSeed {
+    /// The fork's engine, still without a board.
+    engine: Engine,
+    copy: ticad_core::WorkingCopySeed,
+    drc_baseline: Option<Arc<std::collections::HashSet<ticad_drc::ViolationKey>>>,
+    initial_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
+    initial_custom_rule_severities: std::collections::BTreeMap<String, ticad_drc::Severity>,
+}
+
+impl ForkSeed {
+    /// The branch that takes the fork's changes, on the board as it was when the seed was taken.
+    pub fn branch(&self) -> ticad_core::Branch {
+        self.copy.branch()
+    }
+
+    /// Finish the copy of the board and build the fork's engine on it.
+    pub fn engine(self) -> R<Engine> {
+        let mut e = self.engine;
+        e.install(self.copy.finish())?;
+        e.drc_baseline = self.drc_baseline;
+        e.initial_rule_severities = self.initial_rule_severities;
+        e.initial_custom_rule_severities = self.initial_custom_rule_severities;
+        Ok(e)
+    }
 }
 
 type DrcTaskWrap = Arc<
@@ -813,7 +840,7 @@ impl Engine {
                 Some(Ok(keys)) => keys,
                 Some(Err(_)) | None => return err("the DRC baseline check failed"),
             };
-            self.drc_baseline = Some(baseline);
+            self.drc_baseline = Some(Arc::new(baseline));
             // Settle the initial pipeline stages so queries and view-only commands see a stable
             // snapshot on normal-sized boards.
             let _ = self.connectivity()?;
@@ -1401,7 +1428,14 @@ impl Engine {
     /// holds the copy's operations (see `Session::take_log`). Dispatch, settings, the DRC
     /// baseline and the job threads are shared with this engine.
     pub fn fork(&self) -> R<Engine> {
-        let s = self.s()?.working_copy();
+        self.fork_seed()?.engine()
+    }
+
+    /// The first half of [`Engine::fork`], the part that needs this engine. It is cheap enough for
+    /// the commit thread ([`Session::working_copy_seed`]); [`ForkSeed::engine`] builds the fork
+    /// and may run on any thread.
+    pub fn fork_seed(&self) -> R<ForkSeed> {
+        let copy = self.s()?.working_copy_seed();
         let mut e = Engine::new();
         e.undo_depth = self.undo_depth;
         e.auto_layers = self.auto_layers.clone();
@@ -1409,11 +1443,13 @@ impl Engine {
         e.dispatch = self.dispatch.clone();
         e.jobs = self.jobs.clone();
         e.online_drc = self.online_drc;
-        e.install(s)?;
-        e.drc_baseline = self.drc_baseline.clone();
-        e.initial_rule_severities = self.initial_rule_severities.clone();
-        e.initial_custom_rule_severities = self.initial_custom_rule_severities.clone();
-        Ok(e)
+        Ok(ForkSeed {
+            engine: e,
+            copy,
+            drc_baseline: self.drc_baseline.clone(),
+            initial_rule_severities: self.initial_rule_severities.clone(),
+            initial_custom_rule_severities: self.initial_custom_rule_severities.clone(),
+        })
     }
 
     pub fn info(&self) -> R<String> {
@@ -4518,7 +4554,10 @@ impl Engine {
                 match (x.required, x.actual) {
                     // Spoke counts are counts, not lengths.
                     (Some(r), Some(a)) if x.kind == "starved_thermal" => format!(" needs {r} spokes, has {a}"),
-                    (Some(r), Some(a)) => format!(" need {} have {}", mm(r), mm(a)),
+                    (Some(r), Some(a)) => {
+                        let text = |v| ticad_drc::violation::fmt_non_length(x.kind, v).unwrap_or_else(|| mm(v));
+                        format!(" need {} have {}", text(r), text(a))
+                    }
                     _ => String::new(),
                 },
                 x.items.join(" | ")

@@ -280,6 +280,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
                 "lib.generate" => Params::new().text("id", "stub").text("to", "Mine"),
                 // A named library: `all` would take in the user's global table.
                 "lib.upgrade" => lib,
+                "lib.import_package" => Params::new().text("file", concat!(env!("CARGO_MANIFEST_DIR"), "/../ticad-lib/tests/data/package.zip")).text("to", "Mine"),
                 other => panic!("no arguments for {other}"),
             }
         }

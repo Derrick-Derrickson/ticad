@@ -425,6 +425,12 @@ pub fn update_tree(orig: &Sexpr, orig_board: &Board, b: &Board) -> Sexpr {
                     {
                         ticad_model::footprint::write_model_paths(&mut n, paths);
                     }
+                    let poses = b.model_poses.get(uuid);
+                    if poses != orig_board.model_poses.get(uuid)
+                        && let Some(poses) = poses
+                    {
+                        ticad_model::model_pose::write_poses(&mut n, poses);
+                    }
                     out.push(n);
                 }
                 (None, Some(_)) => {} // removed
@@ -1667,9 +1673,13 @@ fn replaced_footprints(b: &Board) -> HashMap<&str, (Sexpr, Footprint)> {
 /// with the pads' nets in the file's own format.
 fn replaced_node(b: &Board, nf: &NetFmtHandle, f: &Footprint, (node, base): &(Sexpr, Footprint)) -> Sexpr {
     let mut n = if f == base { node.clone() } else { patch_footprint_node(node, b, nf, f, base, &b.stack) };
-    // The board's model paths are newer than the node's when they were remapped after it was made.
+    // The board's model paths are newer than the node's when they were remapped after it was made,
+    // and its poses when they were set.
     if let Some(paths) = b.model_paths.get(&f.uuid) {
         ticad_model::footprint::write_model_paths(&mut n, paths);
+    }
+    if let Some(poses) = b.model_poses.get(&f.uuid) {
+        ticad_model::model_pose::write_poses(&mut n, poses);
     }
     let Some(children) = n.as_list_mut() else { return n };
     for (pad, p) in children.iter_mut().filter(|c| c.is("pad")).zip(&f.pads) {
