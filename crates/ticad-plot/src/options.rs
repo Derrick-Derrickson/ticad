@@ -17,8 +17,8 @@ pub trait PlotAppearance {
     fn classes(&self) -> ClassTable;
 }
 
-/// The appearance of a plot made with no view (an output definition): every layer and object,
-/// filled, in black.
+/// A plain appearance: every layer and object, filled, in black. An output definition plots with
+/// a [`crate::theme::ThemeAppearance`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BoardAppearance;
 
