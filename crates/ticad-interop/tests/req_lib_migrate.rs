@@ -478,6 +478,24 @@ fn req_lib_085_clean_import_has_empty_log() {
 }
 
 #[test]
+fn migrate_errors_name_the_target_and_not_the_staging_directory() {
+    let tmp = tmp_dir("errors");
+    // Too long for a file name, so the footprint cannot be written.
+    let long = "L".repeat(300);
+    let path = write(&tmp.0, "long.lbr", lbr(&R0603.replace("R0603", &long)).as_bytes());
+    let target = tmp.0.join("Long.pretty");
+    let run = || migrate(&path, &target).unwrap().to_text();
+    let text = run();
+    assert!(text.contains("not written") && text.contains(&target.display().to_string()), "{text}");
+    assert!(!text.contains(".import-"), "{text}");
+    assert_eq!(run(), text);
+
+    let missing = tmp.0.join("missing.lbr");
+    let error = migrate(&missing, &target).unwrap_err().to_string();
+    assert_eq!(error.matches(&missing.display().to_string()).count(), 1, "{error}");
+}
+
+#[test]
 fn migrate_identical_at_1_and_8_threads() {
     let run = |threads: usize| {
         let tmp = tmp_dir(&format!("threads-{threads}"));

@@ -58,11 +58,12 @@ impl SourceFormat {
     /// The format of the library at `path`: by its content, else by its extension. A directory is
     /// an Allegro symbol directory.
     pub fn detect(path: &Path) -> Result<Self, LibError> {
-        if std::fs::metadata(path)?.is_dir() {
+        let read = |e| LibError::Io(e).in_file(path);
+        if std::fs::metadata(path).map_err(read)?.is_dir() {
             return Ok(Self::Allegro);
         }
         let mut head = Vec::new();
-        std::fs::File::open(path)?.take(4096).read_to_end(&mut head)?;
+        std::fs::File::open(path).and_then(|f| f.take(4096).read_to_end(&mut head)).map_err(read)?;
         if head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
             return Ok(Self::Altium);
         }
@@ -176,7 +177,7 @@ pub fn migrate_with(source: &Path, target: &Path, options: &MigrateOptions, ctx:
     }
     let file = source.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
 
-    std::fs::create_dir_all(target)?;
+    std::fs::create_dir_all(target).map_err(|e| LibError::Io(e).in_file(target))?;
     let staging = Staging::new(target)?;
     let plan = plan(names, &PrettyLibrary::open(target).list()?, options.overwrite);
     let done = par_items(&plan, ctx, |_, item, _| import_one(&library, item, &file, &staging.0, target))
@@ -194,7 +195,7 @@ pub fn migrate_with(source: &Path, target: &Path, options: &MigrateOptions, ctx:
         entries.into_iter().for_each(|e| log.push(e));
     }
     let log_file = log_path(source, target);
-    std::fs::write(&log_file, log.to_text())?;
+    std::fs::write(&log_file, log.to_text()).map_err(|e| LibError::Io(e).in_file(&log_file))?;
     Ok(Migration { format, imported, log, log_file })
 }
 
@@ -258,7 +259,7 @@ impl Staging {
     fn new(target: &Path) -> Result<Self, LibError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = target.join(format!(".import-{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir(&dir)?;
+        std::fs::create_dir(&dir).map_err(|e| LibError::Io(e).in_file(&dir))?;
         Ok(Self(dir))
     }
 }
@@ -322,7 +323,10 @@ fn import_one(library: &Source, item: &Item, file: &str, staging: &Path, target:
             (Some(item.native.clone()), entries)
         }
         Err(e) => {
-            entries.push(dropped(format!("not written: {e}")));
+            // The staging directory has a new name each run: name the target, so that the log of
+            // the same import is the same text.
+            let why = e.to_string().replace(&staging.display().to_string(), &target.display().to_string());
+            entries.push(dropped(format!("not written: {why}")));
             (None, entries)
         }
     }
