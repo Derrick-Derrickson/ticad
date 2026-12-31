@@ -2257,6 +2257,15 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     {
         return true;
     }
+    // The same with a group count after the net names: "[Type] (SIG_A, SIG_B) (1)".
+    if t.starts_with('[')
+        && let Some((prefix, count)) = t.strip_suffix(')').and_then(|p| p.rsplit_once(" ("))
+        && !count.is_empty()
+        && count.chars().all(|c| c.is_ascii_digit())
+        && is_allowed_non_qps_string(screen_id, prefix)
+    {
+        return true;
+    }
     // Single-character symbols, numbers, or punctuation.
     if t.chars().count() <= 1 {
         return true;
@@ -2294,6 +2303,9 @@ fn qps_screens_have_no_english_words() {
     assert!(!is_allowed_non_qps_string("layers", "apply"));
     assert!(!is_allowed_non_qps_string("layers", "DRAG"));
     assert!(!is_allowed_non_qps_string("layers", "Pin"));
+    assert!(is_allowed_non_qps_string("violations", "[Šĥ ··] (SIG_A, SIG_B) (1)"));
+    assert!(!is_allowed_non_qps_string("violations", "[Šĥ ··] (Pin) (1)"));
+    assert!(!is_allowed_non_qps_string("violations", "Shorting (SIG_A) (1)"));
     assert!(!is_allowed_non_qps_string(
         "route",
         "[Ćłīčķ ···] · Esc cancel · [Ēñŧēř ···]"

@@ -13,7 +13,7 @@ pub use fields::{
     FieldState, FieldValue,
 };
 pub use item_table::{
-    CellEdit, CellValue, ColumnKind, DisplayEntry, ItemTable, ItemTableState, RowId,
+    CellEdit, CellMark, CellValue, ColumnKind, DisplayEntry, ItemTable, ItemTableState, RowId,
     SortDirection, SortSpec, TableColumn, TableModel, TableModelSlot, TableOutput, TableRow,
 };
 pub use property_form::{FormEdit, FormField, FormSection, PropertyForm, PropertyFormOptions};

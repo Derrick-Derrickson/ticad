@@ -26,6 +26,8 @@ ticad-signal = { path = "../ticad-signal" }
 ticad-zone = { path = "../ticad-zone" }
 ticad-project = { path = "../ticad-project" }
 ticad-platform = { path = "../ticad-platform" }
+ticad-fab = { path = "../ticad-fab" }
+toml = "0.8"
 wgpu = "30"
 winit = "0.30"
 egui = { version = "0.37", features = ["default_fonts"] }

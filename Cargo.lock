@@ -4627,6 +4627,7 @@ dependencies = [
  "ticad-model",
  "ticad-platform",
  "ticad-project",
+ "ticad-rules",
  "ticad-sexpr",
  "toml",
 ]
@@ -4879,6 +4880,7 @@ dependencies = [
  "ticad-ui",
  "ticad-zone",
  "tiny-skia",
+ "toml",
  "wgpu",
  "winit",
 ]

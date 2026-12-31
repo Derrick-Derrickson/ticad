@@ -250,7 +250,7 @@ pub fn import_job(file: &Path, dir: &Path, name: Option<&str>, target: &dyn JobT
     let steps = job.steps();
     let mut disabled = Vec::new();
     for (i, step) in steps.iter().enumerate() {
-        let problems = step_problems(step, target);
+        let problems = step_problems(&job.step_with_overrides(i + 1)?, target);
         if !problems.is_empty() {
             job.set_enabled(i + 1, false)?;
         }

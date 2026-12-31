@@ -107,6 +107,21 @@ fn show_project(s: &mut HeadlessShell) {
     }
 }
 
+/// Show the Output Jobs panel and wait for its thread to read the job files.
+fn show_output_jobs(s: &mut HeadlessShell) {
+    use crate::panels::jobs::{JobsPanel, PANEL_ID};
+    s.shell.workspace.show_panel(PANEL_ID);
+    for _ in 0..1000 {
+        let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        let open = s.shell.state.board_path.is_some() && s.shell.state.snapshot.is_some();
+        let ready = s.shell.workspace.panel::<JobsPanel>(PANEL_ID).is_some_and(JobsPanel::is_loaded);
+        if !open || ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Show the Libraries panel on fixed libraries: the machine's own differ from one reviewer to
 /// the next, and a CI runner has none.
 fn show_fixture_libraries(s: &mut HeadlessShell) {
@@ -166,6 +181,7 @@ impl ScreenCatalogue {
             ("history", "History"),
             ("import_report", "Import Report"),
             ("versions", "Versions"),
+            ("output_jobs", "Output Jobs"),
             ("layers", "Layers"),
             ("libraries", "Libraries"),
             ("library_browser", "Library Browser"),
@@ -199,6 +215,7 @@ impl ScreenCatalogue {
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
+                    "output_jobs" => show_output_jobs,
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
                     "libraries" => show_fixture_libraries,
                     "library_browser" => |s| { s.shell.workspace.show_panel("library_browser"); },
@@ -1069,6 +1086,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
+        "output_jobs" => ui!("panels/jobs.rs", "T5.062"),
         "model_paths" => ui!("panels/model_paths.rs", "T5.062"),
         "nets" => ui!("panels/nets.rs", "T5.062"),
         "object_list" => ui!("panels/object_list.rs", "T5.062"),

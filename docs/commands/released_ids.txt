@@ -58,6 +58,7 @@ history.jump
 history.list
 import.board
 job.add_step
+job.explain
 job.move_step
 job.new
 job.remove_step
@@ -595,6 +596,9 @@ route.auto_keep
 route.auto_discard
 # Vendor library package import (T3.160).
 lib.import_package
+# Library-wide quality checks and library report (T3.161).
+lib.check
+lib.report
 # IPC-2581 writer (T4.037).
 export.ipc2581
 # Interactive 3D view (T4.088).
@@ -609,6 +613,8 @@ job.import
 export.odb
 # Padstack update from library (T3.148).
 padstack.update
+# IPC-D-356A test netlist (T4.039).
+export.ipcd356
 # Primitive 3D bodies of footprints (T4.090).
 body.add_extrusion
 body.add_cylinder
