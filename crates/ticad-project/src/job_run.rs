@@ -7,7 +7,8 @@
 //! leaves the output folder as it was.
 //!
 //! The record, `outputs.lock` in the output folder, names each written file with the revision of
-//! the board it was generated from and its SHA-256, sorted by path.
+//! the board it was generated from and its SHA-256, sorted by path. It also names the step that
+//! wrote the file, by its number and [`Job::step_fingerprint`]; [`step_records`] reads that back.
 //!
 //! A job with `allow_outside_output_root = true` may also write files outside the output folder.
 //! The record names such a file by the `..` or absolute path it was written to.
@@ -89,6 +90,60 @@ pub struct OutputRecord {
     pub generator: String,
     pub revision: String,
     pub sha256: String,
+    /// The number the writing step had; absent in records made before steps were noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
+    /// [`Job::step_fingerprint`] of the writing step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+}
+
+/// The recorded files of one step of a job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepRecords {
+    /// Positions in the record of the files the step wrote.
+    pub files: Vec<usize>,
+    /// The step has been changed since it wrote `files`.
+    pub outdated: bool,
+    /// The record holds files that may be the step's but cannot be told from another step's.
+    pub unsure: bool,
+}
+
+/// Which of `records` each step of `job` wrote, in step order. A file goes to the step with the
+/// writer's definition, the number deciding between equal ones; a record without a definition
+/// goes to the only step of its generator. A step with no file of its present definition takes
+/// those written under its number by an earlier one, as outdated.
+pub fn step_records(job: &Job, records: &[OutputRecord]) -> Vec<StepRecords> {
+    let steps = job.steps();
+    let definitions: Vec<Option<String>> = (1..=steps.len()).map(|n| job.step_fingerprint(n)).collect();
+    let mut out = vec![StepRecords::default(); steps.len()];
+    let mut earlier = Vec::new();
+    for (at, r) in records.iter().enumerate() {
+        let may: Vec<usize> = (0..steps.len())
+            .filter(|&i| match &r.definition {
+                Some(_) => definitions[i] == r.definition,
+                None => steps[i].generator == r.generator,
+            })
+            .collect();
+        let numbered = r.step.and_then(|n| n.checked_sub(1));
+        match (may.as_slice(), numbered.filter(|i| may.contains(i))) {
+            (&[i], _) | (_, Some(i)) => out[i].files.push(at),
+            ([], None) => {
+                if let Some(i) = numbered.filter(|&i| steps.get(i).is_some_and(|s| s.generator == r.generator)) {
+                    earlier.push((i, at));
+                }
+            }
+            (_, None) => may.iter().for_each(|&i| out[i].unsure = true),
+        }
+    }
+    let current: Vec<bool> = out.iter().map(|s| !s.files.is_empty()).collect();
+    for (i, at) in earlier {
+        if !current[i] {
+            out[i].files.push(at);
+            out[i].outdated = true;
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,7 +208,8 @@ pub fn run_job(job: &Job, ctx: &JobCtx) -> Vec<StepResult> {
             Err(e) => fail(&mut results[i], e),
         }
     }
-    if !publish(ctx, &files, &owners, &mut results) {
+    let definitions: Vec<Option<String>> = (1..=steps.len()).map(|n| job.step_fingerprint(n)).collect();
+    if !publish(ctx, &files, &owners, &definitions, &mut results) {
         return cancelled(results);
     }
     ctx.monitor.progress(steps.len(), steps.len());
@@ -272,7 +328,13 @@ impl Drop for Staging {
 
 /// Write the files of the steps that succeeded and record them. `false` if cancelled, with the
 /// output folder untouched; once the renaming starts the run finishes.
-fn publish(ctx: &JobCtx, files: &[GeneratedFile], owners: &[usize], results: &mut [StepResult]) -> bool {
+fn publish(
+    ctx: &JobCtx,
+    files: &[GeneratedFile],
+    owners: &[usize],
+    definitions: &[Option<String>],
+    results: &mut [StepResult],
+) -> bool {
     let mut staging = Staging::default();
     for (f, &owner) in files.iter().zip(owners) {
         if ctx.monitor.cancelled() {
@@ -315,6 +377,8 @@ fn publish(ctx: &JobCtx, files: &[GeneratedFile], owners: &[usize], results: &mu
             generator: results[owner].generator.clone(),
             revision: ctx.revision.to_owned(),
             sha256: Sha256::digest(&f.bytes).iter().map(|b| format!("{b:02x}")).collect(),
+            step: Some(owner + 1),
+            definition: definitions[owner].clone(),
         });
         results[owner].files.push(path);
     }

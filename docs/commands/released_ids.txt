@@ -596,6 +596,9 @@ route.auto_keep
 route.auto_discard
 # Vendor library package import (T3.160).
 lib.import_package
+# Library-wide quality checks and library report (T3.161).
+lib.check
+lib.report
 # IPC-2581 writer (T4.037).
 export.ipc2581
 # Interactive 3D view (T4.088).
