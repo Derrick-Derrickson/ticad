@@ -67,6 +67,7 @@ const CASES: &[Case] = &[
     Case { id: "export.idf", pre: &[], line: Some("export.idf {DIR}/board.emn") },
     Case { id: "export.ipc2581", pre: &[], line: Some("export.ipc2581 {DIR}/board.xml") },
     Case { id: "export.odb", pre: &[], line: Some("export.odb {DIR}/board.tgz") },
+    Case { id: "export.ipcd356", pre: &[], line: Some("export.ipcd356 {DIR}/board.d356") },
     Case { id: "import.idf", pre: &["export.idf {DIR}/board.emn", "place.move U1 x=12.5 y=30 rotation=90"], line: Some("import.idf {DIR}/board.emn") },
     Case { id: "fab.export", pre: &[], line: Some("fab.export {DIR}/out") },
     Case { id: "padstack.delete", pre: &["padstack.new V04 kind=via size=0.45 drill=0.2"], line: Some("padstack.delete V04 permanent=true") },
