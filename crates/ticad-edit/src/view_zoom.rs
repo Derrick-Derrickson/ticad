@@ -105,6 +105,8 @@ pub(crate) struct ViewShared {
     pub(crate) sheet: bool,
     pub(crate) grid: bool,
     pub(crate) density_map: ticad_engine::place_auto::density::DensityMode,
+    /// The camera while the view is in its 3D mode (`view3d.open`); `None` in 2D.
+    pub(crate) camera3d: Option<ticad_3d::Camera>,
 }
 
 impl Default for ViewShared {
@@ -126,6 +128,7 @@ impl Default for ViewShared {
             sheet: false,
             grid: DEFAULT_GRID_VISIBLE,
             density_map: ticad_engine::place_auto::density::DensityMode::Off,
+            camera3d: None,
         }
     }
 }

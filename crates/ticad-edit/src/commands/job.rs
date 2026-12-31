@@ -1,8 +1,9 @@
 //! Output job commands (T4.005, REQ_OUT_144, REQ_OUT_145): `job.new`, `job.add_step`,
 //! `job.remove_step`, `job.move_step` and `job.set`. They edit `<name>.ticad_job` files beside the
 //! open board. `job.run` (T4.062, REQ_OUT_152, REQ_OUT_153) generates a job's outputs, and
-//! `job.import` (T4.064, REQ_OUT_146) copies a job from another project. None of them changes the
-//! board, so they make no history entry.
+//! `job.import` (T4.064, REQ_OUT_146) copies a job from another project. `job.explain` (T4.065,
+//! REQ_OUT_163) prints what a step generates with: the board's `ticad.toml` settings under the
+//! job's and the step's overrides. None of them changes the board, so they make no history entry.
 
 use crate::commands::script::PluginState;
 use crate::params::{ParamSpec, ParamType};
@@ -16,16 +17,18 @@ use ticad_fab::framework::{OutputSink, Registry as Generators, SettingKind, Sett
 use ticad_model::{Board, LayerId};
 use ticad_model::annot::vars::{GivenVars, variable_value};
 use ticad_project::{
-    GeneratedFile, Job, JobCtx, JobDate, JobError, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
+    BoardSettings, GeneratedFile, Job, JobCtx, JobDate, JobError, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
     PathTemplateError, StepProblem, StepResult, StepRunner, StepState, TemplateCtx, JobTarget, default_output_dir, import_job, parse_job_param,
     path_from, run_job, step_problems,
 };
 
-struct Schemas(Generators);
+/// The generators' settings. One that the board's settings hold is not required of a step.
+struct Schemas(Generators, BoardSettings);
 
 impl JobSchemas for Schemas {
     fn rules(&self, generator: &str) -> Option<Vec<ParamRule>> {
         let fields = self.0.get(generator)?.settings().fields;
+        let stored = |name: &str| self.1.get(generator).is_some_and(|entries| entries.iter().any(|t| t.contains_key(name)));
         Some(
             fields
                 .into_iter()
@@ -39,7 +42,7 @@ impl JobSchemas for Schemas {
                         SettingKind::TextList => ParamKind::TextList,
                         SettingKind::Any => ParamKind::Any,
                     },
-                    required: f.required,
+                    required: f.required && !stored(f.name),
                 })
                 .collect(),
         )
@@ -126,7 +129,9 @@ fn project_dir(e: &Engine) -> Result<PathBuf, String> {
 }
 
 fn schemas(e: &Engine, plugins: &PluginState) -> Result<Schemas, String> {
-    e.output_registry(&plugins.exporter_generators()).map(Schemas).map_err(|x| x.0)
+    let registry = e.output_registry(&plugins.exporter_generators()).map_err(|x| x.0)?;
+    let board = board_settings(e, &registry)?;
+    Ok(Schemas(registry, board))
 }
 
 fn name<'a>(p: &'a Params, key: &str) -> &'a str {
@@ -211,14 +216,67 @@ fn add_step(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, Str
         params,
     };
     let at = p.get("at").map(|_| number(p, "at")).transpose()?;
-    change(e, p, |job| {
+    let mut problem = None;
+    let done = change(e, p, |job| {
         job.add_step(step, at, &schemas).map_err(|x| x.to_string())?;
-        Ok(format!("added {generator} as step {}", at.unwrap_or_else(|| job.steps().len())))
+        let n = at.unwrap_or_else(|| job.steps().len());
+        // Say now what `job.run` would refuse, such as board settings the step cannot choose from.
+        problem = job.effective_settings(n, &schemas.1).err();
+        Ok(format!("added {generator} as step {n}"))
+    })?;
+    Ok(match problem {
+        Some(why) => format!("{done}\nwarning: the step cannot run yet: {why}"),
+        None => done,
+    })
+}
+
+/// The output settings stored with the board: the `[[output]]` entries of its `ticad.toml`.
+fn board_settings(e: &Engine, registry: &Generators) -> Result<BoardSettings, String> {
+    let beside = || e.board_path().and_then(|p| ticad_fab::outputs::project_config_path(&p));
+    let mut out = BoardSettings::new();
+    if let Some(path) = e.config_path.clone().or_else(beside) {
+        for d in ticad_fab::framework::load_outputs(&path, registry)? {
+            out.entry(d.generator).or_default().push(d.settings.to_toml_table());
+        }
+    }
+    Ok(out)
+}
+
+fn explain(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> {
+    let dir = project_dir(e)?;
+    let job = Job::load(&dir, name(p, "job")).map_err(|x| x.to_string())?;
+    let n = number(p, "step")?;
+    let schemas = schemas(e, plugins)?;
+    let active = e.board().map_err(|x| x.0)?.active_variant().map(|v| v.name.clone());
+    // As the board has them: a required setting stays marked as one.
+    let rules = Schemas(schemas.0, BoardSettings::new());
+    job.explain(n, &schemas.1, &rules, active.as_deref()).map_err(|x| x.to_string())
+}
+
+/// `job.set` on step 0: a job-level override, named `GENERATOR.SETTING`.
+fn set_override(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> {
+    let (key, text) = (name(p, "key"), name(p, "value"));
+    let (generator, setting) = key
+        .rsplit_once('.')
+        .ok_or_else(|| format!("step 0 is the job itself: name the setting GENERATOR.SETTING, for example gerber.{key}"))?;
+    let schemas = schemas(e, plugins)?;
+    let value = if text.is_empty() {
+        None
+    } else {
+        let kind = schemas.rules(generator).and_then(|r| r.into_iter().find(|r| r.name == setting)).map_or(ParamKind::Text, |r| r.kind);
+        Some(parse_job_param(kind, text).map_err(|x| format!("{key}: {x}"))?)
+    };
+    change(e, p, |job| {
+        job.set_override(generator, setting, value, &schemas).map_err(|x| x.to_string())?;
+        Ok(if text.is_empty() { format!("removed job-level {key}") } else { format!("set job-level {key}") })
     })
 }
 
 fn set(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> {
     let n = number(p, "step")?;
+    if n == 0 {
+        return set_override(e, p, plugins);
+    }
     let (key, text) = (name(p, "key"), name(p, "value"));
     change(e, p, |job| {
         match key {
@@ -234,10 +292,9 @@ fn set(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, String> 
                     _ => return Err(format!("`{text}` is not true or false")),
                 };
                 // Only a step that fits the board may be turned on.
-                if on && !job.enabled(n)
-                    && let Some(step) = job.steps().get(n.wrapping_sub(1))
-                {
-                    let problems = step_problems(step, &target(e, plugins)?);
+                if on && !job.enabled(n) {
+                    let step = job.step_with_overrides(n).map_err(|x| x.to_string())?;
+                    let problems = step_problems(&step, &target(e, plugins)?);
                     if !problems.is_empty() {
                         let why: Vec<String> = problems.iter().map(StepProblem::what).collect();
                         return Err(format!("step {n} cannot be enabled: {}; change the step first", why.join("; ")));
@@ -265,6 +322,9 @@ struct Generate {
     registry: Generators,
     snapshot: Snapshot,
     tasks: JobTasks,
+    /// The job and the board's output settings, which its steps override.
+    job: Job,
+    board: BoardSettings,
     /// The job's path and name templates.
     templates: Result<JobTemplates, PathTemplateError>,
     /// When the run started, the same for every name of it.
@@ -278,11 +338,8 @@ impl StepRunner for Generate {
             return Err(format!("there is no {} data to generate from yet", step.source.as_str()));
         }
         let generator = self.registry.get(&step.generator).ok_or_else(|| format!("unknown generator `{}`", step.generator))?;
-        // The step's own variant decides, so a `variant` parameter written into the file may not.
-        if step.variant.is_some() && step.params.contains_key("variant") {
-            return Err("give the variant as the step's variant, not as a parameter".into());
-        }
-        let settings = Settings::from_map(step.params.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+        let effective = self.job.effective_settings(number, &self.board).map_err(|e| e.to_string())?;
+        let settings = Settings::from_map(effective.into_iter().map(|(k, s)| (k, s.value)).collect());
         generator.settings().validate(&settings)?;
         let snapshot = match &step.variant {
             Some(v) => Snapshot::new(with_variant(&self.snapshot.board, v)?, self.snapshot.name.clone()),
@@ -385,6 +442,7 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
         None => default_output_dir(&project, job.name()),
     };
     let registry = e.output_registry(&plugins.exporter_generators()).map_err(|x| x.0)?;
+    let board_settings = board_settings(e, &registry)?;
     let (source, board_name) = e.output_source().map_err(|x| x.0)?;
     // The revision of the design as it would be saved, before any refill for output.
     let text = e.s().map_err(|x| x.0)?.to_kicad_string();
@@ -401,7 +459,16 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
                 let revision: String = ticad_project::board_hash(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
                 let (board, warnings) = ticad_engine::refill_for_output(&source, ctx)?;
                 let snapshot = Snapshot::new(board, board_name);
-                let runner = Generate { registry, snapshot, tasks: ctx.tasks(), templates, date, out_dir: dir.clone() };
+                let runner = Generate {
+                    registry,
+                    snapshot,
+                    tasks: ctx.tasks(),
+                    job: job.clone(),
+                    board: board_settings,
+                    templates,
+                    date,
+                    out_dir: dir.clone(),
+                };
                 let results = run_job(&job, &JobCtx { out_dir: &dir, revision: &revision, runner: &runner, monitor: &Monitor(ctx) });
                 Ok::<_, String>((results, warnings))
             })
@@ -518,11 +585,12 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
         spec(
             "job.set",
             "Set Output Job Step Value",
-            "Set the variant, data source, enabled state or one generator parameter of an output job step, or remove it with an empty value.",
+            "Set the variant, data source, enabled state or one generator parameter of an output job step, or with step 0 a job-level override of the board's output settings; an empty value removes it.",
             vec![
                 job_param(),
-                step_param(),
-                ParamSpec::required("key", ParamType::Text).doc("variant, source, enabled or a setting of the step's generator."),
+                ParamSpec::required("step", ParamType::Int).doc("Step number, counted from 1; 0 for a setting of the whole job."),
+                ParamSpec::required("key", ParamType::Text)
+                    .doc("variant, source, enabled or a setting of the step's generator; with step 0, GENERATOR.SETTING."),
                 ParamSpec::optional("value", ParamType::Text, Value::Text(String::new()))
                     .rest()
                     .doc("New value; empty removes the variant or parameter. A list is comma-separated words or a TOML array; write texts inside it in single quotes."),
@@ -532,10 +600,21 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
         Box::new(move |e: &mut Engine, p: &Params| reply(set(e, p, &set_plugins))),
     )?;
 
+    let explain_plugins = Arc::clone(&plugins);
+    let mut s = spec(
+        "job.explain",
+        "Explain Output Job Step",
+        "Print the settings a step of an output job generates with, and for each whether it comes from the board's ticad.toml, the job's overrides or the step, or is the generator's default.",
+        vec![job_param(), step_param()],
+        "job.explain release 1",
+    );
+    s.read_only = true;
+    reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(explain(e, p, &explain_plugins))))?;
+
     let mut s = spec(
         "job.run",
         "Run Output Job",
-        "Generate all outputs of an output job from one snapshot of the board, name them by the job's path and file-name templates, report each step's success or failure, and record the written files in outputs.lock.",
+        "Generate all outputs of an output job from one snapshot of the board with the board's output settings and the job's overrides of them, name them by the job's path and file-name templates, report each step's success or failure, and record the written files in outputs.lock.",
         vec![
             job_param(),
             ParamSpec::optional("dir", ParamType::Text, Value::Text(String::new()))
