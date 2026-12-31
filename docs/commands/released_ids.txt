@@ -58,6 +58,7 @@ history.jump
 history.list
 import.board
 job.add_step
+job.explain
 job.move_step
 job.new
 job.remove_step

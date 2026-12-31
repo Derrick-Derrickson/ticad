@@ -7,6 +7,7 @@ mod inventory;
 mod job;
 mod job_import;
 mod job_run;
+mod job_settings;
 mod job_template;
 pub mod journal;
 pub mod materials;
@@ -31,6 +32,7 @@ pub use job_import::{DisabledStep, ImportReport, JobTarget, RebasedPath, StepPro
 pub use job_run::{
     GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepResult, StepRunner, StepState, read_lock, run_job,
 };
+pub use job_settings::{BoardSettings, EffectiveSetting, EffectiveSettings, SettingOrigin};
 pub use job_template::{
     JobDate, JobTemplates, OutputItem, OutputTemplates, PathTemplateError, Placeholders, TemplateCtx, VarResolver, path_from,
 };
