@@ -1,6 +1,7 @@
 //! The drawing interface every vector format implements, and the values passed through it.
 //! All coordinates and widths are board nanometres with y down; a format does its own units.
 
+use ticad_fab::framework::Snapshot;
 use ticad_model::annot::TextItem;
 use ticad_model::sheet::Sheet;
 use ticad_model::store::ItemId;
@@ -18,6 +19,8 @@ pub struct Page {
     pub bbox: Rect,
     /// The board's drawing sheet.
     pub sheet: Sheet,
+    /// RGB the whole page is filled with before anything is drawn, if any.
+    pub background: Option<[u8; 3]>,
 }
 
 /// The layer a page draws.
@@ -55,6 +58,17 @@ pub struct Element {
     pub shape: Primitive,
 }
 
+/// Where one footprint lies on a page, for a format that describes components.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placed {
+    /// The footprint, in `Board::footprints`.
+    pub footprint: ItemId,
+    /// The box of its pads and drawings, texts apart, where the plot puts it.
+    pub area: Rect,
+    /// Whether the page draws anything of it.
+    pub shown: bool,
+}
+
 /// A vector output. Calls come as `begin_page`, `begin_layer`, drawing calls, then the next
 /// page; `end` closes a document (after every page, or after the last: see `PlotFiles`).
 pub trait Plotter {
@@ -63,6 +77,13 @@ pub trait Plotter {
     /// The role of the object the following drawing calls come from, for a format that draws
     /// tracks, pads and zones by their own options.
     fn object(&mut self, _class: ObjectClass) {}
+    /// Whether the format takes [`Plotter::components`].
+    fn describes_components(&self) -> bool {
+        false
+    }
+    /// Every footprint of the board, in its order, as it lies on the page: after `begin_layer`,
+    /// for a format that [`Plotter::describes_components`].
+    fn components(&mut self, _snapshot: &Snapshot, _placed: &[Placed]) {}
     /// See [`Primitive::Line`].
     fn line(&mut self, a: Point, b: Point, width: Nm);
     /// See [`Primitive::Arc`].
