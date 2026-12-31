@@ -222,6 +222,7 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
         }
         "job.new" => Params::new().text("job", "release"),
+        "project.archive" => Params::new().text("file", "project.zip"),
         "job.import" => {
             std::fs::create_dir_all(dir.join("other")).unwrap();
             std::fs::write(dir.join("other/release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n").unwrap();
@@ -1317,7 +1318,7 @@ fn req_ui_176_each_operation_is_one_undo_step() {
     let mut failures = Vec::new();
     for spec in ticad_edit::commands::registry().iter() {
         let id = spec.id.as_str();
-        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" {
+        if spec.read_only || is_history_command(id) || id.starts_with("board.") || id.starts_with("fab.") || id == "import.board" || id == "samples.open" || id == "project.open_file" || id == "project.open_recent" || id == "project.new" || id == "project.unarchive" {
             continue;
         }
         let (dir, mut e) = engine_with(stub_registry(), &id.replace('.', "_"));

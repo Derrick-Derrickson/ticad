@@ -2,6 +2,7 @@
 //! next to a board, `<name>.kicad_pro`, `<name>.kicad_dru` and `ticad.toml`. User preferences
 //! are never read or written here.
 
+mod archive;
 pub mod history;
 mod inventory;
 mod job;
@@ -25,6 +26,7 @@ mod vcs;
 mod vcs_git2;
 pub mod watch;
 
+pub use archive::{ArchiveError, ArchiveLibraries, ArchiveReport, Unarchived, archive_file_name, archive_project, unarchive_project};
 pub use history::{History, HistoryEntry, HistoryError, HistoryKind, HistoryLimits};
 pub use inventory::{FileGroup, FileKind, Inventory, InventoryEntry, InventoryWatcher};
 pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, parse_job_param};

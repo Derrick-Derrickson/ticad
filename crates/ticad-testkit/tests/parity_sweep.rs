@@ -79,6 +79,9 @@ const CASES: &[Case] = &[
     Case { id: "job.run", pre: &["job.new release", "job.add_step release excellon"], line: None },
     Case { id: "job.explain", pre: &["job.new release", "job.add_step release excellon"], line: None },
     Case { id: "job.import", pre: &[], line: Some("job.import {DIR}/other/release.ticad_job") },
+    Case { id: "project.archive", pre: &[], line: Some("project.archive {DIR}/project.zip") },
+    // Every leg unpacks the same bytes into the same directory: identical files are left alone.
+    Case { id: "project.unarchive", pre: &["project.archive {DIR}/project.zip"], line: Some("project.unarchive {DIR}/project.zip {DIR}/unpacked") },
     Case { id: "panel.array", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.array sweep.ticad_panel pic_programmer.kicad_pcb 1 2 spacing_x=2") },
     Case { id: "panel.add_instance", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.add_instance sweep.ticad_panel pic_programmer.kicad_pcb x=300 rotation=90 mirror=true") },
     Case { id: "lib.table_edit", pre: &["lib.table_add Mine ${KIPRJMOD}/mine.pretty"], line: Some("lib.table_edit Mine enabled=false description=\"my parts\"") },

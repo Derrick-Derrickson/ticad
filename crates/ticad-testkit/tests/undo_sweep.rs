@@ -42,6 +42,8 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("project.open_recent", "opens a board: it is not an edit of one"),
     ("board.new", "replaces the open board with a new file"),
     ("project.new", "replaces the open board with that of a new project folder"),
+    ("project.archive", "writes a zip file of the project's files: nothing of the board changes"),
+    ("project.unarchive", "unpacks an archive and opens its board: it is not an edit of one"),
     ("project.open_file", "opens a board of the project: it is not an edit of one"),
     ("import.board", "opens an imported board as a new board: it is not an edit of one"),
     ("board.save", "writes a file outside the board"),

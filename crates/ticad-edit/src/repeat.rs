@@ -64,6 +64,7 @@ pub fn is_repeatable(id: &str) -> bool {
         && id != "samples.open"
         && id != "project.open_file"
         && id != "project.open_recent"
+        && id != "project.unarchive"
         && id != "board.new"
         && id != "project.new"
         && id != "import.board"

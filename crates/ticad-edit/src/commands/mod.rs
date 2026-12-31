@@ -73,6 +73,7 @@ pub mod project_templates;
 pub mod plane;
 pub mod plot;
 pub mod project;
+pub mod project_archive;
 pub mod project_files;
 pub mod recent;
 pub mod reuse;
@@ -207,6 +208,7 @@ pub(crate) fn build_registry_with_macro(
     project_templates::register(&mut reg).expect("project template commands");
     file_history::register(&mut reg).expect("file history command family");
     project_files::register(&mut reg).expect("project file command family");
+    project_archive::register(&mut reg).expect("project archive command family");
     recent::register(&mut reg).expect("recent projects command family");
     lib_table::register(&mut reg).expect("library table command family");
     lib_filter::register(&mut reg).expect("library filter command");
