@@ -170,3 +170,49 @@ fn req_lib_083_command_upgrades_the_named_libraries() {
     assert!(unknown.is_error && unknown.text.contains("unknown library `Nope`"), "{}", unknown.text);
     assert_eq!(e.s().unwrap().history().len(), 0, "library files are not the board");
 }
+
+/// `lib.check` and `lib.report` take a library of the tables by nickname, from tl and the
+/// registry alike, write their report files beside the board and change nothing.
+// req: REQ_LIB_057
+#[test]
+fn req_lib_057_command_checks_and_reports_a_library() {
+    let (dir, mut e) = project("check");
+    let r = registry();
+    ok(&mut e, "lib.create", params(&[("path", "Mine")]));
+    let part = "(footprint \"Bare\" (version 20241229) (layer \"F.Cu\") (descr \"a, b\") (pad \"1\" smd rect (at 0 0) (size 1 1) (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")))";
+    std::fs::write(dir.0.join("Mine.pretty/Bare.kicad_mod"), part).unwrap();
+    std::fs::write(dir.0.join("lib.kicad_dru"), "(version 1)\n(rule \"names\" (constraint footprint_name (allowed \"R_.*\")))\n").unwrap();
+    let line = |e: &mut Engine, line: &str| {
+        let (id, p) = ticad_edit::tl::parse_line(&r, line).unwrap().unwrap();
+        r.invoke(e, &id, p)
+    };
+    let read = |file: &str| std::fs::read_to_string(dir.0.join(file)).unwrap();
+
+    let by_tl = line(&mut e, "lib.check Mine rules=lib.kicad_dru");
+    assert!(!by_tl.is_error, "{}", by_tl.text);
+    for part in ["1 footprints, 1 with violations", "footprint_missing_courtyard", "library_footprint_name"] {
+        assert!(by_tl.text.contains(part), "{part}: {}", by_tl.text);
+    }
+    let by_registry = r.invoke(&mut e, "lib.check", params(&[("library", "Mine"), ("rules", "lib.kicad_dru")]));
+    assert_eq!(by_tl.text, by_registry.text);
+
+    let written = line(&mut e, "lib.check Mine out=check.csv");
+    assert!(!written.is_error && written.text.contains("written to"), "{}", written.text);
+    assert!(read("check.csv").contains("Bare,warning,footprint_missing_courtyard,"), "{}", read("check.csv"));
+    let report = line(&mut e, "lib.report Mine out=${KIPRJMOD}/report.csv");
+    assert!(!report.is_error, "{}", report.text);
+    assert!(read("report.csv").contains("Bare,\"a, b\",,1,1,1,,\"0 errors, 1 warnings\""), "{}", read("report.csv"));
+    assert!(line(&mut e, "lib.report Mine").text.contains("description: a, b"));
+
+    for (command, says) in [
+        ("lib.check Nope", "unknown library `Nope`"),
+        ("lib.check Mine out=Mine.pretty/Bare.kicad_mod", "must end in .txt, .csv or .json"),
+        ("lib.check Mine rules=none.kicad_dru", "cannot read"),
+        ("lib.report Nope", "unknown library `Nope`"),
+    ] {
+        let reply = line(&mut e, command);
+        assert!(reply.is_error && reply.text.contains(says), "{command}: {}", reply.text);
+    }
+    assert_eq!(read("Mine.pretty/Bare.kicad_mod"), part, "the library is not changed");
+    assert_eq!(e.s().unwrap().history().len(), 0, "a check is not a change");
+}

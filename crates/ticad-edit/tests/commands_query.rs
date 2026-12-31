@@ -811,6 +811,8 @@ fn commands_query_make_no_commit() {
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.generators", Params::new()),
         ("lib.compare", Params::new()),
+        ("lib.check", Params::new().text("library", "cq")),
+        ("lib.report", Params::new().text("library", "cq")),
         ("inspect.footprint_associations", Params::new()),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),

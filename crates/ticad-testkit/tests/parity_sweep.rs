@@ -104,6 +104,8 @@ const CASES: &[Case] = &[
     Case { id: "lib.generate", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.generate stub pins=2 to=Mine") },
     // A named library: `all` would take in the user's global table.
     Case { id: "lib.upgrade", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.upgrade Mine") },
+    Case { id: "lib.check", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.check Mine") },
+    Case { id: "lib.report", pre: &["lib.create ${KIPRJMOD}/Mine.pretty", "lib.footprint_create Mine:NewPart"], line: Some("lib.report Mine") },
     Case { id: "lib.import_package", pre: &["lib.create ${KIPRJMOD}/Mine.pretty"], line: Some("lib.import_package {REPO}/crates/ticad-lib/tests/data/package.zip to=Mine") },
     Case { id: "git.log", pre: &["git.init"], line: Some("git.log") },
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
