@@ -2,7 +2,8 @@
 //! is checked, one task per footprint, with the footprint checker and the user's library rules.
 //!
 //! The rules are an ordinary rule file (`.kicad_dru` syntax). A rule has a `severity` (`error`
-//! when not given), for some constraints a `layer`, and no `condition`:
+//! when not given), for some constraints a `layer`, and no `condition`. Only `line_width`,
+//! `text_height`, `text_thickness` and `silk_clearance` (a silkscreen layer) take a `layer`:
 //!
 //! | constraint | values | what is checked |
 //! |---|---|---|
@@ -209,6 +210,14 @@ fn validate_rule(rule: &Sexpr, out: &mut Vec<String>) {
             if layer.is_some() && kind == "courtyard_margin" {
                 bad(format!("{kind} takes no layer"));
             }
+            // On any other layer the rule would never apply.
+            if let Some(l) = layer
+                && kind == "silk_clearance"
+                && (["outer", "inner"].contains(&l)
+                    || LayerId::from_name(l).is_some_and(|l| l != LayerId::F_SILKS && l != LayerId::B_SILKS))
+            {
+                bad(format!("{kind} takes only a silkscreen layer, not `{l}`"));
+            }
             let one_sided = ["silk_clearance", "courtyard_margin"].contains(&kind);
             for v in values {
                 let head = v.head().unwrap_or("?");
@@ -222,6 +231,9 @@ fn validate_rule(rule: &Sexpr, out: &mut Vec<String>) {
                 bad(format!("{kind} needs {}", if one_sided { "(min ...)" } else { "a min or max value" }));
             }
         } else if LISTS.contains(&kind) {
+            if layer.is_some() {
+                bad(format!("{kind} takes no layer"));
+            }
             let words: Vec<&str> = values.iter().filter(|v| v.is("allowed")).flat_map(|v| v.args()).filter_map(Sexpr::as_str).collect();
             if words.is_empty() || values.iter().any(|v| !v.is("allowed")) {
                 bad(format!("{kind} takes (allowed ...) with at least one word"));

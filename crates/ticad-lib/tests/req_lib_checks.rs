@@ -193,6 +193,10 @@ fn library_rule_file_problems_are_reported() {
         ("(rule \"a\" (constraint required_field))", "allowed"),
         ("(rule \"a\" (constraint footprint_name (allowed \"(\")))", "pattern"),
         ("(rule \"a\" (layer F.Silk) (constraint line_width (min 1mm)))", "layer"),
+        ("(rule \"a\" (layer F.SilkS) (constraint required_field (allowed Datasheet)))", "takes no layer"),
+        ("(rule \"a\" (layer outer) (constraint footprint_name (allowed \".*\")))", "takes no layer"),
+        ("(rule \"a\" (layer F.Cu) (constraint silk_clearance (min 1mm)))", "silkscreen layer"),
+        ("(rule \"a\" (layer outer) (constraint silk_clearance (min 1mm)))", "silkscreen layer"),
         ("(rule \"a\" (severity errr) (constraint line_width (min 1mm)))", "severity"),
         ("(rule \"a\" (condition \"A.Type == 'Pad'\") (constraint line_width (min 1mm)))", "condition"),
     ] {
@@ -200,6 +204,9 @@ fn library_rule_file_problems_are_reported() {
         assert!(found.contains(says), "{text}: {found}");
     }
     assert_eq!(LibRules::parse("(version 1)\n").unwrap(), LibRules::default());
+    for layer in ["F.SilkS", "B.Silkscreen"] {
+        LibRules::parse(&format!("(rule \"a\" (layer {layer}) (constraint silk_clearance (min 1mm)))")).unwrap();
+    }
 }
 
 // req: REQ_LIB_057
