@@ -216,9 +216,17 @@ fn add_step(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, Str
         params,
     };
     let at = p.get("at").map(|_| number(p, "at")).transpose()?;
-    change(e, p, |job| {
+    let mut problem = None;
+    let done = change(e, p, |job| {
         job.add_step(step, at, &schemas).map_err(|x| x.to_string())?;
-        Ok(format!("added {generator} as step {}", at.unwrap_or_else(|| job.steps().len())))
+        let n = at.unwrap_or_else(|| job.steps().len());
+        // Say now what `job.run` would refuse, such as board settings the step cannot choose from.
+        problem = job.effective_settings(n, &schemas.1).err();
+        Ok(format!("added {generator} as step {n}"))
+    })?;
+    Ok(match problem {
+        Some(why) => format!("{done}\nwarning: the step cannot run yet: {why}"),
+        None => done,
     })
 }
 

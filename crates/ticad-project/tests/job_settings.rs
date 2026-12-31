@@ -280,6 +280,19 @@ fn job_settings_overrides_are_edited_in_place() {
     }
 }
 
+#[test]
+fn job_settings_add_step_warns_when_the_board_entry_is_ambiguous() {
+    let reg = registry();
+    let dir = TempDir::new("ambiguous");
+    std::fs::write(dir.0.join("ticad.toml"), "[[output]]\ngenerator = \"gerber\"\nname = \"a\"\n\n[[output]]\ngenerator = \"gerber\"\nname = \"b\"\n").unwrap();
+    let mut e = open(&reg, &dir.0);
+    ok(&reg, &mut e, "job.new release");
+    let added = ok(&reg, &mut e, "job.add_step release gerber").text;
+    assert!(added.contains("as step 1") && added.contains("warning:") && added.contains("2 [[output]] entries for `gerber`"), "{added}");
+    let added = ok(&reg, &mut e, "job.add_step release gerber name=b").text;
+    assert!(added.contains("as step 2") && !added.contains("warning:"), "{added}");
+}
+
 const BOM_PRESET: &str = "[[output]]\ngenerator = \"bom\"\nfile = \"{board}-parts.csv\"\ncolumns = [[\"Refs\", \"{refs}\"], [\"Value\", \"{value}\"]]\ngroup_by = [\"{value}\"]\n";
 
 // req: REQ_OUT_163
