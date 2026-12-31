@@ -115,7 +115,7 @@ fn write_job(board: &Path, name: &str, steps: &[(&str, &str, &str)]) -> PathBuf 
 const BOM: &str = "file = \"{board}-bom.csv\"\ncolumns = [[\"Refs\", \"{refs}\"], [\"Qty\", \"{qty}\"]]\ngroup_by = [\"{value}\"]";
 
 /// The settings to run `id` with, as `key=value` words and as the same TOML parameters. A
-/// generator not named here runs on its defaults.
+/// generator not named here runs on its defaults; one with a required setting must be named.
 fn settings_of(id: &str) -> Vec<(Vec<&'static str>, &'static str)> {
     let none = (Vec::new(), "");
     match id {
@@ -149,13 +149,13 @@ fn req_out_154_each_export_runs_from_command_line() {
     let registry = ticad_engine::Engine::new().output_registry(&[]).expect("generator registry");
     for id in &ids {
         let settings = settings_of(id);
-        let required = registry.get(id).unwrap().settings().fields.into_iter().find(|f| f.required);
-        if let Some(field) = required.filter(|_| settings.iter().all(|(words, _)| words.is_empty())) {
-            // A later generator which cannot run on its defaults: the command line says why.
+        if let Some(field) = registry.get(id).unwrap().settings().fields.into_iter().find(|f| f.required) {
+            // It cannot run on its defaults: the command line says why.
             let o = run(&dir, &["export", id, s(&board), "-o", "unset"]);
             assert_eq!(o.status.code(), Some(2), "{id}");
             assert!(text(&o.stderr).contains(&format!("missing required setting `{}`", field.name)), "{id}: {}", text(&o.stderr));
-            continue;
+            // No values can be guessed for it, and its bytes must not go unchecked.
+            assert!(settings.iter().all(|(words, _)| !words.is_empty()), "{id} requires `{}`: give it values in settings_of", field.name);
         }
         for (n, (words, params)) in settings.into_iter().enumerate() {
             let what = format!("{id} {words:?}");

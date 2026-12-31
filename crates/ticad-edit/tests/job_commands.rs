@@ -85,6 +85,49 @@ fn job_commands_write_a_checked_job_beside_the_board() {
     assert_eq!(Job::load(&dir.0, "release").unwrap().to_text(), text, "a refused command writes nothing");
 }
 
+// req: REQ_OUT_155
+#[test]
+fn req_out_155_job_run_variant_covers_the_steps_that_name_none() {
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad-job-variant-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let reg = registry();
+    let mut e = Engine::new();
+    let ok = |e: &mut Engine, line: &str| {
+        let r = run(&reg, e, line);
+        assert!(!r.is_error, "{line}: {}", r.text);
+    };
+    ok(&mut e, &format!("board.new \"{}\"", dir.0.join("amp.kicad_pcb").display()));
+    ok(&mut e, "variant.add Lite");
+    ok(&mut e, "variant.add Full");
+    ok(&mut e, "variant.select Full");
+    // The folder of each step's file shows the variant it was generated for.
+    let job = "version = 1\noutput_path = \"${VARIANT}\"\n\n[[step]]\ngenerator = \"excellon\"\n\n[[step]]\ngenerator = \"position\"\nvariant = \"Full\"\n";
+    std::fs::write(Job::path(&dir.0, "release").unwrap(), job).unwrap();
+
+    for (out, variant, unnamed) in [("active", "", "Full"), ("named", "Lite", "Lite"), ("base", "base", "base")] {
+        let out = dir.0.join(out);
+        let variant = if variant.is_empty() { String::new() } else { format!(" variant={variant}") };
+        ok(&mut e, &format!("job.run release \"{}\"{variant}", out.display()));
+        let records = ticad_project::read_lock(&out).unwrap();
+        let folders = |extension: &str| -> Vec<&str> {
+            records.iter().filter(|r| r.path.ends_with(extension)).map(|r| r.path.split('/').next().unwrap()).collect()
+        };
+        let drills = folders(".drl");
+        assert!(!drills.is_empty() && drills.iter().all(|f| *f == unnamed), "{variant}: {drills:?}");
+        // A step that names its own variant keeps it.
+        let positions = folders(".csv");
+        assert!(!positions.is_empty() && positions.iter().all(|f| *f == "Full"), "{variant}: {positions:?}");
+    }
+    // The run's variant is not left selected on the board.
+    assert_eq!(e.board().unwrap().active_variant().map(|v| v.name.as_str()), Some("Full"));
+
+    let out = dir.0.join("unknown");
+    let r = run(&reg, &mut e, &format!("job.run release \"{}\" variant=Nope", out.display()));
+    assert!(r.is_error && r.text.contains("no variant named 'Nope'"), "{}", r.text);
+    assert!(!out.exists(), "an unknown variant wrote output");
+}
+
 // req: REQ_OUT_147
 #[test]
 fn req_out_147_job_run_names_its_files_from_the_templates() {
