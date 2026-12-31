@@ -195,6 +195,43 @@ fn run_step_runs_only_the_selected_step() {
 }
 
 #[test]
+fn steps_of_one_generator_each_have_their_own_freshness() {
+    let dir = TempDir::new("twins");
+    let file = dir.0.join("release.ticad_job");
+    let job = "version = 1\n\n[[step]]\ngenerator = \"position\"\noutput_path = \"a\"\n\n\
+        [[step]]\ngenerator = \"position\"\noutput_path = \"b\"\n";
+    std::fs::write(&file, job).expect("write job");
+    let (mut kit, _, _) = open(&dir, 2);
+
+    click_step(&mut kit, 1);
+    click(&mut kit, "Run Step");
+    wait(&mut kit, "the step to succeed", |kit| column(kit, STATUS)[0] == DONE);
+    wait(&mut kit, "only step 1 current", |kit| column(kit, FRESHNESS) == ["Up to date", "Not generated"]);
+    assert_eq!(column(&kit, STATUS)[1], "Not run");
+
+    // Changed settings make what the step wrote out of date.
+    std::fs::write(&file, job.replacen("output_path = \"a\"", "output_path = \"c\"", 1)).expect("write job");
+    wait(&mut kit, "step 1 out of date", |kit| column(kit, FRESHNESS) == ["Out of date", "Not generated"]);
+    std::fs::write(&file, job).expect("write job");
+    wait(&mut kit, "step 1 current again", |kit| column(kit, FRESHNESS) == ["Up to date", "Not generated"]);
+
+    let records = ticad_project::read_lock(&dir.outputs()).expect("outputs.lock");
+    std::fs::remove_file(dir.outputs().join(&records[0].path)).expect("remove output");
+    wait(&mut kit, "a missing file of step 1", |kit| column(kit, FRESHNESS) == ["Missing", "Not generated"]);
+
+    // A record that names no step could be of either.
+    let lock = dir.outputs().join("outputs.lock");
+    let text = std::fs::read_to_string(&lock).expect("read record");
+    let older: String = text
+        .lines()
+        .filter(|l| !l.starts_with("step = ") && !l.starts_with("definition = "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    std::fs::write(&lock, older).expect("write record");
+    wait(&mut kit, "no step claimed", |kit| column(kit, FRESHNESS) == ["Unknown"; 2]);
+}
+
+#[test]
 fn step_settings_are_edited_in_the_properties_panel() {
     let dir = TempDir::new("props");
     dir.job(&[("gerber", "board"), ("excellon", "board")]);

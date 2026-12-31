@@ -2061,6 +2061,7 @@ jobs-fresh-current = Up to date
 jobs-fresh-stale = Out of date
 jobs-fresh-changed = Changed
 jobs-fresh-missing = Missing
+jobs-fresh-unknown = Unknown
 jobs-source-board = Board
 jobs-source-panel = Panel
 jobs-source-drawing = Drawing

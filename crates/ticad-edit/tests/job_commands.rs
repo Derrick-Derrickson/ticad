@@ -205,4 +205,17 @@ fn job_run_with_a_step_runs_that_step_alone() {
         assert!(reply.is_error && reply.text.contains(why), "step {step}: {}", reply.text);
     }
     assert_eq!(std::fs::read_to_string(Job::path(&dir.0, "release").unwrap()).unwrap(), job, "the job file is not written");
+
+    // A step above that fails is left out, as in a run of the whole job: there is no panel data.
+    let job = "version = 1\n\n[[step]]\ngenerator = \"gerber\"\n\n\
+        [[step]]\ngenerator = \"excellon\"\nsource = \"panel\"\n\n[[step]]\ngenerator = \"gerber_job\"\n";
+    std::fs::write(Job::path(&dir.0, "partial").unwrap(), job).unwrap();
+    let out = dir.0.join("partial");
+    let reply = run(&reg, &mut e, &format!("job.run partial dir=\"{}\" step=3", out.display()));
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("1 of 1 steps succeeded"), "{}", reply.text);
+    let records = ticad_project::read_lock(&out).unwrap();
+    assert!(records.len() == 1 && records[0].step == Some(3), "{records:?}");
+    let described = std::fs::read_to_string(out.join(&records[0].path)).unwrap();
+    assert!(described.contains(".gbr"), "{described}");
 }

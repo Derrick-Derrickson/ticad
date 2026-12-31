@@ -53,6 +53,8 @@ enum Fresh {
     Stale,
     Changed,
     Missing,
+    /// The record holds files that may be this step's, but not which step wrote them.
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -187,12 +189,12 @@ fn scan_job(dir: &Path, name: String, input: &ScanInput, board_hash: Option<&str
         Vec::new()
     });
     let rev = input.snapshot.as_ref().map(|s| s.rev);
-    // What each recorded file is now, and the generator it came from.
-    let states: Vec<(&str, Fresh)> = records
+    // What each recorded file is now.
+    let states: Vec<Fresh> = records
         .iter()
         .map(|r| {
             let path = entry.folder.join(&r.path);
-            let fresh = match file_hash(&path, &input.hashes) {
+            match file_hash(&path, &input.hashes) {
                 None => Fresh::Missing,
                 Some(hash) if hash != r.sha256 => Fresh::Changed,
                 Some(_) => {
@@ -200,21 +202,26 @@ fn scan_job(dir: &Path, name: String, input: &ScanInput, board_hash: Option<&str
                     let saved = !input.unsaved && board_hash == Some(r.revision.as_str());
                     if ran_now || saved { Fresh::Current } else { Fresh::Stale }
                 }
-            };
-            (r.generator.as_str(), fresh)
+            }
         })
         .collect();
     let destinations = destinations(&job, &entry.name);
+    let mut owned = ticad_project::step_records(&job, &records).into_iter();
     entry.steps = job
         .steps()
         .into_iter()
         .enumerate()
         .map(|(i, step)| {
-            let mine = || states.iter().filter(|(g, _)| *g == step.generator).map(|(_, f)| *f);
-            let fresh = [Fresh::Missing, Fresh::Changed, Fresh::Stale, Fresh::Current]
+            let mine = owned.next().unwrap_or_default();
+            let worst = [Fresh::Missing, Fresh::Changed, Fresh::Stale, Fresh::Current]
                 .into_iter()
-                .find(|f| mine().any(|m| m == *f))
-                .unwrap_or(Fresh::NotGenerated);
+                .find(|f| mine.files.iter().any(|&at| states[at] == *f));
+            let fresh = match worst {
+                Some(Fresh::Current) if mine.outdated => Fresh::Stale,
+                Some(found) => found,
+                None if mine.unsure => Fresh::Unknown,
+                None => Fresh::NotGenerated,
+            };
             let destination = destinations.get(i).cloned().unwrap_or_default();
             StepEntry { enabled: job.enabled(i + 1), destination, fresh, step }
         })
@@ -381,6 +388,7 @@ fn fresh_cell(fresh: Fresh) -> CellValue {
         Fresh::Stale => (CellMark::Warning, tr!("jobs-fresh-stale")),
         Fresh::Changed => (CellMark::Warning, tr!("jobs-fresh-changed")),
         Fresh::Missing => (CellMark::Error, tr!("jobs-fresh-missing")),
+        Fresh::Unknown => (CellMark::Warning, tr!("jobs-fresh-unknown")),
     };
     CellValue::Marked { mark, text }
 }
@@ -644,7 +652,18 @@ impl JobsPanel {
         self.model_stale = true;
         self.rescan = true;
         ctx.request_repaint();
-        // Another board has been opened meanwhile: its jobs are not the ones that ran.
+        // UIG-112: the run is reported even if another board has been opened meanwhile.
+        if !state.window_focused {
+            let title = tr!("jobs-notify-title");
+            let body = if reply.is_error {
+                tr!("jobs-notify-failed", job = running.job.as_str())
+            } else {
+                tr!("jobs-notify-done", job = running.job.as_str())
+            };
+            // Without a notification service the panel still shows the outcome.
+            let _ = (self.notifier)(&title, &body);
+        }
+        // The jobs of another board are not the ones that ran.
         if running.board != state.board_path {
             return;
         }
@@ -686,16 +705,6 @@ impl JobsPanel {
             }
             summary
         };
-        if !state.window_focused {
-            let title = tr!("jobs-notify-title");
-            let body = if reply.is_error {
-                tr!("jobs-notify-failed", job = running.job.as_str())
-            } else {
-                tr!("jobs-notify-done", job = running.job.as_str())
-            };
-            // Without a notification service the panel still shows the outcome.
-            let _ = (self.notifier)(&title, &body);
-        }
         self.outcomes.insert(running.job, outcome);
     }
 
@@ -781,6 +790,9 @@ impl JobsPanel {
         {
             self.run(state, job, Some(n));
         }
+        // `output.preview` is T4.147's. This sends the generator alone, so that task has to pass
+        // the step instead, in the form its `GENERATOR|STEP` parameter takes, for the preview to
+        // use the step's variant, source and settings.
         let preview = first_param(state, "output.preview");
         let response = ui
             .add_enabled(preview.is_some() && step.is_some(), egui::Button::new(tr!("jobs-preview")))

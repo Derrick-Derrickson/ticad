@@ -15,6 +15,7 @@ use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_fab::framework::{OutputSink, Registry as Generators, SettingKind, Settings, Snapshot};
 use ticad_model::{Board, LayerId};
+use ticad_model::par::TaskCtx as _;
 use ticad_model::annot::vars::{GivenVars, variable_value};
 use ticad_project::{
     GeneratedFile, Job, JobCtx, JobDate, JobError, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
@@ -271,8 +272,9 @@ struct Generate {
     /// When the run started, the same for every name of it.
     date: JobDate,
     out_dir: PathBuf,
-    /// The enabled steps above the one step being run; empty when the whole job runs.
-    above: Vec<JobStep>,
+    /// The enabled steps above the one step being run, with their numbers; empty when the whole
+    /// job runs.
+    above: Vec<(usize, JobStep)>,
 }
 
 impl StepRunner for Generate {
@@ -281,9 +283,18 @@ impl StepRunner for Generate {
         // files are generated for that only, and not written.
         let mut described = Vec::new();
         if step.generator == "gerber_job" {
-            for (i, above) in self.above.iter().enumerate() {
-                if above.generator != "gerber_job" {
-                    described.extend(self.generate(i + 1, above, &described)?);
+            for (n, above) in self.above.iter().filter(|(_, s)| s.generator != "gerber_job") {
+                let made = self.generate(*n, above, &described);
+                if self.tasks.cancelled() {
+                    return Err("cancelled".into());
+                }
+                // As in a run of the whole job, a step that fails, or that writes a file a step
+                // above it writes, is left out.
+                let taken = |f: &GeneratedFile| described.iter().any(|d| d.name.to_lowercase() == f.name.to_lowercase());
+                if let Ok(made) = made
+                    && !made.iter().any(taken)
+                {
+                    described.extend(made);
                 }
             }
         }
@@ -406,7 +417,7 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
         if !job.enabled(n) {
             return Err(format!("step {n} of output job `{name}` is disabled; enable it with job.set {name} {n} enabled true"));
         }
-        above = steps.into_iter().enumerate().take(n - 1).filter(|(i, _)| job.enabled(i + 1)).map(|(_, s)| s).collect();
+        above = (1..n).zip(steps).filter(|(i, _)| job.enabled(*i)).collect();
         // Only in memory: the file is not written.
         for i in (1..=job.steps().len()).filter(|i| *i != n) {
             job.set_enabled(i, false).map_err(|x| x.to_string())?;
