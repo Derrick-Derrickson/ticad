@@ -98,6 +98,7 @@ fn should_skip_live_execution(id: &str) -> bool {
             | "export.idf"
             | "export.ipc2581"
             | "export.odb"
+            | "export.ipcd356"
             | "checkpoint.restore"
             | "history.jump"
     )
