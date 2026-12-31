@@ -1,7 +1,8 @@
 //! Board export commands: `export.altium` (T4.220, REQ_LIB_190, ARCH_IO_008), `export.pcad`
 //! (T4.018, REQ_LIB_174), `export.dsn` (T4.017, REQ_RTE_151), `export.idf` (T4.025,
 //! REQ_LIB_141, ARCH_MCAD_001), `export.ipc2581` (T4.037, REQ_OUT_034, REQ_OUT_035,
-//! ARCH_OUT_004) and `export.odb` (T4.038, REQ_OUT_033, ARCH_OUT_004).
+//! ARCH_OUT_004), `export.odb` (T4.038, REQ_OUT_033, ARCH_OUT_004) and `export.ipcd356` (T4.039,
+//! REQ_OUT_039, ARCH_OUT_004).
 
 use crate::commands::reply;
 use crate::params::{ParamSpec, ParamType};
@@ -141,6 +142,23 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
 
     reg.register(s, Box::new(|e: &mut Engine, p| reply(odb(e, p))))?;
 
+    let mut s = CommandSpec::new("export.ipcd356", "Export IPC-D-356A");
+    s.description = "Export the open board as an IPC-D-356A bare-board test netlist.".into();
+    s.menu = Some("File/Export".into());
+    s.keywords = ["export", "ipc-d-356", "d356", "test", "netlist", "bare-board"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    s.read_only = true;
+    s.params = vec![
+        ParamSpec::required("file", ParamType::Text).doc("Destination path for the .d356 file."),
+        ParamSpec::optional_keep("origin", ParamType::Text)
+            .doc("aux (the default), absolute, drill or user."),
+    ];
+    s.example = Some("export.ipcd356 board.d356".into());
+
+    reg.register(s, Box::new(|e: &mut Engine, p| reply(ipcd356(e, p))))?;
+
     Ok(())
 }
 
@@ -187,6 +205,23 @@ fn odb(e: &mut Engine, p: &Params) -> Result<String, EngineError> {
     let snapshot = Snapshot::new(e.snapshot()?.board.clone(), name);
     ticad_fab::odb::export_path(&snapshot, &settings, path).map_err(EngineError)?;
     Ok(exported(e, path))
+}
+
+fn ipcd356(e: &mut Engine, p: &Params) -> Result<String, EngineError> {
+    let file = p.str("file").unwrap_or_default().trim();
+    if file.is_empty() {
+        return Err(EngineError("export file path must not be empty".into()));
+    }
+    let path = Path::new(file);
+    let mut settings = Settings::new();
+    if let Some(v) = p.str("origin").filter(|v| !v.is_empty()) {
+        settings.set("origin", toml::Value::String(v.into()));
+    }
+    let name = path.file_stem().map_or_else(|| "board".into(), |n| n.to_string_lossy().into_owned());
+    let snapshot = Snapshot::new(e.snapshot()?.board.clone(), name);
+    ticad_fab::ipcd356::export_file(&snapshot, &settings, path).map_err(EngineError)?;
+    // Zone fills are no part of this netlist, so there is no warning about old ones.
+    Ok(format!("exported {}", path.display()))
 }
 
 /// Returns the reply of an export, with a warning about zone fills that are out of date.

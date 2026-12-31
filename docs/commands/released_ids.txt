@@ -610,5 +610,7 @@ job.import
 export.odb
 # Padstack update from library (T3.148).
 padstack.update
+# IPC-D-356A test netlist (T4.039).
+export.ipcd356
 # Library import from other tools (T3.158).
 lib.import
