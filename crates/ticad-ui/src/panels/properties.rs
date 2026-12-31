@@ -516,7 +516,7 @@ impl PropertiesPanel {
         });
     }
 
-    fn selection_uuids(state: &ShellState) -> Vec<String> {
+    pub(crate) fn selection_uuids(state: &ShellState) -> Vec<String> {
         state
             .handle
             .dispatcher()
@@ -630,6 +630,11 @@ impl Panel for PropertiesPanel {
 
         let unit = Self::active_unit(state);
         let uuids = Self::selection_uuids(state);
+
+        // A step picked in the Output Jobs panel after the canvas selection (REQ_OUT_153).
+        if crate::panels::jobs::show_step_properties(ui, state, &uuids) {
+            return;
+        }
 
         if uuids.is_empty() {
             self.cached_key = None;

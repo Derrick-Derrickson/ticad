@@ -4859,6 +4859,7 @@ dependencies = [
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-fab",
  "ticad-geom",
  "ticad-interop",
  "ticad-lib",
@@ -4873,6 +4874,7 @@ dependencies = [
  "ticad-ui",
  "ticad-zone",
  "tiny-skia",
+ "toml",
  "wgpu",
  "winit",
 ]
