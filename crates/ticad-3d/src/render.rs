@@ -51,7 +51,7 @@ impl Palette {
                 let mask = l == LayerId::F_MASK || l == LayerId::B_MASK;
                 [r, g, b, if mask { a.clamp(MASK_ALPHA.0, MASK_ALPHA.1) } else { 1.0 }]
             }
-            NodeKey::Model(..) | NodeKey::WireBond(_) => DEFAULT_COLOR,
+            NodeKey::Model(..) | NodeKey::WireBond(_) | NodeKey::Primitive(..) => DEFAULT_COLOR,
         }
     }
 }

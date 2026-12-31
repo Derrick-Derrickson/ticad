@@ -24,7 +24,7 @@ const CORPUS_BOARD: &str = "kit-dev-coldfire-xilinx_5213";
 const MATERIALS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/materials/generic.toml");
 
 /// Commands that must produce `Outcome::Changed` on at least one board in the sweep.
-const MUST_CHANGE: &[&str] = &["route.auto_keep", "edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "padstack.update", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update", "footprint.change", "model.remap_paths"];
+const MUST_CHANGE: &[&str] = &["route.auto_keep", "edit.lock", "edit.unlock", "mech.release", "netlist.apply", "swap.pins", "swap.gates", "swap.optimise", "padstack.apply", "padstack.update", "reuse.replicate_placement", "reuse.replicate_routing", "reuse.copy_pattern", "stack.impedance_add", "stack.impedance_edit", "stack.impedance_remove", "reuse.append", "footprint.update", "footprint.change", "model.remap_paths", "body.add_extrusion", "body.add_cylinder", "body.add_sphere"];
 
 /// Length of the random sequence.
 const SEQUENCE_LEN: usize = 200;
@@ -321,6 +321,9 @@ const CASES: &[Case] = &[
     Case { id: "macro.play", setup: &[], line: "macro.play {MACRO}", setup_may_refuse: false },
     Case { id: "footprint.update", setup: &[], line: "footprint.update reference {R0}", setup_may_refuse: false },
     Case { id: "footprint.change", setup: &[], line: "footprint.change {R0} sweep_change:Changed", setup_may_refuse: false },
+    Case { id: "body.add_extrusion", setup: &[], line: "body.add_extrusion {R0} \"-2,-2 2,-2 2,2 -2,2\" 1.5mm", setup_may_refuse: false },
+    Case { id: "body.add_cylinder", setup: &[], line: "body.add_cylinder {R0} 2mm 5mm", setup_may_refuse: false },
+    Case { id: "body.add_sphere", setup: &[], line: "body.add_sphere {R0} 1mm", setup_may_refuse: false },
 ];
 
 /// A directory under the system temp dir, removed on drop.

@@ -1,5 +1,5 @@
 //! The scene graph: one node per board body and per layer, its parts keyed by the uuid of the
-//! object that drew them, then one per component model and per wire bond.
+//! object that drew them, then one per component model, per wire bond and per primitive body.
 //!
 //! A node is rebuilt part by part. [`Scene3d::update`] tessellates again only the layers the 2D
 //! renderer would, and extrudes again only the parts whose shape, height or drill holes changed.
@@ -36,6 +36,7 @@ use ticad_render::update::dirty_scene_layers;
 
 use crate::extrude::{bbox, extrude, footprint, polys, rings, Mesh, Rings};
 use crate::models::{self, Finish, MissingModel, Models, Placed, Transform};
+use crate::primitive::{self, Made};
 use crate::wire_bond::{self, Run};
 
 /// Thickness given to silkscreen when the stack states none, nm.
@@ -56,6 +57,8 @@ pub enum NodeKey {
     Model(u32, u32),
     /// A wire bond, by its place among the board's.
     WireBond(u32),
+    /// A primitive body: the footprint's place among the board's and the body's among its.
+    Primitive(u32, u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +122,7 @@ pub struct Scene3d {
     placed: BTreeMap<NodeKey, Placed>,
     missing: Vec<MissingModel>,
     wires: BTreeMap<NodeKey, Run>,
+    primitives: BTreeMap<NodeKey, Made>,
 }
 
 /// The model source a scene keeps for its updates. It is not part of what the scene shows.
@@ -372,17 +376,19 @@ impl Scene3d {
             self.nodes.insert(NodeKey::Layer(layer), node);
         }
 
-        // Models and wire bonds stand on the outer copper. Each pass keeps the nodes it would
-        // make again.
+        // Models, wire bonds and primitive bodies stand on the outer copper. Each pass keeps the
+        // nodes it would make again.
         let faces = (heights.of(LayerId::F_CU).1 as f64 / 1e6, heights.of(LayerId::B_CU).0 as f64 / 1e6);
         let (model_nodes, placed, missing) = match &self.models.0 {
             Some(source) => models::nodes(source, b, faces, &mut old, &self.placed),
             None => Default::default(),
         };
         let (wire_nodes, wires) = wire_bond::nodes(b, faces, &model_nodes, &mut old, &self.wires);
-        (self.placed, self.missing, self.wires) = (placed, missing, wires);
+        let (body_nodes, primitives) = primitive::nodes(b, faces, &mut old, &self.primitives);
+        (self.placed, self.missing, self.wires, self.primitives) = (placed, missing, wires, primitives);
         self.nodes.extend(model_nodes);
         self.nodes.extend(wire_nodes);
+        self.nodes.extend(body_nodes);
     }
 
     /// The shapes on `layer`, its zone fills included, by source object.

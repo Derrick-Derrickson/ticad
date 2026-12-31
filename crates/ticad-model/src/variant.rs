@@ -88,7 +88,9 @@ impl Variant {
 /// Resolve one footprint's effective state under an optional variant overlay.
 pub fn resolve_footprint(f: &Footprint, overlay: Option<&Overlay>) -> Resolved {
     let fitted = overlay.and_then(|o| o.fitted).unwrap_or(!f.has_attr("dnp"));
-    let mut fields: BTreeMap<String, String> = f.fields_for_save().into_iter().map(|x| (x.name, x.text)).collect();
+    // The primitive 3D bodies are geometry, not a field that outputs may list.
+    let own = f.fields_for_save().into_iter().filter(|x| x.name != crate::footprint::BODIES_PROP);
+    let mut fields: BTreeMap<String, String> = own.map(|x| (x.name, x.text)).collect();
     if let Some(o) = overlay {
         fields.extend(o.fields.iter().map(|(k, v)| (k.clone(), v.clone())));
     }

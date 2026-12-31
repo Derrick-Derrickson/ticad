@@ -137,6 +137,8 @@ pub(crate) fn normalise_with(placed: &Footprint, pairs: &LayerPairs) -> Footprin
             "Reference" => Some("REF**".to_owned()),
             "Value" => Some(name.clone()),
             ticad_model::footprint::REVISION_PROP => None,
+            // The bodies are part of the footprint, not of the instance.
+            ticad_model::footprint::BODIES_PROP => Some(field.text.clone()),
             "Datasheet" | "Description" if linked => Some(String::new()),
             _ if linked => None,
             _ => Some(field.text.clone()),
