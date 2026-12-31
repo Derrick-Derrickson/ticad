@@ -19,6 +19,7 @@ pub type RowId = u64;
 
 const MIN_COLUMN_WIDTH: f32 = 40.0;
 const SELECTION_BAR_WIDTH: f32 = 3.0;
+const MARK_SIZE: f32 = 10.0;
 
 /// Column data type, controlling alignment, typography, and editing behaviour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,12 +51,30 @@ impl TableColumn {
     }
 }
 
+/// A shape drawn before the words of a status cell, so that the status is carried by more than
+/// words or colour (UIG-133).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellMark {
+    /// A tick.
+    Ok,
+    /// A cross.
+    Error,
+    /// A triangle.
+    Warning,
+    /// A ring: nothing to report yet.
+    Neutral,
+    /// A filled circle: under way.
+    Busy,
+}
+
 /// Cell value stored in a [`TableRow`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum CellValue {
     Text(String),
     Number { value: f64, display: String },
     Bool(bool),
+    /// Words with a mark before them; filtering, sorting and copying use the words.
+    Marked { mark: CellMark, text: String },
 }
 
 impl CellValue {
@@ -64,6 +83,7 @@ impl CellValue {
         match self {
             Self::Text(s) => s.as_str(),
             Self::Number { display, .. } => display.as_str(),
+            Self::Marked { text, .. } => text.as_str(),
             Self::Bool(true) => "true",
             Self::Bool(false) => "false",
         }
@@ -1087,7 +1107,11 @@ fn draw_item_row(
                     );
                 }
                 _ => {
-                    let text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+                    let mut text_rect = cell_rect.shrink2(Vec2::new(tokens.space_m, 0.0));
+                    if let CellValue::Marked { mark, .. } = cell {
+                        paint_mark(ui, tokens, cell_rect, text_rect.left_center(), *mark);
+                        text_rect.min.x += MARK_SIZE + tokens.space_s;
+                    }
                     let font: FontId = tokens.text_body.clone();
                     paint_truncated_text(
                         ui,
@@ -1274,6 +1298,40 @@ fn format_number_for_edit(v: f64) -> String {
         "0".to_owned()
     } else {
         trimmed.to_owned()
+    }
+}
+
+/// The mark of a status cell, its left edge at `left`, clipped to the cell.
+fn paint_mark(ui: &egui::Ui, tokens: &Tokens, cell: Rect, left: Pos2, mark: CellMark) {
+    let painter = ui.painter_at(cell);
+    let r = MARK_SIZE * 0.5;
+    let c = Pos2::new(left.x + r, left.y);
+    let at = |x: f32, y: f32| Pos2::new(c.x + x * r, c.y + y * r);
+    let stroke = |colour| Stroke::new(1.5, colour);
+    match mark {
+        CellMark::Ok => {
+            let s = stroke(tokens.fg_positive);
+            painter.line_segment([at(-0.9, 0.0), at(-0.25, 0.65)], s);
+            painter.line_segment([at(-0.25, 0.65), at(0.9, -0.65)], s);
+        }
+        CellMark::Error => {
+            let s = stroke(tokens.fg_negative);
+            painter.line_segment([at(-0.7, -0.7), at(0.7, 0.7)], s);
+            painter.line_segment([at(-0.7, 0.7), at(0.7, -0.7)], s);
+        }
+        CellMark::Warning => {
+            let s = stroke(tokens.fg_neutral);
+            painter.line_segment([at(0.0, -0.9), at(1.0, 0.8)], s);
+            painter.line_segment([at(1.0, 0.8), at(-1.0, 0.8)], s);
+            painter.line_segment([at(-1.0, 0.8), at(0.0, -0.9)], s);
+            painter.line_segment([at(0.0, -0.3), at(0.0, 0.3)], s);
+        }
+        CellMark::Neutral => {
+            painter.circle_stroke(c, r * 0.7, stroke(tokens.fg_inactive));
+        }
+        CellMark::Busy => {
+            painter.circle_filled(c, r * 0.7, tokens.accent);
+        }
     }
 }
 

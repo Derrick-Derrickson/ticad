@@ -4880,6 +4880,7 @@ dependencies = [
  "ticad-ui",
  "ticad-zone",
  "tiny-skia",
+ "toml",
  "wgpu",
  "winit",
 ]

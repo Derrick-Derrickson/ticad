@@ -39,6 +39,7 @@ pub const PANEL_IDS: &[&str] = &[
     "netlist_changes",
     "nets",
     "object_list",
+    "output_jobs",
     "overview",
     "padstack_editor",
     "project",
