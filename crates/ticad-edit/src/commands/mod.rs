@@ -126,6 +126,7 @@ pub mod via;
 pub mod via_array;
 pub mod via_structure;
 pub mod view;
+pub mod view3d;
 pub mod waiver;
 pub mod waiver_review;
 pub mod wire_bond;
@@ -307,6 +308,7 @@ pub(crate) fn build_registry_with_macro(
     silk::register(&mut reg).expect("silk command family");
     units::register(&mut reg).expect("units command family");
     view::register(&mut reg).expect("view command family");
+    view3d::register(&mut reg).expect("view3d command family");
     crate::view_flip::register(&mut reg).expect("view flip command family");
     crate::canvas_theme_edit::register(&mut reg).expect("canvas theme edit command family");
     crate::view_zoom::register(&mut reg).expect("view zoom command family");
