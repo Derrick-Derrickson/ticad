@@ -119,6 +119,11 @@ fn req_out_155_job_run_variant_covers_the_steps_that_name_none() {
         let positions = folders(".csv");
         assert!(!positions.is_empty() && positions.iter().all(|f| *f == "Full"), "{variant}: {positions:?}");
     }
+    // With a step, only that step runs, for the run's variant.
+    let out = dir.0.join("one-step");
+    ok(&mut e, &format!("job.run release \"{}\" step=1 variant=Lite", out.display()));
+    let records = ticad_project::read_lock(&out).unwrap();
+    assert!(!records.is_empty() && records.iter().all(|r| r.step == Some(1) && r.path.starts_with("Lite/")), "{records:?}");
     // The run's variant is not left selected on the board.
     assert_eq!(e.board().unwrap().active_variant().map(|v| v.name.as_str()), Some("Full"));
 
@@ -215,4 +220,50 @@ output_path = "../../../../elsewhere"
         assert!(r.path.starts_with("../shared/"), "{}", r.path);
         assert!(dir.0.join("out2").join(&r.path).is_file() || dir.0.join(&r.path[3..]).is_file(), "{}", r.path);
     }
+}
+
+/// `job.run NAME step=N` (T4.144): that step alone runs, and the Gerber job file still lists the
+/// files of the steps above it.
+#[test]
+fn job_run_with_a_step_runs_that_step_alone() {
+    let dir = TempDir(std::env::temp_dir().join(format!("ticad-job-one-step-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let reg = registry();
+    let mut e = Engine::new();
+    let board = dir.0.join("b.kicad_pcb");
+    let made = run(&reg, &mut e, &format!("board.new \"{}\"", board.display()));
+    assert!(!made.is_error, "{}", made.text);
+    let job = "version = 1\n\n[[step]]\ngenerator = \"gerber\"\n\n[[step]]\ngenerator = \"gerber_job\"\n\n\
+        [[step]]\ngenerator = \"excellon\"\nenabled = false\n";
+    std::fs::write(Job::path(&dir.0, "release").unwrap(), job).unwrap();
+
+    let out = dir.0.join("out");
+    let reply = run(&reg, &mut e, &format!("job.run release dir=\"{}\" step=2", out.display()));
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("1 of 1 steps succeeded"), "{}", reply.text);
+    let steps: Vec<&str> = reply.text.lines().filter(|l| l.starts_with("step ")).collect();
+    assert!(steps.len() == 1 && steps[0].starts_with("step 2 gerber_job: done: "), "{}", reply.text);
+    let records = ticad_project::read_lock(&out).unwrap();
+    assert!(records.len() == 1 && records[0].generator == "gerber_job", "{records:?}");
+    let described = std::fs::read_to_string(out.join(&records[0].path)).unwrap();
+    assert!(described.contains(".gbr"), "{described}");
+
+    for (step, why) in [("3", "disabled"), ("9", "no step 9")] {
+        let reply = run(&reg, &mut e, &format!("job.run release step={step}"));
+        assert!(reply.is_error && reply.text.contains(why), "step {step}: {}", reply.text);
+    }
+    assert_eq!(std::fs::read_to_string(Job::path(&dir.0, "release").unwrap()).unwrap(), job, "the job file is not written");
+
+    // A step above that fails is left out, as in a run of the whole job: there is no panel data.
+    let job = "version = 1\n\n[[step]]\ngenerator = \"gerber\"\n\n\
+        [[step]]\ngenerator = \"excellon\"\nsource = \"panel\"\n\n[[step]]\ngenerator = \"gerber_job\"\n";
+    std::fs::write(Job::path(&dir.0, "partial").unwrap(), job).unwrap();
+    let out = dir.0.join("partial");
+    let reply = run(&reg, &mut e, &format!("job.run partial dir=\"{}\" step=3", out.display()));
+    assert!(!reply.is_error, "{}", reply.text);
+    assert!(reply.text.contains("1 of 1 steps succeeded"), "{}", reply.text);
+    let records = ticad_project::read_lock(&out).unwrap();
+    assert!(records.len() == 1 && records[0].step == Some(3), "{records:?}");
+    let described = std::fs::read_to_string(out.join(&records[0].path)).unwrap();
+    assert!(described.contains(".gbr"), "{described}");
 }

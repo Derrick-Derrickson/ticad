@@ -30,7 +30,8 @@ pub use inventory::{FileGroup, FileKind, Inventory, InventoryEntry, InventoryWat
 pub use job::{JOB_EXT, Job, JobError, JobSchemas, JobSource, JobStep, ParamKind, ParamRule, parse_job_param};
 pub use job_import::{DisabledStep, ImportReport, JobTarget, RebasedPath, StepProblem, default_output_dir, import_job, step_problems};
 pub use job_run::{
-    GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepResult, StepRunner, StepState, read_lock, run_job,
+    GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepRecords, StepResult, StepRunner, StepState, read_lock,
+    run_job, step_records,
 };
 pub use job_settings::{BoardSettings, EffectiveSetting, EffectiveSettings, SettingOrigin};
 pub use job_template::{

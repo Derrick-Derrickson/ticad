@@ -1,5 +1,6 @@
 //! The footprint checker (REQ_LIB_056, ARCH_LIB_008): the `footprint_definition` DRC check run
 //! on one footprint, with library rules.
+//! The user's own library rules are those of [`crate::lib_check`].
 
 use std::collections::BTreeMap;
 
@@ -8,11 +9,16 @@ use ticad_drc::{DrcMode, Severity, Violation};
 use ticad_geom::par::NoCtx;
 use ticad_model::{Board, Footprint, LayerDef, LayerId, NetId};
 
+use crate::lib_check::{LibraryRule, rule_violations};
+use crate::library::LibId;
+
 /// The rules a library's footprints are checked against.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LibRules {
     /// Severities that replace a defect's default; `Ignore` turns the defect off.
     pub severities: BTreeMap<FootprintDefect, Severity>,
+    /// The user's own rules, in the order of their rule file.
+    pub rules: Vec<LibraryRule>,
 }
 
 /// A board holding only `footprint`, with every copper layer so that pads on inner layers show.
@@ -36,9 +42,14 @@ fn footprint_board(footprint: &Footprint) -> Board {
     b
 }
 
-/// Every defect of `footprint`, each at its place in the footprint's coordinates. Items refer to
-/// the footprint as footprint 0.
+/// Every defect of `footprint` and every violation of the library rules, each at its place in the
+/// footprint's coordinates. Items refer to the footprint as footprint 0.
 pub fn check_footprint(footprint: &Footprint, rules: &LibRules) -> Vec<Violation> {
+    check_named(footprint, LibId::split(&footprint.lib_id).1, rules)
+}
+
+/// As [`check_footprint`], for the footprint a library holds under `name`.
+pub(crate) fn check_named(footprint: &Footprint, name: &str, rules: &LibRules) -> Vec<Violation> {
     let b = footprint_board(footprint);
     let run = run_definitions(&b, DrcMode::Batch, RunAs::FootprintChecker, &NoCtx);
     let mut out = run.expect("no cancellation").violations;
@@ -48,5 +59,6 @@ pub fn check_footprint(footprint: &Footprint, rules: &LibRules) -> Vec<Violation
         }
         v.severity != Severity::Ignore
     });
+    out.extend(rule_violations(&b, name, rules));
     out
 }

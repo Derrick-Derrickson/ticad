@@ -4,6 +4,7 @@
 //! `job.import` (T4.064, REQ_OUT_146) copies a job from another project. `job.explain` (T4.065,
 //! REQ_OUT_163) prints what a step generates with: the board's `ticad.toml` settings under the
 //! job's and the step's overrides. None of them changes the board, so they make no history entry.
+//! `job.run NAME step=N` runs one step of the job, for the Output Jobs panel's Run Step (T4.144).
 
 use crate::commands::script::PluginState;
 use crate::params::{ParamSpec, ParamType};
@@ -15,6 +16,7 @@ use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
 use ticad_fab::framework::{OutputSink, Registry as Generators, SettingKind, Settings, Snapshot};
 use ticad_model::{Board, LayerId};
+use ticad_model::par::TaskCtx as _;
 use ticad_model::annot::vars::{GivenVars, variable_value};
 use ticad_project::{
     BoardSettings, GeneratedFile, Job, JobCtx, JobDate, JobError, JobMonitor, JobSchemas, JobSource, JobStep, JobTemplates, OutputItem, ParamKind, ParamRule,
@@ -330,10 +332,33 @@ struct Generate {
     /// When the run started, the same for every name of it.
     date: JobDate,
     out_dir: PathBuf,
+    /// The enabled steps above the one step being run, with their numbers; empty when the whole
+    /// job runs.
+    above: Vec<(usize, JobStep)>,
 }
 
 impl StepRunner for Generate {
     fn generate(&self, number: usize, step: &JobStep, earlier: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String> {
+        // Run alone, the Gerber job file still describes what the steps above it make; their
+        // files are generated for that only, and not written.
+        let mut described = Vec::new();
+        if step.generator == "gerber_job" {
+            for (n, above) in self.above.iter().filter(|(_, s)| s.generator != "gerber_job") {
+                let made = self.generate(*n, above, &described);
+                if self.tasks.cancelled() {
+                    return Err("cancelled".into());
+                }
+                // As in a run of the whole job, a step that fails, or that writes a file a step
+                // above it writes, is left out.
+                let taken = |f: &GeneratedFile| described.iter().any(|d| d.name.to_lowercase() == f.name.to_lowercase());
+                if let Ok(made) = made
+                    && !made.iter().any(taken)
+                {
+                    described.extend(made);
+                }
+            }
+        }
+        let earlier = if described.is_empty() { earlier } else { &described };
         if step.source != JobSource::Board {
             return Err(format!("there is no {} data to generate from yet", step.source.as_str()));
         }
@@ -429,13 +454,31 @@ fn report(name: &str, dir: &Path, results: &[StepResult], warnings: &[String]) -
 /// Run the job as one foreground job, on a snapshot of the board as it is now.
 fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, String> {
     let project = project_dir(e)?;
-    let job = Job::load(&project, name(p, "job")).map_err(|x| x.to_string())?;
+    let mut job = Job::load(&project, name(p, "job")).map_err(|x| x.to_string())?;
+    let only = p.get("step").map(|_| number(p, "step")).transpose()?;
     if job.steps().is_empty() {
         return Err(format!("output job `{}` has no steps", job.name()));
     }
     if !(1..=job.steps().len()).any(|n| job.enabled(n)) {
         let name = job.name();
         return Err(format!("output job `{name}` has no enabled step; enable one with job.set {name} STEP enabled true"));
+    }
+    // The templates are of the job as written, so read them before it is narrowed to one step.
+    let templates = JobTemplates::of(&job);
+    let mut above = Vec::new();
+    if let Some(n) = only {
+        let (name, steps) = (job.name().to_owned(), job.steps());
+        if !(1..=steps.len()).contains(&n) {
+            return Err(JobError::NoStep(n, steps.len()).to_string());
+        }
+        if !job.enabled(n) {
+            return Err(format!("step {n} of output job `{name}` is disabled; enable it with job.set {name} {n} enabled true"));
+        }
+        above = (1..n).zip(steps).filter(|(i, _)| job.enabled(*i)).collect();
+        // Only in memory: the file is not written.
+        for i in (1..=job.steps().len()).filter(|i| *i != n) {
+            job.set_enabled(i, false).map_err(|x| x.to_string())?;
+        }
     }
     let dir = match p.str("dir").filter(|d| !d.is_empty()) {
         Some(d) => PathBuf::from(d),
@@ -448,7 +491,6 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
     // The revision of the design as it would be saved, before any refill for output.
     let text = e.s().map_err(|x| x.0)?.to_kicad_string();
     let uuids = ticad_core::capture_uuid_sequence();
-    let templates = JobTemplates::of(&job);
     let date = JobDate::from_unix(e.eco_now_ms() / 1000);
     let title = format!("Run output job {}", job.name());
     let (job_name, out_dir) = (job.name().to_owned(), dir.clone());
@@ -473,8 +515,10 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
                     templates,
                     date,
                     out_dir: dir.clone(),
+                    above,
                 };
-                let results = run_job(&job, &JobCtx { out_dir: &dir, revision: &revision, runner: &runner, monitor: &Monitor(ctx) });
+                let mut results = run_job(&job, &JobCtx { out_dir: &dir, revision: &revision, runner: &runner, monitor: &Monitor(ctx) });
+                results.retain(|r| only.is_none_or(|n| r.step == n));
                 Ok::<_, String>((results, warnings))
             })
         },
@@ -624,6 +668,7 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
             job_param(),
             ParamSpec::optional("dir", ParamType::Text, Value::Text(String::new()))
                 .doc("Output folder; outputs/<job> beside the board by default."),
+            ParamSpec::optional_keep("step", ParamType::Int).doc("Run only this step, counted from 1; every enabled step by default."),
             ParamSpec::optional("variant", ParamType::Text, Value::Text(String::new()))
                 .doc("Assembly variant, or base, for the steps that name none; the board's active variant by default."),
         ],
