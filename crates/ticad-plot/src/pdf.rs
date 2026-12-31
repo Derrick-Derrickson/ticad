@@ -7,13 +7,15 @@
 //! holding only the glyphs the document uses, with the advance widths of the stroke layout.
 //!
 //! Pages are 1:1 with the board. A file holds no time stamp unless one is given, and its bytes
-//! depend only on the plot (ARCH_CORE_009).
+//! depend only on the plot (ARCH_CORE_009). Bookmarks, metadata and component pop-ups are
+//! [`crate::pdf_extras`].
 
 use crate::generator::{FormatPlotter, PlotFormat};
-use crate::plotter::{Page, PlotLayer, Plotter};
+use crate::pdf_extras::{Extras, PdfExtraOptions};
+use crate::plotter::{Page, Placed, PlotLayer, Plotter};
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use ticad_fab::framework::Settings;
+use ticad_fab::framework::{Settings, Snapshot};
 use ticad_geom::text::knockout;
 use ticad_model::annot::{HAlign, TextItem, VAlign};
 use ticad_model::font::{outline_for, FontDb, TextOutline};
@@ -49,6 +51,8 @@ pub struct PdfOptions {
     pub page: PdfPage,
     /// The creation date to record, as a PDF date (`D:YYYYMMDDHHmmSSZ`). None records none.
     pub created: Option<String>,
+    /// Metadata and component pop-ups.
+    pub extras: PdfExtraOptions,
 }
 
 /// The part of the board a page shows; its corners are the corners of the page.
@@ -65,7 +69,8 @@ pub fn page_window(page: &Page, choice: PdfPage) -> Rect {
     }
 }
 
-/// The `pdf` plot format: settings `page` (`auto`, `sheet` or `board`) and `created`.
+/// The `pdf` plot format: settings `page` (`auto`, `sheet` or `board`), `created` and those of
+/// [`PdfExtraOptions::from_settings`].
 pub struct PdfFormat;
 
 impl PlotFormat for PdfFormat {
@@ -85,7 +90,8 @@ impl PlotFormat for PdfFormat {
             other => return Err(format!("setting `page`: unknown PDF page size `{other}` (available: auto, sheet, board)")),
         };
         let created = settings.get_str("created").map(str::to_owned);
-        Ok(Box::new(PdfPlotter::new(PdfOptions { page, created })))
+        let extras = PdfExtraOptions::from_settings(settings);
+        Ok(Box::new(PdfPlotter::new(PdfOptions { page, created, extras })))
     }
 }
 
@@ -93,6 +99,8 @@ impl PlotFormat for PdfFormat {
 struct PageData {
     /// Width and height in points.
     size: (f64, f64),
+    /// The part of the board shown.
+    window: Rect,
     content: String,
     /// A layer's marked content is open.
     in_layer: bool,
@@ -133,6 +141,8 @@ pub struct PdfPlotter {
     /// The characters the document's text uses, in first-use order, and their places in it.
     chars: Vec<char>,
     codes: HashMap<char, usize>,
+    /// Bookmarks, metadata and pop-ups of the document.
+    extras: Extras,
     documents: Vec<Vec<u8>>,
 }
 
@@ -152,6 +162,7 @@ impl PdfPlotter {
             alphas: Vec::new(),
             chars: Vec::new(),
             codes: HashMap::new(),
+            extras: Extras::default(),
             documents: Vec::new(),
         }
     }
@@ -288,12 +299,8 @@ impl PdfPlotter {
     fn document(&mut self) -> Vec<u8> {
         let mut file = File::default();
         let (catalog, tree, resources) = (file.reserve(), file.reserve(), file.reserve());
-        let mut info = String::from("<< /Producer (ticad)");
-        if let Some(date) = &self.options.created {
-            let _ = write!(info, " /CreationDate {}", pdf_string(date));
-        }
-        info.push_str(" >>");
-        let info = file.add(info);
+        let extras = std::mem::take(&mut self.extras);
+        let info = file.add(extras.info(&self.options.extras, self.options.created.as_deref()));
 
         let groups: Vec<usize> = self.layers.iter().map(|name| file.add(format!("<< /Type /OCG /Name {} >>", pdf_string(name)))).collect();
         let mut res = String::from("<< /ProcSet [/PDF /Text] /Font <<");
@@ -313,20 +320,27 @@ impl PdfPlotter {
         res.push_str(" >> >>");
         file.set(resources, res);
 
-        let mut kids = Vec::new();
-        for mut page in std::mem::take(&mut self.pages) {
+        let pages = std::mem::take(&mut self.pages);
+        // Bookmarks and pop-ups point at pages, so their numbers come first.
+        let kids: Vec<usize> = pages.iter().map(|_| file.reserve()).collect();
+        let windows: Vec<Rect> = pages.iter().map(|p| p.window).collect();
+        let annotations = extras.popups(&mut file, &kids, &windows);
+        for ((mut page, &number), annotations) in pages.into_iter().zip(&kids).zip(annotations) {
             page.end_layer();
             let content = file.add_stream(page.content.as_bytes());
             let (w, h) = (num(page.size.0), num(page.size.1));
-            kids.push(file.add(format!(
-                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {w} {h}] /Resources {resources} 0 R /Contents {content} 0 R >>"
-            )));
+            let annotations = if annotations.is_empty() { String::new() } else { format!(" /Annots [{}]", refs(&annotations)) };
+            file.set(number, format!(
+                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {w} {h}] /Resources {resources} 0 R /Contents {content} 0 R{annotations} >>"
+            ));
         }
+        let outline = extras.outline(&mut file, &kids, &windows);
+        let outline = outline.map_or_else(String::new, |o| format!(" /Outlines {o} 0 R /PageMode /UseOutlines"));
         file.set(tree, format!("<< /Type /Pages /Kids [{}] /Count {} >>", refs(&kids), kids.len()));
         let groups = refs(&groups);
         file.set(
             catalog,
-            format!("<< /Type /Catalog /Pages {tree} 0 R /OCProperties << /OCGs [{groups}] /D << /Order [{groups}] /ON [{groups}] >> >> >>"),
+            format!("<< /Type /Catalog /Pages {tree} 0 R{outline} /OCProperties << /OCGs [{groups}] /D << /Order [{groups}] /ON [{groups}] >> >> >>"),
         );
         self.layers.clear();
         self.alphas.clear();
@@ -345,16 +359,30 @@ impl Plotter for PdfPlotter {
         let size = (window.width() as f64 / 1e6 * PT_PER_MM, window.height() as f64 / 1e6 * PT_PER_MM);
         let (x, y) = mm(window.min);
         // Everything after this is in board millimetres with y down.
-        let content = format!(
+        let mut content = format!(
             "{k:.9} 0 0 -{k:.9} {} {} cm\n1 J 1 j\n",
             num(-x * PT_PER_MM),
             num(size.1 + y * PT_PER_MM),
             k = PT_PER_MM,
         );
-        self.pages.push(PageData { size, content, in_layer: false });
+        if let Some(background) = page.background {
+            let [r, g, b] = background.map(|c| num(f64::from(c) / 255.0));
+            let (w, h) = (num(window.width() as f64 / 1e6), num(window.height() as f64 / 1e6));
+            let _ = write!(content, "q\n{r} {g} {b} rg\n{} {} {w} {h} re\nf\nQ\n", num(x), num(y));
+        }
+        self.pages.push(PageData { size, window, content, in_layer: false });
+    }
+
+    fn describes_components(&self) -> bool {
+        true
+    }
+
+    fn components(&mut self, snapshot: &Snapshot, placed: &[Placed]) {
+        self.extras.components(&self.options.extras, snapshot, placed);
     }
 
     fn begin_layer(&mut self, layer: &PlotLayer) {
+        self.extras.page(layer.id, &layer.name);
         let group = self.layers.iter().position(|n| *n == layer.name).unwrap_or_else(|| {
             self.layers.push(layer.name.clone());
             self.layers.len() - 1
@@ -474,7 +502,7 @@ fn mm(p: Point) -> (f64, f64) {
 }
 
 /// A real number with at most six decimals.
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s == "-0" { "0".into() } else { s.into() }
@@ -575,27 +603,32 @@ fn add_font(file: &mut File, chars: &[char]) -> usize {
 
 /// The objects of a document; object `n` is at `n - 1`.
 #[derive(Default)]
-struct File(Vec<Vec<u8>>);
+pub(crate) struct File(Vec<Vec<u8>>);
 
 impl File {
-    fn reserve(&mut self) -> usize {
+    pub(crate) fn reserve(&mut self) -> usize {
         self.0.push(Vec::new());
         self.0.len()
     }
 
-    fn set(&mut self, number: usize, body: String) {
+    pub(crate) fn set(&mut self, number: usize, body: String) {
         self.0[number - 1] = body.into_bytes();
     }
 
-    fn add(&mut self, body: String) -> usize {
+    pub(crate) fn add(&mut self, body: String) -> usize {
         self.0.push(body.into_bytes());
         self.0.len()
     }
 
     /// A compressed stream object.
     fn add_stream(&mut self, data: &[u8]) -> usize {
+        self.add_stream_with("", data)
+    }
+
+    /// A compressed stream object with the dictionary entries `entries`.
+    pub(crate) fn add_stream_with(&mut self, entries: &str, data: &[u8]) -> usize {
         let packed = miniz_oxide::deflate::compress_to_vec_zlib(data, 6);
-        let mut body = format!("<< /Length {} /Filter /FlateDecode >>\nstream\n", packed.len()).into_bytes();
+        let mut body = format!("<< {entries}/Length {} /Filter /FlateDecode >>\nstream\n", packed.len()).into_bytes();
         body.extend_from_slice(&packed);
         body.extend_from_slice(b"\nendstream");
         self.0.push(body);
@@ -624,7 +657,7 @@ fn refs(objects: &[usize]) -> String {
 }
 
 /// A PDF text string: a literal for printable ASCII, else UTF-16 with a byte order mark.
-fn pdf_string(s: &str) -> String {
+pub(crate) fn pdf_string(s: &str) -> String {
     if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
         return format!("({})", s.replace('\\', "\\\\").replace('(', "\\(").replace(')', "\\)"));
     }

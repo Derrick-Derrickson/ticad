@@ -92,6 +92,21 @@ macro_rules! chip {
     };
 }
 
+/// Show the Project panel and wait for its two threads to read the project.
+fn show_project(s: &mut HeadlessShell) {
+    use crate::panels::project::{ProjectPanel, PANEL_ID};
+    s.shell.workspace.show_panel(PANEL_ID);
+    for _ in 0..1000 {
+        let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        let open = s.shell.state.board_path.is_some();
+        let ready = s.shell.workspace.panel::<ProjectPanel>(PANEL_ID).is_some_and(ProjectPanel::is_loaded);
+        if !open || ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Show the Libraries panel on fixed libraries: the machine's own differ from one reviewer to
 /// the next, and a CI runner has none.
 fn show_fixture_libraries(s: &mut HeadlessShell) {
@@ -159,6 +174,7 @@ impl ScreenCatalogue {
             ("object_list", "Object List"),
             ("overview", "Overview"),
             ("padstack_editor", "Padstack Editor"),
+            ("project", "Project"),
             ("properties", "Properties"),
             ("query_builder", "Query Builder"),
             ("route_settings", "Route Settings"),
@@ -208,6 +224,7 @@ impl ScreenCatalogue {
                         }
                     },
                     "padstack_editor" => |s| { s.shell.workspace.show_panel("padstack_editor"); },
+                    "project" => show_project,
                     "properties" => |s| { s.shell.workspace.show_panel("properties"); },
                     "query_builder" => |s| { s.shell.workspace.show_panel("query_builder"); },
                     "route_settings" => |s| { s.shell.workspace.show_panel("route_settings"); },
@@ -1057,6 +1074,7 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "object_list" => ui!("panels/object_list.rs", "T5.062"),
         "overview" => ui!("panels/overview.rs", "T5.062"),
         "padstack_editor" => ui!("panels/padstack_editor.rs", "T5.066"),
+        "project" => ui!("panels/project.rs", "T5.067"),
         "query_builder" => ui!("panels/query_builder.rs", "T5.062"),
         "search" => ui!("panels/search.rs", "T5.062"),
         "select_filter" => ui!("panels/select_filter.rs", "T5.062"),

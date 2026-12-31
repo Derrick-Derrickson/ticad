@@ -31,6 +31,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `object_list` | Panel | Object List | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `overview` | Panel | Overview | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `padstack_editor` | Panel | Padstack Editor | [ ] | [ ] | [ ] | [ ] | |
+| `project` | Panel | Project | [ ] | [ ] | [ ] | [ ] | |
 | `properties` | Panel | Properties | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `query_builder` | Panel | Query Builder | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `route_settings` | Panel | Route Settings | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |

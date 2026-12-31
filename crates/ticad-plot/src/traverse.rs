@@ -5,22 +5,25 @@
 
 use crate::filter::footprint_text_class;
 use crate::options::{PlotAppearance, PlotFiles, PlotOptions};
-use crate::plotter::{Element, Page, PlotLayer, Plotter, Primitive};
+use crate::plotter::{Element, Page, Placed, PlotLayer, Plotter, Primitive};
 use ticad_conn::Connectivity;
 use ticad_fab::framework::Snapshot;
 use ticad_geom::par::{par_items, NoCtx};
+use std::collections::HashSet;
 use ticad_geom::{CopperIndex, ItemRef};
 use ticad_model::annot::vars::{resolved_graphic, resolved_text};
 use ticad_model::annot::{Barcode, DimKind, Dimension, TextItem, TextOrientation};
-use ticad_model::geom::pad_polygon;
+use ticad_model::geom::{graphic_bbox, pad_bbox, pad_polygon};
 use ticad_model::store::ItemId;
-use ticad_model::{Board, Footprint, Graphic, GraphicGeom, LayerId, Nm, Pad, PadKind, PadShape, Point, Shape, TrackGeom};
+use ticad_model::{Board, Footprint, Graphic, GraphicGeom, LayerId, Nm, Pad, PadKind, PadShape, Point, Rect, Shape, TrackGeom};
 use ticad_render::{ClassTable, FillMode, ObjectClass, ZoneDisplayMode};
 
 /// Chord error of polygon pads, nm (the renderer's).
 const ARC_ERR: f64 = 2_000.0;
 /// Stroke width of dimension and leader lines and text, which the model does not store.
 const ANNOTATION_WIDTH: Nm = 150_000;
+/// Half the smallest side of a footprint's box.
+const MIN_AREA: Nm = 500_000;
 
 /// The layers a plot of `board` draws, one page each. A plot is a fabrication output, so the
 /// review markup layer is never one of them, even when named.
@@ -56,15 +59,30 @@ pub fn plot<A: PlotAppearance + ?Sized>(snapshot: &Snapshot, appearance: &A, opt
     let pages = build(board, &layers, &classes);
     let bbox = board.bbox();
     let count = layers.len();
+    let areas: Option<Vec<(ItemId, Rect)>> = plotter
+        .describes_components()
+        .then(|| board.footprints.iter_ids().map(|(id, f)| (id, footprint_area(f))).collect());
     for (index, (id, mut elements)) in layers.into_iter().zip(pages).enumerate() {
-        let mut page = Page { index, count, bbox, sheet: board.sheet.clone() };
+        let mut page = Page { index, count, bbox, sheet: board.sheet.clone(), background: None };
         let name = board.layers.iter().find(|d| d.id == id).map_or_else(|| id.name(), |d| d.name());
         let mut layer = PlotLayer { id, name, color: appearance.color_of(id) };
+        // The two corners of each footprint's box, moved as the hooks move the drawing.
+        let mut corners: Vec<Point> = areas.iter().flatten().flat_map(|(_, a)| [a.min, a.max]).collect();
         for hook in &options.hooks {
+            hook.place(&page, &mut corners);
             hook.apply(board, &mut page, &mut layer, &mut elements);
         }
         plotter.begin_page(&page);
         plotter.begin_layer(&layer);
+        if let Some(areas) = &areas {
+            let shown: HashSet<ItemId> = elements.iter().filter_map(|e| e.footprint).collect();
+            let placed: Vec<Placed> = areas
+                .iter()
+                .zip(corners.as_chunks::<2>().0)
+                .map(|(&(footprint, _), &[a, b])| Placed { footprint, area: Rect::from_points(a, b), shown: shown.contains(&footprint) })
+                .collect();
+            plotter.components(snapshot, &placed);
+        }
         for element in &elements {
             plotter.object(element.class);
             match &element.shape {
@@ -81,6 +99,17 @@ pub fn plot<A: PlotAppearance + ?Sized>(snapshot: &Snapshot, appearance: &A, opt
     if options.files == PlotFiles::MultiPage && count > 0 {
         plotter.end();
     }
+}
+
+/// The box of the pads and drawings of `f`, texts apart; a small one about its place when it
+/// has neither.
+fn footprint_area(f: &Footprint) -> Rect {
+    let drawings = f.board_graphics().filter(|(_, g)| !matches!(g.geom, GraphicGeom::Text { .. })).map(|(_, g)| graphic_bbox(g));
+    let area = f.pads.iter().map(pad_bbox).chain(drawings).fold(Rect::EMPTY, |all, r| all.union(&r));
+    let area = if area.is_empty() { Rect::from_points(f.pos, f.pos) } else { area };
+    let grow = |size: Nm| (MIN_AREA - size / 2).max(0);
+    let (x, y) = (grow(area.width()), grow(area.height()));
+    Rect::from_points(Point::new(area.min.x - x, area.min.y - y), Point::new(area.max.x + x, area.max.y + y))
 }
 
 /// One object on one layer, in the order it is drawn.
