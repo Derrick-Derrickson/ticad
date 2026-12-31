@@ -625,7 +625,7 @@ fn format_cell_for_object_set(value: &CellValue, ty: ValueType, unit: LengthUnit
                 t.to_owned()
             }
         }
-        (CellValue::Text(s), _) => s.clone(),
+        (CellValue::Text(s), _) | (CellValue::Marked { text: s, .. }, _) => s.clone(),
     }
 }
 

@@ -2348,7 +2348,9 @@ pass, and the end-to-end scenarios in the Gate section pass.
 - Do: `output.preview GENERATOR|STEP`: run the generator into an in-memory `OutputSink` and open the
   result without writing files: Gerber and drill data in the fabrication data viewer, vector plots
   and drawings as a rendered page view, text outputs (BOM, placement, reports) as a table or text
-  view. Write Files from the preview writes exactly the previewed bytes.
+  view. Write Files from the preview writes exactly the previewed bytes. The
+  Output Jobs panel's Preview Step (T4.144) passes only the generator name: change it to pass the
+  step.
 - Tests: req_out_170_preview_each_output_before_writing (preview Gerber, PDF and BOM: nothing on
   disk until Write Files; written bytes equal the previewed ones).
 - Review focus: Every generator is previewable through the sink (generic fallback: file list with

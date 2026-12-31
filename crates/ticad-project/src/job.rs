@@ -20,6 +20,7 @@
 //! rewrite, and changing one parameter changes one line. The generators live above this crate, so
 //! the caller describes their settings through [`JobSchemas`].
 
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike};
 
@@ -295,6 +296,32 @@ fn read_step(t: &Table) -> JobStep {
     }
 }
 
+/// `v` written the same way whatever order its tables keep their keys in.
+fn canonical(v: &toml::Value, out: &mut String) {
+    match v {
+        toml::Value::Table(t) => {
+            let mut entries: Vec<_> = t.iter().collect();
+            entries.sort_by_key(|e| e.0);
+            out.push('{');
+            for (key, value) in entries {
+                out.push_str(&format!("{key:?}="));
+                canonical(value, out);
+                out.push(',');
+            }
+            out.push('}');
+        }
+        toml::Value::Array(a) => {
+            out.push('[');
+            for value in a {
+                canonical(value, out);
+                out.push(',');
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
 fn check_name(name: &str) -> Result<(), JobError> {
     let bad = name.trim() != name
         || name.is_empty()
@@ -495,6 +522,22 @@ impl Job {
     /// Whether step `n`, counted from 1, is run.
     pub fn enabled(&self, n: usize) -> bool {
         n.checked_sub(1).and_then(|i| self.tables().nth(i)).and_then(|t| t.get("enabled")).and_then(Item::as_bool).unwrap_or(true)
+    }
+
+    /// A mark of what step `n` generates and under which names: its generator, source, variant,
+    /// parameters and templates, and the job's overrides and templates, but not its place in the
+    /// job or whether it is enabled. The output record keeps it, to tell which step wrote a file.
+    pub fn step_fingerprint(&self, n: usize) -> Option<String> {
+        let step = read_step(self.tables().nth(n.checked_sub(1)?)?);
+        let mut of = format!("{:?}\n{}\n{:?}\n", step.generator, step.source.as_str(), step.variant);
+        canonical(&toml::Value::Table(step.params), &mut of);
+        canonical(&toml::Value::Table(self.overrides(&step.generator)), &mut of);
+        for at in [Some(n), None] {
+            for key in ["output_path", "file_name"] {
+                of.push_str(&format!("\n{:?}", self.text_at(at, key)));
+            }
+        }
+        Some(Sha256::digest(of.as_bytes()).iter().map(|b| format!("{b:02x}")).collect())
     }
 
     pub fn set_enabled(&mut self, n: usize, enabled: bool) -> Result<(), JobError> {

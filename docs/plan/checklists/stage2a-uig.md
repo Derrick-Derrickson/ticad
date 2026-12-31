@@ -23,6 +23,7 @@ This checklist is the reviewer's pass over `docs/requirements/ui_design_guide.rs
 | `history.rows` | Panel | History (with rows) | [ ] | [ ] | [ ] | [ ] | |
 | `import_report` | Panel | Import Report | [ ] | [ ] | [ ] | [ ] | |
 | `versions` | Panel | Versions | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
+| `output_jobs` | Panel | Output Jobs | [ ] | [ ] | [ ] | [ ] | |
 | `layers` | Panel | Layers | [x] | [x] | [x] | [x] | Fable, 2026-12-19 |
 | `libraries` | Panel | Libraries | [ ] | [ ] | [ ] | [ ] | |
 | `library_browser` | Panel | Library Browser | [ ] | [ ] | [ ] | [ ] | |

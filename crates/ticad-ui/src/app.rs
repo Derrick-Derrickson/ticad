@@ -2620,6 +2620,7 @@ impl Shell {
         crate::panels::design_status::DesignStatusPanel::register(&mut shell);
         crate::panels::history::HistoryPanel::register(&mut shell);
         crate::panels::history_versions::VersionsPanel::register(&mut shell);
+        crate::panels::jobs::JobsPanel::register(&mut shell);
         crate::panels::layers::LayersPanel::register(&mut shell);
         crate::panels::library::LibrariesPanel::register(&mut shell);
         crate::panels::library_filter::LibraryFilterPanel::register(&mut shell);
@@ -3377,6 +3378,14 @@ impl Shell {
                 }
             }
         });
+        // After the focus is known: a run that ends unfocused sends a notification (UIG-112).
+        let jobs_shown = self.workspace.is_panel_visible(crate::panels::jobs::PANEL_ID);
+        if let Some(jobs) = self
+            .workspace
+            .panel_mut::<crate::panels::jobs::JobsPanel>(crate::panels::jobs::PANEL_ID)
+        {
+            jobs.background_tick(root.ctx(), &mut self.state, jobs_shown);
+        }
         let suppress_keys = self.palette.is_open()
             || self.menus.is_context_menu_open()
             || self.preferences.is_open()
