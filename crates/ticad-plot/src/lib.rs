@@ -11,6 +11,7 @@ mod generator;
 pub mod hpgl;
 pub mod options;
 pub mod pdf;
+pub mod pdf_extras;
 pub mod plotter;
 pub mod ps;
 pub mod record;
@@ -22,6 +23,6 @@ pub mod traverse;
 
 pub use generator::{plot_files, register, FormatPlotter, Formats, PlotFormat, PlotGenerator};
 pub use options::{BoardAppearance, PlotAppearance, PlotFiles, PlotHook, PlotOptions};
-pub use plotter::{Element, Page, PlotLayer, Plotter, Primitive};
+pub use plotter::{Element, Page, Placed, PlotLayer, Plotter, Primitive};
 pub use record::{Call, RecordingPlotter};
 pub use traverse::{plot, plot_layers};
