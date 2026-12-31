@@ -391,7 +391,10 @@ fn recorded_files_are_told_apart_by_step() {
     assert_eq!(step_records(&job(&[&format!("enabled = false\n{a}"), b]), &first), [files(&[0]), none.clone()]);
     // A step changed since it wrote a file still has it, as outdated.
     let changed = StepRecords { outdated: true, ..files(&[0]) };
-    assert_eq!(step_records(&job(&["output_path = \"c\"", b]), &first), [changed, none.clone()]);
+    assert_eq!(step_records(&job(&["output_path = \"c\"", b]), &first), [changed.clone(), none.clone()]);
+    // So does one whose settings the job now overrides.
+    let overridden = format!("{}\n[overrides.position]\nunits = \"inch\"\n", two.to_text());
+    assert_eq!(step_records(&Job::parse("release", &overridden).unwrap(), &first), [changed, none.clone()]);
     // Equal steps are told apart by the number.
     let twins = job(&[a, a]);
     assert_eq!(step_records(&twins, &[record(Some(2), twins.step_fingerprint(2))]), [none.clone(), files(&[0])]);

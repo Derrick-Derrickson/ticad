@@ -2006,6 +2006,17 @@ project-files-tip-untracked = New, and not yet known to Git.
 project-files-tip-ignored = Left out by a Git ignore rule.
 project-files-tip-conflicted = A merge left conflicting changes.
 
+## 3D board view (T4.088)
+view3d-2d = 2D
+view3d-top = Top
+view3d-bottom = Bottom
+view3d-front = Front
+view3d-back = Back
+view3d-left = Left
+view3d-right = Right
+view3d-isometric = Isometric
+view3d-fit = Fit
+
 ## Project panel (T5.023)
 panel-project-title = Project
 project-panel-no-board = Open a board to see its project.

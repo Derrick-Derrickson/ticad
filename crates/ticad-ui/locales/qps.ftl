@@ -2007,6 +2007,17 @@ project-files-tip-untracked = [Ñéŵ, åñđ ñøŧ ŷéŧ kñøŵñ ŧø Ĝī�
 project-files-tip-ignored = [Ļéƒŧ øūŧ ƀŷ å Ĝīŧ īğñøřé řūŀé. ·········]
 project-files-tip-conflicted = [Å méřğé ŀéƒŧ çøñƒŀīçŧīñğ çħåñğéş. ·········]
 
+## 3D board view (T4.088)
+view3d-2d = [2Ď ·]
+view3d-top = [Ŧøþ ·]
+view3d-bottom = [Ɓøŧŧøm ··]
+view3d-front = [Ƒřøñŧ ··]
+view3d-back = [Ɓåċķ ··]
+view3d-left = [Ŀēƒŧ ··]
+view3d-right = [Řīğħŧ ··]
+view3d-isometric = [Īşømēŧřīċ ····]
+view3d-fit = [Ƒīŧ ·]
+
 ## Project panel (T5.023)
 panel-project-title = [Þřōĵēćŧ ··]
 project-panel-no-board = [Ōƥēņ ā ƀōāřđ ŧō şēē īŧş ƥřōĵēćŧ. ···········]

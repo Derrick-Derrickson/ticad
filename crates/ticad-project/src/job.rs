@@ -13,7 +13,8 @@
 //! units = "mm"
 //! ```
 //!
-//! A step with `enabled = false` is kept in the job but not run.
+//! A step with `enabled = false` is kept in the job but not run. `[overrides.<generator>]` tables
+//! hold the job's own settings (see `job_settings`).
 //!
 //! The document itself is the store, so comments, layout and keys ticad does not know survive a
 //! rewrite, and changing one parameter changes one line. The generators live above this crate, so
@@ -176,29 +177,29 @@ pub(crate) fn check_value(rules: &[ParamRule], generator: &str, key: &str, value
     }
 }
 
-fn rules_of(schemas: &dyn JobSchemas, generator: &str) -> Result<Vec<ParamRule>, JobError> {
+pub(crate) fn rules_of(schemas: &dyn JobSchemas, generator: &str) -> Result<Vec<ParamRule>, JobError> {
     schemas.rules(generator).ok_or_else(|| JobError::Param(format!("unknown generator `{generator}`")))
 }
 
-/// Check a whole new step.
-fn check_step(step: &JobStep, schemas: &dyn JobSchemas) -> Result<(), JobError> {
+/// Check a whole new step. A required setting may also be one of the job's `overrides`.
+fn check_step(step: &JobStep, schemas: &dyn JobSchemas, overrides: &toml::Table) -> Result<(), JobError> {
     let rules = rules_of(schemas, &step.generator)?;
     for (k, v) in &step.params {
         check_value(&rules, &step.generator, k, v)?;
     }
-    match rules.iter().find(|r| r.required && !step.params.contains_key(&r.name)) {
+    match rules.iter().find(|r| r.required && !step.params.contains_key(&r.name) && !overrides.contains_key(&r.name)) {
         Some(r) => Err(JobError::Param(format!("missing required parameter `{}` for generator `{}`", r.name, step.generator))),
         None => Ok(()),
     }
 }
 
-fn edit_value(v: &toml::Value) -> Result<toml_edit::Value, JobError> {
+pub(crate) fn edit_value(v: &toml::Value) -> Result<toml_edit::Value, JobError> {
     v.to_string().parse().map_err(|e: toml_edit::TomlError| JobError::Param(e.to_string()))
 }
 
 /// Set `key`, keeping the comment and spacing of a value it replaces. A new key goes in sorted
 /// place when the table is sorted, and at the end of a table someone ordered by hand.
-fn put(table: &mut dyn TableLike, key: &str, mut value: toml_edit::Value) {
+pub(crate) fn put(table: &mut dyn TableLike, key: &str, mut value: toml_edit::Value) {
     if let Some(item) = table.get_mut(key) {
         if let Some(old) = item.as_value() {
             *value.decor_mut() = old.decor().clone();
@@ -273,20 +274,20 @@ fn check_shape(t: &Table) -> Result<(), String> {
     Ok(())
 }
 
+/// The values of `table`, without their layout.
+pub(crate) fn plain_table(table: &dyn TableLike) -> toml::Table {
+    table
+        .iter()
+        .filter_map(|(k, item)| {
+            let v = item.clone().into_value().ok()?;
+            Some((k.to_owned(), toml_literal(&v.to_string())?))
+        })
+        .collect()
+}
+
 fn read_step(t: &Table) -> JobStep {
     let text = |k: &str| t.get(k).and_then(Item::as_str);
-    let params = t
-        .get("params")
-        .and_then(Item::as_table_like)
-        .map(|p| {
-            p.iter()
-                .filter_map(|(k, item)| {
-                    let v = item.clone().into_value().ok()?;
-                    Some((k.to_owned(), toml_literal(&v.to_string())?))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let params = t.get("params").and_then(Item::as_table_like).map(plain_table).unwrap_or_default();
     JobStep {
         generator: text("generator").unwrap_or_default().to_owned(),
         source: text("source").and_then(JobSource::parse).unwrap_or_default(),
@@ -333,7 +334,7 @@ fn check_name(name: &str) -> Result<(), JobError> {
 #[derive(Clone, Debug)]
 pub struct Job {
     name: String,
-    doc: DocumentMut,
+    pub(crate) doc: DocumentMut,
     /// The file as read, written back byte for byte while nothing has changed.
     original: Option<String>,
     crlf: bool,
@@ -363,6 +364,7 @@ impl Job {
             Some(Item::ArrayOfTables(a)) => a.iter().try_for_each(check_shape).map_err(bad)?,
             Some(_) => return Err(bad("write each step as a [[step]] table".into())),
         }
+        crate::job_settings::check_overrides(&doc).map_err(|m| bad(m.into()))?;
         Ok(Job { name: name.to_owned(), doc, original: Some(text.to_owned()), crlf: text.contains("\r\n") })
     }
 
@@ -440,7 +442,7 @@ impl Job {
     }
 
     /// Note a change: the text is written from the document from now on.
-    fn changed(&mut self) {
+    pub(crate) fn changed(&mut self) {
         self.original = None;
     }
 
@@ -470,7 +472,7 @@ impl Job {
     /// Add `step` as step number `at`, or at the end. It is checked against its generator's
     /// settings first.
     pub fn add_step(&mut self, step: JobStep, at: Option<usize>, schemas: &dyn JobSchemas) -> Result<(), JobError> {
-        check_step(&step, schemas)?;
+        check_step(&step, schemas, &self.overrides(&step.generator))?;
         let mut tables: Vec<Table> = self.tables().cloned().collect();
         let at = at.unwrap_or(tables.len() + 1);
         if !(1..=tables.len() + 1).contains(&at) {
@@ -523,12 +525,13 @@ impl Job {
     }
 
     /// A mark of what step `n` generates and under which names: its generator, source, variant,
-    /// parameters and templates, and the job's templates, but not its place in the job or whether
-    /// it is enabled. The output record keeps it, to tell which step wrote a file.
+    /// parameters and templates, and the job's overrides and templates, but not its place in the
+    /// job or whether it is enabled. The output record keeps it, to tell which step wrote a file.
     pub fn step_fingerprint(&self, n: usize) -> Option<String> {
         let step = read_step(self.tables().nth(n.checked_sub(1)?)?);
         let mut of = format!("{:?}\n{}\n{:?}\n", step.generator, step.source.as_str(), step.variant);
         canonical(&toml::Value::Table(step.params), &mut of);
+        canonical(&toml::Value::Table(self.overrides(&step.generator)), &mut of);
         for at in [Some(n), None] {
             for key in ["output_path", "file_name"] {
                 of.push_str(&format!("\n{:?}", self.text_at(at, key)));
@@ -607,7 +610,8 @@ impl Job {
                 }
             }
             None => {
-                if schemas.rules(&generator).is_some_and(|r| r.iter().any(|r| r.required && r.name == key)) {
+                let required = schemas.rules(&generator).is_some_and(|r| r.iter().any(|r| r.required && r.name == key));
+                if required && !self.overrides(&generator).contains_key(key) {
                     return Err(JobError::Param(format!("parameter `{key}` is required by generator `{generator}`")));
                 }
                 let t = self.table_mut(n)?;

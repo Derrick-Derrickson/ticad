@@ -93,6 +93,9 @@ pub struct ShellState {
     pub(crate) remote: Vec<Remote>,
     pub(crate) scene_cache: Option<(u64, Arc<ticad_model::Board>, Arc<GpuScene>)>,
     scene_worker: Option<SceneWorker>,
+    pub(crate) view3d: crate::view3d::View3dShown,
+    /// How many times a 3D view of this state has been drawn.
+    pub view3d_draws: u64,
     pub(crate) gpu: Option<Gpu>,
     /// The bug-report handle and the UI scale last reported to it (0 before the first frame).
     bug_report: Option<(ticad_edit::bug_report::BugReportHandle, f32)>,
@@ -458,6 +461,8 @@ impl ShellState {
             remote,
             scene_cache: None,
             scene_worker: None,
+            view3d: Default::default(),
+            view3d_draws: 0,
             gpu: None,
             bug_report: bug_report_handle.map(|h| (h, 0.0)),
             editor,
@@ -1977,7 +1982,8 @@ impl ShellState {
             self.changes_rx = self.handle.changes();
         }
         if let Some(rx) = &self.changes_rx {
-            while rx.try_recv().is_ok() {
+            while let Ok(changes) = rx.try_recv() {
+                self.view3d.changes = Some(changes);
                 changed = true;
             }
         }
@@ -2299,7 +2305,7 @@ impl ShellState {
             }
             _ => false,
         };
-        scene_pending || self.overlays.is_pending()
+        scene_pending || self.overlays.is_pending() || self.view3d.is_pending()
     }
 
     pub(crate) fn scene_for_draw(&mut self, gpu: &Gpu) -> Option<DrawScene> {
@@ -4520,6 +4526,8 @@ pub(crate) struct Core {
     egui_renderer: egui_wgpu::Renderer,
     canvas: crate::canvas::CanvasRenderer,
     extra_canvases: HashMap<crate::documents::DocumentId, crate::canvas::CanvasRenderer>,
+    views3d: HashMap<Option<crate::documents::DocumentId>, crate::view3d::View3dRenderer>,
+    canvas_dirty_3d: bool,
     pub(crate) canvas_dirty: bool,
     last_frame_texts: Vec<String>,
     last_frame_text_rects: Vec<(String, egui::Rect)>,
@@ -4601,6 +4609,8 @@ impl Core {
             egui_renderer,
             canvas: crate::canvas::CanvasRenderer::new(),
             extra_canvases: HashMap::new(),
+            views3d: HashMap::new(),
+            canvas_dirty_3d: false,
             canvas_dirty: false,
             last_frame_texts: Vec::new(),
             last_frame_text_rects: Vec::new(),
@@ -4812,6 +4822,26 @@ impl Core {
         let open_ids: Vec<crate::documents::DocumentId> =
             shell.documents.slots().iter().map(|s| s.id).collect();
         self.extra_canvases.retain(|id, _| open_ids.contains(id));
+        let egui_renderer = &mut self.egui_renderer;
+        self.views3d.retain(|id, view| {
+            let open = id.is_none_or(|id| open_ids.contains(&id));
+            if !open {
+                view.release(egui_renderer);
+            }
+            open
+        });
+        let active = shell.documents.active_index().and_then(|i| shell.documents.slots().get(i)).map(|s| s.id);
+        if self.views3d.entry(active).or_default().frame(&self.gpu, &mut self.egui_renderer, &mut shell.state) {
+            self.canvas_dirty_3d = true;
+        }
+        for draw in &extra_draws {
+            if let Some(slot) = shell.documents.slots_mut().iter_mut().find(|s| s.id == draw.doc_id)
+                && let Some(slot_state) = slot.state.as_mut()
+                && self.views3d.entry(Some(draw.doc_id)).or_default().frame(&self.gpu, &mut self.egui_renderer, slot_state)
+            {
+                self.canvas_dirty_3d = true;
+            }
+        }
         for draw in extra_draws {
             if let Some(slot) = shell
                 .documents
@@ -4845,6 +4875,7 @@ impl Core {
                 }
             }
         }
+        self.canvas_dirty |= std::mem::take(&mut self.canvas_dirty_3d);
         let canvas_ns = t_canvas.elapsed().as_nanos() as u64;
 
         self.last_frame_texts.clear();
@@ -6022,10 +6053,10 @@ impl HeadlessShell {
         self.core.canvas.is_rerender_pending()
     }
 
-    /// `true` while the History, Versions or Libraries panel is still loading off the UI thread,
-    /// so the panel does not show its content yet.
+    /// `true` while the History, Versions, Libraries, Library Browser or Search panel is still
+    /// loading off the UI thread, so the panel does not show its content yet.
     pub fn is_panel_fetch_pending(&mut self) -> bool {
-        use crate::panels::{history, history_versions, library};
+        use crate::panels::{history, history_versions, library, library_filter};
         let workspace = &mut self.shell.workspace;
         workspace
             .panel_mut::<history::HistoryPanel>(history::PANEL_ID)
@@ -6036,6 +6067,9 @@ impl HeadlessShell {
             || workspace
                 .panel_mut::<library::LibrariesPanel>(library::PANEL_ID)
                 .is_some_and(|p| p.is_pending_fetch())
+            || workspace
+                .panel::<library_filter::LibraryFilterPanel>(library_filter::PANEL_ID)
+                .is_some_and(library_filter::LibraryFilterPanel::is_pending_fetch)
             || self.is_table_filter_pending()
     }
 

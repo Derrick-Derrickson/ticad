@@ -254,6 +254,69 @@ fn ipc2581_outer_profile_of_round_board() {
     assert_eq!(profile_points(&xml, "Cutout").len(), 5);
 }
 
+/// Returns the text of each `<tag>` element, without its end tag.
+fn blocks<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    let named = format!("<{tag} ");
+    xml.match_indices(&format!("<{tag}"))
+        .map(|(i, _)| &xml[i..])
+        .filter(|t| t.starts_with(&open) || t.starts_with(&named))
+        .map(|t| &t[..t.find(&close).unwrap()])
+        .collect()
+}
+
+/// Returns the least and greatest X of each `tag` contour in `xml`, in millimetres.
+fn x_ranges(xml: &str, tag: &str) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = blocks(xml, tag)
+        .iter()
+        .map(|ring| {
+            let x = tags(ring).into_iter().filter_map(|(_, a)| a.get("x").map(|x| x.parse::<f64>().unwrap()));
+            x.fold((f64::MAX, f64::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0));
+    out
+}
+
+// req: REQ_BRD_017
+#[test]
+fn req_brd_017_ipc2581_writes_each_disjoint_outline_as_a_body_of_its_own() {
+    // A board with a round cut-out that has an island in it, and a round board beside it.
+    let snap = board_of(
+        "bodies",
+        r#"(gr_rect (start 0 0) (end 30 30) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))
+  (gr_circle (center 15 15) (end 25 15) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))
+  (gr_rect (start 13 13) (end 17 17) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))
+  (gr_circle (center 50 15) (end 60 15) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts"))"#,
+    );
+    for revision in ["B", "C"] {
+        let xml = export(&snap, &[("revision", revision.into())]);
+        match revision {
+            "B" => validate_b(&xml, "three bodies"),
+            _ => ipc2581::validate(&xml).unwrap(),
+        }
+        let steps = blocks(&xml, "Step");
+        assert_eq!(steps.len(), 4, "{revision}: the board and three bodies");
+        // The board's step places the bodies and has no profile of its own.
+        assert!(!steps[0].contains("<Profile>"), "{revision}");
+        let placed: Vec<&str> =
+            tags(steps[0]).into_iter().filter(|(n, _)| *n == "StepRepeat").map(|(_, a)| a["stepRef"]).collect();
+        let named: Vec<&str> = steps[1..].iter().map(|s| tags(s)[0].1["name"]).collect();
+        assert_eq!(placed, named, "{revision}");
+
+        let found: Vec<_> = steps[1..].iter().map(|s| (x_ranges(s, "Polygon"), x_ranges(s, "Cutout"))).collect();
+        assert_eq!(
+            found,
+            [
+                (vec![(0.0, 30.0)], vec![(5.0, 25.0)]),
+                (vec![(40.0, 60.0)], vec![]),
+                (vec![(13.0, 17.0)], vec![]),
+            ],
+            "{revision}"
+        );
+    }
+}
+
 const LENGTHS: [&str; 14] = [
     "x", "y", "startX", "startY", "endX", "endY", "centerX", "centerY", "diameter", "width",
     "height", "lineWidth", "plusTol", "minusTol",

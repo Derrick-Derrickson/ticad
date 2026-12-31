@@ -476,6 +476,10 @@ pub fn dispatch_key_events(
             None
         };
 
+        if ctx_kind == Context::Canvas && crate::view3d::handle_key(state, *key, *modifiers) {
+            continue;
+        }
+
         let Some(key_event) = map_egui_key_event(*key, *modifiers, paired_text) else {
             continue;
         };
