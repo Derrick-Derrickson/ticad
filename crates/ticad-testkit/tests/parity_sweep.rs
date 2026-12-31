@@ -77,6 +77,7 @@ const CASES: &[Case] = &[
     Case { id: "job.move_step", pre: &["job.new release", "job.add_step release gerber", "job.add_step release excellon"], line: None },
     Case { id: "job.set", pre: &["job.new release", "job.add_step release excellon"], line: None },
     Case { id: "job.run", pre: &["job.new release", "job.add_step release excellon"], line: None },
+    Case { id: "job.explain", pre: &["job.new release", "job.add_step release excellon"], line: None },
     Case { id: "job.import", pre: &[], line: Some("job.import {DIR}/other/release.ticad_job") },
     Case { id: "panel.array", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.array sweep.ticad_panel pic_programmer.kicad_pcb 1 2 spacing_x=2") },
     Case { id: "panel.add_instance", pre: &["panel.new sweep.ticad_panel"], line: Some("panel.add_instance sweep.ticad_panel pic_programmer.kicad_pcb x=300 rotation=90 mirror=true") },
