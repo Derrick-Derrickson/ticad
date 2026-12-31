@@ -266,6 +266,19 @@ pub(crate) fn canvas_ui(
         view_changed = true;
     }
 
+    if crate::view3d::is_open(state) {
+        crate::view3d::view3d_ui(ui, state, rect, &response, px);
+        return CanvasFrameOutput {
+            want_px: None,
+            view: None,
+            composite: None,
+            appearance_rev: state.appearance_and_theme().0.revision(),
+            view_changed: false,
+            rect,
+            response,
+        };
+    }
+
     let pan_map = state.mouse_pan_map();
     let (hover_pos, events) = ui.input(|i| (i.pointer.hover_pos(), i.events.clone()));
 

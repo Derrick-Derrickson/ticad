@@ -598,6 +598,12 @@ route.auto_discard
 lib.import_package
 # IPC-2581 writer (T4.037).
 export.ipc2581
+# Interactive 3D view (T4.088).
+view3d.open
+view3d.preset
+view3d.orbit
+view3d.zoom
+view3d.fit
 # Output job import (T4.064).
 job.import
 # ODB++ job export (T4.038).
