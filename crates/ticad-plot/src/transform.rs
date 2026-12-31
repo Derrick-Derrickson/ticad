@@ -384,6 +384,13 @@ impl PlotTransform {
 }
 
 impl PlotHook for PlotTransform {
+    fn place(&self, page: &Page, points: &mut [Point]) {
+        if *self != PlotTransform::default() {
+            let map = self.map(page);
+            points.iter_mut().for_each(|p| *p = map.point(*p));
+        }
+    }
+
     fn apply(&self, _: &Board, page: &mut Page, _: &mut PlotLayer, elements: &mut Vec<Element>) {
         if *self == PlotTransform::default() {
             return;

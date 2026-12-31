@@ -1732,6 +1732,7 @@ fn build_pad(
         protection: Default::default(),
         test_point: None,
         library: String::new(),
+        applied: String::new(),
         slot: None,
         sizing: Default::default(),
     };
@@ -1840,6 +1841,7 @@ fn build_via(via: &AltiumVia, net: NetId, layer_map: &LayerMap, uuids: &mut Uuid
             },
             test_point: None,
             library: String::new(),
+            applied: String::new(),
             slot: None,
             sizing: Default::default(),
         },
