@@ -16,4 +16,5 @@ ticad-model = { path = "../ticad-model" }
 ticad-platform = { path = "../ticad-platform" }
 
 [dev-dependencies]
+ticad-project = { path = "../ticad-project" }
 ticad-sexpr = { path = "../ticad-sexpr" }
