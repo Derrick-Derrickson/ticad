@@ -139,16 +139,21 @@ impl GlobalFootprintsDialog {
     /// The query the filter fields make; empty when none is set.
     fn filter(&self) -> String {
         let fields = [
-            ("Reference", "", &self.reference),
-            ("Value", "", &self.value),
-            ("Library_Id", "", &self.library_id),
-            ("Library_Id", "*:", &self.name),
+            ("Reference", &self.reference),
+            ("Value", &self.value),
+            ("Library_Id", &self.library_id),
         ];
         let mut terms: Vec<String> = fields
             .iter()
-            .filter(|(_, _, pattern)| !pattern.trim().is_empty())
-            .map(|(property, prefix, pattern)| format!("{property} == {}", literal(&format!("{prefix}{}", pattern.trim()))))
+            .filter(|(_, pattern)| !pattern.trim().is_empty())
+            .map(|(property, pattern)| format!("{property} == {}", literal(pattern.trim())))
             .collect();
+        let name = self.name.trim();
+        if !name.is_empty() {
+            // The name follows the library's colon; an identifier without one is all name.
+            let (qualified, bare) = (literal(&format!("*:{name}")), literal(name));
+            terms.push(format!("(Library_Id == {qualified} || Library_Id == {bare} && Library_Id != '*:*')"));
+        }
         terms.extend(self.side.layer().map(|layer| format!("Layer == '{layer}'")));
         terms.join(" && ")
     }
@@ -406,7 +411,7 @@ mod tests {
         dialog.name = "R_0603*".into();
         dialog.side = Side::Back;
         let filter = dialog.filter();
-        assert_eq!(filter, "Reference == 'R*' && Value == \"5' cable\" && Library_Id == 'Lib:*' && Library_Id == '*:R_0603*' && Layer == 'B.Cu'");
+        assert_eq!(filter, "Reference == 'R*' && Value == \"5' cable\" && Library_Id == 'Lib:*' && (Library_Id == '*:R_0603*' || Library_Id == 'R_0603*' && Library_Id != '*:*') && Layer == 'B.Cu'");
         assert!(Query::parse(&filter).is_ok());
         // Both kinds of quote cannot be written.
         assert_eq!(literal("5' \"x\""), "'5? \"x\"'");
