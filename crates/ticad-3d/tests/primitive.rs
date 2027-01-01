@@ -13,6 +13,7 @@ use ticad_engine::{Engine, Reply};
 use ticad_lib::library::Library;
 use ticad_lib::pretty::PrettyLibrary;
 use ticad_model::body3d::of_footprint;
+use ticad_model::integrity::check_integrity;
 use ticad_model::{LayerId, Point};
 
 struct TempDir(PathBuf);
@@ -282,8 +283,14 @@ fn primitive_bodies_are_footprint_data_not_text_or_a_user_field() {
     std::fs::create_dir_all(library.dir()).unwrap();
     let u1 = |engine: &Engine| engine.board().unwrap().footprint("U1").unwrap().clone();
     let plain = u1(&engine);
+    let findings = |engine: &Engine| check_integrity(engine.board().unwrap());
+    let found = findings(&engine);
     run(&mut engine, "body.add_sphere", text(&[("ref", "U1"), ("radius", "1")]));
+    run(&mut engine, "body.add_sphere", text(&[("ref", "U2"), ("radius", "1")]));
     let own = bodies(&engine, "U1");
+
+    // The board defines no Fab layer: the hidden field that holds the bodies is not an item on one.
+    assert_eq!(findings(&engine), found);
 
     // Not a user field, nor one that outputs list.
     let resolved = ticad_model::variant::resolve_footprint(&u1(&engine), None);
@@ -304,7 +311,7 @@ fn primitive_bodies_are_footprint_data_not_text_or_a_user_field() {
 
     run(&mut engine, "body.add_cylinder", text(&[("ref", "U2"), ("radius", "1"), ("height", "2")]));
     let mut item = plain.clone();
-    let cylinder = bodies(&engine, "U2").remove(0);
+    let cylinder = bodies(&engine, "U2").remove(1);
     ticad_model::body3d::add(&mut item, &cylinder).unwrap();
     library.save("P", &item).unwrap();
     run(&mut engine, "footprint.update", text(&[("scope", "reference"), ("match", "U1")]));
