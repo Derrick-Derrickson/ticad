@@ -35,13 +35,21 @@ fn at(path: &Path, e: impl std::fmt::Display) -> SampleError {
     SampleError(format!("{}: {e}", path.display()))
 }
 
-/// Where the shipped samples are: the source tree, beside the program, or a system data folder.
+/// Where the shipped samples are: `samples` in ticad's data directory (see
+/// [`ticad_platform::bundled_data_dir`]), else the source tree, beside the program, or a system
+/// data folder.
 pub fn samples_dir() -> Option<PathBuf> {
-    let mut candidates = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../share/samples")];
+    if let Some(data) = ticad_platform::bundled_data_dir() {
+        return Some(data.join("samples")).filter(|d| d.is_dir());
+    }
+    // Found at run time, so that no path of the build machine is in the binary: cargo sets the
+    // variable for `cargo run` and `cargo test`.
+    let mut candidates: Vec<PathBuf> =
+        std::env::var_os("CARGO_MANIFEST_DIR").map(|d| PathBuf::from(d).join("../../share/samples")).into_iter().collect();
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.extend(["share/samples", "../share/ticad/samples", "../../share/samples"].map(|r| dir.join(r)));
+        candidates.extend(["share/samples", "../../share/samples"].map(|r| dir.join(r)));
     }
     candidates.extend(ticad_platform::system_data_dirs().into_iter().map(|d| d.join("ticad").join("samples")));
     candidates.into_iter().find(|c| c.is_dir())

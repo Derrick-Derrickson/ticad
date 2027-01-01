@@ -780,6 +780,20 @@ fn format_utc_fallback(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02}")
 }
 
+/// ticad's installed data directory (`<prefix>/share/ticad` for `<prefix>/bin/ticad`), so that an
+/// install tree works wherever it is put. `TICAD_DATA_DIR` overrides it and is returned whether or
+/// not it exists; otherwise `None` when there is no data beside the executable.
+pub fn bundled_data_dir() -> Option<PathBuf> {
+    match std::env::var_os("TICAD_DATA_DIR").filter(|v| !v.is_empty()) {
+        Some(dir) => Some(dir.into()),
+        None => data_beside(&std::env::current_exe().ok()?).filter(|d| d.is_dir()),
+    }
+}
+
+fn data_beside(exe: &std::path::Path) -> Option<PathBuf> {
+    Some(exe.parent()?.parent()?.join("share").join("ticad"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -791,6 +805,13 @@ mod tests {
         assert_eq!(command.get_args().collect::<Vec<_>>(), [file.as_os_str()]);
         assert!(open_command(std::path::Path::new("https://example.org/")).is_err());
         assert!(open_command(std::path::Path::new("-h")).is_err());
+    }
+
+    #[test]
+    fn installed_data_is_beside_the_executables_directory() {
+        let prefix = std::path::Path::new("prefix");
+        assert_eq!(data_beside(&prefix.join("bin").join("ticad")), Some(prefix.join("share").join("ticad")));
+        assert_eq!(data_beside(std::path::Path::new("ticad")), None);
     }
 
     #[test]

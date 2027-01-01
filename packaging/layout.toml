@@ -1,0 +1,65 @@
+# The ticad install tree, read by scripts/dist.sh. See packaging/README.md.
+#
+# dest     path below the install prefix.
+# kind     "file": one file copied to dest. "dir": the contents of a directory copied into dest.
+# source   path in the repository; "@binary" is the built ticad executable.
+# include  (dir) copy only the files whose name matches this pattern.
+# optional the source may be absent; the directory that holds dest is still created.
+
+[[entry]]
+dest = "bin/ticad"
+kind = "file"
+source = "@binary"
+
+[[entry]]
+dest = "share/ticad/templates"
+kind = "dir"
+source = "share/templates"
+optional = true
+
+[[entry]]
+dest = "share/ticad/samples"
+kind = "dir"
+source = "share/samples"
+optional = true
+
+[[entry]]
+dest = "share/ticad/presets/keymaps"
+kind = "dir"
+source = "crates/ticad-edit/assets/keymaps"
+include = "*.keymap"
+
+[[entry]]
+dest = "share/doc/ticad/html"
+kind = "dir"
+source = "docs/user/_build/html"
+optional = true
+
+[[entry]]
+dest = "share/applications/ticad.desktop"
+kind = "file"
+source = "packaging/desktop/ticad.desktop"
+optional = true
+
+[[entry]]
+dest = "share/icons"
+kind = "dir"
+source = "packaging/desktop/icons"
+optional = true
+
+[[entry]]
+dest = "share/metainfo/ticad.metainfo.xml"
+kind = "file"
+source = "packaging/desktop/ticad.metainfo.xml"
+optional = true
+
+[[entry]]
+dest = "share/mime/packages/ticad-mime.xml"
+kind = "file"
+source = "packaging/desktop/ticad-mime.xml"
+optional = true
+
+[[entry]]
+dest = "share/licenses/ticad/LICENSE"
+kind = "file"
+source = "LICENSE"
