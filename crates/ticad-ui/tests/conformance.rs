@@ -8,7 +8,7 @@ mod common;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::accesskit::{Node, NodeId, Role, TreeUpdate};
 use ticad_edit::commands::registry;
@@ -1579,6 +1579,10 @@ fn light_theme_panels_use_light_fill() {
                 ) {
                     continue;
                 }
+                // The Project panel's Open button is disabled while no file is selected.
+                if entry.id == "project" && trimmed == "Open" {
+                    continue;
+                }
                 let phys_text_rect = egui::Rect::from_min_max(
                     text_rect.min * 2.0,
                     text_rect.max * 2.0,
@@ -2156,6 +2160,8 @@ fn is_fixture_board_data(screen_id: &str, s: &str) -> bool {
                     | "ui language qps"
             ) || t.starts_with("board open requested ")
         }
+        // The fixture board's files, listed by their names in the Project panel.
+        "project" => matches!(t, "board.kicad_pcb" | "board.kicad_pro"),
         // Fixture Query Builder DSL operator & expression.
         "query_builder" => matches!(t, "==" | "Type == 'Track'"),
         // Shortcuts dialog keybindings and command IDs.
@@ -2251,6 +2257,15 @@ fn is_allowed_non_qps_string(screen_id: &str, s: &str) -> bool {
     {
         return true;
     }
+    // The same with a group count after the net names: "[Type] (SIG_A, SIG_B) (1)".
+    if t.starts_with('[')
+        && let Some((prefix, count)) = t.strip_suffix(')').and_then(|p| p.rsplit_once(" ("))
+        && !count.is_empty()
+        && count.chars().all(|c| c.is_ascii_digit())
+        && is_allowed_non_qps_string(screen_id, prefix)
+    {
+        return true;
+    }
     // Single-character symbols, numbers, or punctuation.
     if t.chars().count() <= 1 {
         return true;
@@ -2288,6 +2303,9 @@ fn qps_screens_have_no_english_words() {
     assert!(!is_allowed_non_qps_string("layers", "apply"));
     assert!(!is_allowed_non_qps_string("layers", "DRAG"));
     assert!(!is_allowed_non_qps_string("layers", "Pin"));
+    assert!(is_allowed_non_qps_string("violations", "[Šĥ ··] (SIG_A, SIG_B) (1)"));
+    assert!(!is_allowed_non_qps_string("violations", "[Šĥ ··] (Pin) (1)"));
+    assert!(!is_allowed_non_qps_string("violations", "Shorting (SIG_A) (1)"));
     assert!(!is_allowed_non_qps_string(
         "route",
         "[Ćłīčķ ···] · Esc cancel · [Ēñŧēř ···]"
@@ -3799,28 +3817,34 @@ fn no_item_table_header_elided() {
     let tokens = Tokens::for_theme(ThemeMode::Dark);
     let mut violations = Vec::new();
 
-    let check_headers = |ctx_name: &str,
-                         ak: &AccessKitSnapshot,
-                         expected: &[String],
-                         shell: &mut HeadlessShell,
-                         violations: &mut Vec<String>| {
-        let nodes = ak.live_nodes();
-        for title in expected {
-            let text_w = shell.egui_ctx().fonts_mut(|f| {
-                f.layout_no_wrap(title.clone(), tokens.text_heading.clone(), tokens.fg_text)
-                    .size()
-                    .x
-            });
-            if let Some((_, node, _)) = nodes.iter().find(|(_, n, _)| {
+    fn header<'a>(ak: &'a AccessKitSnapshot, title: &str) -> Option<&'a egui::accesskit::Node> {
+        ak.live_nodes()
+            .into_iter()
+            .find(|(_, n, _)| {
                 n.role() == Role::Button
                     && n.label().is_some_and(|l| {
                         let base = l
                             .strip_suffix(" (ascending)")
                             .or_else(|| l.strip_suffix(" (descending)"))
                             .unwrap_or(l);
-                        base == title.as_str()
+                        base == title
                     })
-            }) {
+            })
+            .map(|(_, node, _)| node)
+    }
+
+    let check_headers = |ctx_name: &str,
+                         ak: &AccessKitSnapshot,
+                         expected: &[String],
+                         shell: &mut HeadlessShell,
+                         violations: &mut Vec<String>| {
+        for title in expected {
+            let text_w = shell.egui_ctx().fonts_mut(|f| {
+                f.layout_no_wrap(title.clone(), tokens.text_heading.clone(), tokens.fg_text)
+                    .size()
+                    .x
+            });
+            if let Some(node) = header(ak, title) {
                 let b = node.bounds().expect("header bounds");
                 // ItemTable click_rect is (col_w - 6.0); text_rect is col_w - 2 * space_m.
                 let col_w = (b.x1 - b.x0) as f32 + 6.0;
@@ -3911,7 +3935,17 @@ fn no_item_table_header_elided() {
         for (panel_id, expected) in &panel_cases {
             let mut ak = AccessKitSnapshot::default();
             shell.shell.workspace.show_panel(panel_id);
-            step_and_sync(&mut shell, &mut ak);
+            // Some panels build their tables on a worker thread and show a placeholder (or the
+            // previous language's table) until it delivers, which takes longer on a slow
+            // machine than a few frames.
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                step_and_sync(&mut shell, &mut ak);
+                if expected.iter().all(|t| header(&ak, t).is_some()) || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
             check_headers(&format!("{panel_id}_{loc}"), &ak, expected, &mut shell, &mut violations);
             shell.shell.workspace.reset();
         }

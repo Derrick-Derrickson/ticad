@@ -7,6 +7,12 @@
 //! The schema requires each component reference to be declared by a BOM, so the file holds a
 //! BOM of references only. Part data, the layer stack and special attributes are not written.
 //!
+//! A step holds at most one profile, of one polygon and its cutouts. A board with one outline has
+//! that profile in its step. A board with several disjoint outlines (`REQ_BRD_017`) has none
+//! there: each body is a step of its own with a datum and a profile, and the board's step places
+//! each of them once, at the origin, with a `StepRepeat`. Features, components and nets stay in
+//! the board's step.
+//!
 //! Revision B allows fewer characters in names than C, so a net, designator, package or pin can
 //! be written under a changed name. Names stay distinct, and each reference uses the changed one.
 //!
@@ -49,7 +55,7 @@ impl Revision {
         match s.trim().to_ascii_uppercase().as_str() {
             "B" => Ok(Self::B),
             "" | "C" => Ok(Self::C),
-            other => Err(format!("unknown IPC-2581 revision `{other}` (expected B or C)")),
+            other => Err(format!("setting `revision`: unknown IPC-2581 revision `{other}` (expected B or C)")),
         }
     }
 
@@ -128,7 +134,7 @@ impl Ipc2581Options {
     pub fn from_settings(settings: &Settings) -> Result<Self, String> {
         let precision = settings.get_int("precision").unwrap_or(6);
         if !(0..=9).contains(&precision) {
-            return Err(format!("precision {precision} is not in 0 to 9"));
+            return Err(format!("setting `precision` must be 0 to 9, not {precision}"));
         }
         Ok(Self {
             revision: Revision::parse(settings.get_str("revision").unwrap_or(""))?,
@@ -153,7 +159,10 @@ pub fn export(snapshot: &Snapshot, settings: &Settings, out: impl Write) -> Resu
 /// Exports to `path` through a temporary file, so a failure leaves no partial file there.
 pub fn export_file(snapshot: &Snapshot, settings: &Settings, path: &Path) -> Result<(), String> {
     let at = |e: io::Error| format!("{}: {e}", path.display());
-    let mut name = path.file_name().ok_or("the path names no file")?.to_os_string();
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| format!("{}: the path names no file; give a file name", path.display()))?
+        .to_os_string();
     name.push(format!(".{}.tmp", std::process::id()));
     let temp = path.with_file_name(name);
     let file = std::fs::File::create(&temp).map_err(at)?;
@@ -409,15 +418,15 @@ fn package_pins(c: &FabComponent, stacks: &Stacks, model: &FabModel) -> Vec<Pack
 
 /// One segment of a board outline.
 #[derive(Clone, Copy)]
-struct Segment {
-    a: Point,
-    b: Point,
+pub(crate) struct Segment {
+    pub(crate) a: Point,
+    pub(crate) b: Point,
     /// The centre and whether the file turns clockwise, for an arc.
-    arc: Option<(Point, bool)>,
+    pub(crate) arc: Option<(Point, bool)>,
 }
 
 impl Segment {
-    fn arc_through(a: Point, mid: Point, b: Point) -> Self {
+    pub(crate) fn arc_through(a: Point, mid: Point, b: Point) -> Self {
         let arc = arc_center(a, mid, b).map(|(x, y, _)| {
             // Model Y points down, so this cross product has the opposite sign in the file.
             let cross = i128::from(mid.x - a.x) * i128::from(b.y - mid.y)
@@ -427,14 +436,14 @@ impl Segment {
         Self { a, b, arc }
     }
 
-    fn reversed(self) -> Self {
+    pub(crate) fn reversed(self) -> Self {
         Self { a: self.b, b: self.a, arc: self.arc.map(|(c, cw)| (c, !cw)) }
     }
 }
 
 /// Joins the lines and arcs of the profile layer into closed contours, the largest first. It
 /// drops a chain that does not close.
-fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
+pub(crate) fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
     let mut free = Vec::new();
     let mut out: Vec<Vec<Segment>> = Vec::new();
     let profile = model.layers.iter().filter(|l| l.function == LayerFunction::Profile);
@@ -473,6 +482,66 @@ fn contours(model: &FabModel) -> Vec<Vec<Segment>> {
     }
     out.sort_by(|a, b| area(b).total_cmp(&area(a)));
     out
+}
+
+/// One board body: its outline and the cut-outs in it.
+struct Body {
+    outline: Vec<Segment>,
+    cutouts: Vec<Vec<Segment>>,
+}
+
+/// Sorts `contours`, the largest first, into board bodies. A contour inside an even number of
+/// others is the outline of a body (an island in a cut-out is a body too); one inside an odd
+/// number is a cut-out of the smallest contour around it.
+fn bodies(contours: Vec<Vec<Segment>>) -> Vec<Body> {
+    let rings: Vec<Vec<Point>> = contours.iter().map(|c| flatten(c)).collect();
+    // For each contour, the body it outlines.
+    let mut body_of: Vec<Option<usize>> = Vec::with_capacity(rings.len());
+    let mut out: Vec<Body> = Vec::new();
+    for (i, contour) in contours.into_iter().enumerate() {
+        // Only a larger contour, so an earlier one, can be around this one.
+        let around: Vec<usize> = (0..i).filter(|&j| inside(contour[0].a, &rings[j])).collect();
+        match around.last().and_then(|&j| body_of[j]).filter(|_| around.len() % 2 == 1) {
+            Some(body) => {
+                out[body].cutouts.push(contour);
+                body_of.push(None);
+            }
+            None => {
+                body_of.push(Some(out.len()));
+                out.push(Body { outline: contour, cutouts: Vec::new() });
+            }
+        }
+    }
+    out
+}
+
+/// Returns the corners of a closed contour, each arc as short chords.
+fn flatten(contour: &[Segment]) -> Vec<Point> {
+    const CHORDS: u32 = 64;
+    let mut out = Vec::new();
+    for s in contour {
+        out.push(s.a);
+        let Some((c, clockwise)) = s.arc else { continue };
+        let angle = |p: Point| ((p.y - c.y) as f64).atan2((p.x - c.x) as f64);
+        let turn = if clockwise { 1.0 } else { -1.0 };
+        let sweep = (turn * (angle(s.b) - angle(s.a))).rem_euclid(std::f64::consts::TAU);
+        let radius = ((s.a.x - c.x) as f64).hypot((s.a.y - c.y) as f64);
+        for i in 1..CHORDS {
+            let t = angle(s.a) + turn * sweep * f64::from(i) / f64::from(CHORDS);
+            out.push(Point::new(c.x + (radius * t.cos()).round() as Nm, c.y + (radius * t.sin()).round() as Nm));
+        }
+    }
+    out
+}
+
+/// Whether `p` is inside the polygon `ring` (even-odd).
+fn inside(p: Point, ring: &[Point]) -> bool {
+    let next = ring.iter().cycle().skip(1);
+    let crossings = ring.iter().zip(next).filter(|(a, b)| {
+        (a.y > p.y) != (b.y > p.y)
+            && (p.x as f64) < a.x as f64 + (p.y - a.y) as f64 * (b.x - a.x) as f64 / (b.y - a.y) as f64
+    });
+    crossings.count() % 2 == 1
 }
 
 /// Returns the area a closed contour encloses, counting the bulge of each arc: the two half
@@ -557,6 +626,25 @@ impl<W: Write> Writer<W> {
         for &s in segments {
             self.step_to(s)?;
         }
+        self.x.close()
+    }
+
+    fn profile(&mut self, body: &Body) -> io::Result<()> {
+        self.x.open("Profile", &[])?;
+        self.ring("Polygon", &body.outline)?;
+        for c in &body.cutouts {
+            self.ring("Cutout", c)?;
+        }
+        self.x.close()
+    }
+
+    /// Writes the step that holds the outline of one of several bodies.
+    fn body_step(&mut self, name: &str, body: &Body) -> io::Result<()> {
+        let mut attrs = vec![("name", name)];
+        attrs.extend(self.revision.step_type().map(|t| ("type", t)));
+        self.x.open("Step", &attrs)?;
+        self.point("Datum", Point::ZERO)?;
+        self.profile(body)?;
         self.x.close()
     }
 
@@ -960,13 +1048,20 @@ pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io:
         .chain((0..model.drills.len()).map(|i| drill_layer(model, i)))
         .collect();
 
+    let bodies = bodies(contours(model));
+    // With several bodies, each has a step of its own.
+    let body_steps: Vec<String> =
+        if bodies.len() > 1 { (1..=bodies.len()).map(|n| format!("{step}_BODY_{n}")).collect() } else { Vec::new() };
+
     w.x.open(
         "IPC-2581",
         &[("revision", options.revision.code()), ("xmlns", "http://webstds.ipc.org/2581")],
     )?;
     w.x.open("Content", &[("roleRef", "Owner")])?;
     w.x.leaf("FunctionMode", options.revision.function_mode())?;
-    w.x.leaf("StepRef", &[("name", &step)])?;
+    for name in std::iter::once(&step).chain(&body_steps) {
+        w.x.leaf("StepRef", &[("name", name)])?;
+    }
     for l in &layers {
         w.x.leaf("LayerRef", &[("name", l)])?;
     }
@@ -1050,14 +1145,24 @@ pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io:
         w.x.close()?;
     }
     w.point("Datum", Point::ZERO)?;
-    let outline = contours(model);
-    if let Some((outer, cutouts)) = outline.split_first() {
-        w.x.open("Profile", &[])?;
-        w.ring("Polygon", outer)?;
-        for c in cutouts {
-            w.ring("Cutout", c)?;
-        }
-        w.x.close()?;
+    if let [body] = bodies.as_slice() {
+        w.profile(body)?;
+    }
+    for name in &body_steps {
+        w.x.leaf(
+            "StepRepeat",
+            &[
+                ("stepRef", name.as_str()),
+                ("x", "0"),
+                ("y", "0"),
+                ("nx", "1"),
+                ("ny", "1"),
+                ("dx", "0"),
+                ("dy", "0"),
+                ("angle", "0"),
+                ("mirror", "false"),
+            ],
+        )?;
     }
     let packages = w.packages(model, &names, &stacks)?;
     w.components(model, &names, &packages)?;
@@ -1085,7 +1190,11 @@ pub fn write(model: &FabModel, options: &Ipc2581Options, out: impl Write) -> io:
     }
     w.layer_features(model, &names, &stacks)?;
     w.holes(model, &names, &stacks)?;
-    for _ in ["Step", "CadData", "Ecad"] {
+    w.x.close()?; // Step
+    for (name, body) in body_steps.iter().zip(&bodies) {
+        w.body_step(name, body)?;
+    }
+    for _ in ["CadData", "Ecad"] {
         w.x.close()?;
     }
     if options.revision.needs_vendor_list() && !items.is_empty() {

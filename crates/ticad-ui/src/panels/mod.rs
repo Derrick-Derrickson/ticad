@@ -14,6 +14,7 @@ use crate::app::ShellState;
 
 pub mod history;
 pub mod history_versions;
+pub mod jobs;
 pub mod layers;
 pub mod library;
 pub mod library_filter;
@@ -24,6 +25,7 @@ pub mod nets_actions;
 pub mod object_list;
 pub mod overview;
 pub mod padstack_editor;
+pub mod project;
 pub mod properties;
 pub mod query_builder;
 pub mod route_settings;

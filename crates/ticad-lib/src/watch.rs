@@ -326,12 +326,10 @@ pub struct ReloadFailure {
 
 impl fmt::Display for ReloadFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} changed but cannot be loaded: {}. The editor keeps the footprint it has; correct the file or save over it",
-            self.path.display(),
-            self.error
-        )
+        let path = self.path.display().to_string();
+        // A load error names the file itself; the message names it once.
+        let error = self.error.to_string().replace(&format!("{path}: "), "");
+        write!(f, "{path} changed but cannot be loaded: {error}. The editor keeps the footprint it has; correct the file or save over it")
     }
 }
 

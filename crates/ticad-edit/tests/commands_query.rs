@@ -358,6 +358,7 @@ fn commands_query_make_no_commit() {
     }
     std::fs::write(project.join("fp-lib-table"), "(fp_lib_table (lib (name cq) (type KiCad) (uri ${KIPRJMOD}/cq.pretty)))\n").unwrap();
     std::fs::write(project.join("cq.pretty/Part.kicad_mod"), "(footprint \"Part\" (layer \"F.Cu\"))\n").unwrap();
+    std::fs::write(project.join("release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n").unwrap();
     let mut e = Engine::new();
     e.open(&project.join("pic_programmer.kicad_pcb")).unwrap();
     let r = ticad_edit::commands::registry();
@@ -492,6 +493,10 @@ fn commands_query_make_no_commit() {
     let idf_out_str = idf_out_path.to_string_lossy().into_owned();
     let ipc_out_path = std::env::temp_dir().join(format!("ticad_cq_ipc2581_{}.xml", std::process::id()));
     let ipc_out_str = ipc_out_path.to_string_lossy().into_owned();
+    let odb_out_path = std::env::temp_dir().join(format!("ticad_cq_odb_{}.tgz", std::process::id()));
+    let odb_out_str = odb_out_path.to_string_lossy().into_owned();
+    let d356_out_path = std::env::temp_dir().join(format!("ticad_cq_ipcd356_{}.d356", std::process::id()));
+    let d356_out_str = d356_out_path.to_string_lossy().into_owned();
     let net_report_path = std::env::temp_dir().join(format!("ticad_cq_net_report_{}.csv", std::process::id()));
     let net_report_str = net_report_path.to_string_lossy().into_owned();
     let analysis_path = std::env::temp_dir().join(format!("ticad_cq_analysis_{}.csv", std::process::id()));
@@ -806,9 +811,12 @@ fn commands_query_make_no_commit() {
         ("lib.search", Params::new().text("pattern", "resistor")),
         ("lib.generators", Params::new()),
         ("lib.compare", Params::new()),
+        ("lib.check", Params::new().text("library", "cq")),
+        ("lib.report", Params::new().text("library", "cq")),
         ("inspect.footprint_associations", Params::new()),
         ("lib.filter", Params::new().text("filter", "name ~ Part").text("library", "cq")),
         ("lib.footprint_copy", Params::new().text("footprint", "cq:Part")),
+        ("job.explain", Params::new().text("job", "release").with("step", ticad_engine::command::Value::Int(1))),
         ("project.templates", Params::new()),
         ("guide.list", Params::new()),
         ("help.contents", Params::new()),
@@ -824,6 +832,8 @@ fn commands_query_make_no_commit() {
         ("export.dsn", Params::new().text("file", &dsn_out_str)),
         ("export.idf", Params::new().text("file", &idf_out_str)),
         ("export.ipc2581", Params::new().text("file", &ipc_out_str)),
+        ("export.odb", Params::new().text("file", &odb_out_str)),
+        ("export.ipcd356", Params::new().text("file", &d356_out_str)),
         ("select.lasso", Params::new().text("points", "100,100 130,100 130,130 100,130")),
         ("select.line", Params::new().text("points", "100,100 130,130")),
         ("select.outside", Params::new().text("points", "100,100 130,130")),
@@ -870,6 +880,11 @@ fn commands_query_make_no_commit() {
         ("project.clear_recent", Params::new()),
         ("help.tour", Params::new()),
         ("help.tour_skip", Params::new()),
+        ("view3d.open", Params::new()),
+        ("view3d.preset", Params::new().text("name", "top")),
+        ("view3d.orbit", Params::new().text("azimuth", "30")),
+        ("view3d.zoom", Params::new().text("factor", "2")),
+        ("view3d.fit", Params::new()),
     ];
     // every read-only command and every query.* / view.* command is in the list above
     let listed: Vec<&str> = calls.iter().map(|(id, _)| *id).collect();
@@ -929,6 +944,8 @@ fn commands_query_make_no_commit() {
     let _ = std::fs::remove_file(&pcad_out_path);
     let _ = std::fs::remove_file(&dsn_out_path);
     let _ = std::fs::remove_file(&ipc_out_path);
+    let _ = std::fs::remove_file(&odb_out_path);
+    let _ = std::fs::remove_file(&d356_out_path);
     let _ = std::fs::remove_file(&net_report_path);
     let _ = std::fs::remove_file(&analysis_path);
 }

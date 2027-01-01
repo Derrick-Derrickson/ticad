@@ -203,6 +203,15 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             let p = Params::new().text("name", "P1");
             if id == "padstack.delete" { p.with("permanent", EValue::Bool(true)) } else { p.text("items", "U3.1") }
         }
+        // Something to update: a pad given a definition that has changed since.
+        "padstack.update" => {
+            let size = |mm| Params::new().text("name", "P1").with("size", EValue::Length(mm));
+            for (step, p) in [("padstack.new", size(1_300_000)), ("padstack.apply", Params::new().text("name", "P1").text("items", "U3.1")), ("padstack.save", size(1_500_000))] {
+                let r = e.invoke(step, p);
+                assert!(!r.is_error, "setup {step}: {}", r.text);
+            }
+            Params::new()
+        }
         "git.stage" | "git.unstage" | "git.commit" => {
             let r = e.invoke("git.init", Params::new());
             assert!(!r.is_error, "setup git.init: {}", r.text);
@@ -217,6 +226,11 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             if id == "git.commit" { Params::new().text("message", "first") } else { Params::new().text("path", ".") }
         }
         "job.new" => Params::new().text("job", "release"),
+        "job.import" => {
+            std::fs::create_dir_all(dir.join("other")).unwrap();
+            std::fs::write(dir.join("other/release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n").unwrap();
+            Params::new().text("file", "other/release.ticad_job")
+        }
         "job.add_step" | "job.remove_step" | "job.move_step" | "job.set" | "job.run" => {
             let r = e.invoke("job.new", Params::new().text("job", "release"));
             assert!(!r.is_error, "setup job.new: {}", r.text);

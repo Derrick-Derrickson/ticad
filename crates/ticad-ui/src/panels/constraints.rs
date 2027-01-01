@@ -1447,6 +1447,7 @@ impl Panel for ConstraintsPanel {
                 CellValue::Text(s) => s.clone(),
                 CellValue::Number { display, .. } => display.clone(),
                 CellValue::Bool(b) => b.to_string(),
+                CellValue::Marked { text, .. } => text.clone(),
             };
             self.dispatch_cell_edit(state, edit.row_id, edit.col, &raw);
         }

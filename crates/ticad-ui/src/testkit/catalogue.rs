@@ -92,6 +92,36 @@ macro_rules! chip {
     };
 }
 
+/// Show the Project panel and wait for its two threads to read the project.
+fn show_project(s: &mut HeadlessShell) {
+    use crate::panels::project::{ProjectPanel, PANEL_ID};
+    s.shell.workspace.show_panel(PANEL_ID);
+    for _ in 0..1000 {
+        let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        let open = s.shell.state.board_path.is_some();
+        let ready = s.shell.workspace.panel::<ProjectPanel>(PANEL_ID).is_some_and(ProjectPanel::is_loaded);
+        if !open || ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Show the Output Jobs panel and wait for its thread to read the job files.
+fn show_output_jobs(s: &mut HeadlessShell) {
+    use crate::panels::jobs::{JobsPanel, PANEL_ID};
+    s.shell.workspace.show_panel(PANEL_ID);
+    for _ in 0..1000 {
+        let _ = s.step_inputs(Vec::new(), Duration::from_millis(next_time_ms()));
+        let open = s.shell.state.board_path.is_some() && s.shell.state.snapshot.is_some();
+        let ready = s.shell.workspace.panel::<JobsPanel>(PANEL_ID).is_some_and(JobsPanel::is_loaded);
+        if !open || ready {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Show the Libraries panel on fixed libraries: the machine's own differ from one reviewer to
 /// the next, and a CI runner has none.
 fn show_fixture_libraries(s: &mut HeadlessShell) {
@@ -151,6 +181,7 @@ impl ScreenCatalogue {
             ("history", "History"),
             ("import_report", "Import Report"),
             ("versions", "Versions"),
+            ("output_jobs", "Output Jobs"),
             ("layers", "Layers"),
             ("libraries", "Libraries"),
             ("library_browser", "Library Browser"),
@@ -159,6 +190,7 @@ impl ScreenCatalogue {
             ("object_list", "Object List"),
             ("overview", "Overview"),
             ("padstack_editor", "Padstack Editor"),
+            ("project", "Project"),
             ("properties", "Properties"),
             ("query_builder", "Query Builder"),
             ("route_settings", "Route Settings"),
@@ -183,6 +215,7 @@ impl ScreenCatalogue {
                     "history" => |s| { s.shell.workspace.show_panel("history"); },
                     "import_report" => |s| { s.shell.workspace.show_panel("import_report"); },
                     "versions" => |s| { s.shell.workspace.show_panel("versions"); },
+                    "output_jobs" => show_output_jobs,
                     "layers" => |s| { s.shell.workspace.show_panel("layers"); },
                     "libraries" => show_fixture_libraries,
                     "library_browser" => |s| { s.shell.workspace.show_panel("library_browser"); },
@@ -208,6 +241,7 @@ impl ScreenCatalogue {
                         }
                     },
                     "padstack_editor" => |s| { s.shell.workspace.show_panel("padstack_editor"); },
+                    "project" => show_project,
                     "properties" => |s| { s.shell.workspace.show_panel("properties"); },
                     "query_builder" => |s| { s.shell.workspace.show_panel("query_builder"); },
                     "route_settings" => |s| { s.shell.workspace.show_panel("route_settings"); },
@@ -1052,11 +1086,13 @@ fn ownership(id: &str) -> Option<(&'static str, &'static str)> {
         "library_browser" => ui!("panels/library_filter.rs", "T5.066"),
         "history" | "history.rows" => ui!("panels/history.rs", "T5.062"),
         "versions" => ui!("panels/history_versions.rs", "T5.062"),
+        "output_jobs" => ui!("panels/jobs.rs", "T5.062"),
         "model_paths" => ui!("panels/model_paths.rs", "T5.062"),
         "nets" => ui!("panels/nets.rs", "T5.062"),
         "object_list" => ui!("panels/object_list.rs", "T5.062"),
         "overview" => ui!("panels/overview.rs", "T5.062"),
         "padstack_editor" => ui!("panels/padstack_editor.rs", "T5.066"),
+        "project" => ui!("panels/project.rs", "T5.067"),
         "query_builder" => ui!("panels/query_builder.rs", "T5.062"),
         "search" => ui!("panels/search.rs", "T5.062"),
         "select_filter" => ui!("panels/select_filter.rs", "T5.062"),

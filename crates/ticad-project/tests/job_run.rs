@@ -11,8 +11,8 @@ use ticad_edit::commands::registry;
 use ticad_edit::tl::parse_line;
 use ticad_engine::{Engine, Reply};
 use ticad_project::{
-    GeneratedFile, Job, JobCtx, JobMonitor, JobSchemas, JobSource, JobStep, LOCK_FILE, ParamKind, ParamRule, StepRunner,
-    StepState, read_lock, run_job,
+    GeneratedFile, Job, JobCtx, JobMonitor, JobSchemas, JobSource, JobStep, LOCK_FILE, OutputRecord, ParamKind, ParamRule,
+    StepRecords, StepRunner, StepState, read_lock, run_job, step_records,
 };
 
 struct TempDir(PathBuf);
@@ -229,7 +229,7 @@ fn job(files: &[&str]) -> Job {
 struct Fake<F: Fn(&str)>(F);
 
 impl<F: Fn(&str)> StepRunner for Fake<F> {
-    fn generate(&self, step: &JobStep, _: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String> {
+    fn generate(&self, _: usize, step: &JobStep, _: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String> {
         let file = step.params["file"].as_str().unwrap();
         (self.0)(file);
         if file == "fail" {
@@ -330,4 +330,76 @@ fn job_run_refuses_unsafe_and_duplicate_file_names_and_keeps_other_records() {
     assert!(!dir.0.join("x.txt").exists());
     let records = read_lock(&out).unwrap();
     assert_eq!(records.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["a.txt", "c.txt", "old.txt"]);
+}
+
+#[test]
+fn job_run_writes_outside_the_output_folder_only_if_the_job_allows_it() {
+    let dir = TempDir::new("outside");
+    let out = dir.0.join("out");
+    let absolute = dir.0.join("abs/b.txt").to_string_lossy().replace('\\', "/");
+    let run = |allow: bool, files: &[&str]| {
+        let mut text = format!("version = 1\nallow_outside_output_root = {allow}\n");
+        for f in files {
+            text.push_str(&format!("[[step]]\ngenerator = \"fake\"\nparams = {{ file = '{f}' }}\n"));
+        }
+        let runner = Fake(|_: &str| {});
+        let monitor = CancelAt { at: usize::MAX, asked: Cell::new(0) };
+        let job = Job::parse("release", &text).unwrap();
+        let results = run_job(&job, &JobCtx { out_dir: &out, revision: "r1", runner: &runner, monitor: &monitor });
+        results.into_iter().map(|r| r.state).collect::<Vec<_>>()
+    };
+    use StepState::{Done, Failed};
+    assert_eq!(run(false, &["../acme/a.txt", &absolute]), [Failed, Failed]);
+    assert!(!dir.0.join("acme").exists());
+    // All files outside: the output folder is still made for the record.
+    assert_eq!(run(true, &["../acme/a.txt", &absolute]), [Done, Done]);
+    assert_eq!(std::fs::read(dir.0.join("acme/a.txt")).unwrap(), b"../acme/a.txt");
+    assert!(dir.0.join("abs/b.txt").is_file());
+    let recorded: Vec<String> = read_lock(&out).unwrap().into_iter().map(|r| r.path).collect();
+    assert!(recorded.len() == 2 && recorded.contains(&"../acme/a.txt".to_string()) && recorded.contains(&absolute), "{recorded:?}");
+    // One file under two names, and the record, are not overwritten.
+    assert_eq!(run(true, &["c.txt", "../out/c.txt", "C.TXT", "../out/outputs.lock"]), [Done, Failed, Failed, Failed]);
+    assert_eq!(std::fs::read(out.join("c.txt")).unwrap(), b"c.txt");
+}
+
+/// Each recorded file belongs to the step that wrote it, not to every step of its generator
+/// (T4.144).
+#[test]
+fn recorded_files_are_told_apart_by_step() {
+    let job = |steps: &[&str]| {
+        let text: String = steps.iter().map(|s| format!("\n[[step]]\ngenerator = \"position\"\n{s}\n")).collect();
+        Job::parse("release", &format!("version = 1\n{text}")).unwrap()
+    };
+    let (a, b) = ("output_path = \"a\"", "output_path = \"b\"");
+    let two = job(&[a, b]);
+    let record = |step: Option<usize>, definition: Option<String>| OutputRecord {
+        path: "a/pos.csv".into(),
+        generator: "position".into(),
+        revision: String::new(),
+        sha256: String::new(),
+        step,
+        definition,
+    };
+    let files = |files: &[usize]| StepRecords { files: files.to_vec(), ..Default::default() };
+    let none = StepRecords::default();
+    let unsure = StepRecords { unsure: true, ..Default::default() };
+
+    let first = [record(Some(1), two.step_fingerprint(1))];
+    assert_eq!(step_records(&two, &first), [files(&[0]), none.clone()]);
+    // The mark is of what the step makes, so it follows the step when it is moved or disabled.
+    assert_eq!(step_records(&job(&[b, a]), &first), [none.clone(), files(&[0])]);
+    assert_eq!(step_records(&job(&[&format!("enabled = false\n{a}"), b]), &first), [files(&[0]), none.clone()]);
+    // A step changed since it wrote a file still has it, as outdated.
+    let changed = StepRecords { outdated: true, ..files(&[0]) };
+    assert_eq!(step_records(&job(&["output_path = \"c\"", b]), &first), [changed.clone(), none.clone()]);
+    // So does one whose settings the job now overrides.
+    let overridden = format!("{}\n[overrides.position]\nunits = \"inch\"\n", two.to_text());
+    assert_eq!(step_records(&Job::parse("release", &overridden).unwrap(), &first), [changed, none.clone()]);
+    // Equal steps are told apart by the number.
+    let twins = job(&[a, a]);
+    assert_eq!(step_records(&twins, &[record(Some(2), twins.step_fingerprint(2))]), [none.clone(), files(&[0])]);
+    // An older record names no step: only a sole step of its generator can claim it.
+    let older = [record(None, None)];
+    assert_eq!(step_records(&two, &older), [unsure.clone(), unsure]);
+    assert_eq!(step_records(&job(&[a]), &older), [files(&[0])]);
 }

@@ -4316,6 +4316,7 @@ dependencies = [
 name = "ticad-3d"
 version = "0.3.0"
 dependencies = [
+ "bytemuck",
  "cc",
  "flate2",
  "quick-xml 0.41.0",
@@ -4329,6 +4330,7 @@ dependencies = [
  "ticad-model",
  "ticad-platform",
  "ticad-render",
+ "wgpu",
 ]
 
 [[package]]
@@ -4471,6 +4473,7 @@ dependencies = [
  "rayon",
  "serde",
  "serde_json",
+ "ticad-3d",
  "ticad-conn",
  "ticad-core",
  "ticad-doc",
@@ -4535,6 +4538,7 @@ dependencies = [
 name = "ticad-fab"
 version = "0.3.0"
 dependencies = [
+ "flate2",
  "ipc2581",
  "png 0.18.1",
  "rayon",
@@ -4594,12 +4598,14 @@ dependencies = [
  "quick-xml 0.41.0",
  "serde_json",
  "ticad-core",
+ "ticad-doc",
  "ticad-drc",
  "ticad-engine",
  "ticad-fab",
  "ticad-geom",
  "ticad-lib",
  "ticad-model",
+ "ticad-project",
  "ticad-rules",
  "ticad-sexpr",
 ]
@@ -4621,6 +4627,7 @@ dependencies = [
  "ticad-model",
  "ticad-platform",
  "ticad-project",
+ "ticad-rules",
  "ticad-sexpr",
  "ticad-testkit",
  "toml",
@@ -4693,6 +4700,7 @@ dependencies = [
  "ticad-fab",
  "ticad-geom",
  "ticad-model",
+ "ticad-platform",
  "ticad-render",
  "toml",
 ]
@@ -4850,6 +4858,7 @@ dependencies = [
  "pollster",
  "serde",
  "serde_json",
+ "ticad-3d",
  "ticad-agent",
  "ticad-conn",
  "ticad-core",
@@ -4857,6 +4866,7 @@ dependencies = [
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-fab",
  "ticad-geom",
  "ticad-interop",
  "ticad-lib",
@@ -4871,6 +4881,7 @@ dependencies = [
  "ticad-ui",
  "ticad-zone",
  "tiny-skia",
+ "toml",
  "wgpu",
  "winit",
 ]

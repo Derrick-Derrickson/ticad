@@ -1,5 +1,5 @@
-//! Running an output job (REQ_OUT_152, REQ_OUT_153, ARCH_OUT_009): every step in order, one result
-//! per step, and a record of what was written.
+//! Running an output job (REQ_OUT_152, REQ_OUT_153, ARCH_OUT_009): every enabled step in order,
+//! one result per step, and a record of what was written.
 //!
 //! The generators live above this crate, so the caller runs them through a [`StepRunner`] and
 //! hands over progress and cancellation of its background job through a [`JobMonitor`]. All files
@@ -7,7 +7,11 @@
 //! leaves the output folder as it was.
 //!
 //! The record, `outputs.lock` in the output folder, names each written file with the revision of
-//! the board it was generated from and its SHA-256, sorted by path.
+//! the board it was generated from and its SHA-256, sorted by path. It also names the step that
+//! wrote the file, by its number and [`Job::step_fingerprint`]; [`step_records`] reads that back.
+//!
+//! A job with `allow_outside_output_root = true` may also write files outside the output folder.
+//! The record names such a file by the `..` or absolute path it was written to.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -18,11 +22,13 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::job::{Job, JobStep};
+use crate::job_template::{JobTemplates, absolute_in, file_key};
 
 /// The record of the generated files, in the output folder.
 pub const LOCK_FILE: &str = "outputs.lock";
 
-/// A file a step's generator made: its path relative to the output folder, and its contents.
+/// A file a step's generator made: the path it is written to, relative to the output folder, and
+/// its contents.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeneratedFile {
     pub name: String,
@@ -31,9 +37,10 @@ pub struct GeneratedFile {
 
 /// Runs the generator of one step.
 pub trait StepRunner {
-    /// Generate the files of `step` from the snapshot of its data source. `earlier` holds the
-    /// files of the steps before it, for generators that describe other outputs.
-    fn generate(&self, step: &JobStep, earlier: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String>;
+    /// Generate the files of `step`, the job's step `number` counted from 1, from the snapshot
+    /// of its data source, under the names they are written to. `earlier` holds the files of the
+    /// steps before it, for generators that describe other outputs.
+    fn generate(&self, number: usize, step: &JobStep, earlier: &[GeneratedFile]) -> Result<Vec<GeneratedFile>, String>;
 }
 
 /// The background job a run belongs to (ARCH_CORE_004).
@@ -56,6 +63,8 @@ pub struct JobCtx<'a> {
 pub enum StepState {
     Done,
     Failed,
+    /// The step is disabled in the job and was not run.
+    Disabled,
     /// The run was cancelled: nothing of any step was written.
     Cancelled,
 }
@@ -76,11 +85,65 @@ pub struct StepResult {
 /// One line of the record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutputRecord {
-    /// Relative to the output folder.
+    /// Relative to the output folder; `..` or absolute for a file outside it.
     pub path: String,
     pub generator: String,
     pub revision: String,
     pub sha256: String,
+    /// The number the writing step had; absent in records made before steps were noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<usize>,
+    /// [`Job::step_fingerprint`] of the writing step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<String>,
+}
+
+/// The recorded files of one step of a job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StepRecords {
+    /// Positions in the record of the files the step wrote.
+    pub files: Vec<usize>,
+    /// The step has been changed since it wrote `files`.
+    pub outdated: bool,
+    /// The record holds files that may be the step's but cannot be told from another step's.
+    pub unsure: bool,
+}
+
+/// Which of `records` each step of `job` wrote, in step order. A file goes to the step with the
+/// writer's definition, the number deciding between equal ones; a record without a definition
+/// goes to the only step of its generator. A step with no file of its present definition takes
+/// those written under its number by an earlier one, as outdated.
+pub fn step_records(job: &Job, records: &[OutputRecord]) -> Vec<StepRecords> {
+    let steps = job.steps();
+    let definitions: Vec<Option<String>> = (1..=steps.len()).map(|n| job.step_fingerprint(n)).collect();
+    let mut out = vec![StepRecords::default(); steps.len()];
+    let mut earlier = Vec::new();
+    for (at, r) in records.iter().enumerate() {
+        let may: Vec<usize> = (0..steps.len())
+            .filter(|&i| match &r.definition {
+                Some(_) => definitions[i] == r.definition,
+                None => steps[i].generator == r.generator,
+            })
+            .collect();
+        let numbered = r.step.and_then(|n| n.checked_sub(1));
+        match (may.as_slice(), numbered.filter(|i| may.contains(i))) {
+            (&[i], _) | (_, Some(i)) => out[i].files.push(at),
+            ([], None) => {
+                if let Some(i) = numbered.filter(|&i| steps.get(i).is_some_and(|s| s.generator == r.generator)) {
+                    earlier.push((i, at));
+                }
+            }
+            (_, None) => may.iter().for_each(|&i| out[i].unsure = true),
+        }
+    }
+    let current: Vec<bool> = out.iter().map(|s| !s.files.is_empty()).collect();
+    for (i, at) in earlier {
+        if !current[i] {
+            out[i].files.push(at);
+            out[i].outdated = true;
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize)]
@@ -106,7 +169,7 @@ pub fn read_lock(dir: &Path) -> Result<Vec<OutputRecord>, String> {
     Ok(lock.file)
 }
 
-/// Run all steps of `job` in order. A failing step does not stop the others; its files are not
+/// Run all enabled steps of `job` in order. A failing step does not stop the others; its files are not
 /// written. Call it from the background job `ctx.monitor` stands for.
 pub fn run_job(job: &Job, ctx: &JobCtx) -> Vec<StepResult> {
     let steps = job.steps();
@@ -119,20 +182,25 @@ pub fn run_job(job: &Job, ctx: &JobCtx) -> Vec<StepResult> {
     // The step index of each of `files`, and of each name taken.
     let mut owners = Vec::new();
     let mut names = BTreeMap::new();
+    let allow_outside = JobTemplates::of(job).is_ok_and(|t| t.allow_outside_root);
     for (i, step) in steps.iter().enumerate() {
         ctx.monitor.progress(i, steps.len());
         if ctx.monitor.cancelled() {
             return cancelled(results);
         }
-        let made = ctx.runner.generate(step, &files);
+        if !job.enabled(i + 1) {
+            results[i].state = StepState::Disabled;
+            continue;
+        }
+        let made = ctx.runner.generate(i + 1, step, &files);
         // A generator stopped by the cancellation reports an error that is not the step's.
         if ctx.monitor.cancelled() {
             return cancelled(results);
         }
-        match made.and_then(|made| check_names(&made, &names).map(|()| made)) {
+        match made.and_then(|made| check_names(&made, &names, ctx.out_dir, allow_outside).map(|()| made)) {
             Ok(made) => {
                 for f in made {
-                    names.insert(f.name.clone(), i);
+                    names.insert(file_key(ctx.out_dir, &f.name), i);
                     owners.push(i);
                     files.push(f);
                 }
@@ -140,7 +208,8 @@ pub fn run_job(job: &Job, ctx: &JobCtx) -> Vec<StepResult> {
             Err(e) => fail(&mut results[i], e),
         }
     }
-    if !publish(ctx, &files, &owners, &mut results) {
+    let definitions: Vec<Option<String>> = (1..=steps.len()).map(|n| job.step_fingerprint(n)).collect();
+    if !publish(ctx, &files, &owners, &definitions, &mut results) {
         return cancelled(results);
     }
     ctx.monitor.progress(steps.len(), steps.len());
@@ -161,26 +230,44 @@ fn cancelled(mut results: Vec<StepResult>) -> Vec<StepResult> {
     results
 }
 
-/// Every name must be a plain path inside the output folder that no other file of the run has.
-fn check_names(files: &[GeneratedFile], taken: &BTreeMap<String, usize>) -> Result<(), String> {
+/// A path that stays inside the folder it is relative to.
+fn is_plain(name: &str) -> bool {
+    Path::new(name).components().all(|c| matches!(c, Component::Normal(_)))
+}
+
+/// Every name must be a path inside the output folder, or one that leaves it if the job allows
+/// that, and be no other file of the run nor the record.
+fn check_names(files: &[GeneratedFile], taken: &BTreeMap<String, usize>, out_dir: &Path, allow_outside: bool) -> Result<(), String> {
+    let lock = file_key(out_dir, LOCK_FILE);
     let mut own = BTreeSet::new();
     for f in files {
         let name = f.name.as_str();
-        let plain = !name.is_empty()
+        // A drive letter is an absolute path on some systems only.
+        let foreign = matches!(name.as_bytes(), [d, b':', b'/', ..] if d.is_ascii_alphabetic()) && !Path::new(name).has_root();
+        let leaves = Path::new(name).has_root() || name.starts_with("../");
+        let usable = !name.is_empty()
             && !name.contains('\\')
             && !name.ends_with('/')
-            && Path::new(name).components().all(|c| matches!(c, Component::Normal(_)));
-        if !plain || name == LOCK_FILE {
+            && !foreign
+            && (is_plain(name) || (allow_outside && leaves));
+        let key = file_key(out_dir, name);
+        if !usable || key == lock {
             return Err(format!("`{name}` cannot be used as an output file name"));
         }
-        if let Some(i) = taken.get(name) {
+        if let Some(i) = taken.get(&key) {
             return Err(format!("`{name}` is also written by step {}", i + 1));
         }
-        if !own.insert(name) {
+        if !own.insert(key) {
             return Err(format!("`{name}` is written twice"));
         }
     }
     Ok(())
+}
+
+/// Where the file `name` goes.
+fn target(out_dir: &Path, name: &str) -> PathBuf {
+    // Folders cannot be made through `..` of a folder that is not there yet.
+    if is_plain(name) { out_dir.join(name) } else { absolute_in(out_dir, name) }
 }
 
 /// A file waiting to be put in place.
@@ -241,7 +328,13 @@ impl Drop for Staging {
 
 /// Write the files of the steps that succeeded and record them. `false` if cancelled, with the
 /// output folder untouched; once the renaming starts the run finishes.
-fn publish(ctx: &JobCtx, files: &[GeneratedFile], owners: &[usize], results: &mut [StepResult]) -> bool {
+fn publish(
+    ctx: &JobCtx,
+    files: &[GeneratedFile],
+    owners: &[usize],
+    definitions: &[Option<String>],
+    results: &mut [StepResult],
+) -> bool {
     let mut staging = Staging::default();
     for (f, &owner) in files.iter().zip(owners) {
         if ctx.monitor.cancelled() {
@@ -249,7 +342,7 @@ fn publish(ctx: &JobCtx, files: &[GeneratedFile], owners: &[usize], results: &mu
         }
         let mut staged = Staged::Not;
         if results[owner].state != StepState::Failed {
-            let path = ctx.out_dir.join(&f.name);
+            let path = target(ctx.out_dir, &f.name);
             match staging.stage(&path, &f.bytes) {
                 Ok(s) => staged = s,
                 Err(e) => fail(&mut results[owner], format!("{}: {e}", path.display())),
@@ -264,7 +357,7 @@ fn publish(ctx: &JobCtx, files: &[GeneratedFile], owners: &[usize], results: &mu
     let mut records = Vec::new();
     let mut renamed_in = BTreeSet::new();
     for ((f, &owner), staged) in files.iter().zip(owners).zip(&staging.files) {
-        let path = ctx.out_dir.join(&f.name);
+        let path = target(ctx.out_dir, &f.name);
         match staged {
             Staged::Not => continue,
             Staged::Unchanged => {}
@@ -284,6 +377,8 @@ fn publish(ctx: &JobCtx, files: &[GeneratedFile], owners: &[usize], results: &mu
             generator: results[owner].generator.clone(),
             revision: ctx.revision.to_owned(),
             sha256: Sha256::digest(&f.bytes).iter().map(|b| format!("{b:02x}")).collect(),
+            step: Some(owner + 1),
+            definition: definitions[owner].clone(),
         });
         results[owner].files.push(path);
     }
@@ -306,6 +401,8 @@ fn record(dir: &Path, new: Vec<OutputRecord>) -> Result<(), String> {
     }
     let mut all: BTreeMap<String, OutputRecord> = read_lock(dir)?.into_iter().map(|r| (r.path.clone(), r)).collect();
     all.extend(new.into_iter().map(|r| (r.path.clone(), r)));
+    // Not there yet if every file of the run is outside it.
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let text = toml::to_string(&Lock { version: 1, file: all.into_values().collect() }).map_err(|e| e.to_string())?;
     crate::project::write_atomic(&dir.join(LOCK_FILE), &text).map_err(|e| e.to_string())
 }

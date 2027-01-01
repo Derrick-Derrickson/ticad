@@ -34,7 +34,7 @@ impl ReportFormat {
             "text" | "txt" => Ok(Self::Text),
             "csv" => Ok(Self::Csv),
             other => Err(format!(
-                "unknown drill report format `{other}` (expected text, csv, or both)"
+                "setting `format`: unknown drill report format `{other}` (expected text, csv, or both)"
             )),
         }
     }
@@ -57,7 +57,7 @@ impl ReportUnits {
             "mil" | "mils" => Ok(Self::Mil),
             "in" | "inch" | "inches" => Ok(Self::Inch),
             other => Err(format!(
-                "unknown drill report unit `{other}` (expected mm, mil, or in)"
+                "setting `units`: unknown drill report unit `{other}` (expected mm, mil, or in)"
             )),
         }
     }

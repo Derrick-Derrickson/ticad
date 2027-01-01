@@ -139,6 +139,34 @@ fn open_command(path: &std::path::Path) -> std::io::Result<std::process::Command
     Ok(command)
 }
 
+/// Sends one desktop notification and returns without waiting for it. An error where the
+/// platform has no command for it or the command is not installed.
+pub fn notify_desktop(title: &str, body: &str) -> std::io::Result<()> {
+    let mut child = notify_command(title, body)?.spawn()?;
+    // Collect the sender when it exits, without waiting for it here.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// The title and body are arguments of the command, never part of a script.
+fn notify_command(title: &str, body: &str) -> std::io::Result<std::process::Command> {
+    use std::process::{Command, Stdio};
+    if cfg!(windows) {
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "no notification command"));
+    }
+    let mut command = if cfg!(target_os = "macos") {
+        let mut c = Command::new("osascript");
+        c.args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run"]);
+        c
+    } else {
+        let mut c = Command::new("notify-send");
+        c.arg("--app-name=ticad");
+        c
+    };
+    command.arg("--").arg(title).arg(body).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    Ok(command)
+}
+
 /// Directories searched for system fonts, existing ones only.
 pub fn system_font_dirs() -> Vec<PathBuf> {
     let mut c: Vec<PathBuf> = Vec::new();

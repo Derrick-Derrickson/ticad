@@ -5,6 +5,7 @@
 //! written back; an instance that holds anything this version would not write again is an error. So
 //! the values of an instance must be in the form this version writes: `(rotation 90.0)` is refused.
 
+use crate::file::at_entry;
 use crate::panel::{Instance, Panel, PanelError, Transform};
 use std::path::Path;
 use ticad_model::{Point, fmt_mm, parse_mm};
@@ -48,7 +49,7 @@ pub fn to_text(panel: &Panel) -> String {
 }
 
 fn bad(what: &str) -> PanelError {
-    PanelError(format!("bad or missing {what}"))
+    PanelError(format!("missing or invalid `{what}`"))
 }
 
 /// Reads the text of a panel file whose source boards are relative to `dir`.
@@ -62,10 +63,10 @@ pub fn parse(text: &str, dir: &Path) -> Result<Panel, PanelError> {
         return Err(PanelError(format!("panel format version {version} is not supported")));
     }
     let mut panel = Panel::new(dir);
-    for e in root.args() {
+    for (i, e) in root.args().iter().enumerate() {
         match e.head() {
             Some("version") => {}
-            Some("instance") => parse_instance(e, &mut panel)?,
+            Some("instance") => parse_instance(e, &mut panel).map_err(|err| PanelError(at_entry(text, &[i], e, &err.0)))?,
             _ => panel.extra.push(e.clone()),
         }
     }
@@ -112,5 +113,5 @@ pub fn save(panel: &Panel, path: &Path) -> Result<(), PanelError> {
     if std::fs::read_to_string(path).is_ok_and(|old| old == text) {
         return Ok(());
     }
-    write_atomic(path, &text).map_err(|e| PanelError(e.to_string()))
+    write_atomic(path, &text).map_err(|e| PanelError(format!("panel not saved: {e}")))
 }

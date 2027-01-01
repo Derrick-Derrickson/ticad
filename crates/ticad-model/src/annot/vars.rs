@@ -55,8 +55,23 @@ pub struct BoardVars {
 /// The text of `item` with its variables substituted. `footprint` is the footprint the text
 /// belongs to, or None for board text. The item itself is not changed.
 pub fn resolve_text(board: &Board, item: &TextItem, footprint: Option<&Footprint>) -> String {
-    let mut ctx = Ctx { board, fp: footprint, layer: item.layer, budget: MAX_EXPANSIONS };
+    let mut ctx = Ctx { board, fp: footprint, layer: Some(item.layer), given: None, budget: MAX_EXPANSIONS };
     expand(&mut ctx, &item.text, 0)
+}
+
+/// Values a caller gives names of its own, such as the placeholders of an output path template.
+/// They are asked before the board's at every level of nesting and are taken as they are.
+/// `Some(None)` is a name of the caller's that has no value here.
+pub type GivenVars<'a> = &'a dyn Fn(&str) -> Option<Option<String>>;
+
+/// The value of the variable `name` for text that belongs to no item, such as an output path
+/// template; None if it, or a variable its value uses, is not defined. Such text is on no layer,
+/// so `${LAYER}` is defined only if `given` has it.
+pub fn variable_value(board: &Board, name: &str, given: GivenVars) -> Option<String> {
+    let mut ctx = Ctx { board, fp: None, layer: None, given: Some(given), budget: MAX_EXPANSIONS };
+    let mut unresolved = Vec::new();
+    let value = expand_with(&mut ctx, &format!("${{{name}}}"), 0, Some(&mut unresolved));
+    unresolved.is_empty().then_some(value)
 }
 
 /// Returns the unresolved variable or field reference names in `item` (without `${...}`),
@@ -75,7 +90,7 @@ pub fn unresolved_vars_in_str(
     if !text.contains("${") {
         return Vec::new();
     }
-    let mut ctx = Ctx { board, fp: footprint, layer, budget: MAX_EXPANSIONS };
+    let mut ctx = Ctx { board, fp: footprint, layer: Some(layer), given: None, budget: MAX_EXPANSIONS };
     let mut out = Vec::new();
     expand_with(&mut ctx, text, 0, Some(&mut out));
     out
@@ -127,7 +142,7 @@ fn user_value(board: &Board, name: &str) -> Option<String> {
 }
 
 /// The value of a variable, or None if it is not defined.
-fn lookup(board: &Board, fp: Option<&Footprint>, layer: LayerId, name: &str) -> Option<String> {
+fn lookup(board: &Board, fp: Option<&Footprint>, layer: Option<LayerId>, name: &str) -> Option<String> {
     if let Some((reference, field)) = name.split_once(':') {
         return footprint_value(board.footprint(reference)?, field);
     }
@@ -147,7 +162,7 @@ fn lookup(board: &Board, fp: Option<&Footprint>, layer: LayerId, name: &str) -> 
         "DATE" | "ISSUE_DATE" => v.date.clone(),
         "COMPANY" => v.company.clone(),
         "THICKNESS" => format!("{}mm", fmt_mm(board.thickness())),
-        "LAYER" => board.layers.iter().find(|d| d.id == layer).map(|d| d.name()).unwrap_or_else(|| layer.name()),
+        "LAYER" => board.layer_name(layer?),
         _ => {
             if let Some(n) = upper.strip_prefix("COMMENT").and_then(|n| n.parse::<usize>().ok())
                 && (1..=COMMENT_LINES).contains(&n) {
@@ -162,7 +177,9 @@ fn lookup(board: &Board, fp: Option<&Footprint>, layer: LayerId, name: &str) -> 
 struct Ctx<'a> {
     board: &'a Board,
     fp: Option<&'a Footprint>,
-    layer: LayerId,
+    /// None for text on no layer.
+    layer: Option<LayerId>,
+    given: Option<GivenVars<'a>>,
     /// Substitutions still allowed for this text.
     budget: usize,
 }
@@ -191,11 +208,18 @@ fn expand_with(
         let whole = &rest[start..start + 2 + end + 1];
         rest = &after[end + 1..];
         let allowed = depth < MAX_DEPTH && ctx.budget > 0 && out.len() < MAX_LEN;
-        match allowed.then(|| lookup(ctx.board, ctx.fp, ctx.layer, name)).flatten() {
+        let given = ctx.given.and_then(|g| g(name));
+        // A given value is not itself a text with variables.
+        let literal = given.is_some();
+        match allowed.then(|| given.unwrap_or_else(|| lookup(ctx.board, ctx.fp, ctx.layer, name))).flatten() {
             Some(v) => {
                 ctx.budget -= 1;
-                let inner = expand_with(ctx, &v, depth + 1, unresolved.as_deref_mut());
-                out.push_str(&inner);
+                if literal {
+                    out.push_str(&v);
+                } else {
+                    let inner = expand_with(ctx, &v, depth + 1, unresolved.as_deref_mut());
+                    out.push_str(&inner);
+                }
             }
             None => {
                 if !name.is_empty()

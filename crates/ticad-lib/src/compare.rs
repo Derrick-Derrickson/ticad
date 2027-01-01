@@ -471,11 +471,13 @@ fn pad(out: &mut Diffs, item: &str, b: &Pad, l: &Pad, t: &Tolerance) {
     let stack = |p: &Pad| {
         let mut s = p.padstack.clone();
         s.uuid.clear();
+        // A record of where the settings came from, not a setting.
+        s.applied.clear();
         s
     };
     let describe = |p: &Pad| {
         let s = stack(p);
-        format!("{:?} with {} layer shapes", s.mode, s.layers.len())
+        format!("{} with {} layer shapes", s.mode.name(), s.layers.len())
     };
     out.changed(item, "padstack", stack(b) == stack(l), true, || (describe(l), describe(b)));
     optional_length(out, item, "pad-to-die length", b.pad_to_die, l.pad_to_die, t, true);

@@ -2036,3 +2036,92 @@ project-files-tip-staged = Changes are staged for the next commit.
 project-files-tip-untracked = New, and not yet known to Git.
 project-files-tip-ignored = Left out by a Git ignore rule.
 project-files-tip-conflicted = A merge left conflicting changes.
+
+## 3D board view (T4.088)
+view3d-2d = 2D
+view3d-top = Top
+view3d-bottom = Bottom
+view3d-front = Front
+view3d-back = Back
+view3d-left = Left
+view3d-right = Right
+view3d-isometric = Isometric
+view3d-fit = Fit
+
+## Project panel (T5.023)
+panel-project-title = Project
+project-panel-no-board = Open a board to see its project.
+project-panel-loading = Reading the project…
+project-panel-open = Open
+project-panel-boards = Boards
+project-panel-rules = Rules
+project-panel-libraries = Libraries
+project-panel-outputs = Outputs
+project-panel-other = Other
+project-panel-library = { $name } ({ $path })
+project-panel-unsaved = Unsaved
+project-panel-missing = Missing
+project-panel-file-missing = { $file } is missing, so it cannot be opened. Restore the file, then try again.
+project-panel-rules-other-board = { $file } belongs to another board. Open that board to see its rules.
+project-panel-library-unlisted = { $file } is not in the project's library table, so all libraries are shown.
+project-panel-open-failed = Could not open { $file }: { $error }
+project-panel-compare-unavailable = Comparing boards is not available yet.
+
+## Output Jobs panel (T4.144)
+panel-output-jobs-title = Output Jobs
+jobs-no-board = Open a board to see its output jobs.
+jobs-loading = Reading output jobs…
+jobs-none = No output jobs. Run job.new NAME to create one.
+jobs-no-steps = { $job } has no steps. Run job.add_step to add one.
+jobs-run-job = Run Job
+jobs-run-step = Run Step
+jobs-preview = Preview Step
+jobs-open-folder = Open Folder
+jobs-busy = A job is running.
+jobs-no-enabled-step = No step of this job is enabled.
+jobs-pick-step = Select a step first.
+jobs-step-disabled = This step is disabled. Enable it in Properties.
+jobs-preview-unavailable = Previewing outputs is not available yet.
+jobs-no-folder = Nothing has been written yet. Run the job first.
+jobs-open-failed = Could not open { $folder }: { $error }
+jobs-col-step = Step
+jobs-col-generator = Generator
+jobs-col-variant = Variant
+jobs-col-source = Source
+jobs-col-destination = Destination
+jobs-col-status = Status
+jobs-col-fresh = Freshness
+jobs-col-message = Message
+jobs-status-running = Running
+jobs-status-not-run = Not run
+jobs-status-done = Succeeded
+jobs-status-failed = Failed
+jobs-status-disabled = Disabled
+jobs-status-cancelled = Cancelled
+jobs-fresh-none = Not generated
+jobs-fresh-current = Up to date
+jobs-fresh-stale = Out of date
+jobs-fresh-changed = Changed
+jobs-fresh-missing = Missing
+jobs-fresh-unknown = Unknown
+jobs-source-board = Board
+jobs-source-panel = Panel
+jobs-source-drawing = Drawing
+jobs-variant-active = Active
+jobs-variant-base = Base
+jobs-enabled = Enabled
+jobs-default = Default
+jobs-yes = Yes
+jobs-no = No
+jobs-section-step = Step
+jobs-section-settings = Settings
+jobs-step-heading = Step { $step }: { $generator }
+jobs-summary = { $total ->
+    [one] { $done } of { $total } step succeeded
+   *[other] { $done } of { $total } steps succeeded
+}
+jobs-summary-cancelled = Run cancelled. Nothing was written.
+jobs-run-lost = The run ended without an answer.
+jobs-notify-title = ticad output job
+jobs-notify-done = Output job { $job } finished.
+jobs-notify-failed = Output job { $job } failed.

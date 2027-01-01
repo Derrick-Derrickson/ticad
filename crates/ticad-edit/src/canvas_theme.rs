@@ -5,11 +5,11 @@ use crate::appearance::{Color, LayerKey};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 use ticad_model::LayerId;
-
-const STANDARD_DARK_TOML: &str = include_str!("../assets/themes/standard-dark.toml");
-const STANDARD_LIGHT_TOML: &str = include_str!("../assets/themes/standard-light.toml");
-const COLOUR_BLIND_DARK_TOML: &str = include_str!("../assets/themes/colour-blind-dark.toml");
-const COLOUR_BLIND_LIGHT_TOML: &str = include_str!("../assets/themes/colour-blind-light.toml");
+// The built-in themes live with the plotter, so that output definitions can name them too.
+use ticad_plot::theme::{
+    layer_entry, COLOUR_BLIND_DARK as COLOUR_BLIND_DARK_TOML, COLOUR_BLIND_LIGHT as COLOUR_BLIND_LIGHT_TOML,
+    STANDARD_DARK as STANDARD_DARK_TOML, STANDARD_LIGHT as STANDARD_LIGHT_TOML,
+};
 
 const BUILTIN_NAMES: &[&str] = &[
     "standard-dark",
@@ -180,34 +180,9 @@ impl CanvasTheme {
         self.background.relative_luminance()
     }
 
-    /// Colour for `layer`.
-    ///
-    /// Inner copper layers beyond the defined inner palette reuse inner colours in order
-    /// (UIG-044, and for the 12-inner-layer Standard palette `In13.Cu`+ repeats `In5.Cu`..`In12.Cu`).
+    /// Colour for `layer` (see [`layer_entry`] for inner copper beyond the palette).
     pub fn layer_color(&self, layer: LayerId) -> Color {
-        if let Some(&color) = self.layers.get(&LayerKey(layer)) {
-            return color;
-        }
-        if layer.is_copper() && layer != LayerId::F_CU && layer != LayerId::B_CU {
-            let n = layer.0 / 2 - 1;
-            if n >= 13 && self.layers.contains_key(&LayerKey(LayerId::inner(12))) {
-                let reused = 5 + ((n - 13) % 8);
-                if let Some(&color) = self.layers.get(&LayerKey(LayerId::inner(reused))) {
-                    return color;
-                }
-            }
-            let max_inner = (1..=30u8)
-                .take_while(|&i| self.layers.contains_key(&LayerKey(LayerId::inner(i))))
-                .last()
-                .unwrap_or(0);
-            if max_inner > 0 {
-                let reused = 1 + ((n - 1) % max_inner);
-                if let Some(&color) = self.layers.get(&LayerKey(LayerId::inner(reused))) {
-                    return color;
-                }
-            }
-        }
-        self.default_layer
+        layer_entry(layer, |l| self.layers.get(&LayerKey(l)).copied()).unwrap_or(self.default_layer)
     }
 
     /// Iterate over all explicitly defined layer colours in deterministic order.

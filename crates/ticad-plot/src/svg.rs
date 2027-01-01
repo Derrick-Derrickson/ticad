@@ -94,17 +94,17 @@ impl PlotFormat for SvgFormat {
         let precision = u8::try_from(precision)
             .ok()
             .filter(|p| (1..=MAX_PRECISION).contains(p))
-            .ok_or_else(|| format!("SVG precision {precision} is not between 1 and {MAX_PRECISION} decimals"))?;
+            .ok_or_else(|| format!("setting `precision`: SVG precision {precision} is not between 1 and {MAX_PRECISION} decimals"))?;
         let page = match settings.get_str("page").unwrap_or("auto") {
             "auto" => SvgPage::Auto,
             "sheet" => SvgPage::Sheet,
             "board" => SvgPage::Board,
-            other => return Err(format!("unknown SVG page size `{other}` (available: auto, sheet, board)")),
+            other => return Err(format!("setting `page`: unknown SVG page size `{other}` (available: auto, sheet, board)")),
         };
         let text = match settings.get_str("text").unwrap_or("elements") {
             "elements" => SvgText::Elements,
             "strokes" => SvgText::Strokes,
-            other => return Err(format!("unknown SVG text form `{other}` (available: elements, strokes)")),
+            other => return Err(format!("setting `text`: unknown SVG text form `{other}` (available: elements, strokes)")),
         };
         Ok(Box::new(SvgPlotter::new(SvgOptions { precision, page, text })))
     }
@@ -137,6 +137,8 @@ pub struct SvgPlotter {
     fonts: &'static FontDb,
     /// The view box of the document.
     window: Rect,
+    /// The colour the page is filled with.
+    background: Option<[u8; 3]>,
     /// The finished content of each layer group of the document, in page order.
     groups: Vec<String>,
     /// The group being drawn.
@@ -154,7 +156,7 @@ impl SvgPlotter {
     /// into it.
     pub fn with_fonts(mut options: SvgOptions, fonts: &'static FontDb) -> SvgPlotter {
         options.precision = options.precision.clamp(1, MAX_PRECISION);
-        SvgPlotter { options, fonts, window: Rect::EMPTY, groups: Vec::new(), group: String::new(), documents: Vec::new() }
+        SvgPlotter { options, fonts, window: Rect::EMPTY, background: None, groups: Vec::new(), group: String::new(), documents: Vec::new() }
     }
 
     /// The smallest length the precision can write.
@@ -298,6 +300,9 @@ impl SvgPlotter {
              <svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"{width}mm\" height=\"{height}mm\" \
              viewBox=\"{x} {y} {width} {height}\">\n"
         );
+        if let Some([r, g, b]) = self.background {
+            let _ = writeln!(out, "<rect x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"{height}\" fill=\"#{r:02x}{g:02x}{b:02x}\"/>");
+        }
         // Later elements cover earlier ones, and the first page is the topmost layer.
         groups.iter().rev().for_each(|g| out.push_str(g));
         out.push_str("</svg>\n");
@@ -316,6 +321,7 @@ impl Plotter for SvgPlotter {
     fn begin_page(&mut self, page: &Page) {
         self.end_group();
         self.window = view_box(page, self.options.page);
+        self.background = page.background;
     }
 
     fn begin_layer(&mut self, layer: &PlotLayer) {

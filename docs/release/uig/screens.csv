@@ -52,6 +52,7 @@ move.rejected,Tool,crates/ticad-edit/src/tools/move_tool.rs,T5.075
 netlist_changes,Panel,crates/ticad-ui/src/panels/eco_review.rs,T5.070
 nets,Panel,crates/ticad-ui/src/panels/nets.rs,T5.062
 object_list,Panel,crates/ticad-ui/src/panels/object_list.rs,T5.062
+output_jobs,Panel,crates/ticad-ui/src/panels/jobs.rs,T5.062
 overview,Panel,crates/ticad-ui/src/panels/overview.rs,T5.062
 padstack_editor,Panel,crates/ticad-ui/src/panels/padstack_editor.rs,T5.066
 palette,Palette,crates/ticad-ui/src/palette.rs,T5.059
@@ -76,6 +77,7 @@ preferences.session,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.shortcuts,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.updates,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
 preferences.view,DialogPage,crates/ticad-ui/src/dialogs/preferences.rs,T5.068
+project,Panel,crates/ticad-ui/src/panels/project.rs,T5.067
 properties,Panel,crates/ticad-ui/src/panels/properties.rs,T5.060
 query_builder,Panel,crates/ticad-ui/src/panels/query_builder.rs,T5.062
 recovery_bar,MessageBar,crates/ticad-ui/src/recovery.rs,T5.058

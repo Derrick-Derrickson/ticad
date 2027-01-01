@@ -72,7 +72,7 @@ impl ReportFormat {
             "text" => Ok(ReportFormat::Text),
             "csv" => Ok(ReportFormat::Csv),
             "json" => Ok(ReportFormat::Json),
-            other => Err(format!("unknown report format `{other}` (expected text, csv, or json)")),
+            other => Err(format!("setting `format`: unknown report format `{other}` (expected text, csv, or json)")),
         }
     }
 
