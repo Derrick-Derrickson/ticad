@@ -121,6 +121,9 @@ const NETLIST: &str = r#"(export (version "E")
     (net (code "1") (name "MID") (node (ref "R1") (pin "2")) (node (ref "R2") (pin "1")))))
 "#;
 
+/// An Eagle library of one package, for `lib.import` to read.
+const EAGLE_LBR: &str = "<?xml version=\"1.0\"?>\n<eagle version=\"9.6.2\"><drawing><library><packages><package name=\"CHIP\"><smd name=\"1\" x=\"-0.8\" y=\"0\" dx=\"0.8\" dy=\"0.9\" layer=\"1\"/></package></packages></library></drawing></eagle>\n";
+
 /// Writes the files the commands read (a netlist with its footprint library, a placement table, a
 /// rules profile) into `dir`, the temp dir of the board copy.
 fn write_inputs(dir: &Path) {
@@ -268,6 +271,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
         "lib.unpin" => Params::new().text("library", "Mine"),
         "block.save" => Params::new().text("target", "Mine:Blk").text("items", "U3"),
         "lib.create" => Params::new().text("path", "${KIPRJMOD}/Mine.pretty"),
+        "lib.import" => {
+            std::fs::write(dir.join("vendor.lbr"), EAGLE_LBR).unwrap();
+            Params::new().text("source", "vendor.lbr").text("to", "${KIPRJMOD}/Vendor.pretty")
+        }
         id if id.starts_with("lib.") && id != "lib.search" => {
             // A library with one footprint and a second, empty one; deletes are permanent so that
             // nothing reaches the user's trash.

@@ -67,7 +67,7 @@ use std::time::SystemTime;
 use ticad_lib::{LibError, Library};
 use ticad_model::Footprint;
 
-use crate::lib_eagle::{at, n, q, xy};
+use crate::lib_eagle::{at, n, q, text_head, xy};
 use crate::loss::{LossLog, SourceLocation};
 
 /// The largest library file that is read; a larger one is an error, not an allocation.
@@ -773,11 +773,7 @@ fn text_line(d: &PadsDecal, kind: &str, content: &str, pl: &PadsPlace, layer: &s
     let size = if pl.height > 0.0 { pl.height * f } else { 1.0 };
     let rot = if pl.rotation.rem_euclid(360.0) == 0.0 { String::new() } else { format!(" {}", n(pl.rotation)) };
     let just = justify(pl, label, layer.starts_with("B."));
-    let head = match kind {
-        "reference" => format!("(property \"Reference\" {}", q(content)),
-        "value" => format!("(property \"Value\" {}", q(content)),
-        _ => format!("(fp_text {kind} {}", q(content)),
-    };
+    let head = text_head(kind, content);
     let hide = if hide { " (hide yes)" } else { "" };
     format!(
         "\t{head} (at {} {}{rot}) (layer {}){hide} (effects (font (size {} {}) (thickness {})){just}))\n",
@@ -794,7 +790,7 @@ fn text_line(d: &PadsDecal, kind: &str, content: &str, pl: &PadsPlace, layer: &s
 pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
     let mut c = Ctx { file, decal: &d.name, log: LossLog::new() };
     let f = d.unit.mm_per_unit();
-    let mut body = String::new();
+    let (mut fields, mut body) = (String::new(), String::new());
     let mut has_smd = false;
     let mut has_thru = false;
     let mut reference_done = false;
@@ -918,7 +914,9 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
                 continue;
             }
         };
-        body.push_str(&text_line(d, kind, &content, &l.place, layer, true, l.kind == "NONE"));
+        // The fields go ahead of the drawing, where the native writer puts them.
+        let sink = if kind == "user" { &mut body } else { &mut fields };
+        sink.push_str(&text_line(d, kind, &content, &l.place, layer, true, l.kind == "NONE"));
     }
     for t in &d.texts {
         let Some(kl) = kicad_layer("TEXT", t.place.layer) else {
@@ -1069,6 +1067,7 @@ pub fn decal_to_kicad_mod(d: &PadsDecal, file: &str) -> (String, LossLog) {
     if !value_done {
         let _ = writeln!(out, "\t(property \"Value\" {} (at 0 0) (layer \"F.Fab\") (hide yes) (effects (font (size 1 1) (thickness 0.15))))", q(&d.name));
     }
+    out.push_str(&fields);
     out.push_str(&body);
     out.push_str(")\n");
     (out, c.log)

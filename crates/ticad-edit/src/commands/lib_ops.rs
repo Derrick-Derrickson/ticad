@@ -10,6 +10,9 @@
 //!
 //! `lib.from_board` (T3.090, REQ_LIB_078) writes the board's footprints into a library; the export
 //! is `ticad_lib::harvest`.
+//!
+//! `lib.import` (T3.158, REQ_LIB_084, REQ_LIB_085) imports another tool's footprint library into
+//! a native one; the import is `ticad_interop::lib_migrate`.
 
 use super::lib_table::{scope_param, target};
 use crate::params::{ParamSpec, ParamType};
@@ -17,8 +20,10 @@ use crate::registry::{CommandSpec, Registry};
 use crate::selection::SelectionHandle;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use ticad_core::jobs::JobClass;
 use ticad_engine::command::{Params, Value};
 use ticad_engine::{Engine, Reply};
+use ticad_interop::lib_migrate::{MigrateOptions, SourceFormat, migrate_with};
 use ticad_lib::harvest::{self, ClashPolicy, HarvestReport};
 use ticad_lib::ops::{self, Disposal};
 use ticad_lib::{EntryEdit, LibId, LibTable, PrettyLibrary, Resolver, TableEntry, TableError, TableScope};
@@ -288,11 +293,15 @@ fn footprint_paste(e: &Engine, p: &Params) -> R<String> {
     Ok(format!("pasted {}", ids.join(", ")))
 }
 
+/// Whether a library argument is a directory rather than a nickname.
+fn is_path(text: &str) -> bool {
+    text.contains(['/', '\\']) || text.ends_with(".pretty") || text.starts_with("${")
+}
+
 /// The library `lib.from_board` writes into: the one a nickname names, or a directory, which is
 /// created and added to the project library table when it is new.
 fn export_target(e: &Engine, text: &str) -> R<PrettyLibrary> {
-    let is_path = text.contains(['/', '\\']) || text.ends_with(".pretty") || text.starts_with("${");
-    if !is_path {
+    if !is_path(text) {
         return library(e, text).map_err(|m| format!("{m}; or give a directory, such as ${{KIPRJMOD}}/parts.pretty, to make a new library"));
     }
     let board = e.board_path();
@@ -374,6 +383,98 @@ fn register_from_board(reg: &mut Registry) -> Result<(), String> {
     s.example = Some("lib.from_board ${KIPRJMOD}/FromBoard.pretty".into());
     let selection = reg.selection();
     reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(from_board(e, p, &selection))))
+}
+
+/// Where `lib.import` writes and what the library tables need once it is written.
+struct ImportTarget {
+    dir: PathBuf,
+    /// For a directory the library tables do not have, the project table row to add.
+    add: Option<(PathBuf, TableEntry)>,
+    /// What to tell the user when the directory gets no row because its nickname is taken.
+    note: Option<String>,
+}
+
+/// The target of `lib.import`. Nothing is made here.
+fn import_target(e: &Engine, text: &str) -> R<ImportTarget> {
+    if !is_path(text) {
+        let (_, found) = row(e, text).map_err(|m| format!("{m}; or give a directory, such as ${{KIPRJMOD}}/parts.pretty, to make a new library"))?;
+        if !found.entry.format.eq_ignore_ascii_case("kicad") {
+            return Err(format!("library `{text}` is not a native library: give one to import into"));
+        }
+        return Ok(ImportTarget { dir: found.dir, add: None, note: None });
+    }
+    let board = e.board_path();
+    let (resolver, _) = Resolver::for_board(board.as_deref());
+    let (dir, path) = destination(e, &resolver, text)?;
+    let nickname = stem(&dir);
+    if let Some((_, entry)) = resolver.entry(&nickname) {
+        let real = |d: &Path| std::fs::canonicalize(d).unwrap_or_else(|_| d.to_path_buf());
+        let same = resolver.expand(&entry.path).is_ok_and(|d| real(&ops::library_path(&d)) == real(&dir));
+        let note = (!same).then(|| {
+            format!("the nickname `{nickname}` already names another library ({}), so this directory has no table row: add it under another nickname with lib.table_add", entry.path)
+        });
+        return Ok(ImportTarget { dir, add: None, note });
+    }
+    // Without a board there is no project table; the library is still written.
+    let add = TableScope::Project.file(board.as_deref()).ok().map(|file| (file, TableEntry::new(nickname, path)));
+    Ok(ImportTarget { dir, add, note: None })
+}
+
+fn import(e: &Engine, p: &Params) -> R<String> {
+    let (resolver, _) = Resolver::for_board(e.board_path().as_deref());
+    let written = arg(p, "source");
+    if written.is_empty() {
+        return Err("give the library file to import".to_owned());
+    }
+    let mut source = resolver.expand(written).map_err(text_of)?;
+    if let Some(base) = board_dir(e).filter(|_| source.is_relative()) {
+        source = base.join(source);
+    }
+    let format = match arg(p, "format") {
+        "" | "auto" => None,
+        name => Some(SourceFormat::parse(name).ok_or_else(|| format!("unknown format `{name}`: use auto, {}", SourceFormat::NAMES.join(", ")))?),
+    };
+    let target = arg(p, "to");
+    if target.is_empty() {
+        return Err("give a library nickname or directory".to_owned());
+    }
+    let ImportTarget { dir, add, note } = import_target(e, target)?;
+    let options = MigrateOptions { format, overwrite: flag(p, "overwrite") };
+    let (from, into) = (source.clone(), dir.clone());
+    let handle = e.jobs().spawn(JobClass::Background, "lib.import", move |ctx| migrate_with(&from, &into, &options, &ctx.tasks()).map_err(text_of));
+    let Some(Ok(done)) = handle.recv() else { return Err("library import job did not finish".to_owned()) };
+    let done = done?;
+    if let Some((file, entry)) = add.filter(|_| !done.imported.is_empty()) {
+        with_table(&file, |t| t.add(entry), || Ok(()))?;
+    }
+    let mut out = format!("imported {} footprint(s) from {} ({}) into {}", done.imported.len(), source.display(), done.format.as_str(), dir.display());
+    if let Some(note) = note.filter(|_| !done.imported.is_empty()) {
+        out.push_str(&format!("\nnote: {note}"));
+    }
+    if done.log.is_empty() {
+        out.push_str(&format!("\nnothing was lost; the empty loss log is {}", done.log_file.display()));
+    } else {
+        out.push_str(&format!("\nloss log of {} item(s), also in {}:\n{}", done.log.len(), done.log_file.display(), done.log.to_text().trim_end()));
+    }
+    if done.imported.is_empty() { Err(out) } else { Ok(out) }
+}
+
+fn register_import(reg: &mut Registry) -> Result<(), String> {
+    let mut s = CommandSpec::new("lib.import", "Import Footprint Library");
+    s.description = "Import every footprint of another tool's library (Altium PcbLib or IntLib, Eagle lbr, PADS decals or Allegro ASCII export) into a native library, and write a log of what could not be carried over beside it.".into();
+    s.menu = Some(LIBRARIES.into());
+    s.keywords = ["lib", "library", "footprint", "import", "convert", "migrate", "altium", "eagle", "pads", "allegro"].map(str::to_owned).to_vec();
+    s.params = vec![
+        ParamSpec::required("source", ParamType::Text).doc("The library file, or a directory of Allegro exports; `${VAR}` expands, and a relative path is relative to the board."),
+        ParamSpec::required("to", ParamType::Text)
+            .doc("A native library's nickname (see lib.table_list), or a directory: a new one is created and added to the project library table."),
+        ParamSpec::optional("format", ParamType::Text, Value::Text("auto".into()))
+            .doc("The source format (default: told from the file).")
+            .choices(["auto"].into_iter().chain(SourceFormat::NAMES)),
+        overwrite_param(),
+    ];
+    s.example = Some("lib.import vendor.lbr to=${KIPRJMOD}/Vendor.pretty".into());
+    reg.register(s, Box::new(|e: &mut Engine, p: &Params| reply(import(e, p))))
 }
 
 struct Command {
@@ -568,5 +669,6 @@ pub fn register(reg: &mut Registry) -> Result<(), String> {
         let run = c.run;
         reg.register(s, Box::new(move |e: &mut Engine, p: &Params| reply(run(e, p))))?;
     }
-    register_from_board(reg)
+    register_from_board(reg)?;
+    register_import(reg)
 }

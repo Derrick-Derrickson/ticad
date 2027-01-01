@@ -114,6 +114,7 @@ const CASES: &[Case] = &[
     Case { id: "git.stage", pre: &["git.init"], line: Some("git.stage .") },
     Case { id: "git.status", pre: &["git.init"], line: Some("git.status") },
     Case { id: "git.unstage", pre: &["git.init", "git.stage ."], line: Some("git.unstage .") },
+    Case { id: "lib.import", pre: &[], line: Some("lib.import {DIR}/vendor.lbr to=${KIPRJMOD}/Vendor.pretty") },
     Case { id: "fab.preset_load", pre: &["fab.preset_save my_preset"], line: Some("fab.preset_load my_preset") },
     Case { id: "find.next", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
     Case { id: "find.previous", pre: &["object.add footprint Reference=FIND_T1 Value=FIND_OLD", "find.text FIND_OLD in=values"], line: None },
@@ -482,6 +483,8 @@ const SWAP_NETLIST: &str = "(export (version \"E\")\n  (design (source \"sweep\"
 /// A tiny test board for `import.board` to read.
 const TINY_BOARD: &str = "#!ticad-test-board v1\nlayer TopLayer TopCopper\nnet GND\ntrack TopLayer 0 0 10 0 0.25 GND\n";
 
+/// An Eagle library of one package, for `lib.import` to read.
+const EAGLE_LBR: &str = "<?xml version=\"1.0\"?>\n<eagle version=\"9.6.2\"><drawing><library><packages><package name=\"CHIP\"><smd name=\"1\" x=\"-0.8\" y=\"0\" dx=\"0.8\" dy=\"0.9\" layer=\"1\"/></package></packages></library></drawing></eagle>\n";
 /// A two-copper IPC-2581 stack-up for `import.stack`.
 const IPC_STACK: &str = r#"<IPC-2581 revision="C"><Ecad><CadHeader units="MILLIMETER"/><CadData><Stackup><StackupLayer layerOrGroupRef="F.Cu" thickness="0.07"/><StackupLayer layerOrGroupRef="DIELECTRIC_1" thickness="1.2"/><StackupLayer layerOrGroupRef="B.Cu" thickness="0.07"/></Stackup></CadData></Ecad></IPC-2581>"#;
 /// A board with one track for `reuse.append` to read.
@@ -509,6 +512,7 @@ fn write_inputs(dir: &Path, board: &Path) -> Vec<(&'static str, String)> {
     std::fs::write(dir.join("module.kicad_pcb"), MODULE_BOARD).expect("write module board");
     std::fs::write(dir.join("positions.csv"), "ref,x,y,rotation\nU1,12.5,30,90\n").expect("write positions");
     std::fs::write(dir.join("edits.py"), "# the sweep's script file\n").expect("write script");
+    std::fs::write(dir.join("vendor.lbr"), EAGLE_LBR).expect("write library");
     std::fs::create_dir_all(dir.join("footprints.pretty")).expect("library directory");
     std::fs::write(dir.join("footprints.pretty/TO-92.kicad_mod"), LIBRARY_TO92).expect("write library footprint");
     let mut e = Engine::new();
