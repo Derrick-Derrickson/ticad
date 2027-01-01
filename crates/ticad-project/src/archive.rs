@@ -6,7 +6,9 @@
 //! preferences, credentials and outputs are never taken. Each footprint a board uses that is not in
 //! a library inside the project is collected into `libraries/<nickname>.pretty` beside the board
 //! and named in the board's `fp-lib-table`; a 3D model, drawing sheet or panel board from outside
-//! the project is copied in, and the path to it rewritten. The project itself is not changed.
+//! the project is copied in, and the path to it rewritten. A library table row or `[paths]` value
+//! that leads into the project by an absolute path or a variable is written below `${KIPRJMOD}`;
+//! an absolute `[paths]` folder elsewhere is reported. The project itself is not changed.
 //!
 //! The same project gives the same bytes: entries are sorted, their timestamp is fixed and no
 //! path of this machine is added. Unpacking refuses a whole archive that has an entry leaving the
@@ -37,6 +39,9 @@ const ZIP_DATE: u16 = 0x21;
 /// The notes a report shows.
 const SHOWN_NOTES: usize = 40;
 const TABLE: &str = "fp-lib-table";
+const SYM_TABLE: &str = "sym-lib-table";
+/// The project settings file.
+const CONFIG: &str = "ticad.toml";
 const PROJECT_DIR: &str = "${KIPRJMOD}";
 
 #[derive(Debug)]
@@ -200,7 +205,7 @@ fn portable(written: &str) -> bool {
 /// (`.kicad_prl`), keys, notes and outputs, is left out.
 fn design_file(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    if matches!(name, "ticad.toml" | TABLE | "sym-lib-table") || [".ticad.net", ".ticad.eco.log", ".ticad.matches"].iter().any(|s| name.ends_with(s)) {
+    if matches!(name, CONFIG | TABLE | SYM_TABLE) || [".ticad.net", ".ticad.eco.log", ".ticad.matches"].iter().any(|s| name.ends_with(s)) {
         return true;
     }
     let Some((_, ext)) = name.rsplit_once('.') else { return false };
@@ -219,6 +224,8 @@ struct Builder<'a> {
     entries: BTreeMap<String, Vec<u8>>,
     /// The folder of this machine that each archive folder with a board in it stands for.
     sources: BTreeMap<String, PathBuf>,
+    /// `[paths]` of this machine's user configuration.
+    user: BTreeMap<String, String>,
     footprints: BTreeSet<String>,
     models: BTreeSet<String>,
     notes: BTreeSet<String>,
@@ -467,28 +474,18 @@ impl Builder<'_> {
         for row in rows.iter_mut().filter(|c| c.is("lib")) {
             let nickname = row.child_str("name").unwrap_or_default().to_owned();
             let uri = row.child_str("uri").unwrap_or_default().to_owned();
-            match targets.get(&nickname) {
-                Some(target) => {
-                    let written = [project_path(dir, target), relative(dir, target)].contains(&uri);
-                    let usable = row.child_str("type").is_none_or(|t| t.eq_ignore_ascii_case("KiCad")) && row.child("disabled").is_none();
-                    if !(written && usable) {
-                        set(row, "type", "KiCad");
-                        set(row, "uri", &project_path(dir, target));
-                        if let Some(parts) = row.as_list_mut() {
-                            parts.retain(|p| !p.is("disabled"));
-                        }
-                        changed = true;
-                    }
-                    named.insert(nickname);
+            let Some(target) = targets.get(&nickname) else { continue };
+            let written = [project_path(dir, target), relative(dir, target)].contains(&uri);
+            let usable = row.child_str("type").is_none_or(|t| t.eq_ignore_ascii_case("KiCad")) && row.child("disabled").is_none();
+            if !(written && usable) {
+                set(row, "type", "KiCad");
+                set(row, "uri", &project_path(dir, target));
+                if let Some(parts) = row.as_list_mut() {
+                    parts.retain(|p| !p.is("disabled"));
                 }
-                None if Path::new(&uri).is_absolute() => {
-                    if let Some(inside) = self.inside(Path::new(&uri)) {
-                        set(row, "uri", &project_path(dir, &inside));
-                        changed = true;
-                    }
-                }
-                None => {}
+                changed = true;
             }
+            named.insert(nickname);
         }
         for (nickname, target) in targets.iter().filter(|(n, _)| !named.contains(*n)) {
             let fields = [("name", nickname.as_str()), ("type", "KiCad"), ("uri", &project_path(dir, target)), ("options", ""), ("descr", "")];
@@ -506,6 +503,79 @@ impl Builder<'_> {
     /// The folder of this machine that the archive folder `dir` stands for.
     fn source_of(&self, dir: &str) -> PathBuf {
         self.sources.get(dir).cloned().unwrap_or_else(|| self.root.join(dir))
+    }
+
+    /// The folder of this machine that the archive folder `dir` stands for, and its path
+    /// variables.
+    fn path_vars(&self, dir: &str) -> (PathBuf, PathVars) {
+        let source = self.source_of(dir);
+        let config = std::fs::read_to_string(source.join(CONFIG)).ok().and_then(|t| t.parse::<toml::Table>().ok());
+        let vars = PathVars::new(&source, config.map(|t| vars_from_table(&t)).unwrap_or_default(), self.user.clone());
+        (source, vars)
+    }
+
+    /// The archive path of the file or folder of the project that `written`, a path of the archive
+    /// folder `dir`, leads to; `None` if it is portable as written or leads elsewhere.
+    fn leading_into_project(&self, dir: &str, written: &str) -> Option<String> {
+        if portable(written) {
+            return None;
+        }
+        let (source, vars) = self.path_vars(dir);
+        self.inside(&source.join(vars.resolve_path(written).ok()?))
+    }
+
+    fn entries_named(&self, names: &[&str]) -> Vec<String> {
+        self.entries.keys().filter(|k| names.contains(&k.rsplit('/').next().unwrap_or(k))).cloned().collect()
+    }
+
+    /// Re-base the rows of the footprint and symbol library tables that lead into the project by a
+    /// path of this machine: an absolute one, or one through a variable.
+    fn library_tables(&mut self) {
+        for rel in self.entries_named(&[TABLE, SYM_TABLE]) {
+            let Some(mut tree) = self.tree(&rel) else { continue };
+            let dir = parent(&rel).to_owned();
+            let mut changed = false;
+            for row in tree.as_list_mut().into_iter().flatten().filter(|c| c.is("lib")) {
+                let Some(inside) = row.child_str("uri").and_then(|uri| self.leading_into_project(&dir, uri)) else { continue };
+                set(row, "uri", &project_path(&dir, &inside));
+                changed = true;
+            }
+            if changed {
+                self.entries.insert(rel, to_kicad_string(&tree, FormatMode::LibraryTable).into_bytes());
+            }
+        }
+    }
+
+    /// Re-base the `[paths]` values of the settings files that lead into the project, and report
+    /// those that are absolute folders elsewhere on this machine.
+    fn settings(&mut self) {
+        for rel in self.entries_named(&[CONFIG]) {
+            let text = self.entries.get(&rel).and_then(|b| std::str::from_utf8(b).ok());
+            let Some(mut doc) = text.and_then(|t| t.parse::<toml_edit::DocumentMut>().ok()) else {
+                self.notes.insert(format!("{rel} cannot be read; it is archived as it is"));
+                continue;
+            };
+            let Some(paths) = doc.get_mut("paths").and_then(toml_edit::Item::as_table_like_mut) else { continue };
+            let dir = parent(&rel).to_owned();
+            let mut changed = false;
+            for (name, item) in paths.iter_mut() {
+                let Some(value) = item.as_value_mut() else { continue };
+                let Some(written) = value.as_str().map(str::to_owned) else { continue };
+                if let Some(inside) = self.leading_into_project(&dir, &written) {
+                    // Keeps the comment on the line.
+                    let decor = value.decor().clone();
+                    *value = toml_edit::Value::from(project_path(&dir, &inside));
+                    *value.decor_mut() = decor;
+                    changed = true;
+                } else if Path::new(&written).is_absolute() {
+                    let name = name.get();
+                    self.notes.insert(format!("{rel}: path variable {name} is `{written}`, a folder of this machine; set it where the archive is opened"));
+                }
+            }
+            if changed {
+                self.entries.insert(rel, doc.to_string().into_bytes());
+            }
+        }
     }
 
     fn entries_with(&self, extension: &str) -> Vec<String> {
@@ -573,7 +643,7 @@ impl Builder<'_> {
         let rel = join(&dir, &name);
         self.include(&rel, file)?;
         let own = ["kicad_pro", "kicad_dru", "ticad.net"].map(|ext| file.with_extension(ext));
-        let shared = ["ticad.toml", TABLE].map(|n| file.with_file_name(n));
+        let shared = [CONFIG, TABLE, SYM_TABLE].map(|n| file.with_file_name(n));
         for sibling in own.iter().chain(&shared).filter(|p| p.is_file()) {
             let child = join(&dir, &text(sibling.file_name()));
             self.include(&child, sibling)?;
@@ -583,16 +653,13 @@ impl Builder<'_> {
 
     /// Take in the drawing sheets the project files name, and re-base the names.
     fn drawing_sheets(&mut self) -> Result<(), ArchiveError> {
-        let user = ticad_platform::config_dir().and_then(|c| read_user_vars(&c.join("ticad").join("paths.toml")).ok()).unwrap_or_default();
         for pro in self.entries_with("kicad_pro") {
             let Some(mut json) = self.entries.get(&pro).and_then(|b| serde_json::from_slice::<Json>(b).ok()) else {
                 self.notes.insert(format!("{pro} cannot be read, so its drawing sheet is not collected"));
                 continue;
             };
             let dir = parent(&pro).to_owned();
-            let source = self.source_of(&dir);
-            let config = std::fs::read_to_string(source.join("ticad.toml")).ok().and_then(|t| t.parse::<toml::Table>().ok());
-            let vars = PathVars::new(&source, config.map(|t| vars_from_table(&t)).unwrap_or_default(), user.clone());
+            let (source, vars) = self.path_vars(&dir);
             let mut changed = false;
             for section in ["pcbnew", "schematic"] {
                 let pointer = format!("/{section}/page_layout_descr_file");
@@ -702,6 +769,7 @@ pub fn archive_project(board: &Path, file: &Path, libs: &dyn ArchiveLibraries) -
         libs,
         entries: BTreeMap::new(),
         sources: BTreeMap::new(),
+        user: ticad_platform::config_dir().and_then(|c| read_user_vars(&c.join("ticad").join("paths.toml")).ok()).unwrap_or_default(),
         footprints: BTreeSet::new(),
         models: BTreeSet::new(),
         notes: BTreeSet::new(),
@@ -723,6 +791,8 @@ pub fn archive_project(board: &Path, file: &Path, libs: &dyn ArchiveLibraries) -
     }
     b.drawing_sheets()?;
     b.jobs()?;
+    b.library_tables();
+    b.settings();
 
     let mut manifest = toml::Table::new();
     manifest.insert("version".into(), toml::Value::Integer(VERSION));

@@ -113,9 +113,17 @@ fn project(base: &Path) -> PathBuf {
     write(&work.join("amp.kicad_pcb"), &board(&footprints.concat()));
     write(
         &work.join("fp-lib-table"),
-        "(fp_lib_table\n\t(version 7)\n\t(lib (name \"ArchiveExt\")(type \"KiCad\")(uri \"${SHARED}/Ext.pretty\")(options \"\")(descr \"\"))\n\t(lib (name \"ArchiveLocal\")(type \"KiCad\")(uri \"${KIPRJMOD}/local.pretty\")(options \"\")(descr \"\"))\n)\n",
+        "(fp_lib_table\n\t(version 7)\n\t(lib (name \"ArchiveExt\")(type \"KiCad\")(uri \"${SHARED}/Ext.pretty\")(options \"\")(descr \"\"))\n\t(lib (name \"ArchiveLocal\")(type \"KiCad\")(uri \"${KIPRJMOD}/local.pretty\")(options \"\")(descr \"\"))\n\t(lib (name \"Spare\")(type \"KiCad\")(uri \"${MYLIBS}/spare.pretty\")(options \"\")(descr \"\"))\n)\n",
     );
-    write(&work.join("ticad.toml"), &format!("[paths]\nSHARED = \"{shared_text}\"\n"));
+    // Libraries no board uses, one in the project named through a variable and by absolute path.
+    let work_text = work.to_string_lossy().replace('\\', "/");
+    write(&work.join("vendor/spare.pretty/S.kicad_mod"), &footprint_file("S", "${KIPRJMOD}/shapes/c.wrl"));
+    write(&work.join("vendor/parts.kicad_sym"), "(kicad_symbol_lib (version 20231120) (generator \"kicad_symbol_editor\"))\n");
+    write(
+        &work.join("sym-lib-table"),
+        &format!("(sym_lib_table\n\t(version 7)\n\t(lib (name \"Parts\")(type \"KiCad\")(uri \"{work_text}/vendor/parts.kicad_sym\")(options \"\")(descr \"\"))\n\t(lib (name \"PartsVar\")(type \"KiCad\")(uri \"${{MYLIBS}}/parts.kicad_sym\")(options \"\")(descr \"\"))\n)\n"),
+    );
+    write(&work.join("ticad.toml"), &format!("[paths]\nSHARED = \"{shared_text}\"\nMYLIBS = \"{work_text}/vendor\" # own\n"));
     write(&work.join("amp.kicad_pro"), "{\n  \"pcbnew\": {\n    \"page_layout_descr_file\": \"../shared/frame.kicad_wks\"\n  }\n}\n");
     write(&work.join("amp.kicad_dru"), "(version 1)\n");
     write(&work.join("release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n");
@@ -155,6 +163,7 @@ fn req_out_177_archive_holds_project_footprints_models_sheets_settings() {
     assert!(zip.is_file(), "the name uses the revision: {}", reply.text);
     assert!(reply.text.contains("ArchiveGone:X"), "a footprint taken from the board is reported: {}", reply.text);
     assert_eq!(tree(&source.join("work")), before, "archiving must not change the project");
+    let notes = reply.text;
 
     // Nothing of the source, and none of its libraries, is left when the archive is opened.
     drop(e);
@@ -177,6 +186,9 @@ fn req_out_177_archive_holds_project_footprints_models_sheets_settings() {
         "pair.ticad_panel",
         "sheets/frame.kicad_wks",
         "local.pretty/C.kicad_mod",
+        "sym-lib-table",
+        "vendor/spare.pretty/S.kicad_mod",
+        "vendor/parts.kicad_sym",
         "shapes/c.wrl",
         "libraries/ArchiveExt.pretty/R.kicad_mod",
         "libraries/ArchiveGone.pretty/X.kicad_mod",
@@ -211,9 +223,16 @@ fn req_out_177_archive_holds_project_footprints_models_sheets_settings() {
     let pro = String::from_utf8(files["amp.kicad_pro"].clone()).unwrap();
     assert!(pro.contains("\"sheets/frame.kicad_wks\""), "{pro}");
     assert!(String::from_utf8(files["fp-lib-table"].clone()).unwrap().contains("${KIPRJMOD}/libraries/ArchiveExt.pretty"));
-    for name in ["amp.kicad_pcb", "amp.kicad_pro", "fp-lib-table"] {
-        let text = String::from_utf8(files[name].clone()).unwrap();
-        assert!(!text.contains(&source.to_string_lossy().into_owned()), "{name} still names the source: {text}");
+    let text = |name: &str| String::from_utf8(files[name].clone()).unwrap();
+    assert!(text("fp-lib-table").contains("\"${KIPRJMOD}/vendor/spare.pretty\""), "{}", text("fp-lib-table"));
+    assert_eq!(text("sym-lib-table").matches("\"${KIPRJMOD}/vendor/parts.kicad_sym\"").count(), 2, "{}", text("sym-lib-table"));
+    let settings = text("ticad.toml");
+    assert!(settings.contains("MYLIBS = \"${KIPRJMOD}/vendor\" # own"), "{settings}");
+    // A folder outside the project keeps its value, and the user is told.
+    assert!(notes.contains("path variable SHARED") && !notes.contains("path variable MYLIBS"), "{notes}");
+    let work_text = source.join("work").to_string_lossy().replace('\\', "/");
+    for name in ["amp.kicad_pcb", "amp.kicad_pro", "fp-lib-table", "sym-lib-table", "ticad.toml"] {
+        assert!(!text(name).replace('\\', "/").contains(&work_text), "{name} still names the project's old folder: {}", text(name));
     }
 }
 
@@ -243,6 +262,7 @@ fn archive_takes_in_a_panel_board_from_outside_the_project() {
     let board_file = project(&tmp.0);
     write(&tmp.0.join("other/coupon.kicad_pcb"), &board(&placed("ArchiveGone:X", "X9", 9, "${KIPRJMOD}/none.wrl")));
     write(&tmp.0.join("other/coupon.kicad_dru"), "(version 1)\n");
+    write(&tmp.0.join("other/sym-lib-table"), "(sym_lib_table\n\t(version 7)\n)\n");
     let (reg, mut e) = engine();
     open(&reg, &mut e, &board_file);
     ok(&reg, &mut e, "panel.new pair.ticad_panel");
@@ -251,7 +271,12 @@ fn archive_takes_in_a_panel_board_from_outside_the_project() {
     assert!(reply.text.contains("none.wrl"), "a model that is not there is reported: {}", reply.text);
     ok(&reg, &mut e, &format!("project.unarchive ../amp.zip \"{}\"", tmp.0.join("out").display()));
     let files = tree(&tmp.0.join("out"));
-    for wanted in ["boards/coupon/coupon.kicad_pcb", "boards/coupon/coupon.kicad_dru", "boards/coupon/libraries/ArchiveGone.pretty/X.kicad_mod"] {
+    for wanted in [
+        "boards/coupon/coupon.kicad_pcb",
+        "boards/coupon/coupon.kicad_dru",
+        "boards/coupon/sym-lib-table",
+        "boards/coupon/libraries/ArchiveGone.pretty/X.kicad_mod",
+    ] {
         assert!(files.contains_key(wanted), "{wanted} is missing from {:?}", files.keys().collect::<Vec<_>>());
     }
     let panel = String::from_utf8(files["pair.ticad_panel"].clone()).unwrap();
