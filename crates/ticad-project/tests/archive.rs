@@ -9,7 +9,10 @@ use ticad_edit::Registry;
 use ticad_edit::commands::registry;
 use ticad_edit::tl::parse_line;
 use ticad_engine::{Engine, Reply};
+use ticad_lib::library::{LibId, Library};
 use ticad_lib::model_paths::{ModelPathResolver, Status, board_refs};
+use ticad_lib::{BlockInfo, BlockLibrary, DesignBlock, DrillDef, PadstackDef, PadstackLibs, Resolver};
+use ticad_model::board::{PadKind, PadShape};
 
 struct TempDir(PathBuf);
 
@@ -102,6 +105,9 @@ fn project(base: &Path) -> PathBuf {
     write(&shared.join("models/unused.wrl"), "#VRML V2.0 utf8\n# unused\n");
     write(&shared.join("frame.kicad_wks"), "(kicad_wks (version 20231118) (generator \"pl_editor\"))\n");
 
+    write(&shared.join("Ext.pretty/B.kicad_mod"), &footprint_file("B", "${SHARED}/models/b.wrl"));
+    write(&shared.join("models/b.wrl"), "#VRML V2.0 utf8\n# b\n");
+
     write(&work.join("local.pretty/C.kicad_mod"), &footprint_file("C", "${KIPRJMOD}/shapes/c.wrl"));
     write(&work.join("shapes/c.wrl"), "#VRML V2.0 utf8\n# c\n");
     let footprints = [
@@ -129,12 +135,38 @@ fn project(base: &Path) -> PathBuf {
     write(&work.join("release.ticad_job"), "version = 1\n\n[[step]]\ngenerator = \"excellon\"\n");
     write(&work.join("assembly.ticad_dwg"), "(ticad_dwg\n\t(version \"1\")\n)\n");
 
+    // The project padstack library, and a design block library with a board that uses footprints
+    // the project's board does not, and with a schematic-only block.
+    padstack(&work);
+    let blocks = BlockLibrary::open(work.join("Blocks.kicad_blocks"));
+    let footprints = [
+        placed("ArchiveExt:B", "R2", 4, "${SHARED}/models/b.wrl"),
+        placed("ArchiveBlockOnly:Y", "Y1", 5, &format!("{shared_text}/models/x.wrl")),
+    ];
+    let info = BlockInfo { description: "Input stage".into(), revision: 3, ..BlockInfo::default() };
+    blocks.save("amp", &DesignBlock { info: info.clone(), board: board(&footprints.concat()) }).unwrap();
+    write(&blocks.dir().join("amp.kicad_block/amp.kicad_sch"), "(kicad_sch (version 20231120) (generator \"eeschema\"))\n");
+    blocks.save("sheet", &DesignBlock { info, board: String::new() }).unwrap();
+    write(
+        &work.join("design-block-lib-table"),
+        &format!("(design_block_lib_table\n\t(version 7)\n\t(lib (name \"Blocks\")(type \"KiCad\")(uri \"{work_text}/Blocks.kicad_blocks\")(options \"\")(descr \"\"))\n)\n"),
+    );
+
     // Not part of the archive.
+    write(&work.join("plugins/stamp/plugin.toml"), "name = \"stamp\"\n");
+    write(&blocks.dir().join("amp.kicad_block/token.json"), "{}\n");
+    write(&work.join("stray.tpadstack"), "not in the padstack library\n");
     write(&work.join("amp.kicad_prl"), "{}\n");
     write(&work.join(".env"), "TOKEN=secret\n");
     write(&work.join("api_key.txt"), "secret\n");
     write(&work.join("outputs/release/amp.drl"), "M48\n");
     work.join("amp.kicad_pcb")
+}
+
+/// Save the padstack `Std` in the project library beside the boards of `dir`.
+fn padstack(dir: &Path) {
+    let def = PadstackDef::pad("Std", PadKind::Smd, PadShape::Circle, (1_000_000, 1_000_000), None::<DrillDef>);
+    write(&dir.join("padstacks/Std.tpadstack"), &def.to_text());
 }
 
 fn open(reg: &Registry, e: &mut Engine, board: &Path) {
@@ -194,11 +226,53 @@ fn req_out_177_archive_holds_project_footprints_models_sheets_settings() {
         "libraries/ArchiveGone.pretty/X.kicad_mod",
         "models/r.wrl",
         "models/x.wrl",
+        "padstacks/Std.tpadstack",
+        "design-block-lib-table",
+        "Blocks.kicad_blocks/amp.kicad_block/amp.kicad_pcb",
+        "Blocks.kicad_blocks/amp.kicad_block/amp.json",
+        "Blocks.kicad_blocks/amp.kicad_block/amp.kicad_sch",
+        "Blocks.kicad_blocks/sheet.kicad_block/sheet.json",
+        "libraries/ArchiveExt.pretty/B.kicad_mod",
+        "libraries/ArchiveBlockOnly.pretty/Y.kicad_mod",
+        "models/b.wrl",
     ] {
         assert!(files.contains_key(wanted), "{wanted} is missing from {:?}", files.keys().collect::<Vec<_>>());
     }
-    for unwanted in ["amp.kicad_prl", ".env", "api_key.txt", "outputs/release/amp.drl", "libraries/ArchiveExt.pretty/Unused.kicad_mod", "models/unused.wrl"] {
+    for unwanted in [
+        "amp.kicad_prl",
+        ".env",
+        "api_key.txt",
+        "outputs/release/amp.drl",
+        "libraries/ArchiveExt.pretty/Unused.kicad_mod",
+        "models/unused.wrl",
+        "plugins/stamp/plugin.toml",
+        "Blocks.kicad_blocks/amp.kicad_block/token.json",
+        "stray.tpadstack",
+    ] {
         assert!(!files.contains_key(unwanted), "{unwanted} must not be archived");
+    }
+    assert!(notes.contains("plugins in `plugins` are not archived"), "{notes}");
+    assert!(notes.contains("boards: 1,"), "a design block is not a board of the project: {notes}");
+    assert!(!notes.contains("sheet.kicad_pcb"), "a schematic-only block is not a fault: {notes}");
+
+    // The padstack and the design block are found by their names where the archive is opened.
+    PadstackLibs::for_board(Some(&opened)).resolve("Std").unwrap();
+    let located = ticad_lib::blocks::locate(Some(&opened), "Blocks").unwrap();
+    assert!(!located.unlisted, "the library has its table row");
+    let block = located.library.load("amp").unwrap();
+    assert_eq!((block.info.description.as_str(), block.info.revision), ("Input stage", 3));
+    // What the block uses is beside the board that owns the library, named from there.
+    for model in ["\"${KIPRJMOD}/models/b.wrl\"", "\"${KIPRJMOD}/models/x.wrl\""] {
+        assert!(block.board.contains(model), "{model}: {}", block.board);
+    }
+    let in_blocks: Vec<&str> = files.keys().filter_map(|k| k.strip_prefix("Blocks.kicad_blocks/")).collect();
+    assert_eq!(
+        in_blocks,
+        ["amp.kicad_block/amp.json", "amp.kicad_block/amp.kicad_pcb", "amp.kicad_block/amp.kicad_sch", "sheet.kicad_block/sheet.json", "sheet.kicad_block/sheet.kicad_pcb"]
+    );
+    let resolver = Resolver::for_board(Some(&opened)).0;
+    for (nickname, name) in [("ArchiveExt", "B"), ("ArchiveBlockOnly", "Y")] {
+        resolver.find(&LibId::new(nickname, name)).unwrap();
     }
 
     let board = e.board().unwrap();
@@ -230,8 +304,10 @@ fn req_out_177_archive_holds_project_footprints_models_sheets_settings() {
     assert!(settings.contains("MYLIBS = \"${KIPRJMOD}/vendor\" # own"), "{settings}");
     // A folder outside the project keeps its value, and the user is told.
     assert!(notes.contains("path variable SHARED") && !notes.contains("path variable MYLIBS"), "{notes}");
+    let table = text("design-block-lib-table");
+    assert!(table.contains("\"${KIPRJMOD}/Blocks.kicad_blocks\""), "{table}");
     let work_text = source.join("work").to_string_lossy().replace('\\', "/");
-    for name in ["amp.kicad_pcb", "amp.kicad_pro", "fp-lib-table", "sym-lib-table", "ticad.toml"] {
+    for name in ["amp.kicad_pcb", "amp.kicad_pro", "fp-lib-table", "sym-lib-table", "design-block-lib-table", "ticad.toml"] {
         assert!(!text(name).replace('\\', "/").contains(&work_text), "{name} still names the project's old folder: {}", text(name));
     }
 }
@@ -263,18 +339,24 @@ fn archive_takes_in_a_panel_board_from_outside_the_project() {
     write(&tmp.0.join("other/coupon.kicad_pcb"), &board(&placed("ArchiveGone:X", "X9", 9, "${KIPRJMOD}/none.wrl")));
     write(&tmp.0.join("other/coupon.kicad_dru"), "(version 1)\n");
     write(&tmp.0.join("other/sym-lib-table"), "(sym_lib_table\n\t(version 7)\n)\n");
+    write(&tmp.0.join("other/design-block-lib-table"), "(design_block_lib_table\n\t(version 7)\n)\n");
+    padstack(&tmp.0.join("other"));
+    write(&tmp.0.join("other/plugins/stamp/plugin.toml"), "name = \"stamp\"\n");
     let (reg, mut e) = engine();
     open(&reg, &mut e, &board_file);
     ok(&reg, &mut e, "panel.new pair.ticad_panel");
     ok(&reg, &mut e, "panel.add_instance pair.ticad_panel ../other/coupon.kicad_pcb");
     let reply = ok(&reg, &mut e, "project.archive ../amp.zip");
     assert!(reply.text.contains("none.wrl"), "a model that is not there is reported: {}", reply.text);
+    assert!(reply.text.contains("`boards/coupon/plugins`"), "{}", reply.text);
     ok(&reg, &mut e, &format!("project.unarchive ../amp.zip \"{}\"", tmp.0.join("out").display()));
     let files = tree(&tmp.0.join("out"));
     for wanted in [
         "boards/coupon/coupon.kicad_pcb",
         "boards/coupon/coupon.kicad_dru",
         "boards/coupon/sym-lib-table",
+        "boards/coupon/design-block-lib-table",
+        "boards/coupon/padstacks/Std.tpadstack",
         "boards/coupon/libraries/ArchiveGone.pretty/X.kicad_mod",
     ] {
         assert!(files.contains_key(wanted), "{wanted} is missing from {:?}", files.keys().collect::<Vec<_>>());

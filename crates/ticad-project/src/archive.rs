@@ -2,8 +2,11 @@
 //! everything its boards use, in one zip file that opens on another machine.
 //!
 //! The archive holds the files that make up a design (boards, project and rule files, drawing
-//! sheets, drawings, panels, jobs, review records, libraries), chosen by kind, so that local
-//! preferences, credentials and outputs are never taken. Each footprint a board uses that is not in
+//! sheets, drawings, panels, jobs, review records, libraries with their tables, the project
+//! padstacks and design blocks), chosen by kind, so that local preferences, credentials and
+//! outputs are never taken. Plugins are code and are not taken; the report says so. The board of
+//! a design block is resolved like the board it is placed on: what it uses is collected beside
+//! the board that owns the block's library. Each footprint a board uses that is not in
 //! a library inside the project is collected into `libraries/<nickname>.pretty` beside the board
 //! and named in the board's `fp-lib-table`; a 3D model, drawing sheet or panel board from outside
 //! the project is copied in, and the path to it rewritten. A library table row or `[paths]` value
@@ -43,6 +46,14 @@ const SYM_TABLE: &str = "sym-lib-table";
 /// The project settings file.
 const CONFIG: &str = "ticad.toml";
 const PROJECT_DIR: &str = "${KIPRJMOD}";
+// The names ticad-lib, which depends on this crate, gives a project's design block libraries
+// (`blocks`) and its padstack library (`padstack_lib`).
+const BLOCK_LIB_TABLE: &str = "design-block-lib-table";
+const BLOCK_EXT: &str = "kicad_block";
+const PADSTACK_DIR: &str = "padstacks";
+const PADSTACK_EXT: &str = "tpadstack";
+/// The folder beside a board that holds its script plugins.
+const PLUGINS: &str = "plugins";
 
 #[derive(Debug)]
 pub enum ArchiveError {
@@ -205,16 +216,43 @@ fn portable(written: &str) -> bool {
 /// (`.kicad_prl`), keys, notes and outputs, is left out.
 fn design_file(rel: &str) -> bool {
     let name = rel.rsplit('/').next().unwrap_or(rel);
-    if matches!(name, CONFIG | TABLE | SYM_TABLE) || [".ticad.net", ".ticad.eco.log", ".ticad.matches"].iter().any(|s| name.ends_with(s)) {
+    let folder = parent(rel).rsplit('/').next().unwrap_or_default();
+    if matches!(name, CONFIG | TABLE | SYM_TABLE | BLOCK_LIB_TABLE) || [".ticad.net", ".ticad.eco.log", ".ticad.matches"].iter().any(|s| name.ends_with(s)) {
         return true;
     }
-    let Some((_, ext)) = name.rsplit_once('.') else { return false };
+    let Some((stem, ext)) = name.rsplit_once('.') else { return false };
     match ext {
         "kicad_pcb" | "kicad_pro" | "kicad_dru" | "kicad_sch" | "kicad_sym" | "kicad_wks" | "kicad_mod" | "kicad_jobset" | "ticad_dwg"
         | "ticad_panel" => true,
-        "toml" => parent(rel).rsplit('/').next() == Some(crate::review_file::REVIEW_DIR),
+        "toml" => folder == crate::review_file::REVIEW_DIR,
+        PADSTACK_EXT => folder == PADSTACK_DIR,
+        // A design block's description, `<name>.kicad_block/<name>.json`.
+        "json" => folder.rsplit_once('.') == Some((stem, BLOCK_EXT)),
         e => e == JOB_EXT,
     }
+}
+
+/// Whether the archive path `rel` is a file of a design block's folder.
+fn in_block(rel: &str) -> bool {
+    parent(rel).rsplit_once('.').is_some_and(|(_, ext)| ext == BLOCK_EXT)
+}
+
+/// A board of the archive whose footprints and models are collected.
+struct BoardFile {
+    /// Its archive path.
+    rel: String,
+    /// The board file on this machine.
+    file: PathBuf,
+    /// The board whose library tables and path variables resolve what it names: itself, except
+    /// for a design block's board, which is resolved by the board it is placed on.
+    context: PathBuf,
+}
+
+/// A footprint to collect, as the first board that uses it names it.
+struct Wanted {
+    file: PathBuf,
+    context: PathBuf,
+    lib_id: String,
 }
 
 struct Builder<'a> {
@@ -342,19 +380,20 @@ impl Builder<'_> {
         parsed
     }
 
-    /// Collect what the boards of the archive folder `dir` use.
-    fn boards(&mut self, dir: &str, boards: &[(String, PathBuf)]) -> Result<(), ArchiveError> {
-        // Nickname, then footprint name, to the first board that uses it and its library ID.
-        let mut wanted: BTreeMap<String, BTreeMap<String, (PathBuf, String)>> = BTreeMap::new();
-        for (rel, source) in boards {
+    /// Collect what `boards` use into the archive folder `dir`.
+    fn boards(&mut self, dir: &str, boards: &[BoardFile]) -> Result<(), ArchiveError> {
+        // Nickname, then footprint name, to the first board that uses it.
+        let mut wanted: BTreeMap<String, BTreeMap<String, Wanted>> = BTreeMap::new();
+        for BoardFile { rel, file, context } in boards {
             let Some(mut tree) = self.tree(rel) else { continue };
             let mut changed = false;
             for node in tree.as_list_mut().into_iter().flatten().filter(|c| c.is("footprint") || c.is("module")) {
                 let lib_id = node.arg(0).and_then(Sexpr::as_str).unwrap_or_default().to_owned();
-                changed |= self.footprint_models(node, dir, source, &lib_id)?;
+                changed |= self.footprint_models(node, dir, context, &lib_id)?;
                 let (nickname, name) = lib_id.split_once(':').unwrap_or(("", &lib_id));
                 if plain_name(name) && (nickname.is_empty() || plain_name(nickname)) {
-                    wanted.entry(nickname.to_owned()).or_default().entry(name.to_owned()).or_insert_with(|| (source.clone(), lib_id.clone()));
+                    let first = || Wanted { file: file.clone(), context: context.clone(), lib_id: lib_id.clone() };
+                    wanted.entry(nickname.to_owned()).or_default().entry(name.to_owned()).or_insert_with(first);
                 } else if !lib_id.is_empty() {
                     self.notes.insert(format!("footprint `{lib_id}` cannot be a library file, so only the board holds it"));
                 }
@@ -374,16 +413,16 @@ impl Builder<'_> {
     }
 
     /// Put the footprints `names` of one nickname into a library inside the archive; its folder.
-    fn library(&mut self, dir: &str, nickname: &str, names: &BTreeMap<String, (PathBuf, String)>) -> Result<String, ArchiveError> {
+    fn library(&mut self, dir: &str, nickname: &str, names: &BTreeMap<String, Wanted>) -> Result<String, ArchiveError> {
         let found: BTreeMap<&str, PathBuf> = names
             .iter()
-            .filter_map(|(name, (board, lib_id))| Some((name.as_str(), self.libs.footprint(board, lib_id).filter(|f| f.is_file())?)))
+            .filter_map(|(name, w)| Some((name.as_str(), self.libs.footprint(&w.context, &w.lib_id).filter(|f| f.is_file())?)))
             .collect();
         // A library inside the project that holds every footprint found stays where it is.
         let held: BTreeSet<Option<String>> = found.values().map(|f| f.parent().and_then(|d| self.inside(d))).collect();
         let own = |rel: &String| rel.ends_with(".pretty");
         let kept = match held.len() {
-            0 => names.values().next().and_then(|(board, _)| self.libs.library_dir(board, nickname)).and_then(|d| self.inside(&d)).filter(own),
+            0 => names.values().next().and_then(|w| self.libs.library_dir(&w.context, nickname)).and_then(|d| self.inside(&d)).filter(own),
             1 => held.into_iter().next().flatten().filter(own),
             _ => None,
         };
@@ -408,9 +447,9 @@ impl Builder<'_> {
 
         // Those in no library, made from the boards that use them.
         let mut missing: BTreeMap<&Path, Vec<String>> = BTreeMap::new();
-        for (name, (board, lib_id)) in names {
+        for (name, w) in names {
             if !found.contains_key(name.as_str()) {
-                missing.entry(board).or_default().push(lib_id.clone());
+                missing.entry(&w.file).or_default().push(w.lib_id.clone());
             }
         }
         let mut made: BTreeMap<String, String> = BTreeMap::new();
@@ -423,7 +462,7 @@ impl Builder<'_> {
             }
         }
 
-        for (name, (board, lib_id)) in names {
+        for (name, Wanted { context, lib_id, .. }) in names {
             let file = found.get(name.as_str());
             // Without a nickname, a footprint of the project is found where it is.
             let rel = match file.and_then(|f| self.inside(f)).filter(|_| nickname.is_empty()) {
@@ -449,7 +488,7 @@ impl Builder<'_> {
             self.entries.insert(rel.clone(), bytes);
             self.footprints.insert(rel.clone());
             if let Some(mut tree) = self.tree(&rel)
-                && self.footprint_models(&mut tree, dir, board, lib_id)?
+                && self.footprint_models(&mut tree, dir, context, lib_id)?
             {
                 self.entries.insert(rel, to_kicad_string(&tree, FormatMode::Normal).into_bytes());
             }
@@ -528,10 +567,10 @@ impl Builder<'_> {
         self.entries.keys().filter(|k| names.contains(&k.rsplit('/').next().unwrap_or(k))).cloned().collect()
     }
 
-    /// Re-base the rows of the footprint and symbol library tables that lead into the project by a
-    /// path of this machine: an absolute one, or one through a variable.
+    /// Re-base the rows of the footprint, symbol and design block library tables that lead into
+    /// the project by a path of this machine: an absolute one, or one through a variable.
     fn library_tables(&mut self) {
-        for rel in self.entries_named(&[TABLE, SYM_TABLE]) {
+        for rel in self.entries_named(&[TABLE, SYM_TABLE, BLOCK_LIB_TABLE]) {
             let Some(mut tree) = self.tree(&rel) else { continue };
             let dir = parent(&rel).to_owned();
             let mut changed = false;
@@ -643,10 +682,14 @@ impl Builder<'_> {
         let rel = join(&dir, &name);
         self.include(&rel, file)?;
         let own = ["kicad_pro", "kicad_dru", "ticad.net"].map(|ext| file.with_extension(ext));
-        let shared = [CONFIG, TABLE, SYM_TABLE].map(|n| file.with_file_name(n));
+        let shared = [CONFIG, TABLE, SYM_TABLE, BLOCK_LIB_TABLE].map(|n| file.with_file_name(n));
         for sibling in own.iter().chain(&shared).filter(|p| p.is_file()) {
             let child = join(&dir, &text(sibling.file_name()));
             self.include(&child, sibling)?;
+        }
+        let padstacks = file.with_file_name(PADSTACK_DIR);
+        if padstacks.is_dir() {
+            self.walk(&padstacks, &join(&dir, PADSTACK_DIR), 1)?;
         }
         Ok(rel)
     }
@@ -782,9 +825,33 @@ pub fn archive_project(board: &Path, file: &Path, libs: &dyn ArchiveLibraries) -
 
     let mut boards: Vec<(String, PathBuf)> = b.entries_with("kicad_pcb").into_iter().map(|rel| (rel.clone(), root.join(rel))).collect();
     b.panels(&mut boards)?;
-    let mut folders: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
-    for (rel, source) in boards.iter().cloned() {
-        folders.entry(parent(&rel).to_owned()).or_default().push((rel, source));
+    let (blocks, boards): (Vec<_>, Vec<_>) = boards.into_iter().partition(|(rel, _)| in_block(rel));
+    let mut folders: BTreeMap<String, Vec<BoardFile>> = BTreeMap::new();
+    for (rel, file) in &boards {
+        folders.entry(parent(rel).to_owned()).or_default().push(BoardFile { rel: rel.clone(), file: file.clone(), context: file.clone() });
+    }
+    for dir in folders.keys() {
+        if b.source_of(dir).join(PLUGINS).is_dir() {
+            let plugins = join(dir, PLUGINS);
+            b.notes.insert(format!("the plugins in `{plugins}` are not archived; jobs and commands that use them will not work until the folder is copied where the archive is opened"));
+        }
+    }
+    // After the boards, so that a footprint both use is taken as the board has it.
+    for (rel, file) in blocks {
+        // A schematic-only block has an empty board.
+        if b.entries.get(&rel).is_none_or(|bytes| bytes.trim_ascii().is_empty()) {
+            continue;
+        }
+        // The library is `<nickname>.kicad_blocks/<name>.kicad_block`; its owner is the nearest
+        // folder above it that has a board, which the project folder always has.
+        let mut owner = parent(parent(parent(&rel)));
+        while !owner.is_empty() && !folders.contains_key(owner) {
+            owner = parent(owner);
+        }
+        if let Some(of_dir) = folders.get_mut(owner) {
+            let context = of_dir[0].context.clone();
+            of_dir.push(BoardFile { rel, file, context });
+        }
     }
     for (dir, of_dir) in &folders {
         b.boards(dir, of_dir)?;
