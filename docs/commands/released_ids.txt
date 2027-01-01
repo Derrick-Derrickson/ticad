@@ -615,6 +615,8 @@ export.odb
 padstack.update
 # IPC-D-356A test netlist (T4.039).
 export.ipcd356
+# Library import from other tools (T3.158).
+lib.import
 # Primitive 3D bodies of footprints (T4.090).
 body.add_extrusion
 body.add_cylinder

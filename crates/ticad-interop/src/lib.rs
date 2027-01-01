@@ -8,5 +8,6 @@ pub mod import;
 pub mod lib_allegro;
 pub mod lib_altium;
 pub mod lib_eagle;
+pub mod lib_migrate;
 pub mod lib_pads;
 pub mod loss;
