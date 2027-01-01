@@ -11,11 +11,13 @@ use std::collections::{BTreeSet, HashSet};
 use ticad_core::Snapshot;
 use ticad_edit::overlays::markers::{collect_markers, parse_marker_selection_id};
 use ticad_edit::prefs::{PrefType, PrefValue, PrefsHandle, Schema, SettingDef};
+use ticad_edit::Registry;
 use ticad_edit::select_net::collect_net_items;
 use ticad_edit::selection::Selection;
 use ticad_edit::state::EditorState;
 use ticad_edit::view::ViewportSize;
 use ticad_edit::view_fit::{fit_margin_from_prefs, selection_bounds, DEFAULT_FIT_MARGIN};
+use ticad_engine::command::Params;
 use ticad_model::units::Nm;
 use ticad_model::{NetId, Rect};
 
@@ -260,7 +262,7 @@ impl TableSync {
     }
 
     /// Convenience wrapper for [`ShellState`] that also syncs [`ShellState::view_handle`] when
-    /// the view zooms.
+    /// the view zooms and the registry's highlight when the highlighted nets change.
     #[allow(clippy::too_many_arguments)]
     pub fn apply_to_shell<F>(
         &mut self,
@@ -291,7 +293,41 @@ impl TableSync {
         {
             state.last_view_rev = vh.set_state(state.editor.view.clone());
         }
+        if outcome.highlight_changed {
+            publish_highlighted_nets(state);
+        }
         outcome
+    }
+}
+
+/// Make the registry's highlight the nets now highlighted on the canvas, so that `highlight.*`
+/// and API clients see the highlight a panel made and can change it.
+fn publish_highlighted_nets(state: &mut ShellState) {
+    let Some(snapshot) = state.snapshot.clone() else {
+        return;
+    };
+    let names: Vec<&str> = state
+        .editor
+        .highlighted_nets()
+        .iter()
+        .filter_map(|net_id| snapshot.board.nets.get(net_id.0 as usize))
+        .filter(|name| !name.is_empty())
+        .map(String::as_str)
+        .collect();
+    if names.is_empty() {
+        state.send_command("highlight.clear", Params::new());
+        return;
+    }
+    // `highlight.net` splits its names on spaces and commas, so other names are set directly.
+    if !names.iter().any(|n| n.contains(|c: char| c.is_whitespace() || c == ',')) {
+        state.send_command("highlight.net", Params::new().text("names", &names.join(" ")));
+    } else if let Some(dispatcher) = state.handle.dispatcher()
+        && let Some(registry) = dispatcher.as_any().downcast_ref::<Registry>()
+    {
+        registry.highlight().with(|h| {
+            h.clear();
+            names.iter().for_each(|name| h.add_net(*name));
+        });
     }
 }
 

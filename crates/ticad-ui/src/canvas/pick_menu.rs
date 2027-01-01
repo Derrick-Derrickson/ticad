@@ -875,6 +875,13 @@ pub(crate) fn outline_footprints(board: &Board, uuids: &[String], out: &mut Over
     }
 }
 
+/// Outline the highlighted objects among `uuids` on the canvas.
+pub(crate) fn outline_items<'a>(board: &Board, uuids: impl IntoIterator<Item = &'a String>, out: &mut OverlayList) {
+    for item in uuids.into_iter().filter_map(|u| find_item_by_uuid(board, u)) {
+        emit_item_outline(board, item, OverlayToken::Hover.into(), out);
+    }
+}
+
 fn find_item_by_uuid(board: &Board, uuid: &str) -> Option<ItemId> {
     board
         .tracks

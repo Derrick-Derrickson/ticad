@@ -291,3 +291,83 @@ fn req_ui_163_rows_filter_as_user_types() {
         "clearing filter must restore all {initial_rows} rows"
     );
 }
+
+fn registry_highlight(kit: &ticad_ui::testkit::UiTestKit) -> Vec<String> {
+    let dispatcher = kit.shell().state.handle.dispatcher().expect("dispatcher");
+    let registry = dispatcher.as_any().downcast_ref::<ticad_edit::Registry>().expect("registry");
+    registry.highlight().nets().into_iter().collect()
+}
+
+fn highlighted_names(kit: &ticad_ui::testkit::UiTestKit) -> Vec<String> {
+    let board = board_from_kit(kit);
+    let nets = kit.shell().state.editor.highlighted_nets();
+    let mut names: Vec<String> = nets.iter().map(|id| board.nets[id.0 as usize].clone()).collect();
+    names.sort();
+    names
+}
+
+fn run_command(kit: &mut ticad_ui::testkit::UiTestKit, id: &str, params: ticad_engine::command::Params) {
+    let reply = kit.shell().state.handle.invoke_wait(id, params);
+    assert!(!reply.is_error, "{id}: {}", reply.text);
+    kit.settle();
+}
+
+#[test]
+fn search_nets_highlight_is_the_one_highlight_commands_read_and_set() {
+    use ticad_engine::command::Params;
+    let mut kit = common::start_with_corpus("pic_programmer/pic_programmer.kicad_pcb", [1280, 800]);
+    open_search_panel(&mut kit);
+    kit.click_by_name("Nets").expect("click Nets tab");
+    let first_net = board_from_kit(&kit).nets.iter().find(|n| !n.is_empty()).expect("nets").clone();
+    wait_for_node(&mut kit, &first_net);
+
+    let click_row = |kit: &mut ticad_ui::testkit::UiTestKit, row: usize| {
+        let at = row_nodes(kit)[row].bounds.expect("row bounds").center();
+        kit.click_pos(at);
+        kit.settle();
+    };
+
+    click_row(&mut kit, 0);
+    let picked = highlighted_names(&kit);
+    assert_eq!(picked.len(), 1, "a net row highlights its net");
+    assert_eq!(registry_highlight(&kit), picked);
+
+    // What `highlight.set {"nets":[]}` of the API runs.
+    run_command(&mut kit, "highlight.clear", Params::new());
+    assert!(highlighted_names(&kit).is_empty(), "a clear removes the panel's highlight");
+
+    // A pick replaces a highlight that a command set.
+    run_command(&mut kit, "highlight.net", Params::new().text("names", &picked[0]));
+    assert_eq!(highlighted_names(&kit), picked);
+    click_row(&mut kit, 1);
+    let second = highlighted_names(&kit);
+    assert_ne!(second, picked);
+    assert_eq!(registry_highlight(&kit), second);
+}
+
+/// `highlight.net` splits its argument at spaces, so such a name takes another way.
+#[test]
+fn search_nets_highlight_of_a_name_with_a_space_reaches_the_registry() {
+    let board = r#"(kicad_pcb (version 20240108) (generator "pcbnew")
+  (layers (0 "F.Cu" signal) (31 "B.Cu" signal))
+  (net 0 "")
+  (net 1 "Net A")
+  (segment (start 5 5) (end 15 5) (width 1) (layer "F.Cu") (net 1) (uuid "trk-1")))
+"#;
+    let dir = std::env::temp_dir().join(format!("ticad-search-highlight-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("space.kicad_pcb");
+    std::fs::write(&path, board).expect("write board");
+    let mut kit = ticad_ui::testkit::UiTestKit::new(Some(&path), [1280, 800]).expect("start kit");
+    open_search_panel(&mut kit);
+    kit.click_by_name("Nets").expect("click Nets tab");
+    wait_for_node(&mut kit, "Net A");
+
+    let at = row_nodes(&kit)[0].bounds.expect("row bounds").center();
+    kit.click_pos(at);
+    kit.settle();
+    assert_eq!(highlighted_names(&kit), ["Net A"]);
+    assert_eq!(registry_highlight(&kit), ["Net A"]);
+    drop(kit);
+    std::fs::remove_dir_all(&dir).expect("remove temp dir");
+}

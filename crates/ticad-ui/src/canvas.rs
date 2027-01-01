@@ -42,6 +42,8 @@ struct ViewKey {
     composite_layers: Vec<ticad_render::CompositeLayerParam>,
     background: [f32; 3],
     antialiasing: ticad_render::Antialiasing,
+    /// The highlighted nets: a change of them alone redraws the layers.
+    nets: ticad_render::NetTable,
 }
 
 impl ViewKey {
@@ -57,6 +59,7 @@ impl ViewKey {
             composite_layers: params.layers.clone(),
             background: params.background,
             antialiasing: view.antialiasing,
+            nets: view.nets.clone(),
         }
     }
 }
@@ -468,6 +471,7 @@ pub(crate) fn canvas_ui(
         state.pick_menu.preview_overlay(&snap.board, &mut assembled);
         ticad_edit::markup::overlay(&snap.board, &appearance, &mut assembled);
         pick_menu::outline_footprints(&snap.board, &state.reuse_highlight, &mut assembled);
+        pick_menu::outline_items(&snap.board, state.highlight.items(), &mut assembled);
         if !assembled.is_empty() {
             let painter = ui.painter().with_clip_rect(rect);
             paint_overlay_list(

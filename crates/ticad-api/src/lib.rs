@@ -43,8 +43,8 @@
 //!
 //! - `id`: any JSON value, repeated in the reply; `null` when absent or unreadable.
 //! - `command`: the ID or alias of a registry command (`docs/commands/released_ids.txt`),
-//!   `api.version`, `commands.list`, or one of the selection and commit group requests below. The
-//!   commands are the board's queries and modifications; there is no other way in.
+//!   `api.version`, `commands.list`, or one of the selection, view state and commit group requests
+//!   below. The commands are the board's queries and modifications; there is no other way in.
 //! - `params`: an object of the command's parameters by name, optional. A number for a length is
 //!   millimetres, whatever the display unit; a string is parsed as in tl and may name a unit
 //!   (`"50mil"`). Numbers, booleans and strings are otherwise themselves; a list is an array
@@ -89,6 +89,41 @@
 //! for a pad), and a `net` if it is on one. An item that is not on the board is an error naming
 //! it, and the selection is left as it was. A change is made by the command `select.set`, so the
 //! user's selection filter applies to it, and it deselects DRC markers (`kind` `marker`).
+//!
+//! # View state
+//!
+//! What an editor of this session shows of the served board: `layers`, `appearance`, `extents` and
+//! `highlight`, each with a `.get` and a `.set` request. Every reply carries the resulting state
+//! under that name. A `set` changes only what its `params` name, and one that is refused changes
+//! nothing. None of it is part of the board: there is no undo step, and inside a commit group a
+//! request acts at once, on the served board, and stays after `commit.abort`.
+//!
+//! ```text
+//! -> {"id":10,"command":"layers.set","params":{"visible":["F.Cu","Edge.Cuts"],"active":"F.Cu"}}
+//! <- {"id":10,"ok":true,"layers":{"active":"F.Cu","visible":["F.Cu","Edge.Cuts"],"all":["F.Cu","B.Cu","Edge.Cuts"]}}
+//! ```
+//!
+//! - `layers`: `active`, one layer name; `visible`, the whole list of visible layers. `all`, the
+//!   board's layers, is read only.
+//! - `appearance`:
+//!   - `preset`: a visibility preset, built in or the user's; read back as the one last applied,
+//!     or `null`.
+//!   - `theme`: the canvas colour theme.
+//!   - `layers`: by layer name, `colour` (`"#RRGGBB"`, or `null` for the theme's) and `opacity`
+//!     (0 to 1); `colour_overridden` is read only.
+//!   - `classes`: by object class (`track`, `via`, `pad_front`, ...), `visible`, `opacity` and
+//!     `fill` (`filled`, `outline`).
+//!   - `zones`: `mode` (`filled`, `outline`, `hidden`) and `hatch` (`none`, `edge`, `full`).
+//!   - `emphasis`: `mode` (`normal`, `dim`, `hide`) of the inactive layers, and `dim`, 0 to 1.
+//!   - `filter`: `mode` (`mask`, `dim`, `highlight`) and `intensity` of a query filter's display.
+//!   - `flipped`: the board seen from the bottom.
+//! - `extents`, in millimetres: set either `rect` (`[x0,y0,x1,y1]`, which is fitted into the
+//!   viewport), or `center` (`[x,y]`) and `mm_per_px` (board millimetres per screen point), either
+//!   of the two alone. A read gives all three, `viewport` (its size in screen points) and
+//!   `rotation`.
+//! - `highlight`: `nets`, a list of net names, and `objects`, a list of UUIDs or footprint
+//!   references (read back as `selection` describes objects). A `set` replaces the highlight with
+//!   exactly what it names; empty lists clear it.
 //!
 //! # Commit groups
 //!
@@ -144,6 +179,7 @@ mod invoke;
 mod json;
 mod selection;
 mod server;
+mod view;
 
 pub use server::{serve, session_token, MAX_REQUEST_BYTES};
 

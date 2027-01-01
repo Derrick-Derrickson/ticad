@@ -65,20 +65,7 @@ fn change(handle: &EngineHandle, command: &str, items: Option<&Json>) -> Result<
     let board = &snapshot.board;
     let objects = objects(board);
 
-    let mut named = Vec::with_capacity(given.len());
-    let mut unknown = Vec::new();
-    for token in given {
-        if objects.contains_key(token) {
-            named.push(token);
-        } else if let Some(f) = board.footprints.iter().find(|f| f.reference == token) {
-            named.push(f.uuid.as_str());
-        } else {
-            unknown.push(format!("'{token}'"));
-        }
-    }
-    if !unknown.is_empty() {
-        return Err(format!("unknown item(s) {}", unknown.join(", ")));
-    }
+    let named = named(board, &objects, given)?;
 
     // `select.set` names board objects only: what has been deleted, and DRC markers, are left out.
     let kept = current.iter().map(String::as_str).filter(|u| objects.contains_key(u));
@@ -98,31 +85,51 @@ fn change(handle: &EngineHandle, command: &str, items: Option<&Json>) -> Result<
     }
 }
 
+/// The UUIDs that the `given` UUIDs and footprint references stand for.
+pub(crate) fn named<'a>(board: &'a Board, objects: &HashMap<&str, Object>, given: Vec<&'a str>) -> Result<Vec<&'a str>, String> {
+    let mut named = Vec::with_capacity(given.len());
+    let mut unknown = Vec::new();
+    for token in given {
+        if objects.contains_key(token) {
+            named.push(token);
+        } else if let Some(f) = board.footprints.iter().find(|f| f.reference == token) {
+            named.push(f.uuid.as_str());
+        } else {
+            unknown.push(format!("'{token}'"));
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(format!("unknown item(s) {}", unknown.join(", ")));
+    }
+    Ok(named)
+}
+
+/// The object `uuid` as replies give it, if it is on the board.
+pub(crate) fn describe(board: &Board, objects: &HashMap<&str, Object>, uuid: &str) -> Option<Json> {
+    let object = objects.get(uuid)?;
+    let mut out = json!({ "uuid": uuid, "kind": object.kind.name() });
+    if let Some(reference) = &object.reference {
+        out["reference"] = json!(reference);
+    }
+    let net = board.net_name(object.net);
+    if !net.is_empty() {
+        out["net"] = json!(net);
+    }
+    Some(out)
+}
+
 /// The selection as replies give it, in selection order.
 fn report(handle: &EngineHandle) -> Result<Vec<Json>, String> {
     let current = selected(handle)?;
     let snapshot = handle.latest().ok_or("no board is open")?;
     let board = &snapshot.board;
     let objects = objects(board);
-    let describe = |uuid: &String| {
-        let Some(object) = objects.get(uuid.as_str()) else {
-            // A deleted object stays in the selection until an editor reconciles it.
-            return is_marker_selection_id(uuid).then(|| json!({ "uuid": uuid, "kind": "marker" }));
-        };
-        let mut out = json!({ "uuid": uuid, "kind": object.kind.name() });
-        if let Some(reference) = &object.reference {
-            out["reference"] = json!(reference);
-        }
-        let net = board.net_name(object.net);
-        if !net.is_empty() {
-            out["net"] = json!(net);
-        }
-        Some(out)
-    };
-    Ok(current.iter().filter_map(describe).collect())
+    // A deleted object stays in the selection until an editor reconciles it.
+    let marker = |uuid: &str| is_marker_selection_id(uuid).then(|| json!({ "uuid": uuid, "kind": "marker" }));
+    Ok(current.iter().filter_map(|u| describe(board, &objects, u).or_else(|| marker(u))).collect())
 }
 
-struct Object {
+pub(crate) struct Object {
     kind: ItemKind,
     /// The footprint's reference, for it and its parts; `R1.2` for a pad.
     reference: Option<String>,
@@ -130,7 +137,7 @@ struct Object {
 }
 
 /// Every object `select.set` can name, by UUID.
-fn objects(b: &Board) -> HashMap<&str, Object> {
+pub(crate) fn objects(b: &Board) -> HashMap<&str, Object> {
     let mut out = HashMap::new();
     let mut put = |uuid, kind, reference, net| {
         out.insert(uuid, Object { kind, reference, net });
