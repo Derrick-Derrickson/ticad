@@ -192,7 +192,7 @@ fn relative(p: &Path, root: &Path) -> String {
 }
 
 /// Hidden, backup, autosave, lock and temporary files are not part of the project's contents.
-fn ignored(name: &str) -> bool {
+pub(crate) fn ignored(name: &str) -> bool {
     name.starts_with(['.', '~', '#'])
         || name.starts_with("_autosave-")
         || name.ends_with('~')
