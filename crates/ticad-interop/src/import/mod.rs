@@ -9,6 +9,7 @@ pub mod eagle;
 pub mod ipc2581;
 pub mod layermap;
 pub mod netlist;
+pub mod odb;
 pub mod pads;
 pub mod report;
 pub mod tiny;
