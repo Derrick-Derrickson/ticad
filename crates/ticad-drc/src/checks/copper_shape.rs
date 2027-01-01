@@ -1,4 +1,5 @@
-//! Minimum copper connection width (REQ_RUL_058) and copper slivers / acid traps (REQ_RUL_059).
+//! Minimum copper connection width (REQ_RUL_058), copper slivers / acid traps (REQ_RUL_059) and
+//! acute track junctions (`acid_trap`, REQ_RUL_198).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -63,10 +64,184 @@ impl Check for CopperSliverCheck {
     }
 }
 
-/// Registers copper shape checks (`connection_width` and `copper_sliver`).
+/// Flags acute angles where two tracks meet and where a track leaves a pad edge (acid traps).
+///
+/// `copper_sliver` finds thin copper and narrow notches by shape; this check measures the angle
+/// itself, with its own limit: the `acid_trap_angle` rule (`min`, degrees), looked up for each
+/// track (the larger of the two tracks' values at a junction). With no such rule nothing is
+/// checked, so a manufacturability profile sets the limit. Two tracks of one net meet at a
+/// junction when they share an end point exactly (integer coordinates); the angle is the one
+/// between their directions away from it (the chord to the mid point for an arc). A track ending
+/// in a polygonal pad of its layer is measured against the pad edge it crosses, as the acute angle
+/// between the track and that edge. Round and oval pads have no corner to trap etchant. A track
+/// shorter than its width is copper with no straight edges to form a wedge, and its direction
+/// is noise, so it takes no part.
+pub struct AcidTrapCheck;
+
+impl Check for AcidTrapCheck {
+    fn id(&self) -> &'static str {
+        "acid_trap"
+    }
+
+    fn unit(&self) -> Unit {
+        Unit::Board
+    }
+
+    fn run(&self, ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
+        self.run_in(ctx, scope).expect("no cancellation")
+    }
+
+    fn run_in(&self, ctx: &Ctx<'_>, scope: Region) -> Result<Vec<Violation>, Cancelled> {
+        if ctx.task.cancelled() {
+            return Err(Cancelled);
+        }
+        Ok(acid_traps(ctx, scope))
+    }
+}
+
+/// Registers copper shape checks (`connection_width`, `copper_sliver` and `acid_trap`).
 pub fn register(reg: &mut Registry) {
     reg.register(ConnectionWidthCheck);
     reg.register(CopperSliverCheck);
+    reg.register(AcidTrapCheck);
+}
+
+/// The rule kind of the acid trap limit: the smallest angle, in degrees, between two tracks or a
+/// track and a pad edge.
+pub const ACID_TRAP_ANGLE: &str = "acid_trap_angle";
+
+/// The direction of track `t` away from its end `at`: towards its other end, or its mid point
+/// for an arc.
+fn away(t: &ticad_model::Track, at: Point) -> (i64, i64) {
+    let (a, b) = t.endpoints();
+    let far = match t.geom {
+        ticad_model::TrackGeom::Arc { mid, .. } => mid,
+        _ => if a == at { b } else { a },
+    };
+    (far.x - at.x, far.y - at.y)
+}
+
+/// The angle in degrees between two integer vectors (0 to 180).
+fn angle_deg(u: (i64, i64), v: (i64, i64)) -> f64 {
+    let dot = u.0 as i128 * v.0 as i128 + u.1 as i128 * v.1 as i128;
+    let cross = u.0 as i128 * v.1 as i128 - u.1 as i128 * v.0 as i128;
+    (cross.abs() as f64).atan2(dot as f64).to_degrees()
+}
+
+fn fmt_deg(a: f64) -> String {
+    let t = format!("{a:.1}");
+    t.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+fn acid_traps(ctx: &Ctx<'_>, scope: Region) -> Vec<Violation> {
+    let b = ctx.board;
+    if !b.custom_rules.contains(ACID_TRAP_ANGLE) {
+        return Vec::new();
+    }
+    let res = Resolver::new(b);
+    let kind = RuleKind::Other(ACID_TRAP_ANGLE.into());
+    if !res.has_enabled_rule(&kind) {
+        return Vec::new();
+    }
+    // The limit of each track, in degrees, with its rule.
+    let limit = |i: usize| -> Option<(f64, String, Severity)> {
+        let t = &b.tracks[i];
+        let prims = ticad_geom::index::track_prims(t);
+        let s = Subject { item: ItemRef::Track(i as u32), net: t.net, prims: &prims };
+        match res.item_limits_rule(b, &kind, s, Some(t.layer)) {
+            (Some(m), _, Some(rule), sev) if m > 0 && sev != Severity::Ignore => Some((m as f64 / 1000.0, rule.to_owned(), sev)),
+            _ => None,
+        }
+    };
+    let in_scope = |p: Point| scope.is_none_or(|r| r.contains(p));
+    let mut out = Vec::new();
+
+    let has_edges = |t: &ticad_model::Track| {
+        let (a, c) = t.endpoints();
+        ((c.x - a.x) as f64).hypot((c.y - a.y) as f64) >= t.width as f64
+    };
+    // Junctions: track ends that coincide exactly, by layer and net.
+    let mut ends: BTreeMap<(LayerId, NetId, i64, i64), Vec<usize>> = BTreeMap::new();
+    for (i, t) in b.tracks.iter().enumerate() {
+        if !has_edges(t) {
+            continue;
+        }
+        let (a, c) = t.endpoints();
+        for p in [a, c] {
+            ends.entry((t.layer, t.net, p.x, p.y)).or_default().push(i);
+        }
+    }
+    for ((layer, _, x, y), ts) in &ends {
+        let at = Point::new(*x, *y);
+        if ts.len() < 2 || !in_scope(at) {
+            continue;
+        }
+        for (k, &i) in ts.iter().enumerate() {
+            for &j in &ts[k + 1..] {
+                if i == j {
+                    continue;
+                }
+                let lim = match (limit(i), limit(j)) {
+                    (Some(a), Some(c)) => if c.0 > a.0 { c } else { a },
+                    (Some(a), None) | (None, Some(a)) => a,
+                    (None, None) => continue,
+                };
+                let ang = angle_deg(away(&b.tracks[i], at), away(&b.tracks[j], at));
+                if ang > 0.0 && ang + 1e-9 < lim.0 {
+                    let text = format!("tracks meet at {} degrees; rule '{}' requires at least {} degrees", fmt_deg(ang), lim.1, fmt_deg(lim.0));
+                    out.push(Violation::new(b, "acid_trap", text, vec![ItemRef::Track(i as u32), ItemRef::Track(j as u32)], at, Some(*layer), None, None).with_severity(lim.2));
+                }
+            }
+        }
+    }
+
+    // Track ends inside a polygonal pad: the angle to the pad edge the track crosses.
+    for (i, t) in b.tracks.iter().enumerate() {
+        if !matches!(t.geom, ticad_model::TrackGeom::Segment { .. }) || !has_edges(t) {
+            continue;
+        }
+        let Some(lim) = limit(i) else { continue };
+        let (a, c) = t.endpoints();
+        for (at, other) in [(a, c), (c, a)] {
+            if !in_scope(at) {
+                continue;
+            }
+            let probe = Rect::from_points(at, at);
+            for j in ctx.index.query_items(t.layer, &probe) {
+                let it = &ctx.index.items[j as usize];
+                if !matches!(it.item, ItemRef::Pad { .. }) || it.net != t.net {
+                    continue;
+                }
+                for p in &it.prims {
+                    let Prim::Poly { pts } = p else { continue };
+                    let pa = P::new(at.x as f64, at.y as f64);
+                    if !pt_in_poly(pa, pts) {
+                        continue;
+                    }
+                    let po = P::new(other.x as f64, other.y as f64);
+                    // The edges the track crosses on its way out of the pad: one, or two when it
+                    // leaves through a corner or runs along an edge; the largest angle counts.
+                    let n = pts.len();
+                    let tv = (other.x - at.x, other.y - at.y);
+                    let ang = (0..n)
+                        .filter(|&e| ticad_geom::prim::seg_intersect(pa, po, pts[e], pts[(e + 1) % n]))
+                        .map(|e| {
+                            let (e0, e1) = (pts[e], pts[(e + 1) % n]);
+                            let raw = angle_deg(((e1.x - e0.x).round() as i64, (e1.y - e0.y).round() as i64), tv);
+                            raw.min(180.0 - raw)
+                        })
+                        .fold(None, |m: Option<f64>, a| Some(m.map_or(a, |m| m.max(a))));
+                    if let Some(ang) = ang
+                        && ang + 1e-9 < lim.0
+                    {
+                        let text = format!("track leaves the pad edge at {} degrees; rule '{}' requires at least {} degrees", fmt_deg(ang), lim.1, fmt_deg(lim.0));
+                        out.push(Violation::new(b, "acid_trap", text, vec![ItemRef::Track(i as u32), it.item], at, Some(t.layer), None, None).with_severity(lim.2));
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy)]
@@ -306,7 +481,7 @@ fn merge_copper(index: &CopperIndex, layer_idxs: &[usize]) -> Polys {
     poly::union_all(raw)
 }
 
-fn append_prim_polys(p: &Prim, out: &mut Polys) {
+pub(crate) fn append_prim_polys(p: &Prim, out: &mut Polys) {
     match p {
         Prim::Cap { a, b, r } => {
             if *r <= 0.0 {
@@ -514,7 +689,7 @@ fn island_to_polys(island: &Island) -> Polys {
     poly::difference(p, holes, Rule::NonZero)
 }
 
-fn is_significant_feature(island: &Island) -> bool {
+pub(crate) fn is_significant_feature(island: &Island) -> bool {
     if island.0.len() < 3 {
         return false;
     }
@@ -617,7 +792,7 @@ fn min_dist_to_island(p: P, island: &Island) -> f64 {
     best
 }
 
-fn island_anchor(island: &Island) -> Point {
+pub(crate) fn island_anchor(island: &Island) -> Point {
     if island.0.is_empty() {
         return Point::ZERO;
     }

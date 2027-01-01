@@ -98,7 +98,7 @@ fn prims_bbox_center(prims: &[Prim]) -> (Rect, Point) {
     (bb, center)
 }
 
-fn polys_to_prims(polys: &Polys) -> Vec<Prim> {
+pub(crate) fn polys_to_prims(polys: &Polys) -> Vec<Prim> {
     if polys.is_empty() {
         return Vec::new();
     }
