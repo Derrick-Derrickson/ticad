@@ -4,6 +4,7 @@ pub mod assoc;
 pub mod blocks;
 pub mod check;
 pub mod compare;
+pub mod database;
 pub mod r#gen;
 pub mod harvest;
 pub mod identity;
