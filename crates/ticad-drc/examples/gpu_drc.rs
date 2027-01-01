@@ -9,6 +9,7 @@ fn main() {
     let (b, _) = ticad_model::load(&p).unwrap();
     let idx = ticad_geom::CopperIndex::build(&b);
     let (d, q, name) = ticad_gpu::compute_device().expect("gpu");
+    println!("stage adapter: {name}");
     let bp = ticad_gpu::CapsuleBroadphase::new(d, q);
     let _ = ticad_drc::copper_clearance_gpu(&b, &idx, &bp, &Default::default()); // warm-up
     let t = std::time::Instant::now();

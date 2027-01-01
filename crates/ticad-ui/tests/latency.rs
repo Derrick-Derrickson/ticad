@@ -301,6 +301,13 @@ fn latency_events_all_classes_covered() {
     );
     assert!(res.idle.events >= ALL_INPUT_CLASSES.len() as u64);
     assert!(res.loaded.events >= ALL_INPUT_CLASSES.len() as u64);
+
+    // Every class has its own maximum in both phases, and together they hold the phase's maximum.
+    for (classes, phase) in [(res.idle_class_max_ns, &res.idle), (res.loaded_class_max_ns, &res.loaded)] {
+        assert!(classes.iter().all(Option::is_some), "{classes:?}");
+        assert_eq!(classes.iter().flatten().copied().max(), Some(phase.max_ns), "{classes:?}");
+    }
+    assert_eq!(res.class_lines().lines().count(), ALL_INPUT_CLASSES.len());
 }
 
 // Infrastructure test, no requirement (T2.150 / UIG-107: instrumented UI-thread frame sections <= 1 ms on GPU).
