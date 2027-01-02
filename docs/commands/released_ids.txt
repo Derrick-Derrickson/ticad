@@ -617,5 +617,8 @@ padstack.update
 export.ipcd356
 # Library import from other tools (T3.158).
 lib.import
+# Project archive (T4.066).
+project.archive
+project.unarchive
 # Footprint update by filter (T3.183).
 footprint.update_matching

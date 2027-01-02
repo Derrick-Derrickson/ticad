@@ -4720,6 +4720,7 @@ dependencies = [
  "ticad-dsl",
  "ticad-edit",
  "ticad-engine",
+ "ticad-lib",
  "ticad-model",
  "ticad-platform",
  "ticad-sexpr",

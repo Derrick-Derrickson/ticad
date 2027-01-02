@@ -106,7 +106,7 @@ const NOT_EDITS: &[&str] = &[
     "block.save", "board.open", "project.open_file", "board.save", "board.save_template", "check.clear_markers", "check.drc",
     "check.integrity", "checkpoint.diff", "checkpoint.save", "edit.copy", "edit.copy_data", "edit.repeat",
     "fab.export", "fab.preset_save", "group.enter", "group.leave", "history.depth",
-    "history.list", "job.run", "macro.play", "panel.add_instance", "panel.array", "panel.new", "project.open_recent", "route.arc_radius", "route.auto_layers", "route.options",
+    "history.list", "job.run", "macro.play", "panel.add_instance", "panel.array", "panel.new", "project.archive", "project.open_recent", "project.unarchive", "route.arc_radius", "route.auto_layers", "route.options",
     "rules.export", "script.run", "tool.back", "zone.list",
 ];
 
@@ -763,6 +763,7 @@ impl Registry {
                     | "import.board"
                     | "samples.open"
                     | "project.open_file"
+                    | "project.unarchive"
                     | "project.open_recent"
                     | "project.new"
             ) {
