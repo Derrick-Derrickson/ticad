@@ -843,7 +843,7 @@ impl Import<'_> {
         }
         items.insert(2, at_node(at, angle));
         // Every part has a Value field, whether or not its package draws one.
-        if !items.iter().any(|c| c.is("fp_text") && c.arg(0).and_then(Sexpr::as_str) == Some("value")) {
+        if !items.iter().any(|c| c.is("property") && c.arg(0).and_then(Sexpr::as_str) == Some("Value")) {
             items.push(hidden_value(rot.mirror));
         }
         for child in items.iter_mut() {
@@ -1460,20 +1460,20 @@ fn orient(node: &mut Sexpr, flip: bool, angle: f64) {
     }
 }
 
-/// The `fp_text value` of a package that has none.
+/// The value property of a package that draws none.
 fn hidden_value(back: bool) -> Sexpr {
     Sexpr::list(vec![
-        Sexpr::atom("fp_text"),
-        Sexpr::atom("value"),
+        Sexpr::atom("property"),
+        Sexpr::string("Value"),
         Sexpr::string(""),
         Sexpr::list(vec![Sexpr::atom("at"), Sexpr::atom("0"), Sexpr::atom("0")]),
         Sexpr::list(vec![Sexpr::atom("layer"), Sexpr::string(if back { "B.Fab" } else { "F.Fab" })]),
-        Sexpr::atom("hide"),
+        Sexpr::list(vec![Sexpr::atom("hide"), Sexpr::atom("yes")]),
     ])
 }
 
-/// Turn the reference and value `fp_text` of a package into the fields of the placed part, with
-/// its name and value, at the smashed position if it has one.
+/// Give the reference and value properties of a package the name and value of the placed part, at
+/// the smashed position if it has one.
 fn field_property(
     child: &mut Sexpr,
     reference: &str,
@@ -1482,28 +1482,22 @@ fn field_property(
     angle: f64,
     texts: &[Option<PartText>; 2],
 ) {
-    if !child.is("fp_text") {
+    if !child.is("property") {
         return;
     }
-    let (name, text, part) = match child.arg(0).and_then(Sexpr::as_str) {
-        Some("reference") => ("Reference", reference, &texts[0]),
-        Some("value") => ("Value", value, &texts[1]),
+    let (text, part) = match child.arg(0).and_then(Sexpr::as_str) {
+        Some("Reference") => (reference, &texts[0]),
+        Some("Value") => (value, &texts[1]),
         _ => return,
     };
     let Some(items) = child.as_list_mut() else { return };
-    items[0] = Sexpr::atom("property");
-    items[1] = Sexpr::string(name);
     items[2] = Sexpr::string(text);
     let hidden = Sexpr::list(vec![Sexpr::atom("hide"), Sexpr::atom("yes")]);
     let Some(part) = part else {
-        items.retain(|c| c.as_str() != Some("hide"));
+        items.retain(|c| !c.is("hide"));
         items.push(hidden);
         return;
     };
-    if items.iter().any(|c| c.as_str() == Some("hide")) {
-        items.retain(|c| c.as_str() != Some("hide"));
-        items.push(hidden);
-    }
     let Some((pos, text_angle, size, ratio, mirrored, side)) = part.placed else { return };
     // The field's anchor is held in the footprint's own frame.
     let local = Point::new(pos.x - origin.x, pos.y - origin.y).rotated(-angle);

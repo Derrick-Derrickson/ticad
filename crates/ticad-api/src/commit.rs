@@ -21,7 +21,7 @@ pub(crate) const REQUESTS: [&str; 3] = ["commit.begin", "commit.end", "commit.ab
 /// Commands that write the board file or the records beside it, put another board in place of the
 /// group's, or keep state in the session that would end with the group. A script or macro cannot
 /// get round this to save: the copy itself refuses (`Session::save`).
-const NOT_IN_A_GROUP: [&str; 16] = [
+const NOT_IN_A_GROUP: [&str; 17] = [
     "board.close",
     "board.new",
     "board.open",
@@ -37,6 +37,7 @@ const NOT_IN_A_GROUP: [&str; 16] = [
     "project.new",
     "project.open_file",
     "project.open_recent",
+    "project.unarchive",
     "samples.open",
 ];
 

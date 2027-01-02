@@ -141,6 +141,44 @@ fn req_lib_078_command_makes_a_library_from_the_selection_and_the_board() {
     assert_eq!(e.s().unwrap().history().len(), before, "the board is not changed");
 }
 
+/// `lib.import` writes a foreign library into a new native one with its table row, and returns the
+/// loss log that it writes beside it.
+#[test]
+fn lib_import_command_writes_the_library_and_returns_the_log() {
+    let (dir, mut e) = project("import");
+    let root = &dir.0;
+    let lbr = "<eagle><drawing><library><packages><package name=\"CHIP\"><smd name=\"1\" x=\"0\" y=\"0\" dx=\"1\" dy=\"1\" layer=\"1\"/><dimension x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\" x3=\"0\" y3=\"1\"/></package></packages></library></drawing></eagle>";
+    std::fs::write(root.join("vendor.lbr"), lbr).unwrap();
+    std::fs::write(root.join("junk.txt"), "not a library").unwrap();
+
+    let bad = run(&mut e, "lib.import", params(&[("source", "junk.txt"), ("to", "${KIPRJMOD}/Vendor")]));
+    assert!(bad.is_error && bad.text.contains("not recognised"), "{}", bad.text);
+    assert!(!root.join("Vendor.pretty").exists() && !root.join("fp-lib-table").exists(), "a refused import changes nothing");
+
+    let text = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "${KIPRJMOD}/Vendor")]));
+    assert!(text.contains("imported 1 footprint(s)") && text.contains("CHIP/dimension"), "{text}");
+    assert!(root.join("Vendor.pretty/CHIP.kicad_mod").is_file());
+    let log = std::fs::read_to_string(root.join("Vendor.import-vendor.lbr.log")).unwrap();
+    assert!(text.contains(log.trim_end()), "{text}");
+    let table = std::fs::read_to_string(root.join("fp-lib-table")).unwrap();
+    assert!(table.contains("${KIPRJMOD}/Vendor.pretty"), "{table}");
+
+    // by nickname: the footprint is there already, unless overwriting
+    let again = run(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "Vendor"), ("format", "eagle")]));
+    assert!(again.is_error && again.text.contains("already has"), "{}", again.text);
+    let over = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "Vendor")]).with("overwrite", Value::Bool(true)));
+    assert!(!over.contains("note:"), "{over}");
+
+    // the same directory again has its row already; another of that name gets none, and says so
+    let same = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "${KIPRJMOD}/Vendor")]).with("overwrite", Value::Bool(true)));
+    assert!(!same.contains("note:"), "{same}");
+    let other = ok(&mut e, "lib.import", params(&[("source", "vendor.lbr"), ("to", "${KIPRJMOD}/other/Vendor")]));
+    assert!(other.contains("note: the nickname `Vendor` already names another library"), "{other}");
+    assert!(root.join("other/Vendor.pretty/CHIP.kicad_mod").is_file());
+    assert_eq!(std::fs::read_to_string(root.join("fp-lib-table")).unwrap(), table, "no row is added or changed");
+    assert_eq!(e.s().unwrap().history().len(), 0, "library files are not the board");
+}
+
 /// `lib.upgrade` takes the libraries of the tables by nickname, from tl too.
 // req: REQ_LIB_083
 #[test]
