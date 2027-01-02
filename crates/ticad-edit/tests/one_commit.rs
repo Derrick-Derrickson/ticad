@@ -727,6 +727,9 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             .with("dy", EValue::Length(5_000_000))
             .text("items", "U3"),
         "via.place" => Params::new().text("at", "120,100"),
+        "body.add_extrusion" => Params::new().text("ref", "U3").text("points", "0,0 1,0 0,1").with("height", EValue::Length(1_000_000)),
+        "body.add_cylinder" => Params::new().text("ref", "U3").with("radius", EValue::Length(1_000_000)).with("height", EValue::Length(2_000_000)),
+        "body.add_sphere" => Params::new().text("ref", "U3").with("radius", EValue::Length(1_000_000)),
         "place.wire_bond" => {
             let b = e.board().unwrap();
             let mut same_net_pads: Option<(String, String)> = None;

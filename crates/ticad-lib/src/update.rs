@@ -912,7 +912,7 @@ fn merge_ext(n: &mut Sexpr, old: &Sexpr, keep: Keep, pads: &[(String, String)], 
             (keep.overrides, new_pad(uuid).map(|u| format!("{}{u}", BY_PAD[1])))
         } else if name == "ticad:mask_paste" {
             (keep.overrides, Some(name.to_owned()))
-        } else if name == ticad_model::footprint::REVISION_PROP || name.starts_with("ticad:padstack") || name == "ticad:heights" {
+        } else if name == ticad_model::footprint::REVISION_PROP || name.starts_with("ticad:padstack") || name == "ticad:heights" || name == ticad_model::footprint::BODIES_PROP {
             (false, Some(name.to_owned()))
         } else {
             (true, Some(name.to_owned()))
@@ -920,7 +920,7 @@ fn merge_ext(n: &mut Sexpr, old: &Sexpr, keep: Keep, pads: &[(String, String)], 
         let Some(key) = key else { continue };
         let library = n.args().iter().any(|c| prop_name(c) == Some(key.as_str()));
         // Data the library does not give stays, unless it is the part's own to give.
-        let own = name == "ticad:heights" || name.starts_with(BY_PAD[0]);
+        let own = name == "ticad:heights" || name == ticad_model::footprint::BODIES_PROP || name.starts_with(BY_PAD[0]);
         if wanted || (own && !library) {
             retain(n, |c| prop_name(c) != Some(key.as_str()));
             let mut p = p.clone();

@@ -620,3 +620,7 @@ lib.import
 # Project archive (T4.066).
 project.archive
 project.unarchive
+# Primitive 3D bodies of footprints (T4.090).
+body.add_extrusion
+body.add_cylinder
+body.add_sphere

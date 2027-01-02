@@ -16,6 +16,15 @@ pub const EMBED_KEY: &str = "embed";
 /// The hidden property that holds the revision of the library item a footprint came from. Unlike
 /// other `ticad:` properties it is read as a field (see `Footprint::revision`), not an extension value.
 pub const REVISION_PROP: &str = "ticad:revision";
+/// Extension property (footprint node) holding the primitive 3D bodies (see `body3d`), without the
+/// prefix and with it. Like `REVISION_PROP` it is read as a field, so it goes where the footprint does.
+pub const BODIES_KEY: &str = "bodies";
+pub const BODIES_PROP: &str = "ticad:bodies";
+
+/// Whether a field holds ticad's own data rather than being a user property.
+pub fn is_data_field(name: &str) -> bool {
+    name == REVISION_PROP || name == BODIES_PROP
+}
 /// Extension property (board node) holding recorded library text poses per footprint UUID.
 pub const LIB_TEXTS_KEY: &str = "lib_texts";
 /// Extension property (board node) holding UUIDs of footprints never moved since being added.
@@ -298,12 +307,12 @@ impl Footprint {
     /// and the alternate parts, see `component`) are saved separately and are not user fields, so
     /// outputs and `prop()` never list them.
     pub fn user_fields(&self) -> impl Iterator<Item = &Field> {
-        self.fields.iter().filter(|f| !f.is_fixed() && f.name != REVISION_PROP && !crate::component::is_record_name(&f.name))
+        self.fields.iter().filter(|f| !f.is_fixed() && !is_data_field(&f.name) && !crate::component::is_record_name(&f.name))
     }
     /// Set a user property's text, adding a hidden field if it does not exist. The library
-    /// revision is not a user property: only `set_revision` changes it, so this is a no-op for it.
+    /// revision and the primitive 3D bodies are not user properties: this is a no-op for them.
     pub fn set_prop(&mut self, name: &str, text: &str) {
-        if name.eq_ignore_ascii_case(REVISION_PROP) {
+        if name.eq_ignore_ascii_case(REVISION_PROP) || name.eq_ignore_ascii_case(BODIES_PROP) {
             return;
         }
         match self.fields.iter_mut().find(|f| !f.is_fixed() && f.name.eq_ignore_ascii_case(name)) {
@@ -316,7 +325,7 @@ impl Footprint {
         let len = self.fields.len();
         self.fields.retain(|f| {
             f.is_fixed()
-                || f.name == REVISION_PROP
+                || is_data_field(&f.name)
                 || crate::component::is_record_name(&f.name)
                 || !f.name.eq_ignore_ascii_case(name)
         });

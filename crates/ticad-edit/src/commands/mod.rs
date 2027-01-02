@@ -14,6 +14,7 @@ pub mod array;
 pub mod array_polar;
 pub mod annot;
 pub mod board;
+pub mod body;
 mod bulk_edit;
 pub mod calc;
 pub mod calc_aux;
@@ -287,6 +288,7 @@ pub(crate) fn build_registry_with_macro(
     waiver::register(&mut reg).expect("waiver command family");
     waiver_review::register(&mut reg).expect("waiver_review command family");
     wire_bond::register(&mut reg).expect("wire bond command family");
+    body::register(&mut reg).expect("3D body command family");
     markers::register(&mut reg).expect("markers command family");
     findings::register(&mut reg).expect("findings command family");
     route::register(&mut reg).expect("route command family");
