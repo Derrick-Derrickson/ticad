@@ -94,13 +94,25 @@ pub fn swap(session: &Session, libs: &FootprintLibs, scope: &Scope, new_id: &str
     if matches!(scope, Scope::SameFootprint(_)) && named.lib_id.is_empty() {
         return Err(SwapError::Unlinked(reference.clone()));
     }
-    load(libs, new_id).map_err(|why| SwapError::Item(new_id.to_owned(), why))?;
     let holds = |f: &Footprint| match scope {
         Scope::Component(r) => &f.reference == r,
         Scope::SameValue(_) => f.value == named.value,
         Scope::SameFootprint(_) => f.lib_id == named.lib_id,
     };
-    let update = replace(session, libs, &holds, Some(new_id), options);
+    change(session, libs, &holds, new_id, options)
+}
+
+/// The change of each footprint that `holds` accepts to the library item `new_id`.
+pub(crate) fn change(
+    session: &Session,
+    libs: &FootprintLibs,
+    holds: &dyn Fn(&Footprint) -> bool,
+    new_id: &str,
+    options: &Options,
+) -> Result<Swap, SwapError> {
+    let board = &session.board;
+    load(libs, new_id).map_err(|why| SwapError::Item(new_id.to_owned(), why))?;
+    let update = replace(session, libs, holds, Some(new_id), options);
 
     let mut new_pads: Vec<(String, String)> = Vec::new();
     for op in &update.ops {

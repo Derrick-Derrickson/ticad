@@ -620,3 +620,5 @@ lib.import
 # Project archive (T4.066).
 project.archive
 project.unarchive
+# Footprint update by filter (T3.183).
+footprint.update_matching

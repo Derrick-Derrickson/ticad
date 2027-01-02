@@ -1689,6 +1689,37 @@ dialog-fpupdate-truncated = { $count ->
 dialog-fpupdate-action = Update Footprints
 dialog-fpupdate-close = Close
 
+# Update Matching Footprints dialog (T3.183)
+dialog-fpglobal-title = Update Matching Footprints
+dialog-fpglobal-reference-label = Reference:
+dialog-fpglobal-value-label = Value:
+dialog-fpglobal-library-label = Library identifier:
+dialog-fpglobal-name-label = Footprint name:
+dialog-fpglobal-side-label = Side:
+dialog-fpglobal-side-both = Both sides
+dialog-fpglobal-side-front = Front
+dialog-fpglobal-side-back = Back
+dialog-fpglobal-selected-label = Selection:
+dialog-fpglobal-selected = Selected footprints only
+dialog-fpglobal-change-label = Change to:
+dialog-fpglobal-change-hint = Each footprint's own library item
+dialog-fpglobal-col-value = Value
+dialog-fpglobal-col-side = Side
+dialog-fpglobal-empty = No component matches the filter.
+dialog-fpglobal-action-change = Change Footprints
+dialog-fpglobal-matching = { $count ->
+    [one] 1 matching component
+   *[other] { $count } matching components
+}
+dialog-fpglobal-to-change = { $count ->
+    [one] 1 footprint to change
+   *[other] { $count } footprints to change
+}
+dialog-fpglobal-truncated = { $count ->
+    [one] 1 more component is not listed. The change covers every matching component.
+   *[other] { $count } more components are not listed. The change covers every matching component.
+}
+
 # Clean Up Tracks and Vias dialog (T3.015)
 dialog-cleanup-title = Clean Up Routing
 dialog-cleanup-scope-label = Scope:

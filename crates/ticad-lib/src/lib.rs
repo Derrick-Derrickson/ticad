@@ -5,6 +5,7 @@ pub mod blocks;
 pub mod check;
 pub mod compare;
 pub mod r#gen;
+pub mod global_update;
 pub mod harvest;
 pub mod identity;
 pub mod index;

@@ -190,6 +190,10 @@ fn prepare(id: &str, e: &mut Engine, dir: &Path) -> Params {
             write_library_footprint(e, "U3");
             Params::new().text("scope", "reference").text("match", "U3")
         }
+        "footprint.update_matching" => {
+            write_library_footprint(e, "U3");
+            Params::new().text("filter", "Reference == 'U3'")
+        }
         "footprint.change" => {
             write_library_footprint(e, "U3");
             Params::new().text("reference", "U3").text("footprint", "sweep_change:Changed")

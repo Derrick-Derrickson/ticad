@@ -58,6 +58,58 @@ impl ScopeKind {
     }
 }
 
+/// The parameters that both footprint update commands take, added to `params`.
+pub(crate) fn option_params(params: Params, preview: bool, keep: &Keep, remove_missing: bool) -> Params {
+    let flags = [
+        ("preview", preview),
+        ("keep_text_positions", keep.text_positions),
+        ("keep_text_content", keep.text_content),
+        ("keep_text_effects", keep.text_effects),
+        ("keep_fabrication", keep.fabrication),
+        ("keep_overrides", keep.overrides),
+        ("keep_models", keep.models),
+        ("remove_missing", remove_missing),
+    ];
+    flags.iter().fold(params, |p, (name, on)| p.with(name, Value::Bool(*on)))
+}
+
+/// One row of a two-column form (UIG-095): a right-aligned label of size `label_size`, then `field`.
+pub(crate) fn form_row(ui: &mut egui::Ui, label_size: Vec2, label: String, field: &mut dyn FnMut(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(label_size, Layout::right_to_left(Align::Center), |ui| {
+            ui.label(label);
+        });
+        field(ui);
+    });
+}
+
+/// The rows of what to keep, `per_row` to a row, and what to remove; whether a choice changed.
+pub(crate) fn option_rows(ui: &mut egui::Ui, label_size: Vec2, per_row: usize, keep: &mut Keep, remove_missing: &mut bool) -> bool {
+    let mut changed = false;
+    let mut kept = [
+        (&mut keep.text_positions, tr!("dialog-fpupdate-keep-positions", context: "Footprint update keep option")),
+        (&mut keep.text_content, tr!("dialog-fpupdate-keep-content", context: "Footprint update keep option")),
+        (&mut keep.text_effects, tr!("dialog-fpupdate-keep-effects", context: "Footprint update keep option")),
+        (&mut keep.fabrication, tr!("dialog-fpupdate-keep-fabrication", context: "Footprint update keep option")),
+        (&mut keep.overrides, tr!("dialog-fpupdate-keep-overrides", context: "Footprint update keep option")),
+        (&mut keep.models, tr!("dialog-fpupdate-keep-models", context: "Footprint update keep option")),
+    ];
+    for (i, row) in kept.chunks_mut(per_row).enumerate() {
+        let label = if i == 0 { tr!("dialog-fpupdate-keep-label", context: "Label of the footprint update keep options") } else { String::new() };
+        form_row(ui, label_size, label, &mut |ui| {
+            for (on, text) in row.iter_mut() {
+                changed |= ui.checkbox(on, text.as_str()).changed();
+            }
+        });
+    }
+    let label = tr!("dialog-fpupdate-remove-label", context: "Label of the footprint update remove option");
+    form_row(ui, label_size, label, &mut |ui| {
+        let text = tr!("dialog-fpupdate-remove-missing", context: "Footprint update option");
+        changed |= ui.checkbox(&mut *remove_missing, text).changed();
+    });
+    changed
+}
+
 /// What the preview shown was computed from.
 type Shown = (Option<u64>, Vec<String>);
 
@@ -129,18 +181,8 @@ impl UpdateFootprintsDialog {
 
     fn build_params(&self, preview: bool) -> Params {
         let pattern = if self.scope.needs_pattern() { self.pattern.trim() } else { "" };
-        let flags = [
-            ("preview", preview),
-            ("keep_text_positions", self.keep.text_positions),
-            ("keep_text_content", self.keep.text_content),
-            ("keep_text_effects", self.keep.text_effects),
-            ("keep_fabrication", self.keep.fabrication),
-            ("keep_overrides", self.keep.overrides),
-            ("keep_models", self.keep.models),
-            ("remove_missing", self.remove_missing),
-        ];
         let params = Params::new().text("scope", self.scope.as_param()).text("match", pattern);
-        flags.iter().fold(params, |p, (name, on)| p.with(name, Value::Bool(*on)))
+        option_params(params, preview, &self.keep, self.remove_missing)
     }
 
     fn clear_preview(&mut self) {
@@ -240,12 +282,7 @@ impl UpdateFootprintsDialog {
     /// The two-column form (UIG-095): scope, pattern and what to keep or remove.
     fn form(&mut self, ui: &mut egui::Ui, control: f32) {
         let row = |ui: &mut egui::Ui, label: String, field: &mut dyn FnMut(&mut egui::Ui)| {
-            ui.horizontal(|ui| {
-                ui.allocate_ui_with_layout(Vec2::new(LABEL_WIDTH, control), Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(label);
-                });
-                field(ui);
-            });
+            form_row(ui, Vec2::new(LABEL_WIDTH, control), label, field);
         };
         let mut changed = false;
         row(ui, tr!("dialog-fpupdate-scope-label", context: "Footprint update scope label"), &mut |ui| {
@@ -262,23 +299,7 @@ impl UpdateFootprintsDialog {
                 changed |= ui.text_edit_singleline(&mut self.pattern).changed();
             });
         });
-        let keep = &mut self.keep;
-        let kept = [
-            (&mut keep.text_positions, tr!("dialog-fpupdate-keep-positions", context: "Footprint update keep option")),
-            (&mut keep.text_content, tr!("dialog-fpupdate-keep-content", context: "Footprint update keep option")),
-            (&mut keep.text_effects, tr!("dialog-fpupdate-keep-effects", context: "Footprint update keep option")),
-            (&mut keep.fabrication, tr!("dialog-fpupdate-keep-fabrication", context: "Footprint update keep option")),
-            (&mut keep.overrides, tr!("dialog-fpupdate-keep-overrides", context: "Footprint update keep option")),
-            (&mut keep.models, tr!("dialog-fpupdate-keep-models", context: "Footprint update keep option")),
-        ];
-        for (i, (on, text)) in kept.into_iter().enumerate() {
-            let label = if i == 0 { tr!("dialog-fpupdate-keep-label", context: "Label of the footprint update keep options") } else { String::new() };
-            row(ui, label, &mut |ui| changed |= ui.checkbox(&mut *on, text.clone()).changed());
-        }
-        row(ui, tr!("dialog-fpupdate-remove-label", context: "Label of the footprint update remove option"), &mut |ui| {
-            let text = tr!("dialog-fpupdate-remove-missing", context: "Footprint update option");
-            changed |= ui.checkbox(&mut self.remove_missing, text).changed();
-        });
+        changed |= option_rows(ui, Vec2::new(LABEL_WIDTH, control), 1, &mut self.keep, &mut self.remove_missing);
         if changed {
             self.dirty = true;
             ui.ctx().request_repaint();
