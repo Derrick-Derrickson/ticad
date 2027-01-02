@@ -233,7 +233,7 @@ fn add_step(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, Str
 }
 
 /// The output settings stored with the board: the `[[output]]` entries of its `ticad.toml`.
-fn board_settings(e: &Engine, registry: &Generators) -> Result<BoardSettings, String> {
+pub fn board_settings(e: &Engine, registry: &Generators) -> Result<BoardSettings, String> {
     let beside = || e.board_path().and_then(|p| ticad_fab::outputs::project_config_path(&p));
     let mut out = BoardSettings::new();
     if let Some(path) = e.config_path.clone().or_else(beside) {
@@ -484,6 +484,7 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
         Some(d) => PathBuf::from(d),
         None => default_output_dir(&project, job.name()),
     };
+    let run_variant = p.str("variant").filter(|v| !v.is_empty()).map(|v| variant(e, v)).transpose()?;
     let registry = e.output_registry(&plugins.exporter_generators()).map_err(|x| x.0)?;
     let board_settings = board_settings(e, &registry)?;
     let (source, board_name) = e.output_source().map_err(|x| x.0)?;
@@ -499,7 +500,11 @@ fn run(e: &mut Engine, p: &Params, plugins: &PluginState) -> Result<Reply, Strin
         move |ctx| {
             ticad_core::with_captured_uuid_sequence(uuids, || {
                 let revision: String = ticad_project::board_hash(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-                let (board, warnings) = ticad_engine::refill_for_output(&source, ctx)?;
+                let (mut board, warnings) = ticad_engine::refill_for_output(&source, ctx)?;
+                // For the steps that name none; the saved design and its revision stay as they are.
+                if let Some(v) = &run_variant {
+                    board = with_variant(&board, v)?;
+                }
                 let snapshot = Snapshot::new(board, board_name);
                 let runner = Generate {
                     registry,
@@ -664,6 +669,8 @@ pub fn register(reg: &mut Registry, plugins: Arc<PluginState>) -> Result<(), Str
             ParamSpec::optional("dir", ParamType::Text, Value::Text(String::new()))
                 .doc("Output folder; outputs/<job> beside the board by default."),
             ParamSpec::optional_keep("step", ParamType::Int).doc("Run only this step, counted from 1; every enabled step by default."),
+            ParamSpec::optional("variant", ParamType::Text, Value::Text(String::new()))
+                .doc("Assembly variant, or base, for the steps that name none; the board's active variant by default."),
         ],
         "job.run release",
     );

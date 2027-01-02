@@ -16,6 +16,7 @@ ticad-agent = { path = "../../crates/ticad-agent" }
 ticad-model = { path = "../../crates/ticad-model" }
 ticad-ui = { path = "../../crates/ticad-ui" }
 ticad-platform = { path = "../../crates/ticad-platform" }
+ticad-project = { path = "../../crates/ticad-project" }
 ticad-conn = { path = "../../crates/ticad-conn" }
 ticad-fab = { path = "../../crates/ticad-fab" }
 ticad-geom = { path = "../../crates/ticad-geom" }
@@ -25,11 +26,11 @@ ticad-zone = { path = "../../crates/ticad-zone" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 serde_json = "1"
 rayon = "1"
+toml = "0.8"
 
 [dev-dependencies]
 ticad-core = { path = "../../crates/ticad-core" }
 ticad-interop = { path = "../../crates/ticad-interop" }
-ticad-project = { path = "../../crates/ticad-project" }
 ticad-sexpr = { path = "../../crates/ticad-sexpr" }
 ticad-testkit = { path = "../../crates/ticad-testkit" }
 ticad-ui = { path = "../../crates/ticad-ui", features = ["testkit"] }

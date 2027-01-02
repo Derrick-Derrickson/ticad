@@ -4310,6 +4310,7 @@ dependencies = [
  "ticad-ui",
  "ticad-zone",
  "tokio",
+ "toml",
 ]
 
 [[package]]

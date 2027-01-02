@@ -35,7 +35,7 @@ pub use job_run::{
     GeneratedFile, JobCtx, JobMonitor, LOCK_FILE, OutputRecord, StepRecords, StepResult, StepRunner, StepState, read_lock,
     run_job, step_records,
 };
-pub use job_settings::{BoardSettings, EffectiveSetting, EffectiveSettings, SettingOrigin};
+pub use job_settings::{BoardSettings, EffectiveSetting, EffectiveSettings, SettingOrigin, layer_settings};
 pub use job_template::{
     JobDate, JobTemplates, OutputItem, OutputTemplates, PathTemplateError, Placeholders, TemplateCtx, VarResolver, path_from,
 };

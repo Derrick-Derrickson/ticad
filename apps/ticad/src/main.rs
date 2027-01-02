@@ -2,6 +2,7 @@
 
 mod crash;
 mod drc_cmd;
+mod export_cmd;
 mod import_cmd;
 
 use std::path::PathBuf;
@@ -64,6 +65,11 @@ USAGE:
   ticad gui --attach PORT           GUI following a running `ticad serve PORT`
   ticad fab BOARD DIR [--config F]  Gerbers, drills, position file, plus the BOMs/placement lists
                                     defined in ticad.toml (examples/outputs/ has templates)
+  ticad export GENERATOR BOARD [-o DIR] [key=value ...]
+                                    run one output generator; `ticad export --help` lists them
+  ticad job FILE [--variant V] [-o DIR]
+                                    run a whole output job (<name>.ticad_job beside its board);
+                                    exit 1 when a step fails
   ticad netlist BOARD NET [OUT] [--lib DIR]...
                                     update the board from a KiCad .net netlist: add missing
                                     footprints (from --lib dirs and KiCad's libraries), set pad
@@ -193,6 +199,8 @@ fn main() {
         Some("debug") if args.get(1).map(String::as_str) == Some("threads") => sayln!("{}", ticad_engine::run_in_pool(rayon::current_num_threads)),
         Some("drc") => std::process::exit(drc_cmd::run(&args[1..], recover)),
         Some("import") => std::process::exit(import_cmd::run(&args[1..])),
+        Some("export") => std::process::exit(export_cmd::export(&args[1..], recover)),
+        Some("job") => std::process::exit(export_cmd::job(&args[1..], recover)),
         Some("view") if args.len() >= 3 => {
             let mut e = open(&args[1], recover);
             let tokens = args.get(3).and_then(|t| t.parse().ok());
