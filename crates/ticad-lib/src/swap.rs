@@ -13,7 +13,7 @@ use crate::library::FootprintLibs;
 use crate::update::{load, replace, Options, SkipReason, Update};
 use ticad_core::session::Session;
 use ticad_core::Op;
-use ticad_model::{ext, footprint::HEIGHTS_KEY, pad::pad_to_die_key, Footprint, Item};
+use ticad_model::{ext, footprint::{BODIES_KEY, HEIGHTS_KEY}, pad::pad_to_die_key, Footprint, Item};
 use ticad_sexpr::Sexpr;
 
 /// Which placed footprints to change, each found from one component's reference. References need
@@ -122,6 +122,7 @@ pub(crate) fn leave_footprint(old: &Sexpr, from: &str, to: &str) -> Sexpr {
     let mut old = old.clone();
     retain(&mut old, |c| !matches!(c.head(), Some("descr" | "tags")));
     ext::remove(&mut old, HEIGHTS_KEY);
+    ext::remove(&mut old, BODIES_KEY);
     let die_lengths = format!("{}{}", ext::PREFIX, pad_to_die_key(""));
     retain(&mut old, |c| !(c.is("property") && text_arg(c, 0).starts_with(&die_lengths)));
     for c in children_mut(&mut old) {

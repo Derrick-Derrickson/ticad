@@ -110,7 +110,7 @@ pub struct Finish {
 
 /// One loaded model file, in millimetres.
 #[derive(Debug)]
-struct Model {
+pub(crate) struct Model {
     mesh: Arc<Mesh>,
     surface: Arc<Surface>,
 }
@@ -180,7 +180,7 @@ impl ModelCache {
     }
 }
 
-fn model(m: mesh::Mesh) -> Model {
+pub(crate) fn model(m: mesh::Mesh) -> Model {
     let mesh::Mesh { positions, triangles, mut materials, mut triangle_materials } = m;
     if materials.is_empty() {
         materials.push(Material::default());
@@ -257,7 +257,7 @@ pub(crate) struct Placed {
 /// Where the model of pose `pose` goes on a footprint at `(x, y)` in scene millimetres, turned by
 /// `angle` degrees, on the face at height `z`. The order is KiCad's: scale, the turns about x, y
 /// and z (clockwise), the offset, the turning over of a footprint on the back, then the footprint.
-fn placement(pose: &ModelPose, at: [f64; 2], z: f64, angle: f64, back: bool) -> Transform {
+pub(crate) fn placement(pose: &ModelPose, at: [f64; 2], z: f64, angle: f64, back: bool) -> Transform {
     let mut t = Transform::scale(pose.scale);
     for (axis, degrees) in pose.rotation.into_iter().enumerate() {
         t = t.then(Transform::rotate(axis, -degrees));
@@ -269,14 +269,15 @@ fn placement(pose: &ModelPose, at: [f64; 2], z: f64, angle: f64, back: bool) -> 
     t.then(Transform::rotate(2, angle)).then(Transform::translate([at[0], at[1], z]))
 }
 
-fn node(placed: &Placed, model: &Model) -> Node {
-    let parts = BTreeMap::from([(placed.uuid.clone(), model.mesh.clone())]);
+/// The node of `model` placed for the footprint `uuid`.
+pub(crate) fn node(uuid: &str, model: &Model, transform: Transform, opacity: f32) -> Node {
+    let parts = BTreeMap::from([(uuid.to_owned(), model.mesh.clone())]);
     let mut node = Node {
         z: (0, 0),
         parts,
-        sources: BTreeSet::from([placed.uuid.clone()]),
-        placement: Some(placed.transform),
-        finish: Some(Finish { surface: model.surface.clone(), opacity: placed.opacity }),
+        sources: BTreeSet::from([uuid.to_owned()]),
+        placement: Some(transform),
+        finish: Some(Finish { surface: model.surface.clone(), opacity }),
     };
     if let Some((lo, hi)) = node.bounds() {
         node.z = ((lo[2] * 1e6).round() as i64, (hi[2] * 1e6).round() as i64);
@@ -342,7 +343,7 @@ pub(crate) fn nodes(
         .filter_map(|(key, _, placed)| {
             let placed = placed.as_ref().ok()?;
             let model = loaded.get(&placed.file)?.as_ref().ok()?;
-            Some((*key, node(placed, model)))
+            Some((*key, node(&placed.uuid, model, placed.transform, placed.opacity)))
         })
         .collect();
     nodes.extend(kept);

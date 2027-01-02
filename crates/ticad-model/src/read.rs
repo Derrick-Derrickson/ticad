@@ -798,7 +798,7 @@ fn read_footprint_body(ctx: &mut Ctx, e: &Sexpr) -> Footprint {
     for p in e.children("property") {
         let Some(name) = p.arg(0).and_then(|a| a.as_str()).filter(|n| {
             !n.starts_with("ticad:")
-                || *n == crate::footprint::REVISION_PROP
+                || crate::footprint::is_data_field(n)
                 || *n == "ticad:fiducial_for"
         }) else { continue };
         let text = p.arg(1).and_then(|a| a.as_str()).unwrap_or("").to_owned();

@@ -11,6 +11,7 @@
 //! (`Kind::BackDrillImpossible`, `Kind::PostMachiningImpossible`) are checked by `check_drills`.
 
 use crate::board::{Board, Footprint, NetId, PadKind};
+use crate::footprint::is_data_field;
 use crate::layer::{LayerId, LayerSet};
 use crate::padstack::{self, BackDrillStop, Face, Padstack};
 use crate::read::ReadError;
@@ -400,7 +401,8 @@ pub fn check_footprint(fp: &Footprint, layers: &[LayerId]) -> Vec<Finding> {
         }
     }
     for f in &fp.fields {
-        if !valid.contains(f.layer) {
+        // A data field is drawn nowhere: its layer need not exist.
+        if !is_data_field(&f.name) && !valid.contains(f.layer) {
             let object = format!("{who} field {}", f.name);
             out.push(Finding::new(Kind::ItemLayerMissing, &object, format!("field on {}, a layer the board does not define", f.layer)));
         }
