@@ -24,3 +24,4 @@ ticad-engine = { path = "../ticad-engine" }
 ticad-model = { path = "../ticad-model" }
 ticad-core = { path = "../ticad-core" }
 ticad-dsl = { path = "../ticad-dsl" }
+ticad-lib = { path = "../ticad-lib" }

@@ -74,6 +74,11 @@ fn read_opt(p: &Path) -> Result<Option<String>, ProjectError> {
 /// 4. `ticad_platform::sync_dir(parent)` flushes the directory entry so the new file name is
 ///    durable on disk before returning.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+/// [`write_atomic`] for data that is not text.
+pub(crate) fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), ProjectError> {
     let io = |e| ProjectError::Io(path.to_owned(), e);
     let mut tmp = path.as_os_str().to_owned();
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -82,7 +87,7 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), ProjectError> {
     let res = (|| {
         use std::io::Write;
         let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(text.as_bytes())?;
+        f.write_all(bytes)?;
         f.sync_all()?;
         std::fs::rename(&tmp, path)?;
         let parent = path
