@@ -219,6 +219,62 @@ fn req_out_154_each_export_runs_from_command_line() {
     assert_eq!(std::fs::read(&board).unwrap(), original, "an export changed the board");
 }
 
+// req: REQ_OUT_154
+#[test]
+fn req_out_154_export_applies_the_settings_stored_with_the_board() {
+    let dir = TempDir::new("stored");
+    let board = board_copy(&dir);
+    let config = board.with_file_name("ticad.toml");
+    let bom = format!("\n[[output]]\ngenerator = \"bom\"\n{BOM}\n");
+    std::fs::write(&config, format!("[[output]]\ngenerator = \"gerber\"\ndecimal_digits = 5\n{bom}")).unwrap();
+
+    // Export `id` with `words`, and compare with a job step of the same parameters.
+    let compare = |tag: &str, id: &str, words: &[&str], params: &str| {
+        write_job(&board, tag, &[(id, "", params)]);
+        let by_job = dir.path().join(format!("job-{tag}"));
+        ok(&dir, &["run", s(&board), "job.run", &format!("job={tag}"), &format!("dir={}", s(&by_job))]);
+        let by_export = dir.path().join(format!("export-{tag}"));
+        let mut args = vec!["export", id, s(&board), "-o", s(&by_export)];
+        args.extend(words);
+        ok(&dir, &args);
+        let made = files(&by_export);
+        assert!(!made.is_empty(), "{tag}: nothing written");
+        same_files(&made, &files(&by_job), tag);
+        made
+    };
+    #[track_caller]
+    fn formats(made: &BTreeMap<String, Vec<u8>>, format: &str) {
+        let gerbers: Vec<_> = made.values().map(|b| text(b)).filter(|t| t.contains("%FSLAX")).collect();
+        assert!(!gerbers.is_empty() && gerbers.iter().all(|t| t.contains(format)), "not all {format}");
+    }
+
+    formats(&compare("stored", "gerber", &[], ""), "%FSLAX45Y45");
+    formats(&compare("over", "gerber", &["decimal_digits=6"], "decimal_digits = 6"), "%FSLAX46Y46");
+
+    // The BOM's required settings are stored, so the command line need not give them.
+    let stored = compare("bom", "bom", &[], "");
+    assert!(stored.contains_key("amp-bom.csv"), "{:?}", stored.keys());
+    let renamed = compare("renamed", "bom", &["file={board}-parts.csv"], "file = \"{board}-parts.csv\"");
+    assert_eq!(renamed.get("amp-parts.csv"), stored.get("amp-bom.csv"));
+
+    // Several entries for one generator: name= chooses.
+    let entry = |name: &str, digits: u8| format!("[[output]]\ngenerator = \"gerber\"\nname = \"{name}\"\ndecimal_digits = {digits}\n");
+    std::fs::write(&config, entry("coarse", 5) + &entry("fine", 6)).unwrap();
+    formats(&compare("coarse", "gerber", &["name=coarse"], "name = \"coarse\""), "%FSLAX45Y45");
+    formats(&compare("fine", "gerber", &["name=fine"], "name = \"fine\""), "%FSLAX46Y46");
+    let o = run(&dir, &["export", "gerber", s(&board), "-o", "ambiguous"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("2 [[output]] entries for `gerber`"), "{}", text(&o.stderr));
+    assert!(!dir.path().join("ambiguous").exists());
+
+    // A ticad.toml that cannot be read fails the export, as it fails a job.
+    std::fs::write(&config, "[[output]]\ngenerator = \"gerber\"\ncolour = \"red\"\n").unwrap();
+    let o = run(&dir, &["export", "gerber", s(&board), "-o", "broken"]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o.stderr));
+    assert!(text(&o.stderr).contains("colour"), "{}", text(&o.stderr));
+    assert!(!dir.path().join("broken").exists());
+}
+
 // req: REQ_OUT_155
 #[test]
 fn req_out_155_whole_output_job_runs_from_command_line() {

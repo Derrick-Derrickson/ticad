@@ -9,13 +9,14 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ticad_edit::commands::job::board_settings;
 use ticad_edit::commands::script::PluginState;
 use ticad_engine::command::Params;
 use ticad_engine::{Engine, EngineError, Reply};
 use ticad_fab::framework::{
     OutputDef, Registry, Schema, SettingKind, Settings, Snapshot, write_outputs_partial_ctx,
 };
-use ticad_project::{JOB_EXT, ParamKind, parse_job_param};
+use ticad_project::{BoardSettings, JOB_EXT, ParamKind, layer_settings, parse_job_param};
 
 const EXPORT_USAGE: &str = "\
 ticad export — run one output generator without a window
@@ -26,6 +27,11 @@ USAGE:
 
   -o DIR     output folder (default: the working directory)
   key=value  a setting of the generator; a list is comma-separated
+
+SETTINGS:
+  The generator's [[output]] settings in the ticad.toml beside the board apply first, as for
+  `ticad job`, and each key=value replaces the stored value of that setting. Where ticad.toml has
+  several entries for the generator, name= chooses one.
 
 EXIT CODES:
   0  Every file written
@@ -125,7 +131,11 @@ fn kind_name(kind: SettingKind) -> &'static str {
 }
 
 fn generator_help(id: &str, schema: &Schema) -> String {
-    let mut out = format!("ticad export {id} BOARD [-o DIR] [key=value ...]\n\nSETTINGS:\n");
+    let mut out = format!(
+        "ticad export {id} BOARD [-o DIR] [key=value ...]\n\n\
+         Settings stored in ticad.toml beside the board apply first; key=value replaces them.\n\n\
+         SETTINGS:\n"
+    );
     if schema.fields.is_empty() {
         out.push_str("  none\n");
     }
@@ -137,8 +147,8 @@ fn generator_help(id: &str, schema: &Schema) -> String {
 }
 
 /// The `key=value` words as settings of `schema`, read as `job.add_step` reads them.
-fn settings(id: &str, schema: &Schema, words: &[String]) -> Result<Settings, Failure> {
-    let mut out = Settings::new();
+fn given(id: &str, schema: &Schema, words: &[String]) -> Result<toml::Table, Failure> {
+    let mut out = toml::Table::new();
     for word in words {
         let (key, text) = word.split_once('=').ok_or_else(|| Usage(format!("`{word}` is not key=value")))?;
         let Some(spec) = schema.get(key) else {
@@ -154,11 +164,20 @@ fn settings(id: &str, schema: &Schema, words: &[String]) -> Result<Settings, Fai
             SettingKind::TextList => ParamKind::TextList,
             SettingKind::Any => ParamKind::Any,
         };
-        if out.get(key).is_some() {
+        let value = parse_job_param(kind, text).map_err(|x| Usage(format!("{key}: {x}")))?;
+        if out.insert(key.to_owned(), value).is_some() {
             return Err(Usage(format!("setting `{key}` given twice")));
         }
-        out.set(key, parse_job_param(kind, text).map_err(|x| Usage(format!("{key}: {x}")))?);
     }
+    Ok(out)
+}
+
+/// What the generator runs with: the words over the settings stored with the board, as a job step
+/// without job-level overrides has them.
+fn settings(id: &str, schema: &Schema, board: &BoardSettings, words: &[String]) -> Result<Settings, Failure> {
+    let own = given(id, schema, words)?;
+    let merged = layer_settings(id, board, &toml::Table::new(), &own).map_err(|x| Usage(x.to_string()))?;
+    let out = Settings::from_map(merged.into_iter().map(|(k, s)| (k, s.value)).collect());
     schema.validate(&out).map_err(Usage)?;
     Ok(out)
 }
@@ -227,7 +246,8 @@ fn run_export(args: &[String], recover: bool) -> Result<(), Failure> {
         print(&generator_help(id, &schema));
         return Ok(());
     }
-    let settings = settings(id, &schema, &args.positional[2..])?;
+    let stored = board_settings(&e, &registry).map_err(Failed)?;
+    let settings = settings(id, &schema, &stored, &args.positional[2..])?;
     let dir = PathBuf::from(args.option("-o").unwrap_or("."));
     let reply = generate(&mut e, id, registry, settings, dir).map_err(|x| Failed(x.to_string()))?;
     if reply.is_error {

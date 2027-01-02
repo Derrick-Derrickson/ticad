@@ -233,7 +233,7 @@ fn add_step(e: &Engine, p: &Params, plugins: &PluginState) -> Result<String, Str
 }
 
 /// The output settings stored with the board: the `[[output]]` entries of its `ticad.toml`.
-fn board_settings(e: &Engine, registry: &Generators) -> Result<BoardSettings, String> {
+pub fn board_settings(e: &Engine, registry: &Generators) -> Result<BoardSettings, String> {
     let beside = || e.board_path().and_then(|p| ticad_fab::outputs::project_config_path(&p));
     let mut out = BoardSettings::new();
     if let Some(path) = e.config_path.clone().or_else(beside) {

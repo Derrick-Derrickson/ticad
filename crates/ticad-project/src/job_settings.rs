@@ -62,8 +62,8 @@ pub(crate) fn check_overrides(doc: &DocumentMut) -> Result<(), &'static str> {
     if fits { Ok(()) } else { Err("write the job's settings as [overrides.<generator>] tables") }
 }
 
-/// The `[[output]]` entry of `generator` a step uses: the one with the step's `name`, else the only
-/// one, else the only one without a name.
+/// The `[[output]]` entry of `generator` to use: the one with the given `name`, else the only one,
+/// else the only one without a name.
 fn board_entry<'a>(generator: &str, entries: &'a [toml::Table], name: Option<&toml::Value>) -> Result<Option<&'a toml::Table>, JobError> {
     let only = |wanted: &dyn Fn(&toml::Table) -> bool| {
         let mut found = entries.iter().filter(|e| wanted(e));
@@ -78,10 +78,26 @@ fn board_entry<'a>(generator: &str, entries: &'a [toml::Table], name: Option<&to
         .map(Some)
         .ok_or_else(|| {
             JobError::Param(format!(
-                "ticad.toml has {} [[output]] entries for `{generator}`: give them different `name`s and set the step's name to the one to use, or keep one",
+                "ticad.toml has {} [[output]] entries for `{generator}`: give them different `name`s and set `name` to the one to use, or keep one",
                 entries.len()
             ))
         })
+}
+
+/// The settings `generator` runs with: its `[[output]]` entry among the board's settings, replaced
+/// key by key by `job` and then by `own`. The entry is chosen by the `name` of `own`, else of `job`.
+pub fn layer_settings(generator: &str, board: &BoardSettings, job: &toml::Table, own: &toml::Table) -> Result<EffectiveSettings, JobError> {
+    let name = own.get("name").or_else(|| job.get("name"));
+    let entries = board.get(generator).map_or(&[][..], Vec::as_slice);
+    let stored = board_entry(generator, entries, name)?;
+    let mut out = EffectiveSettings::new();
+    let layers = [(stored, SettingOrigin::Board), (Some(job), SettingOrigin::Job), (Some(own), SettingOrigin::Step)];
+    for (table, origin) in layers {
+        for (key, value) in table.into_iter().flatten() {
+            out.insert(key.clone(), EffectiveSetting { value: value.clone(), origin });
+        }
+    }
+    Ok(out)
 }
 
 impl Job {
@@ -163,17 +179,7 @@ impl Job {
         if step.variant.is_some() && step.params.contains_key(VARIANT_KEY) {
             return Err(JobError::Param("give the variant as the step's variant, not as a parameter".into()));
         }
-        let job = self.overrides(&step.generator);
-        let name = step.params.get("name").or_else(|| job.get("name"));
-        let entries = board.get(&step.generator).map_or(&[][..], Vec::as_slice);
-        let stored = board_entry(&step.generator, entries, name)?;
-        let mut out = EffectiveSettings::new();
-        let layers = [(stored, SettingOrigin::Board), (Some(&job), SettingOrigin::Job), (Some(&step.params), SettingOrigin::Step)];
-        for (table, origin) in layers {
-            for (key, value) in table.into_iter().flatten() {
-                out.insert(key.clone(), EffectiveSetting { value: value.clone(), origin });
-            }
-        }
+        let mut out = layer_settings(&step.generator, board, &self.overrides(&step.generator), &step.params)?;
         if step.variant.is_some() {
             out.remove(VARIANT_KEY);
         }
